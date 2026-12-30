@@ -11,10 +11,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bsp_model::ids::ClipId;
 use bsp_sqlite::{Database, Error, Row};
 
-use super::super::{ScanNote, ScanProblem, input};
+use super::super::{ScanNote, ScanProblem};
 use super::disk::{self, OnDisk};
 use super::listing::{self, Files, Folder, Found};
 use super::names::Root;
@@ -54,11 +53,6 @@ pub(super) fn at_folders(library: &Catalogue) -> Option<Look> {
             clips.append(&mut ended);
             for clips in clips.chunks(AT_ONCE) {
                 read_again(library, &roots, (clips, state), &mut look)?;
-            }
-            for (clip, video) in
-                library.with(|own| left_inputs(own, (root, &roots), (volume, &folders)))?
-            {
-                input::finish_removal(clip, &video);
             }
         }
         library.with(|own| looked(own, root, epoch))?;
@@ -153,32 +147,6 @@ fn read_again(
     Some(())
 }
 
-/// The clips under `root` with an input track that its removal left behind when its program died:
-/// their rows, as this look brought them up to date, say that there is none, and `folders` lists
-/// one.
-fn left_inputs(
-    database: &Database,
-    roots: (&Root, &[Root]),
-    (volume, folders): (u32, &[Folder]),
-) -> Result<Vec<(ClipId, PathBuf)>, Error> {
-    let mut left = Vec::new();
-    let mut find = database.prepare(
-        "SELECT key, stem, id FROM files INDEXED BY files_without_input
-         WHERE input_removed AND folder = ?1",
-    )?;
-    for (own, listed) in both(database, roots, (volume, folders))?.0 {
-        let Some(listed) = listed else { continue };
-        find.rows(&[own.row.into()], |row| {
-            if listed.clips.get(row.text(0)).is_some_and(|own| own.has_input) {
-                let video = own.path.join(format!("{}.mp4", row.text(1)));
-                left.extend(rows::id(row, 2).map(|clip| (clip, video)));
-            }
-            Ok::<(), Error>(())
-        })?;
-    }
-    Ok(left)
-}
-
 /// The folders of `root` that have a row, each with what was listed of it, and the listed ones without
 /// a row. One that is another root of the library is that one's.
 type Both<'f> = (Vec<(rows::Folder, Option<&'f Folder>)>, Vec<&'f Folder>);
@@ -214,7 +182,7 @@ fn differing(
     let (both, new) = both(database, roots, (volume, folders))?;
     let mut find = database.prepare(
         "SELECT key, stem, sidecar_len, sidecar_time, video_len, video_time,
-                picture_len, picture_time, id
+                picture_len, picture_time, input_len, input_time, id
          FROM files WHERE folder = ?1",
     )?;
     let video = |folder: &PathBuf, stem: &str| folder.join(format!("{stem}.mp4"));
@@ -253,8 +221,9 @@ fn clips_of(folder: &Folder) -> HashMap<&str, &Files> {
 fn is_same(row: &Row<'_>, listed: &Files) -> bool {
     row.text(1) == listed.stem
         && rows::stamp(row, 2) == listed.sidecar
-        && (row.is_null(8)
-            || (rows::stamp(row, 4), rows::stamp(row, 6)) == (listed.video, listed.picture))
+        && (row.is_null(10)
+            || [4, 6, 8].map(|at| rows::stamp(row, at))
+                == [listed.video, listed.picture, listed.input])
 }
 
 /// Forgets the clips that left longest ago, once twice as many as [`REMEMBERED`] are kept; who has

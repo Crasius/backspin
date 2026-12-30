@@ -302,7 +302,7 @@ fn stored(page: &Page<'_>, view: &mut View<'_>, whose: &Whose) {
         clip,
         addon: whose.addon.clone(),
         action: whose.contribution.clone(),
-        then_delete: false,
+        then_delete: None,
         job: whose.job,
     });
     view.actions.extend(asks.map(Action::Addon));
@@ -315,7 +315,7 @@ fn retry(view: &mut View<'_>, clip: ClipId) {
             clip,
             addon: live.addon,
             action: super::UPLOAD_NOW.to_owned(),
-            then_delete: false,
+            then_delete: None,
             job: None,
         }));
     }

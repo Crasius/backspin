@@ -24,7 +24,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::catalogue::{self, Catalogue};
-use super::{ClipEntry, LibraryScan};
+use super::{ClipEntry, ClipFiles, LibraryScan};
 use crate::at_path;
 
 /// The library in the clips folder and the fallback folder (module doc of [`crate::library`]);
@@ -61,14 +61,21 @@ fn read_at(video_path: &Path, on_copy: bool) -> io::Result<ClipEntry> {
     let bytes = fs::read(&sidecar_path).map_err(|e| at_path(e, &sidecar_path))?;
     let sidecar: Sidecar = serde_json::from_slice(&bytes)
         .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), &sidecar_path))?;
-    let placed = match fs::metadata(video_path) {
-        Ok(video) => of_video(&video),
-        Err(e) => match sidecar.standing_copy().filter(|_| on_copy) {
-            Some(copy) => (copy.size, copy.file_modified),
-            None => return Err(at_path(e, video_path)),
-        },
-    };
-    Ok(listed(sidecar, (video_path.to_owned(), sidecar_path), placed))
+    match sidecar.standing_copy().filter(|_| on_copy && !video_path.exists()) {
+        Some(copy) => {
+            let placed = (copy.size, copy.file_modified, ClipFiles::at(video_path)?);
+            Ok(listed(sidecar, (video_path.to_owned(), sidecar_path), placed))
+        }
+        None => with_video(sidecar, video_path),
+    }
+}
+
+/// The clip of `sidecar`, whose video is at `video_path`, as its files are now.
+pub(super) fn with_video(sidecar: Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
+    let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
+    let (size, modified) = of_video(&video);
+    let placed = (size, modified, ClipFiles::at(video_path)?);
+    Ok(listed(sidecar, (video_path.to_owned(), video_path.with_extension("json")), placed))
 }
 
 /// The size and time of a clip whose video is here: the video's.
@@ -77,13 +84,13 @@ pub(super) fn of_video(video: &Metadata) -> (ByteSize, WallTime) {
 }
 
 /// The entry of `sidecar` at its video and sidecar paths, with the size and time it is listed
-/// with (the video's, or the copy's of a clip only on one).
+/// with (the video's, or the copy's of a clip only on one) and the files it was read with.
 pub(super) fn listed(
     sidecar: Sidecar,
     (video_path, sidecar_path): (PathBuf, PathBuf),
-    (size, modified): (ByteSize, WallTime),
+    (size, modified, files): (ByteSize, WallTime, ClipFiles),
 ) -> ClipEntry {
-    ClipEntry { id: sidecar.id, sidecar, video_path, sidecar_path, size, modified }
+    ClipEntry { id: sidecar.id, sidecar, video_path, sidecar_path, size, modified, files }
 }
 
 /// A file time as wall time; times before 1970 clamp to the epoch.

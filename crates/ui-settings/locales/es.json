@@ -224,6 +224,7 @@
     "by": "Por"
   },
   "activity": {
+    "open_folder": "Abrir carpeta",
     "info": "Información",
     "warning": "Advertencia",
     "error": "Error",

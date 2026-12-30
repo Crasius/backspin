@@ -16,7 +16,6 @@ mod name;
 mod remote;
 mod rename;
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,10 +29,9 @@ pub(super) use name::claim;
 pub use remote::{Beside, add_remote};
 pub use rename::rename;
 
-use super::ClipEntry;
 use super::catalogue::{Catalogue, names};
 use super::lock::{self, ClipLock};
-use super::scan::{listed, of_video};
+use super::{ClipEntry, scan};
 use crate::paths::is_device_name;
 use crate::{AppPaths, at_path, atomic};
 
@@ -74,6 +72,7 @@ fn with_sidecar(entry: &ClipEntry, sidecar: Sidecar) -> ClipEntry {
         sidecar_path: entry.sidecar_path.clone(),
         size: entry.size,
         modified: entry.modified,
+        files: entry.files,
     }
 }
 
@@ -97,18 +96,10 @@ pub fn write_new(
     sidecar: &Sidecar,
     video_path: &Path,
 ) -> io::Result<ClipEntry> {
-    let entry = publish(sidecar, video_path)?;
+    let entry = scan::with_video(sidecar.clone(), video_path)?;
+    atomic::write_new_json(&entry.sidecar_path, sidecar)?;
     library.step(&[video_path]);
     Ok(entry)
-}
-
-/// [`write_new`] before anybody hears of the clip.
-pub(super) fn publish(sidecar: &Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
-    let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
-    let sidecar_path = video_path.with_extension("json");
-    atomic::write_new_json(&sidecar_path, sidecar)?;
-    let paths = (video_path.to_owned(), sidecar_path);
-    Ok(listed(sidecar.clone(), paths, of_video(&video)))
 }
 
 /// The name for a new clip: `<clips>\<game>\<game> <date time> <kind>.mp4` in local time

@@ -1,11 +1,9 @@
 //! What a program left that died while another video took the place of a clip's own, and what the next
 //! look makes of it.
 
-use std::cell::RefCell;
 use std::fs::{self, File};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use bsp_model::clip::ClipKind;
 use bsp_model::time::TimeSpan;
@@ -17,27 +15,31 @@ use crate::library::catalogue::Catalogue;
 use crate::library::catalogue::seams::{self, Moment};
 use crate::library::ops::file_name;
 use crate::library::{ClipEntry, cut_video, read_entry, rename, scan, update_sidecar};
-use crate::scratch::{Scratch, sidecar, write_clip};
+use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
 
 /// How long the clip is, and what is cut of it.
 const WHOLE: TimeSpan = TimeSpan::from_secs(30);
 const CUT: TimeSpan = TimeSpan::from_secs(4);
 
-/// The clip 1 as "a", with an input track.
+/// The clip 1 as "a", with an input track and a copy elsewhere.
 fn clip(scratch: &Scratch) -> ClipEntry {
     let video =
         write_clip(&scratch.paths(), "a", &sidecar(1, "cs2", ClipKind::Auto, 0), b"whole video");
     fs::write(input_path(&video), b"whole track").unwrap();
-    read_entry(&video).unwrap()
+    let entry = read_entry(&video).unwrap();
+    let copy = copy_of(&entry, true);
+    let library = Catalogue::of(&scratch.paths());
+    update_sidecar(&library, &entry, |own| own.copies.push(copy)).unwrap()
 }
 
-/// Every file in the folder of `entry` with what is in it, but for the sidecars.
+/// Every file in the folder of `entry` with what is in it, but for the sidecars and the notes.
 fn folder(entry: &ClipEntry) -> Vec<(String, String)> {
     let own = fs::read_dir(entry.video_path.parent().unwrap()).unwrap();
     let paths = own.map(|own| own.unwrap().path());
     let mut files: Vec<_> = paths
         .filter(|path| path.extension().is_none_or(|own| own != "json"))
         .map(|path| (file_name(&path), fs::read_to_string(&path).unwrap()))
+        .filter(|(name, _)| !is_note(name))
         .collect();
     files.sort();
     files
@@ -62,7 +64,7 @@ fn stayed(clips: &[ClipEntry], entry: &ClipEntry, side: Interrupted) {
     let duration = if side == Interrupted::After { CUT } else { entry.sidecar.duration };
     let sidecar = &own.sidecar;
     assert_eq!((sidecar.interrupted, sidecar.duration), (Some(side), duration));
-    assert_eq!(sidecar.source_clip, Some(entry.id));
+    assert_eq!((sidecar.source_clip, sidecar.copies.len()), (Some(entry.id), 0));
     assert!(sidecar.brought_back, "no limit takes it before the user did anything with it");
 }
 
@@ -83,8 +85,8 @@ fn dies_in_a_silent_swap(entry: &ClipEntry, (words, old_is_gone): (&[u8], bool))
         let noted = Noted::at(lies).unwrap().unwrap();
         Version::new(entry.sidecar.clone(), (waits, noted), None).unwrap()
     };
-    let (old, new_one) = (version(video, &aside), version(&new, &new));
-    let _never_over = UnderWay::replace(entry.id, video, old, new_one).unwrap();
+    let versions = [version(video, &aside), version(&new, &new)];
+    let _never_over = UnderWay::replace(entry.id, video, versions).unwrap();
     fs::rename(video, &aside).unwrap();
     fs::rename(&new, video).unwrap();
     if old_is_gone {
@@ -100,7 +102,8 @@ fn notes_of(entry: &ClipEntry) -> Vec<PathBuf> {
 /// A sidecar that both videos have says nothing. The old video is the one that was the user's, so it
 /// comes back as long as it is there. Regression (Astra, 30 December): the note was there once more, for
 /// a program died before it went or a sync program brought it back. The next look took the old video,
-/// which was as long as the new one, for that one and threw it away. It makes no second clip either.
+/// which was as long as the new one, for that one and threw it away. It makes no second clip either. As
+/// long as the old video is nowhere, the note waits for it.
 #[test]
 fn a_swap_whose_sidecar_says_nothing_gives_the_old_video_its_place() {
     for old_is_gone in [false, true] {
@@ -122,101 +125,116 @@ fn a_swap_whose_sidecar_says_nothing_gives_the_old_video_its_place() {
             }
             look(&scratch);
             assert_eq!(
-                (folder(&entry), notes_of(&entry)),
-                (files.clone(), vec![]),
+                (folder(&entry), notes_of(&entry).len()),
+                (files.clone(), usize::from(old_is_gone)),
                 "{look_number}"
             );
         }
     }
 }
 
-/// A sync program brings the note back, and the file that became a clip since. That makes no second clip,
-/// and the one whose note it is is as free as ever.
+/// The fields the swap changed tell the versions apart, and no other. One that has some of each is of
+/// neither, so nobody moves a video by it.
 #[test]
-fn what_became_a_clip_becomes_no_second_one() {
-    let scratch = Scratch::new("swap-again");
-    let entry = clip(&scratch);
-    dies_in_a_silent_swap(&entry, (b"other video", false));
-    let note = notes_of(&entry).remove(0);
-    let words = fs::read(&note).unwrap();
-    look(&scratch);
-    let mut files = folder(&entry);
-    let own: serde_json::Value = serde_json::from_slice(&words).unwrap();
-    let hidden = note.with_file_name(own["replace"]["new"]["video"][0].as_str().unwrap());
-    fs::write(&note, &words).unwrap();
-    fs::write(&hidden, b"other video").unwrap();
-    assert_eq!(look(&scratch).len(), 2);
-    files.insert(0, (file_name(&hidden), "other video".to_owned()));
-    assert_eq!((folder(&entry), notes_of(&entry)), (files, vec![]));
-    rename(&Catalogue::of(&scratch.paths()), &entry, "b").unwrap();
+fn a_sidecar_is_of_the_version_whose_fields_it_has() {
+    let was = Sidecar { title: Some("whole".to_owned()), ..sidecar(1, "cs2", ClipKind::Auto, 0) };
+    let becomes = Sidecar { duration: CUT, title: None, ..was.clone() };
+    let version = |own: &Sidecar| {
+        let noted = Noted { len: 1, written: 1 };
+        Version::new(own.clone(), (Path::new("hidden.tmp"), noted), None).unwrap()
+    };
+    let swap = |to| Swap::new(Path::new("a.mp4"), [version(&was), version(to)]).unwrap();
+    let starred = |own: &Sidecar| Sidecar { favourite: true, ..own.clone() };
+    let mixed = Sidecar { duration: CUT, ..was.clone() };
+    let other =
+        Sidecar { duration: TimeSpan::ZERO, title: Some("other".to_owned()), ..was.clone() };
+    for (own, is_of) in [
+        (starred(&was), [true, false]),
+        (starred(&becomes), [false, true]),
+        (mixed, [false, false]),
+        (other, [false, false]),
+    ] {
+        assert_eq!(swap(&becomes).is_of(&own).unwrap(), is_of);
+        assert_eq!(swap(&was).is_of(&own).unwrap(), [true, true], "it changed nothing");
+    }
 }
 
-/// The new video cannot become a clip of its own, because the name of its sidecar would be longer than
-/// Windows takes: it waits under its hidden name, and the note with it.
+/// A sync program brings the note back, and the file that became a clip since. That makes no second clip,
+/// and the one whose note it is is as free as ever. Regression (Astra, 30 December): the user had given
+/// the clip it became another name, and it became one more with the same id.
 #[test]
-fn a_video_that_cannot_become_a_clip_waits_on() {
+fn what_became_a_clip_becomes_no_second_one() {
+    for name in ["a (2)", "z"] {
+        let scratch = Scratch::new("swap-again");
+        let library = Catalogue::of(&scratch.paths());
+        let entry = clip(&scratch);
+        dies_in_a_silent_swap(&entry, (b"other video", false));
+        let note = notes_of(&entry).remove(0);
+        let words = fs::read(&note).unwrap();
+        let beside = look(&scratch).into_iter().find(|own| own.id != entry.id).unwrap();
+        rename(&library, &beside, name).unwrap();
+        let mut files = folder(&entry);
+        let own: serde_json::Value = serde_json::from_slice(&words).unwrap();
+        let hidden = note.with_file_name(own["replace"]["new"]["video"][0].as_str().unwrap());
+        fs::write(&note, &words).unwrap();
+        fs::write(&hidden, b"other video").unwrap();
+        assert_eq!(look(&scratch).len(), 2);
+        files.insert(0, (file_name(&hidden), "other video".to_owned()));
+        assert_eq!((folder(&entry), notes_of(&entry)), (files, vec![]), "{name}");
+        rename(&library, &entry, "b").unwrap();
+    }
+}
+
+/// Regression (Astra, 30 December): the clip that the other video becomes could not have a name like the
+/// one it was of, because that of its sidecar would be longer than Windows takes. The video lay hidden and
+/// nothing could be done with the clip, for good.
+#[test]
+fn a_video_whose_name_would_be_too_long_becomes_a_clip_called_by_its_id() {
     let scratch = Scratch::new("swap-long");
     let stem = "a".repeat(242 - std::process::id().to_string().len());
     let own = sidecar(1, "cs2", ClipKind::Auto, 0);
     let video = write_clip(&scratch.paths(), &stem, &own, b"whole video");
     let entry = read_entry(&video).unwrap();
     dies_in_a_silent_swap(&entry, (b"cut video", false));
-    for _ in 0..2 {
-        let told = scan(&Catalogue::of(&scratch.paths())).notes;
-        assert_eq!((folder(&entry).len(), told.len()), (3, 1), "{told:?}");
-        assert_eq!(fs::read(&video).unwrap(), b"whole video", "the clip is whole");
-    }
+    let clips = look(&scratch);
+    let beside = clips.iter().find(|own| own.id != entry.id).unwrap();
+    assert_eq!(file_name(&beside.video_path), format!("{}.mp4", beside.id));
+    assert_eq!(fs::read(&beside.video_path).unwrap(), b"cut video");
+    assert_eq!((fs::read(&video).unwrap(), notes_of(&entry)), (b"whole video".into(), vec![]));
 }
 
-/// Somebody took the clip's files elsewhere while its old video waited under a hidden name, or a
-/// Backspin of before renamed the clip: that video is all there is of it.
+/// Somebody deleted the clip while its old video waited under a hidden name: that video is all there is of
+/// it. Or a Backspin of before renamed the clip, and it gets its old video under the new name.
 #[test]
 fn an_old_video_whose_clip_is_gone_becomes_a_clip() {
-    let scratch = Scratch::new("swap-gone");
-    let entry = clip(&scratch);
-    dies_in_a_silent_swap(&entry, (b"cut video", false));
-    for kind in ["mp4", "json", "bspinput"] {
-        let from = entry.video_path.with_extension(kind);
-        fs::rename(&from, from.with_file_name(format!("b.{kind}"))).unwrap();
-    }
-    let clips = look(&scratch);
-    let videos = [("a.mp4", "whole video"), ("b.bspinput", "whole track"), ("b.mp4", "cut video")];
-    assert_eq!(folder(&entry), videos.map(|(name, what)| (name.to_owned(), what.to_owned())));
-    stayed(&clips, &entry, Interrupted::Before);
-}
-
-/// The old video is in use when it should go: the cut stands, and once it is free the old one is a clip
-/// that the user can delete.
-#[test]
-fn an_old_video_that_is_in_use_becomes_a_clip_when_it_is_free() {
-    let scratch = Scratch::new("swap-in-use");
-    let entry = clip(&scratch);
-    let new = atomic::temp_path(&entry.video_path).unwrap();
-    fs::write(&new, b"cut video").unwrap();
-    let reader = Rc::new(RefCell::new(None));
-    let (reads, clip) = (Rc::clone(&reader), entry.clone());
-    seams::set(move |moment| {
-        let hidden = folder(&clip).into_iter().find(|(name, what)| {
-            name != "a.mp4" && what == "whole video" && moment == Moment::Moved
-        });
-        if let Some((name, _)) = hidden {
-            let path = clip.video_path.with_file_name(name);
-            *reads.borrow_mut() = File::options().read(true).share_mode(1).open(path).ok();
+    for is_renamed in [false, true] {
+        let scratch = Scratch::new("swap-gone");
+        let entry = clip(&scratch);
+        dies_in_a_silent_swap(&entry, (b"cut video", false));
+        for kind in ["mp4", "json", "bspinput"] {
+            let from = entry.video_path.with_extension(kind);
+            if is_renamed {
+                fs::rename(&from, from.with_file_name(format!("b.{kind}"))).unwrap();
+            } else {
+                fs::remove_file(from).unwrap();
+            }
         }
-    });
-    let library = Catalogue::of(&scratch.paths());
-    cut_video(&library, &entry, (&new, None), |own| own.duration = CUT).unwrap();
-    seams::clear();
-    assert_eq!(look(&scratch).len(), 1);
-    drop(reader.borrow_mut().take().unwrap());
-    let clips = look(&scratch);
-    let videos = [("a (2).mp4", "whole video"), ("a.mp4", "cut video")];
-    assert_eq!(folder(&entry), videos.map(|(name, what)| (name.to_owned(), what.to_owned())));
-    stayed(&clips, &entry, Interrupted::Before);
+        let clips = look(&scratch);
+        let videos: &[_] = if is_renamed {
+            &[("b (2).mp4", "cut video"), ("b.bspinput", "whole track"), ("b.mp4", "whole video")]
+        } else {
+            &[("a.mp4", "whole video")]
+        };
+        let videos = videos.iter().map(|(name, what)| ((*name).to_owned(), (*what).to_owned()));
+        assert_eq!(folder(&entry), videos.collect::<Vec<_>>());
+        let side = if is_renamed { Interrupted::After } else { Interrupted::Before };
+        let own = clips.iter().find(|own| own.id != entry.id).unwrap();
+        assert_eq!((own.sidecar.interrupted, own.sidecar.brought_back), (Some(side), true));
+    }
 }
 
-/// A track whose video somebody took away is nobody's any more. It stays, the library names a file the
-/// user can look into, and the clip is as free as ever.
+/// A track whose video is nowhere waits for it, and stops nobody: other work on the clip gives the note a
+/// name the user sees, and the library tells of it.
 #[test]
 fn a_track_without_its_video_stays_and_stops_nobody() {
     let scratch = Scratch::new("swap-track");
@@ -227,11 +245,12 @@ fn a_track_without_its_video_stays_and_stops_nobody() {
     let noted = Noted::at(video).unwrap().unwrap();
     let version =
         |waits: &Path, track| Version::new(entry.sidecar.clone(), (waits, noted), track).unwrap();
-    let old = version(&old, Some((track.as_path(), noted)));
-    drop(UnderWay::replace(entry.id, video, old, version(&new, None)).unwrap());
+    let versions = [version(&old, Some((track.as_path(), noted))), version(&new, None)];
+    drop(UnderWay::replace(entry.id, video, versions).unwrap());
     fs::rename(input_path(video), &track).unwrap();
     fs::write(input_path(video), b"another's").unwrap();
     let library = Catalogue::of(&scratch.paths());
+    assert_eq!((scan(&library).notes, notes_of(&entry).len()), (vec![], 1));
     let renamed = rename(&library, &entry, "b").unwrap();
     assert_eq!(fs::read(&track).unwrap(), b"whole track");
     let told = scan(&library);
@@ -256,12 +275,9 @@ mod os_bound {
 
     /// The step of the cut at which the program dies.
     const STEP: &str = "BSP_STORE_SWAP_STEP";
-    /// The first one with the new video in its place, and the first one with the new sidecar.
-    const SWAPPED: usize = 1;
-    const WRITTEN: usize = 4;
-    /// The old track is gone, and the first step at which only the note is there.
-    const TRACK_GONE: usize = 5;
-    const LAST: usize = 6;
+    /// The first one with the new video in its place, and the one with the new sidecar, the last.
+    const SWAPPED: usize = 2;
+    const WRITTEN: usize = 5;
 
     #[test]
     #[ignore = "a part of the tests after it, which start it"]
@@ -297,7 +313,7 @@ mod os_bound {
             look(scratch);
             assert_eq!(folder(&entry), before, "{step}");
         });
-        assert_eq!(folder(&entry).iter().filter(|(name, _)| is_note(name)).count(), 1, "{step}");
+        assert_eq!(notes_of(&entry).len(), 1, "{step}");
         entry
     }
 
@@ -306,46 +322,112 @@ mod os_bound {
     /// else changed of the clip since says nothing of the video.
     #[test]
     fn a_cut_that_died_is_ended_wherever_it_stood() {
-        for step in 0..=LAST {
+        for step in 0..=WRITTEN {
             let scratch = Scratch::new("swap-killed");
             let entry = dies_in_a_cut(&scratch, step);
-            let now = read_entry(&entry.video_path).unwrap();
-            update_sidecar(&Catalogue::of(&scratch.paths()), &now, |own| own.favourite = true)
+            update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |own| own.favourite = true)
                 .unwrap();
             let clips = look(&scratch);
-            let is_cut = step >= WRITTEN;
-            let names = if is_cut { [("a", "cut"), ("a (2)", "whole")] } else { BOTH };
-            let mut files = whole(&names);
-            files.retain(|(name, _)| match step {
-                TRACK_GONE => name != "a (2).bspinput",
-                LAST => !name.starts_with("a (2)"),
-                _ => true,
-            });
-            assert_eq!((folder(&entry), notes_of(&entry)), (files, vec![]), "{step}");
-            let now = clips.iter().find(|own| own.id == entry.id).unwrap();
+            let is_cut = step == WRITTEN;
+            let names = if is_cut { CUT_STAYS } else { BOTH };
+            assert_eq!((folder(&entry), notes_of(&entry)), (whole(&names), vec![]), "{step}");
+            let own = &clips.iter().find(|own| own.id == entry.id).unwrap().sidecar;
             let duration = if is_cut { CUT } else { entry.sidecar.duration };
-            assert_eq!((now.sidecar.duration, now.sidecar.favourite), (duration, true), "{step}");
-            if step == LAST {
-                assert_eq!(clips.len(), 1);
-            } else {
-                let side = if is_cut { Interrupted::Before } else { Interrupted::After };
-                stayed(&clips, &entry, side);
-            }
+            assert_eq!((own.duration, own.favourite), (duration, true), "{step}");
+            assert!(!own.brought_back, "{step}: it is what it was, and so are its limits");
+            stayed(&clips, &entry, SIDES[usize::from(is_cut)]);
         }
     }
 
     /// The clip as it was, and the cut beside it.
     const BOTH: [(&str, &str); 2] = [("a", "whole"), ("a (2)", "cut")];
+    /// The clip as it is cut, and what it was beside it.
+    const CUT_STAYS: [(&str, &str); 2] = [("a", "cut"), ("a (2)", "whole")];
+
+    /// Regression (Astra, 30 December): the hidden old video of a cut that died came with a sync program
+    /// after the pair and the note. The look before that took the cut for all there is, the note went, and
+    /// nobody saw the old video any more. Until it is there no storage limit takes the clip, whose sidecar
+    /// is not that of its video.
+    #[test]
+    fn an_old_video_that_comes_late_is_waited_for() {
+        for (step, names) in [(SWAPPED, BOTH), (WRITTEN, CUT_STAYS)] {
+            let scratch = Scratch::new("swap-late");
+            let entry = dies_in_a_cut(&scratch, step);
+            let (late, out) = (hidden(&entry.video_path), scratch.path().join("out"));
+            fs::rename(&late, &out).unwrap();
+            let library = Catalogue::of(&scratch.paths());
+            for _ in 0..2 {
+                let told = scan(&library);
+                assert_eq!((told.notes, notes_of(&entry).len()), (vec![], 1), "{step}");
+                let is_kept = told.entries[0].sidecar.brought_back;
+                assert_eq!(is_kept, step == SWAPPED, "{step}");
+            }
+            fs::rename(&out, &late).unwrap();
+            stayed(&look(&scratch), &entry, SIDES[usize::from(step == WRITTEN)]);
+            assert_eq!((folder(&entry), notes_of(&entry)), (whole(&names), vec![]), "{step}");
+        }
+    }
+
+    /// What stays beside the clip when its cut was not through, and when it was.
+    const SIDES: [Interrupted; 2] = [Interrupted::After, Interrupted::Before];
+
+    /// The old video while it waits for the clip at `video`.
+    fn hidden(video: &Path) -> PathBuf {
+        let files = fs::read_dir(video.parent().unwrap()).unwrap();
+        let mut files = files.map(|own| own.unwrap().path());
+        files.find(|own| fs::read(own).is_ok_and(|is| is == b"whole video")).unwrap()
+    }
+
+    /// Regression (Astra, 30 December): a Backspin of before renamed the clip, whose cut had died, or somebody
+    /// deleted it, and another clip got its name. That one got the track of the cut.
+    #[test]
+    fn a_clip_that_has_the_name_since_gets_no_track_of_another_one() {
+        for is_renamed in [true, false] {
+            let scratch = Scratch::new("swap-name-taken");
+            let entry = dies_in_a_cut(&scratch, SWAPPED);
+            for kind in ["mp4", "json", "bspinput"] {
+                let from = entry.video_path.with_extension(kind);
+                if is_renamed {
+                    fs::rename(&from, from.with_file_name(format!("c.{kind}"))).unwrap();
+                } else {
+                    fs::remove_file(&from).unwrap();
+                }
+            }
+            let own = sidecar(9, "cs2", ClipKind::Auto, 0);
+            write_clip(&scratch.paths(), "a", &own, b"another's");
+            look(&scratch);
+            let mut files = if is_renamed {
+                whole(&[("c", "whole"), ("c (2)", "cut")])
+            } else {
+                vec![("a (2).mp4".to_owned(), "whole video".to_owned())]
+            };
+            files.push(("a.mp4".to_owned(), "another's".to_owned()));
+            files.sort();
+            let mut now = folder(&entry);
+            // The track of the cut waits for its video.
+            now.retain(|(name, _)| !name.starts_with('.'));
+            assert_eq!(now, files);
+            assert_eq!(notes_of(&entry).len(), usize::from(!is_renamed));
+        }
+    }
 
     /// Regression (Astra, 30 December): the program that ended the swap died too, between the files of the
     /// clip that stayed. The next look found no old video any more: it lay beside without a sidecar, for
-    /// nobody to see. Wherever that one dies, the one after it makes the same two clips, and no third.
+    /// nobody to see. Wherever that one dies, the one after it makes the same two clips, and no third. The
+    /// same where both tracks look alike: the one in the clip's place was taken for the other one's.
     #[test]
     fn a_look_that_dies_while_it_ends_a_swap_is_gone_on_with() {
-        for (step, names) in [(SWAPPED + 2, BOTH), (WRITTEN, [("a", "cut"), ("a (2)", "whole")])] {
+        for (step, names, is_alike) in
+            [(SWAPPED + 2, BOTH, false), (WRITTEN, CUT_STAYS, false), (WRITTEN, CUT_STAYS, true)]
+        {
             let dead = Scratch::new("swap-dies-twice");
             let entry = dies_in_a_cut(&dead, step);
             let from = entry.video_path.parent().unwrap();
+            let mut files = whole(&names);
+            if is_alike {
+                looks_like_the_cut_one(&entry);
+                files[0].1 = "old track".to_owned();
+            }
             let mut deaths = 0;
             loop {
                 let scratch = Scratch::new("swap-again");
@@ -368,7 +450,7 @@ mod os_bound {
                 let own = read_entry(&to.join("a.mp4")).unwrap();
                 assert_eq!(
                     (folder(&own), notes_of(&own)),
-                    (whole(&names), vec![]),
+                    (files.clone(), vec![]),
                     "{step} {deaths}"
                 );
                 assert_eq!(clips.len(), 2, "{step} {deaths}");
@@ -381,16 +463,20 @@ mod os_bound {
         }
     }
 
-    /// Windows takes the old video aside first and gives the new one its place then: in between the clip
-    /// has none.
-    #[test]
-    fn a_clip_without_any_video_in_its_place_gets_the_old_one_back() {
-        let scratch = Scratch::new("swap-between");
-        let entry = dies_in_a_cut(&scratch, SWAPPED);
-        let new = atomic::temp_path(&entry.video_path).unwrap();
-        fs::rename(&entry.video_path, new).unwrap();
-        assert_eq!(look(&scratch).len(), 1);
-        assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video");
+    /// The old track of the clip, which waits, is another one, as long as the cut one and with its time, and
+    /// so it was noted.
+    fn looks_like_the_cut_one(entry: &ClipEntry) {
+        let note = notes_of(entry).remove(0);
+        let mut words: serde_json::Value =
+            serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
+        let cut = words["replace"]["new"]["track"][1].clone();
+        let old = &mut words["replace"]["old"]["track"];
+        let track = note.with_file_name(old[0].as_str().unwrap());
+        old[1] = cut;
+        fs::write(&note, serde_json::to_vec(&words).unwrap()).unwrap();
+        fs::write(&track, b"old track").unwrap();
+        let time = fs::metadata(input_path(&entry.video_path)).unwrap().modified().unwrap();
+        File::options().write(true).open(&track).unwrap().set_modified(time).unwrap();
     }
 
     /// What somebody does to the clip's folder, by the path of its video.
@@ -400,17 +486,13 @@ mod os_bound {
     /// into the file in the clip's place, or into the old one that waited: a sync program that keeps the
     /// file and its number, or a backup. Or they took one away, or wrote the sidecar as they had read it
     /// before the cut. The look took each file for the one that was noted, and threw away the only whole
-    /// video there was.
+    /// video there was. A clip whose video is not the one its sidecar is of is kept from the limits too: it
+    /// may be the only one that plays.
     #[test]
     fn nothing_that_somebody_did_since_costs_anybody_a_video() {
         let rewrites = |path: &Path, words: &[u8]| {
             let mut file = File::options().write(true).truncate(true).open(path).unwrap();
             file.write_all(words).unwrap();
-        };
-        let hidden = |video: &Path| {
-            let files = fs::read_dir(video.parent().unwrap()).unwrap();
-            let mut files = files.map(|own| own.unwrap().path());
-            files.find(|own| fs::read(own).is_ok_and(|is| is == b"whole video")).unwrap()
         };
         let (video, track): (Does<'_>, Does<'_>) =
             (&|video| rewrites(video, b"brought back"), &|video| {
@@ -429,16 +511,16 @@ mod os_bound {
         let (whole, cut) = (("whole track", "whole video"), ("cut track", "cut video"));
         let came = "brought back";
         let cases = [
-            (SWAPPED, "video", video, (cut.0, came), whole),
-            (SWAPPED, "old", old, cut, (whole.0, "who")),
-            (WRITTEN, "video", video, (cut.0, came), whole),
-            (WRITTEN, "old", old, cut, (whole.0, "who")),
-            (WRITTEN, "no video", no_video, (cut.0, ""), whole),
-            (WRITTEN, "track", track, (came, cut.1), whole),
-            (WRITTEN, "no track", no_track, ("", cut.1), whole),
-            (WRITTEN, "sidecar", sidecar, whole, cut),
+            (SWAPPED, "video", video, (cut.0, came), whole, true),
+            (SWAPPED, "old", old, cut, (whole.0, "who"), true),
+            (WRITTEN, "video", video, (cut.0, came), whole, true),
+            (WRITTEN, "old", old, cut, (whole.0, "who"), false),
+            (WRITTEN, "no video", no_video, (cut.0, ""), whole, false),
+            (WRITTEN, "track", track, (came, cut.1), whole, false),
+            (WRITTEN, "no track", no_track, ("", cut.1), whole, false),
+            (WRITTEN, "sidecar", sidecar, whole, cut, false),
         ];
-        for (step, what, does, clip, beside) in cases {
+        for (step, what, does, clip, beside, is_kept) in cases {
             let scratch = Scratch::new("swap-rewritten");
             let entry = dies_in_a_cut(&scratch, step);
             assert_eq!(entry.sidecar.duration, WHOLE);
@@ -453,9 +535,13 @@ mod os_bound {
             let files = files.map(|(name, own)| (name.to_owned(), own.to_owned()));
             let files: Vec<_> = files.into_iter().filter(|(_, own)| !own.is_empty()).collect();
             assert_eq!(folder(&entry), files, "{step} {what}");
+            // The cut one may still come.
+            assert_eq!(notes_of(&entry).len(), usize::from(what == "no video"), "{step} {what}");
             let side = if beside == cut { Interrupted::After } else { Interrupted::Before };
             stayed(&clips, &entry, side);
             assert_eq!(clips.len(), 1 + usize::from(!clip.1.is_empty()), "{step} {what}");
+            let own = clips.iter().find(|own| own.id == entry.id);
+            assert_eq!(own.is_some_and(|own| own.sidecar.brought_back), is_kept, "{step} {what}");
         }
     }
 

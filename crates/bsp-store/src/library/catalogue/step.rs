@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use bsp_model::clip::ClipKind;
 use bsp_sqlite::{Database, Error, Row, Statement, Value};
 
+use super::super::proven::KnownFile;
 use super::disk::{Clip, OnDisk, Read};
 use super::listing::FileStamp;
 use super::names::Name;
@@ -61,15 +62,17 @@ impl<'d> Step<'d> {
     pub fn begin(database: &'d Database) -> Result<Self, Error> {
         let find = database.prepare(
             "SELECT file, seq, id, sidecar_len, sidecar_time, video_len, video_time,
-                    picture_len, picture_time, needs_picture, words, problem, written, stem
+                    picture_len, picture_time, needs_picture, words, problem, written, stem,
+                    video_file, input_len, input_time, input_file
              FROM files LEFT JOIN sidecars USING(file) WHERE folder = ?1 AND key = ?2",
         )?;
         let write_file = database.prepare(
             "INSERT OR REPLACE INTO files(file, folder, key, stem, seq, sidecar_len, sidecar_time,
                  video_len, video_time, picture_len, picture_time, needs_picture,
-                 input_removed, id, created, kind, game, problem, written)
+                 id, created, kind, game, problem, written,
+                 video_file, input_len, input_time, input_file)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                     ?18, ?19)
+                     ?18, ?19, ?20, ?21, ?22)
              RETURNING file",
         )?;
         let write_words =
@@ -223,7 +226,11 @@ impl<'d> Step<'d> {
             OnDisk::Foreign { why, .. } => (None, Some(why.as_str())),
             OnDisk::Nothing | OnDisk::Unreadable(_) => return Ok(()),
         };
-        let video = columns(clip.and_then(|clip| clip.video));
+        let files = clip.map(|clip| clip.files).unwrap_or_default();
+        let [video, input] =
+            [files.video, files.input].map(|own| columns(own.map(FileStamp::of_known)));
+        let [video_file, input_file] =
+            [files.video, files.input].map(|own| own.map(KnownFile::to_bytes));
         let picture = columns(clip.and_then(|clip| clip.picture).map(|own| own.file));
         let own = clip.map(|clip| &clip.sidecar);
         let values = [
@@ -239,13 +246,16 @@ impl<'d> Step<'d> {
             picture[0],
             picture[1],
             i64::from(clip.is_some_and(Clip::needs_picture)).into(),
-            i64::from(own.is_some_and(|own| own.input_removed)).into(),
             id.as_ref().map(<[u8; 16]>::as_slice).into(),
             own.map(|own| own.created.as_unix_millis()).into(),
             own.map(|own| kind_word(own.kind)).into(),
             own.map(|own| own.game.as_str()).into(),
             problem.into(),
             self.seq.into(),
+            video_file.as_deref().into(),
+            input[0],
+            input[1],
+            input_file.as_deref().into(),
         ];
         let file = self.write_file.first(&values, |row| row.integer(0))?;
         let words: &[u8] = clip.map_or(&[], |clip| &clip.words);
@@ -255,13 +265,15 @@ impl<'d> Step<'d> {
 
 /// The row [`Step::find`] stands on, and whether the disk says the same as it does.
 fn known(row: &Row<'_>, read: &Read) -> Known {
-    let (sidecar, video) = (stamp(row, 3), stamp(row, 5));
+    // One that does not read is written anew.
+    let file = |at| rows::known(row, at).unwrap_or_default();
+    let (sidecar, files) = (stamp(row, 3), [file((5, 14)), file((15, 17))]);
     let is_spelled_so = row.text(13) == read.stem;
     let (is_same_clip, is_same_picture) = match &read.disk {
         OnDisk::Clip(clip) => (
             is_spelled_so
                 && sidecar == Some(clip.sidecar_stamp)
-                && video == clip.video
+                && files == [clip.files.video, clip.files.input]
                 && row.bytes(10) == clip.words,
             stamp(row, 7) == clip.picture.map(|own| own.file)
                 && (row.integer(9) != 0) == clip.needs_picture(),

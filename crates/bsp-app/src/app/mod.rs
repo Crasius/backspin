@@ -290,6 +290,9 @@ impl App {
         if self.library.is_loading() {
             return;
         }
+        for (said, folder) in self.library.take_left_out() {
+            self.settings.log_about(ui_settings::Level::Warning, said, folder);
+        }
         if self.retention.is_pending() {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();

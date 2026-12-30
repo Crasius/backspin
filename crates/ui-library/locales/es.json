@@ -133,11 +133,20 @@
     "no_copy": "No hay una copia que respalde su video, así que se queda.",
     "kept": "Windows conservó sus archivos; puede que otro programa los tenga abiertos.",
     "changed": "Su video cambió después de que decidieras eliminarlo, así que el archivo se queda.",
+    "away": "Ahora no se puede acceder a su carpeta, así que no se eliminó nada.",
     "lost": "La escritura se detuvo de forma inesperada.",
     "other": "Windows informó: {detail}."
   },
   "scan": {
     "lost": "No se pudo leer la carpeta de clips. {why}"
+  },
+  "left_out": {
+    "unreadable": "No se pudo leer «{name}», así que no aparece en la biblioteca.",
+    "damaged": "«{name}» está dañado o no describe ningún clip, así que no aparece en la biblioteca.",
+    "no_video": "Falta el vídeo de «{name}», así que el clip no aparece en la biblioteca.",
+    "twice": "«{name}» es de una segunda copia de un clip. La biblioteca muestra la primera.",
+    "same_name": "«{name}» se llama igual que otro archivo, solo cambian las mayúsculas. La biblioteca muestra el otro.",
+    "several": "Faltan {count} archivos de «{folder}» en la biblioteca; el primero es «{name}»."
   },
   "deleted": {
     "one": "Se eliminó {named, select, true {“{title}”} other {el clip}} de forma permanente.",

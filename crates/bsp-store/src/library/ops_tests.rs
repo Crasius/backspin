@@ -1,3 +1,5 @@
+use std::fs;
+
 use bsp_model::clip::{ClipKind, SIDECAR_VERSION};
 use bsp_model::ids::ClipId;
 

@@ -351,7 +351,10 @@ fn a_foreign_input_track_outlives_every_later_job() {
     assert!(!shelf.is_behind(), "nothing is to be done about it");
     assert!(shelf.copy().stored(INPUT).is_some(), "and the record says why");
 
-    library::update_sidecar(&shelf.library, &entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| {
+        sidecar.title = Some("Ace".to_owned());
+    })
+    .unwrap();
     assert!(shelf.is_behind());
     shelf.send(&|_| false).unwrap();
     let copy = CloudCopy { etag: "gone".to_owned(), ..shelf.copy() };
@@ -373,7 +376,8 @@ fn a_foreign_picture_is_said_once_and_holds_up_nothing() {
     shelf.place.put_object(&object, b"another program's");
     let title = |title: &str| {
         let entry = library::read_listed(&shelf.entry.video_path).unwrap();
-        library::update_sidecar(&shelf.library, &entry, |own| own.title = Some(title.to_owned())).unwrap();
+        library::update_sidecar(&shelf.library, &entry, |own| own.title = Some(title.to_owned()))
+            .unwrap();
         assert!(shelf.is_behind());
     };
     let there = || {
@@ -428,7 +432,10 @@ fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
     let recorded = CopyPatch::Record(was.into_copy_of(shelf.addon.clone(), "Shelf"));
     library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
         .unwrap();
-    library::update_sidecar(&shelf.library, &entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| {
+        sidecar.title = Some("Ace".to_owned());
+    })
+    .unwrap();
     assert!(shelf.is_behind());
     shelf.send_to(&share, &|_| false).unwrap();
     let sidecar = fs::read_to_string(there.with_extension("json")).unwrap();
@@ -441,7 +448,10 @@ fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
     let recorded = CopyPatch::Record(copy.into_copy_of(shelf.addon.clone(), "Shelf"));
     library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
         .unwrap();
-    library::update_sidecar(&shelf.library, &entry, |sidecar| sidecar.title = Some("Clutch".to_owned())).unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| {
+        sidecar.title = Some("Clutch".to_owned());
+    })
+    .unwrap();
     fs::write(&there, b"other").unwrap();
     assert!(shelf.send_to(&share, &|_| false).is_err());
     assert_eq!(fs::read_to_string(there.with_extension("json")).unwrap(), sidecar);

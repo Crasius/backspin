@@ -224,6 +224,7 @@
     "by": "Von"
   },
   "activity": {
+    "open_folder": "Ordner öffnen",
     "info": "Info",
     "warning": "Warnung",
     "error": "Fehler",

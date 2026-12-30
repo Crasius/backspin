@@ -146,21 +146,27 @@ fn a_rename_that_died_waits_for_its_drive_and_needs_no_catalogue() {
     assert_eq!(scan(&Catalogue::of(&paths)).entries, [entry]);
 }
 
-/// A clip that was deleted before its rename was ended leaves nothing to do; one of its files that is
-/// still there under the other name keeps the note.
+/// Regression (Astra, 30 December): a folder that is copied or synchronised with a note in it arrives file
+/// by file. A look in between took the file that was not there yet for one that was at its place, and the
+/// note went: the clip lay in two halves for good. The note waits, and says nothing to anybody.
 #[test]
-fn the_note_of_a_clip_that_is_gone_goes_with_its_last_file() {
-    let scratch = Scratch::new("under-way-gone");
-    let entry = clip(&scratch);
-    let becomes = dies_in_a_rename(&entry, &KINDS[..1]);
-    for kind in &KINDS[1..] {
-        fs::remove_file(entry.video_path.with_extension(kind)).unwrap();
+fn a_rename_waits_for_each_file_that_comes_late() {
+    for late in ["b.mp4", "a.json", "a.bspinput"] {
+        let scratch = Scratch::new("under-way-late");
+        let entry = clip(&scratch);
+        dies_in_a_rename(&entry, &KINDS[..1]);
+        let (late, out) = (entry.video_path.with_file_name(late), scratch.path().join("out"));
+        fs::rename(&late, &out).unwrap();
+        let library = Catalogue::of(&scratch.paths());
+        for _ in 0..2 {
+            let told = scan(&library).notes;
+            assert!(told.iter().all(|own| own.path == entry.sidecar_path), "{late:?}: {told:?}");
+            assert_eq!(notes(&entry), 1, "{late:?}");
+        }
+        fs::rename(&out, &late).unwrap();
+        assert_eq!(scan(&library).entries, std::slice::from_ref(&entry), "{late:?}");
+        assert_eq!((of(&entry.video_path), notes(&entry)), (whole(), 0), "{late:?}");
     }
-    scan(&Catalogue::of(&scratch.paths()));
-    assert_eq!((of(&becomes)[0].as_deref(), notes(&entry)), (Some("mp4"), 1));
-    fs::remove_file(&becomes).unwrap();
-    scan(&Catalogue::of(&scratch.paths()));
-    assert_eq!(notes(&entry), 0);
 }
 
 /// While the program that wrote it lives, nobody ends its work.
@@ -304,7 +310,7 @@ fn a_picture_stands_in_nobodys_way() {
         }
         let clips = scan(&Catalogue::of(&scratch.paths())).entries;
         assert_eq!((clips.len(), notes(&entry)), (1, 0), "{is_held}");
-        assert_eq!(picture.exists(), is_held, "one that is in the way goes: it is made again");
+        assert!(picture.exists(), "no look deletes one");
         let mut files = whole();
         files[2] = (!is_held).then(|| "a new one".to_owned());
         assert_eq!(of(&entry.video_path), files);
@@ -399,6 +405,9 @@ fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
         scan(&Catalogue::of(&scratch.paths()));
         assert!(!input_path(&entry.video_path).exists() && !staged.exists(), "{case}");
         assert_eq!(notes(&entry), 0, "{case}");
+        // It may be the only one there is, so the user has it, under a name that says what it is.
+        let aside = entry.video_path.with_file_name("Input track of part.bspinput");
+        assert_eq!(fs::read(aside).unwrap(), b"keys", "{case}");
     }
 
     // Nobody can tell now: the part stays for the look that can.
@@ -410,6 +419,15 @@ fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
     drop(open);
     scan(&Catalogue::of(&scratch.paths()));
     assert!(input_path(&entry.video_path).exists() && !staged.exists());
+}
+
+/// A name made of a clip's own may be longer than Windows takes.
+#[test]
+fn what_goes_aside_gets_a_short_name_where_its_own_is_too_long() {
+    let scratch = Scratch::new("under-way-long");
+    let own = format!("Input track of {}", "a".repeat(240));
+    let name = free_name(scratch.path(), &own, "Input track").unwrap();
+    assert_eq!(file_name(name.video()), "Input track.mp4");
 }
 
 /// The rename itself: a file somebody has open stops it before anything moves, and a note of ours is

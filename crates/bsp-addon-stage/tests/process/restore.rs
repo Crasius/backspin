@@ -8,7 +8,7 @@ use bsp_ipc::storage::message::FromStorage;
 use bsp_ipc::storage::message::action::BRING_BACK;
 use bsp_model::stats::RecorderState;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::{self, Chosen, LibraryScan, Trigger, delete_clips, set_tags};
+use bsp_store::library::{self, LibraryScan, Trigger, delete_clips, set_tags};
 
 use super::page::Model;
 use super::rig::{Ask, OWN, Rig, Running, addon_id, clip_id, in_game};
@@ -87,7 +87,7 @@ fn net_the_library_comes_back_on_a_pc_that_was_set_up_again() {
 }
 
 fn delete(rig: &Rig, video: &Path) {
-    let chosen = [Chosen::now(library::read_entry(video).expect(OWN))];
+    let chosen = [library::read_entry(video).expect(OWN)];
     let outcome = delete_clips(&Catalogue::of(&rig.paths), &chosen, Trigger::Owner);
     assert_eq!(outcome.deleted.len(), 1);
 }

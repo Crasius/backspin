@@ -29,6 +29,7 @@ use bsp_model::time::WallTime;
 use bsp_model::unfinished;
 use bsp_model::units::ByteSize;
 
+use super::super::proven::KnownFile;
 use super::super::{ScanNote, ScanProblem, input, picture, proven};
 use super::names::{self, Root};
 #[cfg(test)]
@@ -49,6 +50,10 @@ pub(super) struct FileStamp {
 impl FileStamp {
     pub const fn of(file: &FileFacts) -> Self {
         Self { len: file.len, ticks: file.written }
+    }
+
+    pub const fn of_known(file: KnownFile) -> Self {
+        Self { len: file.noted.len, ticks: file.noted.written }
     }
 
     pub fn of_listed(file: &Metadata) -> Self {
@@ -76,7 +81,7 @@ pub(super) struct Files {
     pub sidecar: Option<FileStamp>,
     pub video: Option<FileStamp>,
     pub picture: Option<FileStamp>,
-    pub has_input: bool,
+    pub input: Option<FileStamp>,
 }
 
 /// One folder of clips as it was listed.
@@ -261,7 +266,7 @@ fn take(
     } else if is(picture::EXTENSION) {
         own.picture = stamp;
     } else {
-        own.has_input = true;
+        own.input = stamp;
     }
     true
 }

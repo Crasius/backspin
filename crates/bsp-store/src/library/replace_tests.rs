@@ -1,4 +1,4 @@
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::os::windows::fs::OpenOptionsExt;
 
@@ -64,17 +64,15 @@ fn a_video_another_program_holds_stays_with_its_sidecar() {
         s.duration = TimeSpan::from_secs(4);
     });
     drop(held);
-    // ERROR_SHARING_VIOLATION or ERROR_UNABLE_TO_REMOVE_REPLACED: the editor words both as a
-    // file another program has open.
-    let code = failed.unwrap_err().raw_os_error();
-    assert!(matches!(code, Some(32 | 1175)), "{code:?}");
+    // ERROR_SHARING_VIOLATION: the editor words it as a file another program has open.
+    assert_eq!(failed.unwrap_err().raw_os_error(), Some(32));
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video");
     assert_eq!(
         scan(&Catalogue::of(&scratch.paths())).entries,
         [entry],
         "the sidecar is the old one"
     );
-    assert_eq!(fs::read(&replacement).unwrap(), b"kept", "the new video is the caller's to remove");
+    assert!(!replacement.exists(), "a video that is no clip's goes");
 }
 
 #[test]
@@ -187,7 +185,7 @@ fn a_sidecar_that_cannot_be_written_puts_the_old_input_track_back_with_the_video
     assert!(failed.is_err());
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video");
     assert_eq!(fs::read(input_path(&entry.video_path)).unwrap(), b"whole track");
-    assert_eq!(fs::read(&replacement).unwrap(), b"kept");
+    assert!(!replacement.exists());
     assert!(!staged.exists(), "a part that is no clip's goes");
 }
 
@@ -208,7 +206,7 @@ fn an_input_track_another_program_holds_leaves_the_clip_as_it_was() {
     assert!(failed.is_err());
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video", "the old video is back");
     assert_eq!(fs::read(&track).unwrap(), b"whole track");
-    assert_eq!(fs::read(&replacement).unwrap(), b"kept");
+    assert!(!replacement.exists());
     assert!(!staged.exists());
     let sidecar = scan(&Catalogue::of(&scratch.paths())).entries.remove(0).sidecar;
     assert_eq!(sidecar, entry.sidecar, "the sidecar is the old one");
@@ -255,6 +253,6 @@ fn a_video_changed_since_the_entry_was_read_is_refused_and_stays() {
     });
     assert!(refused.is_err_and(|error| VideoChanged::is(&error)));
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"cut by the editor meanwhile");
-    assert_eq!(fs::read(&replacement).unwrap(), b"kept", "the replacement stays where it was");
+    assert!(!replacement.exists());
     assert_eq!(read_entry(&entry.video_path).unwrap().sidecar, entry.sidecar);
 }

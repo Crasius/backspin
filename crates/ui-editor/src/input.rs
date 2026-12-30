@@ -26,8 +26,9 @@ use bsp_input::file::{ChunkIndex, Cutter, Overview, ReadError};
 use bsp_input::shared;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
+use bsp_store::library::ClipEntry;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::input::{Part, Source, input_path};
+use bsp_store::library::input::{Part, Source, input_path, track_of};
 use ui_base::runtime::Spawner;
 
 use crate::stage::jobs::Done;
@@ -71,9 +72,9 @@ pub struct Ready {
 /// What a job read of a track, or why there is nothing.
 pub type Arrived = Result<Box<Ready>, Unreadable>;
 
-/// Whether the clip whose video is `video` has an input track beside it.
-pub fn has_track(video: &Path) -> bool {
-    input_path(video).is_file()
+/// Whether the clip of `entry` has an input track beside it.
+pub fn has_track(entry: &ClipEntry) -> bool {
+    track_of(entry).is_some_and(|track| track.is_file())
 }
 
 fn reader(video: &Path) -> io::Result<BufReader<File>> {
@@ -230,7 +231,7 @@ mod tests {
     }
 
     /// The track of `clip`, as a save asks for it.
-    fn track_of(clip: &ClipEntry, dir: &TempDir) -> Carried {
+    fn carried(clip: &ClipEntry, dir: &TempDir) -> Carried {
         Carried::of(library(dir), clip.id, &clip.video_path)
     }
 
@@ -250,14 +251,17 @@ mod tests {
         let dir = TempDir::new("input-cut-beside");
         let (clip, dst) = (clip(&dir), dir.path().join("clip (2).mp4"));
         let source = clip.video_path.clone();
-        let none = bytes_of(&mut track_of(&clip, &dir), &dst, 2);
+        let none = bytes_of(&mut carried(&clip, &dir), &dst, 2);
         assert_eq!(none, None, "no track, nothing carried");
 
         let whole = bsp_input::synthetic::file(13, 3);
         fs::write(input_path(&source), &whole).unwrap();
-        assert!(has_track(&source));
+        assert!(has_track(&clip));
+        let mut removed = clip.clone();
+        removed.sidecar.input_removed = true;
+        assert!(!has_track(&removed), "whatever lies there");
         let all = files(&dir);
-        let part = bytes_of(&mut track_of(&clip, &dir), &dst, 0).unwrap();
+        let part = bytes_of(&mut carried(&clip, &dir), &dst, 0).unwrap();
         assert!(part.len() < whole.len() + 1, "the cut is no longer than the whole");
         let index = ChunkIndex::scan(&mut io::Cursor::new(&part)).unwrap();
         assert_eq!(index.header().lead_ms, file::LEAD_MS, "its own lead before its first frame");
@@ -265,7 +269,7 @@ mod tests {
         assert_eq!(files(&dir), all, "a part nobody took is gone");
 
         fs::write(input_path(&source), b"not a track").unwrap();
-        let mut broken = track_of(&clip, &dir);
+        let mut broken = carried(&clip, &dir);
         let error = broken.cut(&dst, TimeSpan::ZERO, TimeSpan::from_secs(1)).unwrap_err();
         assert_eq!(files(&dir), all, "a failure leaves no file: {error}");
         assert!(cut_sentence(&error).said().contains("could not be cut"));
@@ -277,11 +281,11 @@ mod tests {
         let dir = TempDir::new("input-parts");
         let (clip, dst) = (clip(&dir), dir.path().join("part.mp4"));
         fs::write(input_path(&clip.video_path), bsp_input::synthetic::file(13, 30)).unwrap();
-        let mut all = track_of(&clip, &dir);
+        let mut all = carried(&clip, &dir);
         for at in [0, 9, 3, 25] {
             let own = bytes_of(&mut all, &dst, at);
             assert!(own.is_some());
-            assert!(own == bytes_of(&mut track_of(&clip, &dir), &dst, at), "at {at} s");
+            assert!(own == bytes_of(&mut carried(&clip, &dir), &dst, at), "at {at} s");
         }
     }
 }

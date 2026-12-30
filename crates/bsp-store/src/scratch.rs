@@ -22,7 +22,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize, FrameRate};
 
 use crate::AppPaths;
-use crate::library::ClipEntry;
+use crate::library::{ClipEntry, ClipFiles};
 
 /// A sidecar of `kind` for `game`, created `created_ms` after the epoch.
 pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> Sidecar {
@@ -131,6 +131,7 @@ pub(crate) fn entry(sidecar: Sidecar, size: ByteSize) -> ClipEntry {
         modified: sidecar.created,
         size,
         sidecar,
+        files: ClipFiles::default(),
     }
 }
 

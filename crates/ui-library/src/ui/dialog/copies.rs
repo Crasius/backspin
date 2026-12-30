@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 
 use bsp_i18n::t;
-use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use egui::Ui;
 use ui_theme::theme::{self, tokens};
@@ -20,11 +19,11 @@ use crate::ui::{AddonAsk, Page, View};
 pub type Ticks = BTreeMap<String, bool>;
 
 /// What one place keeps of the clips the delete asks about.
-pub struct Place {
+pub struct Place<'e> {
     addon: String,
     name: String,
-    /// The copies its add-on deletes when asked.
-    can_go: Vec<(ClipId, Offer)>,
+    /// The clips whose copies its add-on deletes when asked.
+    can_go: Vec<(&'e ClipEntry, Offer)>,
     /// The copies it does not, and the first reason.
     stays: usize,
     why: Option<String>,
@@ -35,8 +34,8 @@ pub struct Place {
 }
 
 /// The places that keep a copy of `entries`, in the order the clips name them.
-pub fn places(page: &Page<'_>, view: &View<'_>, entries: &[&ClipEntry]) -> Vec<Place> {
-    let mut places: Vec<Place> = Vec::new();
+pub fn places<'e>(page: &Page<'_>, view: &View<'_>, entries: &[&'e ClipEntry]) -> Vec<Place<'e>> {
+    let mut places: Vec<Place<'_>> = Vec::new();
     for entry in entries {
         let is_here = page.model.is_here(entry.id);
         let offers = view.copies.map(|copies| copies.offers(entry.id)).unwrap_or_default();
@@ -54,7 +53,7 @@ pub fn places(page: &Page<'_>, view: &View<'_>, entries: &[&ClipEntry]) -> Vec<P
             let place = &mut places[at];
             let offer =
                 offers.iter().find(|offer| offer.addon == addon && offer.action == DELETE_REMOTE);
-            place.add(entry.id, offer, view.copies);
+            place.add(entry, offer, view.copies);
             place.only += usize::from(!is_here && copy.stands_for_video);
         }
     }
@@ -64,7 +63,7 @@ pub fn places(page: &Page<'_>, view: &View<'_>, entries: &[&ClipEntry]) -> Vec<P
     places
 }
 
-impl Place {
+impl<'e> Place<'e> {
     fn new(addon: &str, name: &str) -> Self {
         Self {
             addon: addon.to_owned(),
@@ -78,12 +77,13 @@ impl Place {
     }
 
     /// Counts the copy of `clip`, whose delete is the add-on's `offer`.
-    fn add(&mut self, clip: ClipId, offer: Option<&Offer>, copies: Option<&dyn Copies>) {
+    fn add(&mut self, clip: &'e ClipEntry, offer: Option<&Offer>, copies: Option<&dyn Copies>) {
         match offer {
             Some(offer) if offer.disabled.is_none() => self.can_go.push((clip, offer.clone())),
             Some(offer) => self.keep(offer.disabled.clone()),
             None => {
-                let has_answered = copies.is_some_and(|copies| copies.answered(&self.addon, clip));
+                let has_answered =
+                    copies.is_some_and(|copies| copies.answered(&self.addon, clip.id));
                 self.keep((!has_answered).then(|| t!("delete.copy.no_answer").to_owned()));
             }
         }
@@ -133,9 +133,9 @@ impl Place {
         if ticks.get(&self.addon) != Some(&true) {
             return Vec::new();
         }
-        let ask = |(clip, offer): &(ClipId, Offer)| AddonAsk {
-            then_delete: true,
-            ..AddonAsk::of(*clip, offer)
+        let ask = |(clip, offer): &(&ClipEntry, Offer)| AddonAsk {
+            then_delete: Some(Box::new(ClipEntry::clone(clip))),
+            ..AddonAsk::of(clip.id, offer)
         };
         self.can_go.iter().map(ask).collect()
     }

@@ -133,11 +133,20 @@
     "no_copy": "No copy stands for its video, so it stays.",
     "kept": "Windows kept its files; another program may have them open.",
     "changed": "Its video changed after you chose to delete it, so the file stays.",
+    "away": "Its folder cannot be reached right now, so nothing was deleted.",
     "lost": "The write stopped unexpectedly.",
     "other": "Windows reported: {detail}."
   },
   "scan": {
     "lost": "Could not read the clips folder. {why}"
+  },
+  "left_out": {
+    "unreadable": "“{name}” could not be read, so the library leaves it out.",
+    "damaged": "“{name}” is damaged or does not describe a clip, so the library leaves it out.",
+    "no_video": "The video of “{name}” is missing, so the library leaves the clip out.",
+    "twice": "“{name}” belongs to a second copy of a clip. The library shows the first one.",
+    "same_name": "“{name}” has the same name as another file, only with other capital letters. The library shows the other one.",
+    "several": "The library leaves out {count} files in “{folder}”, the first is “{name}”."
   },
   "deleted": {
     "one": "Deleted {named, select, true {“{title}”} other {the clip}} permanently.",

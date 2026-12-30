@@ -22,8 +22,8 @@
 //! - **The cut** ("Trim this clip"): `bsp_media::trim` writes the kept part into a temp file beside
 //!   the clip's video, [`check_cut`] reads it back, and `bsp_store::library::cut_video` puts it
 //!   in the video's place with the cut of the clip's input track and rewrites the sidecar, all of
-//!   it or nothing; then the picture is made again. A failure before the swap removes the temp file
-//!   and leaves the clip as it was.
+//!   it or nothing; then the picture is made again. A failure removes the temp file and leaves the clip
+//!   as it was.
 //!
 //! - **The export with the overlay** ([`export`]; `crate::overlay_export`): the app's
 //!   exporter writes the new video under the first free name, then the sidecar and the picture
@@ -44,7 +44,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::Sender;
 
 use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
@@ -52,7 +52,7 @@ use bsp_model::clip::{InputOverlay, Label, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
-use bsp_store::library::{self, Chosen, ClipEntry, ClipName, DeleteOutcome, Trigger};
+use bsp_store::library::{self, ClipEntry, ClipName, DeleteOutcome, KeptReason, Trigger};
 use ui_base::runtime::Spawner;
 
 use crate::firsts::FirstKey;
@@ -71,8 +71,9 @@ pub trait ClipFiles: Send + Sync {
         change: &mut dyn FnMut(&mut Sidecar),
     ) -> io::Result<ClipEntry>;
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
-    /// Deletes the files of the clip the user chose for good (`bsp_store::library::delete_clips`).
-    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
+    /// Deletes the files the clip of `entry` had when the user saw it for good
+    /// (`bsp_store::library::delete_clips`).
+    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
     /// Writes the trimmed clip of `plan` from `source` beside it, with its sidecar and picture; the
     /// user's sentence when it fails (UW-03).
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept>;
@@ -126,8 +127,8 @@ impl ClipFiles for DiskFiles {
         library::rename(&self.library, entry, title)
     }
 
-    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        Ok(library::delete_clips(&self.library, std::slice::from_ref(chosen), trigger))
+    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        Ok(library::delete_clips(&self.library, std::slice::from_ref(entry), trigger))
     }
 
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
@@ -276,20 +277,16 @@ impl Op {
 pub enum Written {
     Entry(Box<ClipEntry>),
     Deleted(DeleteOutcome),
-}
-
-/// A write that waits for its turn.
-struct Queued {
-    id: ClipId,
-    op: Op,
-    /// What the user chose to delete, once a worker has asked the file who it is.
-    chosen: Option<Receiver<Chosen>>,
+    /// The files were not those the user had seen, so nothing was deleted; the clip as it is now, for
+    /// their next yes.
+    Changed(Box<ClipEntry>),
 }
 
 /// The writes to clips' own files, one at a time (module doc).
 pub struct Writes {
     files: Arc<dyn ClipFiles>,
-    queue: VecDeque<Queued>,
+    /// Those that wait for their turn.
+    queue: VecDeque<(ClipId, Op)>,
     is_busy: bool,
     /// The newest entry of each clip with writes queued or running.
     latest: HashMap<ClipId, ClipEntry>,
@@ -304,15 +301,7 @@ impl Writes {
     /// Queues `op` on the clip of `entry`.
     pub fn push(&mut self, entry: &ClipEntry, op: Op, jobs: (&Spawner, &Sender<Done>)) {
         self.latest.entry(entry.id).or_insert_with(|| entry.clone());
-        let chosen = matches!(op, Op::Delete(_)).then(|| {
-            let ((sender, chosen), entry) = (mpsc::sync_channel(1), entry.clone());
-            jobs.0.spawn_kept(move || {
-                // The editor is gone when nobody listens: nothing is deleted then.
-                let _editor_gone = sender.try_send(Chosen::now(entry));
-            });
-            chosen
-        });
-        self.queue.push_back(Queued { id: entry.id, op, chosen });
+        self.queue.push_back((entry.id, op));
         self.next(jobs);
     }
 
@@ -328,12 +317,12 @@ impl Writes {
             Ok(Written::Entry(entry)) => {
                 self.latest.insert(id, ClipEntry::clone(entry));
             }
-            Ok(Written::Deleted(_)) | Err(_) => {
+            Ok(Written::Deleted(_) | Written::Changed(_)) | Err(_) => {
                 // A failed write leaves the next ones of this clip without a known state.
-                self.queue.retain(|queued| queued.id != id);
+                self.queue.retain(|(queued, _)| *queued != id);
             }
         }
-        if !self.queue.iter().any(|queued| queued.id == id) {
+        if !self.queue.iter().any(|(queued, _)| *queued == id) {
             self.latest.remove(&id);
         }
         self.next(jobs);
@@ -347,24 +336,20 @@ impl Writes {
         if self.is_busy {
             return;
         }
-        let Some(Queued { id, op, chosen }) = self.queue.pop_front() else { return };
+        let Some((id, op)) = self.queue.pop_front() else { return };
         let Some(entry) = self.latest.get(&id).cloned() else { return };
         self.is_busy = true;
         let (done, files) = (done.clone(), Arc::clone(&self.files));
         spawner.spawn_kept(move || {
             let kind = op.kind();
-            let result = write(&entry, (op, chosen), files.as_ref());
+            let result = write(&entry, op, files.as_ref());
             // The editor is gone when nobody listens; the write is on disk either way.
             let _editor_gone = done.send(Done::Wrote { id, op: kind, result });
         });
     }
 }
 
-fn write(
-    entry: &ClipEntry,
-    (op, chosen): (Op, Option<Receiver<Chosen>>),
-    files: &dyn ClipFiles,
-) -> Result<Written, Kept> {
+fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Kept> {
     let labelled = |entry: &ClipEntry, label: Option<Label>| match label {
         Some(label) => {
             files.update_sidecar(entry, &mut |sidecar| sidecar.labels.push(label.clone()))
@@ -386,13 +371,14 @@ fn write(
             })
             .map(written),
         Op::RemoveInput => files.remove_input(entry).map(written),
-        Op::Delete(label) => {
-            let chosen = chosen.and_then(|own| own.recv().ok());
-            chosen.ok_or_else(|| io::Error::other("nobody asked for the file")).and_then(|chosen| {
-                labelled(entry, label)?;
-                files.delete(&chosen, Trigger::Owner).map(Written::Deleted)
-            })
-        }
+        // The entry is the one the user saw, or what their own writes since made of it.
+        Op::Delete(label) => labelled(entry, label)
+            .and_then(|_| files.delete(entry, Trigger::Owner))
+            .map(|outcome| match outcome.kept_reason(entry.id) {
+                Some(KeptReason::Changed) => library::read_listed(&entry.video_path)
+                    .map_or(Written::Deleted(outcome), |now| Written::Changed(Box::new(now))),
+                _ => Written::Deleted(outcome),
+            }),
     };
     result.map_err(|error| write_sentence(&error))
 }
@@ -543,14 +529,13 @@ fn run_cut(library: &Arc<Catalogue>, entry: &ClipEntry, plan: &CutPlan) -> Resul
             let part = input::Carried::of(Arc::clone(library), entry.id, source)
                 .cut(&kept, plan.in_at, report.duration)
                 .map_err(|error| input::cut_sentence(&error))?;
-            let change = |sidecar: &mut Sidecar| plan.apply(sidecar, &report);
-            library::cut_video(library, entry, (&kept, part), change)
-                .map_err(|error| cut_sentence(&error))
+            Ok((report, part))
         });
-    if cut.is_err() {
-        remove_temp(&kept);
-    }
-    let entry = cut?;
+    let (report, part) = cut.inspect_err(|_| remove_temp(&kept))?;
+    // The kept part is the library's from here on.
+    let change = |sidecar: &mut Sidecar| plan.apply(sidecar, &report);
+    let entry = library::cut_video(library, entry, (&kept, part), change)
+        .map_err(|error| cut_sentence(&error))?;
     save_picture(library, &entry);
     Ok(entry)
 }
@@ -589,9 +574,9 @@ fn check_cut(kept: &Path, report: &bsp_media::TrimReport) -> Result<(), Kept> {
 /// The plain reason the swap of a cut failed (UW-03).
 fn cut_sentence(error: &io::Error) -> Kept {
     tracing::warn!(%error, "editor: the clip's video was not replaced");
-    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and ERROR_UNABLE_TO_REMOVE_REPLACED, which
-    // `ReplaceFileW` gives for a video held open without the share to delete it.
-    let is_held = matches!(error.raw_os_error(), Some(32 | 33 | 1175));
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: a video held open without the share to
+    // delete it.
+    let is_held = matches!(error.raw_os_error(), Some(32 | 33));
     if is_held {
         Kept::from(text!("write.held"))
     } else if library::VideoChanged::is(error) {

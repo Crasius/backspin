@@ -132,7 +132,7 @@ fn the_clip_on_its_way_is_not_renamed_or_deleted() {
     assert_eq!(refused.to_string(), MOVING.get());
     writes.rename(&free, "Another name").unwrap();
     // The library's own way: its delete says why the clip stays.
-    stage.harness.state_mut().library.delete_here(held.id);
+    stage.harness.state_mut().library.delete_here(held.clone());
     stage.open(Page::Library);
     until_says(&mut stage, MOVING.get());
     assert!(held.video_path.exists() && held.sidecar_path.exists());

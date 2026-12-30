@@ -83,13 +83,13 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
     let Some(at) = deletes.running.iter().position(|(running, _)| running == job) else {
         return false;
     };
-    let (_, AddonAsk { clip, .. }) = deletes.running.swap_remove(at);
+    let (_, AddonAsk { clip, then_delete, .. }) = deletes.running.swap_remove(at);
     let is_last = !deletes.asks().any(|ask| ask.clip == clip);
     let is_one_of_many = app.library.is_in_batch(clip);
     if result.is_err() {
         stays(app, ctx, clip);
-    } else if is_last {
-        app.library.delete_here(clip);
+    } else if let Some(seen) = then_delete.filter(|_| is_last) {
+        app.library.delete_here(*seen);
     }
     start(app, ctx);
     is_one_of_many

@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Write as _;
 use std::os::windows::fs::{FileTimesExt as _, OpenOptionsExt as _};
 use std::rc::Rc;
+use std::time::Duration;
 
 use bsp_model::clip::{ClipKind, InputOverlay};
 
@@ -58,10 +59,9 @@ fn a_removal_that_fails_leaves_the_clip_as_it_was() {
     assert!(track.exists());
 }
 
-/// The process died after it wrote the mark: the next scan deletes the file, and a cut before that
-/// makes no track of the clip from it.
+/// The process died after it wrote the mark: a cut makes no track of the clip from the file that stayed.
 #[test]
-fn a_removal_that_died_is_finished() {
+fn a_removal_that_died_brings_no_track_back() {
     let scratch = Scratch::new("input-died");
     let entry = clip(&scratch);
     let track = input_path(&entry.video_path);
@@ -76,10 +76,6 @@ fn a_removal_that_died_is_finished() {
     let cut =
         cut_video(&Catalogue::of(&scratch.paths()), &marked, (&new, Some(part)), |_| {}).unwrap();
     assert!(cut.sidecar.input_removed && !track.exists() && !staged.exists());
-
-    fs::write(&track, b"track").unwrap();
-    assert_eq!(scan(&Catalogue::of(&scratch.paths())).entries, [cut]);
-    assert!(!track.exists());
 }
 
 /// A new video without a track says so where the old one's may still lie on a copy, and stays

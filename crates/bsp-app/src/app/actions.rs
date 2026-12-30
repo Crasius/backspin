@@ -215,7 +215,7 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
         }
         return;
     }
-    if ask.then_delete {
+    if ask.then_delete.is_some() {
         return deletes::add(app, ctx, ask);
     }
     let runs = app.addons.job_on(&clip);
@@ -239,7 +239,7 @@ fn try_upload_again(app: &mut App, ctx: &egui::Context, id: ClipId) {
         clip: id,
         addon: on.addon,
         action: UPLOAD_NOW.to_owned(),
-        then_delete: false,
+        then_delete: None,
         job: None,
     };
     run_addon(app, ctx, ask);

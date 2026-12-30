@@ -235,6 +235,7 @@
     "input_removed": "{open, select, true {Eingabedaten von „{title}“ entfernt.} other {Eingabedaten des Clips entfernt.}}",
     "deleted": "{open, select, true {„{title}“ endgültig gelöscht.} other {Clip endgültig gelöscht.}}",
     "stayed": "{open, select, true {„{title}“ hat sich geändert, nachdem du den Clip löschen wolltest, deshalb bleibt die Datei.} other {Der Clip hat sich geändert, nachdem du ihn löschen wolltest, deshalb bleibt die Datei.}}",
+    "away": "{open, select, true {Der Ordner von „{title}“ ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.} other {Der Ordner des Clips ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.}}",
     "kept": "{open, select, true {Windows hat „{title}“ behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.} other {Windows hat den Clip behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.}}"
   },
   "not_changed": {

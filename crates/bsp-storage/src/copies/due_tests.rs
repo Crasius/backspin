@@ -5,6 +5,7 @@ use bsp_ipc::storage::message::status::MAX_FAILED_LISTED;
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
+use bsp_store::library::ClipFiles;
 
 use super::*;
 use crate::copies::status::failed_clips;
@@ -29,6 +30,7 @@ fn clip(id: u128, age_days: i64) -> ClipEntry {
         video_path: PathBuf::from(format!("clips/cs2/{id}.mp4")),
         sidecar_path: PathBuf::from(format!("clips/cs2/{id}.json")),
         size: ByteSize::from_mib(100),
+        files: ClipFiles::default(),
     }
 }
 

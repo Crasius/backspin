@@ -14,7 +14,7 @@ use bsp_model::settings::{
     clip_facts,
 };
 use bsp_store::library::ClipEntry;
-use bsp_store::library::input::input_path;
+use bsp_store::library::input::track_of;
 use bsp_store::{AppPaths, settings_file};
 
 /// What a smaller copy makes of a clip: the Re-encode menu's own template, in H.264 whatever the
@@ -116,7 +116,7 @@ pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)
     let settings = settings_file::load(paths).settings;
     let layers = settings.overlay.of_clip(&entry.sidecar);
     let shows = layers.on && layers.layers.values().any(|layer| layer.on);
-    let is_drawn = shows && input_path(&entry.video_path).is_file();
+    let is_drawn = shows && track_of(entry).is_some_and(|track| track.is_file());
     let name = || serde_json::to_string(layers).unwrap_or_default();
     Plays {
         is_reached: entry.video_path.exists() || has_copy().is_some(),

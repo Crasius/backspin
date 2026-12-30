@@ -31,6 +31,7 @@ use backspin_contract::view::Tone;
 use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
+use bsp_store::library::ClipEntry;
 use egui::{Context, Id, Key, Modifiers, Rect, Ui, Vec2};
 use ui_base::platform::{PickedFolder, open_folder_action};
 use ui_theme::theme::tokens;
@@ -55,6 +56,8 @@ pub struct Asks {
     questions: VecDeque<Asked>,
     /// The question that stood last frame: a new one takes the focus.
     stood: Option<u64>,
+    /// The clips it wants to delete, as they were when it came.
+    seen: Vec<ClipEntry>,
     /// The secret being typed.
     secret: String,
     sheets: Vec<Sheet>,
@@ -446,20 +449,19 @@ fn delete(
     app: &mut App,
     ctx: &Context,
     (question, from, is_new): (&Asked, Option<&str>, bool),
-    clips: &[backspin_contract::clip::ClipId],
+    asked: &[backspin_contract::clip::ClipId],
 ) -> Answer {
-    let clips: Vec<_> = clips
-        .iter()
-        .filter_map(|clip| library_id(*clip))
-        .filter(|clip| app.library.entry(*clip).is_some())
-        .collect();
+    let mut clips = std::mem::take(&mut app.host.asks.seen);
+    if is_new {
+        let entry = |clip: &_| library_id(*clip).and_then(|clip| app.library.entry(clip));
+        clips = asked.iter().filter_map(entry).cloned().collect();
+    }
+    clips.retain(|clip| app.library.entry(clip.id).is_some());
     let title = match clips.as_slice() {
         // They are gone already.
         [] => return Answer::Yes,
         [clip] => {
-            let entry = app.library.entry(*clip);
-            let title = entry.map(|entry| ui_library::logic::words::title(&entry.sidecar));
-            t!("ask.delete.one", title = title.unwrap_or_default())
+            t!("ask.delete.one", title = ui_library::logic::words::title(&clip.sidecar))
         }
         several => t!("ask.delete.many", count = several.len()),
     };
@@ -473,10 +475,10 @@ fn delete(
         is_new,
     };
     let answer = dialog::ask_signed(ctx, from, &question);
-    if answer == Answer::Yes {
-        for clip in clips {
-            app.library.delete_here(clip);
-        }
+    match answer {
+        Answer::Yes => clips.into_iter().for_each(|clip| app.library.delete_here(clip)),
+        Answer::Open => app.host.asks.seen = clips,
+        Answer::No => {}
     }
     answer
 }

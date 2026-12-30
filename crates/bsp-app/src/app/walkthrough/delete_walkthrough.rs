@@ -16,6 +16,7 @@ use egui_kittest::kittest::Queryable;
 use super::copies_walkthrough::ready_with;
 use super::selection_walkthrough::{invoked, spoken, toasts};
 use super::{Clip, Stage, World};
+use crate::app::App;
 use crate::app::addons::fake::{self, FakeDial};
 
 const ID: &str = "cloud-s3";
@@ -125,4 +126,28 @@ fn several_clips_go_after_their_copies_and_one_whose_copy_stays_stays() {
     let mut said = toasts(&stage);
     said.sort_unstable();
     assert_eq!(said, ["Deleted 5 clips permanently.", WHY]);
+}
+
+/// Regression (Astra, 30 December): a file the library could not use was noted, and nobody showed the note.
+/// The activity says it once, with its folder, however often the library looks.
+#[test]
+fn a_file_the_library_leaves_out_is_in_the_activity_once() {
+    let world = World::new("left-out");
+    let entry = Clip::new(1).write(&world.scratch.paths());
+    let folder = entry.video_path.parent().unwrap().to_owned();
+    std::fs::write(folder.join("broken.json"), b"{").unwrap();
+    let mut stage = world.start();
+    let said = |app: &App| -> Vec<String> {
+        let entries = app.settings.activity().newest_first();
+        let about = entries.filter(|own| own.folder.as_ref() == Some(&folder));
+        about.map(|own| own.text.clone()).collect()
+    };
+    stage.until("the first look", |app| !app.library.is_loading());
+    stage.settle();
+    assert_eq!(said(stage.harness.state()).len(), 1);
+    let App { library, background, .. } = &mut **stage.harness.state_mut();
+    library.refresh(background);
+    stage.settle();
+    let words = "\u{201c}broken.json\u{201d} is damaged or does not describe a clip, so the library leaves it out.";
+    assert_eq!(said(stage.harness.state()), [words]);
 }

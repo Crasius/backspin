@@ -17,13 +17,13 @@
 //!   writes the mark: [`remove_input`] and [`super::cut_video`]. Nothing takes it back, because
 //!   every companion a clip gets after it was saved is made from the one it has. So a removal
 //!   writes the mark first and deletes second: a process that dies in between leaves a marked clip
-//!   with its file, which no add-on sends or brings back, and the next look at the folders deletes
-//!   the file.
+//!   with its file. Nobody shows, sends or brings back the track of a marked clip ([`track_of`]), and the
+//!   file goes with the clip. No look deletes it: it may be one that somebody put there since.
 //! - **What is cut of a track goes with it** ([`Part`]). A part lies in its new clip's folder under
 //!   a hidden name (`.….cut`) until that clip stands there. The program that writes it holds it
-//!   all the time, so one that nobody holds was left by a program that died, and the next look at
-//!   the folders deletes it. Only where the new clip was published with it, it becomes the track of
-//!   that very clip (`super::proven`, Work under way).
+//!   all the time, so one that nobody holds was left by a program that died. Where the new clip was
+//!   published with it, the next look at the folders makes it the track of that very clip, and else gives
+//!   it a name the user sees (`super::proven`, Work under way).
 //! - **No companion is a state**, not an error: clips from before the input layer, clips of a
 //!   game whose input recording is off. A companion alone is no clip; the scan never looks at
 //!   one.
@@ -32,7 +32,6 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
@@ -41,9 +40,9 @@ use bsp_model::ids::ClipId;
 use super::catalogue;
 use super::catalogue::Catalogue;
 use super::lock::{self, ClipLock};
-use super::ops::{self, file_name};
+use super::ops::file_name;
 use super::proven::{self, FileIdentity, HeldClip, HeldFile, Noted, UnderWay, held, read_own};
-use super::{ClipEntry, NotProven};
+use super::{ClipEntry, ClipFiles, scan};
 use crate::{at_path, atomic};
 
 /// The companion's file extension, without the dot (module doc).
@@ -55,6 +54,11 @@ const STAGED: &str = "cut";
 /// it.
 pub fn input_path(video_path: &Path) -> PathBuf {
     video_path.with_extension(EXTENSION)
+}
+
+/// Where the input track of the clip of `entry` lies, unless it was removed for good (module doc).
+pub fn track_of(entry: &ClipEntry) -> Option<PathBuf> {
+    (!entry.sidecar.input_removed).then(|| input_path(&entry.video_path))
 }
 
 /// "Remove input data": deletes the companion of `entry` for good and takes the clip's own overlay
@@ -74,7 +78,7 @@ pub fn remove_input(library: &Catalogue, entry: &ClipEntry) -> io::Result<ClipEn
     let deleted = track.map_or(Ok(()), HeldFile::delete);
     library.step(&[&now.video_path]);
     deleted?;
-    Ok(ClipEntry { sidecar, ..now })
+    Ok(ClipEntry { sidecar, files: ClipFiles { input: None, ..now.files }, ..now })
 }
 
 /// A clip that others are made of, by its id: its video, and its input track while that is the clip's.
@@ -257,19 +261,20 @@ pub fn write_new_with(
     };
     // Only a look can have it, for a moment.
     let _own = ClipLock::take_within(sidecar.id, None)?;
+    let clip = scan::with_video(sidecar, video)?;
     // The sidecar first: when the program dies in between, the next look gives the clip its track.
-    let under_way = UnderWay::track(sidecar.id, video, part.path())?;
-    let published = ops::publish(&sidecar, video).and_then(|entry| {
+    let under_way = UnderWay::track(clip.id, video, part.path())?;
+    let published = atomic::write_new_json(&clip.sidecar_path, &clip.sidecar).and_then(|()| {
         #[cfg(test)]
         catalogue::seams::at(catalogue::seams::Moment::Published);
-        part.rename(&input_path(video)).inspect_err(|_| withdraw(&entry))?;
+        part.rename(&input_path(video)).inspect_err(|_| withdraw(&clip))?;
         part.stays();
-        Ok(entry)
+        Ok(())
     });
     under_way.over();
-    let entry = published?;
+    published?;
     source.library.step(&[video]);
-    Ok(entry)
+    Ok(ClipEntry { files: ClipFiles::at(video)?, ..clip })
 }
 
 /// Takes the sidecar of a new clip back that did not get all of its files: without it, it is none.
@@ -278,24 +283,6 @@ fn withdraw(entry: &ClipEntry) {
     let own = proven::held_sidecar(entry.id, &entry.video_path).map_err(io::Error::from);
     if let Err(error) = own.and_then(|(own, _)| own.delete()) {
         tracing::warn!("The sidecar of a clip that was not made stays: {error}");
-    }
-}
-
-/// Deletes the companion a removal left when its process died (module doc, Removed for good). A
-/// clip another writer holds, or a file that cannot go, is the next look's.
-pub(super) fn finish_removal(clip: ClipId, video: &Path) {
-    let finished =
-        ClipLock::take_within(clip, Some(Duration::ZERO)).and_then(|_lock| {
-            match read_own(clip, video) {
-                Ok(now) if now.input_removed => {
-                    held(&input_path(video))?.map_or(Ok(()), HeldFile::delete)
-                }
-                Ok(_) | Err(NotProven::NotThere | NotProven::Anothers) => Ok(()),
-                Err(NotProven::CannotTell(error)) => Err(error),
-            }
-        });
-    if let Err(error) = finished {
-        tracing::warn!("The removed input track of clip {clip} is still here: {error}");
     }
 }
 
@@ -399,14 +386,10 @@ impl InputSwap {
         back.is_ok()
     }
 
-    /// The replace is through: the companion before it goes. Whether it did.
-    pub(super) fn finish(self) -> bool {
+    /// The replace is through; the companion before it, for nobody any more.
+    pub(super) fn finish(self) -> Option<HeldFile> {
         self.new.into_iter().for_each(|(new, _)| new.stays());
-        let gone = self.old.map_or(Ok(()), |(old, _)| old.delete());
-        if let Err(error) = &gone {
-            tracing::warn!("The input track before the trim stays under a hidden name: {error}");
-        }
-        gone.is_ok()
+        self.old.map(|(old, _)| old)
     }
 }
 

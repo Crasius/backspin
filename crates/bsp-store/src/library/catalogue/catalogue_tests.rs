@@ -13,7 +13,7 @@ use bsp_model::game::GameId;
 use super::seams::Moment;
 use super::*;
 use crate::library::{
-    Chosen, Trigger, delete_clips, input, lock, patch_brought_back, picture, rename, scan,
+    KeptReason, Trigger, delete_clips, input, lock, patch_brought_back, picture, rename, scan,
     update_sidecar, write_new,
 };
 use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
@@ -284,26 +284,21 @@ fn nobodys_step_hides_another_ones() {
     says_what_the_disk_says(&library);
 }
 
-/// A delete by a user who saw the clip under its old name takes that clip where it is now, and not the
-/// one that has the name since.
+/// A delete by a user who saw the clip under its old name takes neither the one that has the name since nor
+/// the clip where it is now: the user hears that it changed.
 #[test]
-fn a_late_delete_takes_the_clip_and_not_the_one_that_took_its_name() {
+fn a_late_delete_takes_nothing_once_another_clip_took_the_name() {
     let scratch = Scratch::new("catalogue-reused-name");
     let paths = scratch.paths();
     let entry = clip_one(&paths);
     let library = Catalogue::of(&paths);
     library.look();
     let mut second = Second::start(Part::TakesTheName, &scratch);
-    let chose = [Chosen::now(entry.clone())];
     second.does_it();
-    let outcome = delete_clips(&library, &chose, Trigger::Owner);
-    assert_eq!((outcome.deleted, outcome.kept), (vec![entry.id], vec![]));
+    let outcome = delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
+    assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::Changed));
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"new");
-    let names: Vec<_> = known(&library)
-        .into_iter()
-        .map(|(id, _, video)| (id, video.file_stem().unwrap().to_string_lossy().into_owned()))
-        .collect();
-    assert_eq!(names, [(2, "a".to_owned())]);
+    assert_eq!(known(&library).into_iter().map(|own| own.0).collect::<Vec<_>>(), [1, 2]);
     says_what_the_disk_says(&library);
     second.ends();
 }
@@ -420,7 +415,7 @@ fn a_reader_gets_what_changed_since_its_mark_and_nothing_else() {
     let entry = rename(&library, &entry, "a NEW name").unwrap();
     let news = library.read(mark);
     assert_eq!((news.clips.len(), &news.clips[0].entry), (1, &entry));
-    delete_clips(&library, &[Chosen::now(entry.clone())], Trigger::Owner);
+    delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
     assert_eq!(library.read(news.mark).gone, [entry.id]);
     says_what_the_disk_says(&library);
 }

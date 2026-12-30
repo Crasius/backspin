@@ -454,7 +454,7 @@ pub(super) fn attach(editor: &mut Editor) {
     let Some(session) = editor.session.as_mut() else { return };
     let video = session.entry.video_path.as_path();
     let jobs = (&editor.env.spawner, &editor.done);
-    let layer = if input::has_track(video) {
+    let layer = if input::has_track(&session.entry) {
         Layer::open(session.entry.id, video, session.entry.sidecar.duration, jobs)
     } else {
         Layer::missing()

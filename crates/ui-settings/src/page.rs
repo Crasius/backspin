@@ -17,6 +17,8 @@ mod wire;
 pub use self::addons::{Added, AddonKey, GamePart, Looks};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
+use std::path::PathBuf;
+
 use self::wire::Wire;
 use bsp_i18n::Kept;
 use bsp_ipc::{Command, Notice};
@@ -526,6 +528,11 @@ impl SettingsPage {
     /// Adds a background event to the activity log.
     pub fn log(&mut self, level: Level, said: impl Into<Kept>) {
         self.activity.push(level, said);
+    }
+
+    /// [`Self::log`] about the files in `folder`, which the entry opens.
+    pub fn log_about(&mut self, level: Level, said: impl Into<Kept>, folder: PathBuf) {
+        self.activity.push_about(level, said, Some(folder));
     }
 
     /// The settings as the page shows them (normalized; saved or about to be).

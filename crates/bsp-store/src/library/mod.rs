@@ -71,7 +71,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 pub use delete::{
-    Chosen, DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
+    DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
     delete_clips_if, delete_files, log_delete_summary,
 };
 pub use ops::{
@@ -79,7 +79,7 @@ pub use ops::{
     rename, set_tags, update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
-pub use proven::{FileIdentity, HeldClip, HeldFile, NotProven};
+pub use proven::{ClipFiles, FileIdentity, HeldClip, HeldFile, NotProven};
 pub use replace::{VideoChanged, cut_video, replace_video};
 pub use scan::{is_anothers, read_entry, read_listed, scan, wall_time};
 
@@ -110,6 +110,8 @@ pub struct ClipEntry {
     pub size: ByteSize,
     /// The video file's last write (a recording grows until it stops).
     pub modified: WallTime,
+    /// The files it was read with ([`delete_clips`]).
+    pub files: ClipFiles,
 }
 
 impl ClipEntry {

@@ -417,11 +417,11 @@ fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
     let size = vec2(video.width as f32, video.height as f32);
     let shown = Shown::of(&app.host.places, Some(sidecar.game.as_str()));
     let on: Vec<_> = shown.iter().filter(|layer| layer.look(&overlay).on).collect();
+    let input = input.as_ref().filter(|_| !sidecar.input_removed);
     let can_draw = |added: &Added| input.is_some() || !added.contribution.needs_input;
     if !on.is_empty() && !on.iter().any(|layer| can_draw(&layer.added)) {
         return Err(Fed::NoInput);
     }
-    let input = input.as_ref();
     let nothing = Input::default();
     let about = input.unwrap_or(&nothing);
     let layers: Vec<Own> = on

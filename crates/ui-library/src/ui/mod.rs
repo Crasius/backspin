@@ -106,8 +106,8 @@ pub struct AddonAsk {
     pub addon: String,
     pub action: String,
     /// The delete dialog's "also there": once the copy is deleted, the app deletes the clip
-    /// here too ([`crate::Library::delete_here`]).
-    pub then_delete: bool,
+    /// here too ([`crate::Library::delete_here`]), as the user saw it when they were asked.
+    pub then_delete: Option<Box<ClipEntry>>,
     /// The job it stops ([`Offer::job`]).
     pub job: Option<u64>,
 }
@@ -115,7 +115,7 @@ pub struct AddonAsk {
 impl AddonAsk {
     pub fn of(clip: ClipId, offer: &Offer) -> Self {
         let Offer { addon, action, job, .. } = offer.clone();
-        Self { clip, addon, action, then_delete: false, job }
+        Self { clip, addon, action, then_delete: None, job }
     }
 }
 

@@ -55,7 +55,7 @@ fn slots(steps: &[Step]) -> (Vec<u8>, Option<u8>) {
 fn every_sample_is_one_picture_whose_slices_lie_in_it_in_order() {
     for (name, mut clip) in clips() {
         for (index, sample) in clip.samples.iter().enumerate() {
-            let steps = clip.stream.read(sample).unwrap_or_else(|e| panic!("{name} {index}: {e}"));
+            let steps = clip.stream.read(sample).unwrap_or_else(|e| panic!("{name} {index}: {e:?}"));
             let (decoded, shown) = slots(&steps);
             assert_eq!(decoded.last().copied(), shown, "{name} {index}");
             assert!(decoded.iter().all(|slot| *slot < clip.stream.slots()), "{name} {index}");

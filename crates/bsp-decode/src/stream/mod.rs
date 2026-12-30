@@ -13,6 +13,9 @@
 //! - **No GPU here.** The three streams are plain state, so their tests run on the fixtures without
 //!   a card. A sample that contradicts its stream is an error, never a panic (RS-DONT-04): the
 //!   caller skips on to the next keyframe.
+//! - **What is not represented is refused** ([`StreamError::Refused`]): a card takes any parameters and
+//!   says nothing when its picture is not the one the video means, so whatever the parameters here
+//!   cannot carry ends the clip with its reason, wherever in the stream it stands.
 
 mod av1;
 mod h264;
@@ -22,10 +25,40 @@ mod tests;
 
 use std::ops::Range;
 
+use bsp_media::codec::av1::Chroma;
 use bsp_media::{MediaError, VideoConfig};
 use bsp_model::clip::VideoCodec;
 
+use crate::error::Refusal;
 use crate::platform::d3d11::dxva;
+
+/// Why a stream or one of its samples gives no picture.
+#[derive(Debug)]
+pub(crate) enum StreamError {
+    /// It does not read, or contradicts itself: from the next keyframe on it may go on.
+    Broken(MediaError),
+    /// It asks for what is not decoded here (module doc).
+    Refused(Refusal),
+}
+
+impl From<MediaError> for StreamError {
+    /// What the headers' readers do not support is no damage.
+    fn from(error: MediaError) -> Self {
+        match error {
+            MediaError::Unsupported(what) => {
+                tracing::info!(what, "decode: refused");
+                Self::Refused(Refusal::Kind)
+            }
+            other => Self::Broken(other),
+        }
+    }
+}
+
+impl From<Refusal> for StreamError {
+    fn from(why: Refusal) -> Self {
+        Self::Refused(why)
+    }
+}
 
 /// One picture for the card.
 pub(crate) struct Picture {
@@ -76,7 +109,7 @@ pub(crate) enum Stream {
 
 impl Stream {
     /// The stream `config` describes, as after its decoder header.
-    pub(crate) fn new(config: &VideoConfig) -> Result<Self, MediaError> {
+    pub(crate) fn new(config: &VideoConfig) -> Result<Self, StreamError> {
         let header = config.decoder_header();
         Ok(match config.codec() {
             VideoCodec::Av1 => Self::Av1(Box::new(av1::Av1Stream::new(header)?)),
@@ -104,7 +137,7 @@ impl Stream {
     }
 
     /// Reads one MP4 sample and says what the card has to do for it.
-    pub(crate) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, MediaError> {
+    pub(crate) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
         match self {
             Self::Av1(stream) => stream.read(sample),
             Self::Hevc(stream) => stream.read(sample),
@@ -129,6 +162,16 @@ fn free_slot(count: u8, used: impl Iterator<Item = u8>) -> Result<u8, MediaError
     (0..count)
         .find(|slot| used >> slot & 1 == 0)
         .ok_or(MediaError::Malformed("no free picture for the next one"))
+}
+
+/// Whether pictures with this chroma and these depths, luma's and chroma's, have a format to be
+/// decoded into. Which card decodes them is the card's to say.
+fn represented(chroma: Chroma, (luma, other): (u8, u8)) -> Result<(), Refusal> {
+    match (chroma, luma) {
+        (Chroma::Mono | Chroma::Yuv422, _) => Err(Refusal::Chroma),
+        (Chroma::Yuv420 | Chroma::Yuv444, 8 | 10) if luma == other => Ok(()),
+        _ => Err(Refusal::Kind),
+    }
 }
 
 /// Where `part` lies in `whole`, of which it is a piece.

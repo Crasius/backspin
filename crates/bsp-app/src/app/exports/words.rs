@@ -293,6 +293,13 @@ fn decoder_sentence(why: Undecodable) -> &'static str {
                 DecodeLack::FullChroma => Refusal::FullChroma,
                 DecodeLack::BitDepth => Refusal::BitDepth,
                 DecodeLack::Size => Refusal::Size,
+                DecodeLack::Chroma => Refusal::Chroma,
+                DecodeLack::Order => Refusal::Order,
+                DecodeLack::Grain => Refusal::Grain,
+                DecodeLack::Crop => Refusal::Crop,
+                DecodeLack::Changes => Refusal::Changes,
+                DecodeLack::Gaps => Refusal::Gaps,
+                DecodeLack::Kind => Refusal::Kind,
             };
             DecodeError::Refused { codec, full_chroma, bit_depth, why }
         }

@@ -15,6 +15,7 @@
 //!   NVDEC's frames stay in video memory ([`VideoFrame`]) and are drawn through [`GlInterop`], the
 //!   others' come to system memory as bsp-media's `Frame`.
 //! - **Stills** ([`stills`]) take bsp-media's choice of the frame; the card makes the small picture.
+//! - **A clip that would be shown wrong** ([`check`]) is refused before anything opens for it.
 //! - **A driver known to crash or to draw wrong pictures** (`drivers`) is refused before a decoder
 //!   is made.
 //! - **No decoder on the CPU**, not as a fallback and not in tests: a clip the GPU does
@@ -29,6 +30,7 @@
 
 bsp_i18n::catalog!("en", "de", "es");
 
+mod contract;
 mod decoder;
 mod drivers;
 mod error;
@@ -43,6 +45,7 @@ mod stream;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use contract::{FirstSample, check};
 pub use decoder::{Decoded, Decoder, EVERY, Output, Wanted};
 pub use error::{DecodeError, Refusal, RuntimeState};
 pub use gpu::{Backend, Gpu, full_chroma, process, select};

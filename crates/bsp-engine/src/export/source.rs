@@ -16,7 +16,7 @@
 //! - **Picture.** Eight bits, in 4:2:0 or 4:4:4: the GPU's decoder reads both, and the
 //!   export makes 4:2:0 of a 4:4:4 picture (`bsp_gpu::Composer`). A 10-bit clip would need the
 //!   HDR path and an odd size no hardware encoder takes; both are refused with their reason
-//!   ([`Clip::open`]). An export that keeps the picture's bytes takes every clip
+//!   ([`Clip::open`]), and so is a clip that would be decoded wrong (`bsp_decode::check`). An export that keeps the picture's bytes takes every clip
 //!   ([`Clip::find`]).
 //!   "Save with overlay" refuses a 4:4:4 clip too (`super::fit`).
 
@@ -55,6 +55,7 @@ impl Clip {
         if spec.width % 2 != 0 || spec.height % 2 != 0 || spec.width == 0 || spec.height == 0 {
             return Err(ExportError::Picture("an even size"));
         }
+        bsp_decode::check(&clip.file, clip.video).map_err(ExportError::Decode)?;
         Ok(clip)
     }
 

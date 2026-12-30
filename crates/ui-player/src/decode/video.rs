@@ -38,14 +38,14 @@
 //!   keyframe; a job whose target lay in the skipped frames ends without it. A sample whose bytes
 //!   do not read fails the clip ([`VideoPart::lost`]): the source is gone (a clip only on a copy
 //!   whose add-on stopped, a drive that went away), and skipping on would read nothing further
-//!   and race the clip to its end without a picture.
+//!   and race the clip to its end without a picture. So does a sample that asks for what would be
+//!   shown wrong (`bsp_decode::check`): the ones after it ask for the same.
 //!
 //! The sample index is the pts sent with each sample, so each frame names its own sample.
 
 use std::sync::Arc;
 
-use bsp_decode::{Backend, DecodeError, Decoded, Decoder, Gpu};
-use bsp_media::codec::av1::Chroma;
+use bsp_decode::{Backend, DecodeError, Decoded, Decoder, FirstSample, Gpu};
 use bsp_media::{MediaError, Mp4File};
 use bsp_model::time::TimeSpan;
 
@@ -98,6 +98,8 @@ pub(super) struct VideoPart {
     colour: Colour,
     decoder: Decoder,
     backend: Backend,
+    /// The clip's first keyframe, which the check before the open read, until the first sample goes in.
+    first: Option<FirstSample>,
     sample: Vec<u8>,
     /// The decoder header went in since the last flush.
     primed: bool,
@@ -106,7 +108,7 @@ pub(super) struct VideoPart {
     /// The sample whose frame comes out next.
     out: usize,
     job: Job,
-    /// Why the clip fails: a sample's bytes did not read (module doc, Errors).
+    /// Why the clip fails (module doc, Errors).
     lost: Option<FailReason>,
     /// A play whose first frame is not out yet (module doc, The first frame of a play).
     starting: bool,
@@ -120,9 +122,7 @@ impl VideoPart {
         let source = file.track(track).ok_or(FailReason::NoVideo)?;
         let spec = source.spec.as_video().ok_or(FailReason::NoVideo)?;
         let info = spec.config.info();
-        if matches!(info.chroma, Chroma::Mono) {
-            return Err(FailReason::Unsupported);
-        }
+        let first = bsp_decode::check(file, track).map_err(FailReason::Video)?;
         let index = VideoIndex::new(&Timing::of(source)).ok_or(FailReason::Damaged)?;
         let decoder = Decoder::open(gpu, &spec.config, POOL_FRAMES).map_err(FailReason::Video)?;
         Ok(Self {
@@ -131,6 +131,7 @@ impl VideoPart {
             colour: Colour::of(Some(&info)),
             decoder,
             backend: gpu.backend(),
+            first,
             sample: Vec::new(),
             primed: false,
             fed: 0,
@@ -188,15 +189,19 @@ impl VideoPart {
         };
         match result {
             Ok(worked) => worked,
-            Err(SampleError::Read(error)) => {
+            Err(error) => {
+                let reason = match &error {
+                    SampleError::Read(error) => FailReason::of(error),
+                    SampleError::Decode(error) if !error.is_failure() => FailReason::Video(*error),
+                    SampleError::Decode(_) => {
+                        self.recover(&error);
+                        return true;
+                    }
+                };
                 tracing::warn!(%error, sample = self.fed.saturating_sub(1), "player: clip lost");
-                self.lost = Some(FailReason::of(&error));
+                self.lost = Some(reason);
                 self.job = Job::Idle;
                 false
-            }
-            Err(error) => {
-                self.recover(&error);
-                true
             }
         }
     }
@@ -287,7 +292,13 @@ impl VideoPart {
         let index = self.fed;
         // Counted before the send, so a failed sample is skipped by the recovery.
         self.fed += 1;
-        file.read_sample(self.track, index, &mut self.sample).map_err(SampleError::Read)?;
+        match self.first.take() {
+            Some(first) if first.index == index => self.sample = first.bytes,
+            _ => {
+                let read = file.read_sample(self.track, index, &mut self.sample);
+                read.map_err(SampleError::Read)?;
+            }
+        }
         let pts = i64::try_from(index).unwrap_or(i64::MAX);
         let routes = Routes { index: &self.index, job: self.job, progress: sink.progress };
         self.decoder.send(&mut self.sample, pts, &|pts| routes.wants(pts))?;

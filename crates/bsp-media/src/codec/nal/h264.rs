@@ -11,7 +11,7 @@
 
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
-use super::sps::{chroma_of, crop_units, cropped, depth_of, vui_colours};
+use super::sps::{chroma_of, crop_units, cropped, depth_of, origin, vui_colours};
 use crate::codec::PictureInfo;
 use crate::codec::bits::{Bits, rbsp};
 use crate::error::{MediaError, Result};
@@ -70,19 +70,26 @@ pub enum PictureOrder {
 
 /// A sequence parameter set.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "the flags of the recommendation's syntax")]
 pub struct Sps {
     pub info: PictureInfo,
+    /// The first sample that is shown, after cropping.
+    pub origin: (u32, u32),
     /// `profile_idc`, the constraint flags and `level_idc`, as `avcC` repeats them.
     pub profile: [u8; 3],
     pub id: u8,
     pub chroma_format_idc: u8,
     pub separate_colour_plane: bool,
     pub bit_depth_chroma: u8,
+    /// `qpprime_y_zero_transform_bypass_flag`: blocks may be coded without loss.
+    pub transform_bypass: bool,
     /// The lists the set codes, if it does.
     pub lists: Option<ScalingLists>,
     pub log2_max_frame_num: u8,
     pub order: PictureOrder,
     pub max_num_ref_frames: u8,
+    /// `gaps_in_frame_num_value_allowed_flag`: frames may be missing that others count on.
+    pub gaps_in_frame_num: bool,
     pub width_mbs: u16,
     pub height_mbs: u16,
     pub frame_mbs_only: bool,
@@ -214,13 +221,13 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let profile = [b.byte()?, b.byte()?, b.byte()?];
     let id = b.ue_to(31)?;
     let (mut format, mut separate_colour_plane, mut luma, mut bit_depth_chroma) = (1, false, 8, 8);
-    let mut lists = None;
+    let (mut transform_bypass, mut lists) = (false, None);
     if is_high(profile[0]) {
         format = b.ue_to(3)?;
         separate_colour_plane = format == 3 && b.flag()?;
         luma = depth_of(b.ue()?)?;
         bit_depth_chroma = depth_of(b.ue()?)?;
-        b.flag()?; // qpprime_y_zero_transform_bypass_flag
+        transform_bypass = b.flag()?;
         if b.flag()? {
             let eight = if format == 3 { 6 } else { 2 };
             lists = Some(scaling_lists(&mut b, &ScalingLists::DEFAULT, eight)?);
@@ -230,7 +237,7 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let log2_max_frame_num = b.ue_to(12)? + 4;
     let order = picture_order(&mut b)?;
     let max_num_ref_frames = b.ue_to(16)?;
-    b.flag()?; // gaps_in_frame_num_value_allowed_flag
+    let gaps_in_frame_num = b.flag()?;
     let width_mbs = b.ue()?.saturating_add(1);
     let height_units = b.ue()?.saturating_add(1);
     let frame_mbs_only = b.flag()?;
@@ -250,15 +257,18 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let mbs = |count| u16::try_from(count).map_err(|_| MediaError::TooLarge("H.264 picture"));
     Ok(Sps {
         info: PictureInfo { width, height, bit_depth: luma, chroma, color, full_range },
+        origin: origin(chroma, fields, left, top),
         profile,
         id,
         chroma_format_idc: format,
         separate_colour_plane,
         bit_depth_chroma,
+        transform_bypass,
         lists,
         log2_max_frame_num,
         order,
         max_num_ref_frames,
+        gaps_in_frame_num,
         width_mbs: mbs(width_mbs)?,
         height_mbs: mbs(height_mbs)?,
         frame_mbs_only,
@@ -388,8 +398,8 @@ pub fn slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<SliceHeader> {
         }
         PictureOrder::Cycle { .. } | PictureOrder::Decoding => {}
     }
-    if pps.redundant_pic_cnt_present {
-        b.ue()?; // redundant_pic_cnt
+    if pps.redundant_pic_cnt_present && b.ue()? > 0 {
+        return Err(MediaError::Unsupported("H.264 redundant slices"));
     }
     if is_reference {
         prediction(&mut b, sps, pps, kind)?;

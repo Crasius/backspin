@@ -2,6 +2,7 @@
 //! --test-threads=1`, without game mode): every frame of each fixture codec matches `FFmpeg`'s hash
 //! bit for bit, also after a seek's flush.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use bsp_decode::test_support::{frame_md5s, md5s_of};
@@ -71,6 +72,33 @@ fn every_frame_of_each_codec_matches_ffmpegs_hash_on_every_card_also_after_a_see
     for device in devices() {
         for fixture in FIXTURES {
             check(&device, &format!("{fixture:?}"), &Clip::of(fixture), &frame_md5s(fixture));
+        }
+    }
+}
+
+/// The clips in shapes that other programs write (`tests/fixtures/README.md`, The foreign clips), those
+/// that are not refused before anything opens for them.
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn every_frame_of_the_foreign_clips_matches_ffmpegs_hash_on_every_card() {
+    let tested = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
+    let folder = Path::new(&tested).join("tests/fixtures/foreign");
+    let clips = [
+        "h264-plain",
+        "h264-slices",
+        "hevc-plain",
+        "hevc-slices",
+        "av1-hidden",
+        "av1-ids",
+        "av1-tiles",
+    ];
+    let devices = devices();
+    for name in clips {
+        let path = folder.join(name);
+        let list = std::fs::read_to_string(path.with_extension("framemd5")).unwrap();
+        let clip = Clip::read(path.with_extension("mp4"));
+        for device in &devices {
+            check(device, name, &clip, &md5s_of(&list));
         }
     }
 }

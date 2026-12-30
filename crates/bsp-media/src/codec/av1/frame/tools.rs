@@ -444,15 +444,16 @@ pub(super) fn is_warp_valid(params: &[i32; 6]) -> bool {
     4 * alpha + 7 * beta < one && 4 * gamma + 4 * delta < one
 }
 
-/// `film_grain_params()` (5.9.30), read over (module doc of `frame`).
-pub(super) fn skip_film_grain(b: &mut Bits<'_>, s: &Sequence, frame: FrameType) -> Result<()> {
+/// `film_grain_params()` (5.9.30), read over (module doc of `frame`); `apply_grain`.
+pub(super) fn film_grain(b: &mut Bits<'_>, s: &Sequence, frame: FrameType) -> Result<bool> {
     if !b.flag()? {
-        return Ok(());
+        return Ok(false);
     }
     b.bits(16)?; // grain_seed
+    // update_grain: without it the frame takes over the grain of a reference.
     if frame == FrameType::Inter && !b.flag()? {
         b.bits(3)?; // film_grain_params_ref_idx
-        return Ok(());
+        return Ok(true);
     }
     let points = |b: &mut Bits<'_>| {
         let count = b.bits(4)?;
@@ -481,5 +482,5 @@ pub(super) fn skip_film_grain(b: &mut Bits<'_>, s: &Sequence, frame: FrameType) 
         }
     }
     b.bits(2)?; // overlap_flag, clip_to_restricted_range
-    Ok(())
+    Ok(true)
 }

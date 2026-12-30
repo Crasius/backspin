@@ -7,7 +7,11 @@ use bsp_media::codec::av1::{
 };
 use bsp_media::codec::bits::Bits;
 
-use super::{Parameters, Picture, Slice, Step, byte, flags, free_slot, range_in, short};
+use super::{
+    Parameters, Picture, Slice, Step, StreamError, byte, flags, free_slot, range_in, represented,
+    short,
+};
+use crate::error::Refusal;
 use crate::platform::d3d11::dxva::{Av1Parameters, Av1Reference, Plain};
 
 /// No picture (`RefFrameMapTextureIndex`, `Index`).
@@ -40,8 +44,10 @@ fn sequence(header: &[u8]) -> Result<Sequence, MediaError> {
 }
 
 impl Av1Stream {
-    pub(super) fn new(header: &[u8]) -> Result<Self, MediaError> {
+    pub(super) fn new(header: &[u8]) -> Result<Self, StreamError> {
         let headers = FrameHeaders::new(sequence(header)?);
+        let info = &headers.sequence().info;
+        represented(info.chroma, (info.bit_depth, info.bit_depth))?;
         Ok(Self { headers, references: [None; SLOTS], open: None })
     }
 
@@ -61,7 +67,7 @@ impl Av1Stream {
         self.open = None;
     }
 
-    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, MediaError> {
+    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
         self.open = None;
         let mut steps = Vec::new();
         let mut shown = None;
@@ -102,15 +108,14 @@ impl Av1Stream {
             || point.is_none_or(|point| point.holds(obu.layer()))
     }
 
-    /// A sequence header inside the stream: the same pictures, or the clip is not what its
-    /// configuration says.
-    fn change_sequence(&mut self, payload: &[u8]) -> Result<(), MediaError> {
+    /// A sequence header inside the stream, of the same pictures.
+    fn change_sequence(&mut self, payload: &[u8]) -> Result<(), StreamError> {
         let sequence = Sequence::read(payload)?;
         let (new, old) = (&sequence.info, &self.headers.sequence().info);
         let is_same = (new.max_width, new.max_height, new.bit_depth, new.chroma)
             == (old.max_width, old.max_height, old.bit_depth, old.chroma);
         if !is_same {
-            return Err(MediaError::Malformed("AV1 stream that changes its pictures"));
+            return Err(Refusal::Changes.into());
         }
         self.headers.set_sequence(sequence);
         Ok(())
@@ -122,7 +127,7 @@ impl Av1Stream {
         &mut self,
         obu: &Obu<'a>,
         shown: Option<u8>,
-    ) -> Result<(Option<u8>, &'a [u8]), MediaError> {
+    ) -> Result<(Option<u8>, &'a [u8]), StreamError> {
         let (header, bits) = self.headers.read(obu.payload, obu.layer())?;
         let rest = obu.payload.get(bits.div_ceil(8)..).unwrap_or_default();
         match header {
@@ -136,12 +141,31 @@ impl Av1Stream {
                 Ok((Some(existing.0), rest))
             }
             Header::Frame(header) => {
+                self.check(&header)?;
                 let used = self.references.iter().flatten().map(|(slot, _)| *slot);
                 let slot = free_slot(Self::slots(), used.chain(shown))?;
                 self.open = Some(Open { header: *header, slot, slices: Vec::new() });
                 Ok((None, rest))
             }
         }
+    }
+
+    /// Whether the picture of `header` is what the card writes: as large as the sequence says, shown
+    /// at that size and without grain.
+    fn check(&self, header: &FrameHeader) -> Result<(), Refusal> {
+        let own = (header.size.upscaled_width, header.size.height);
+        if own != self.coded_size() {
+            return Err(Refusal::Changes);
+        }
+        if header.render_size != own {
+            return Err(Refusal::Crop);
+        }
+        if header.size.superres_denom != 8 {
+            // Coded narrower than it is shown: NVIDIA's driver (32.0.16.2101 on an RTX 5090) shows the
+            // picture before it once more and says nothing, for FFmpeg's decoder as for this one.
+            return Err(Refusal::Kind);
+        }
+        if header.film_grain { Err(Refusal::Grain) } else { Ok(()) }
     }
 
     /// Reads a tile group (AV1 spec 5.11.1) of the open frame.
@@ -265,7 +289,7 @@ fn coding_tools(s: &Sequence, h: &FrameHeader) -> u32 {
         h.force_integer_mv,
         s.has_cdef,
         s.has_restoration,
-        // Film grain: the pictures come without it (`frame`, module doc).
+        // Film grain: a frame that asks for it is refused (`Av1Stream::check`).
         false,
         h.allow_intrabc,
         h.allow_high_precision_mv,
@@ -276,7 +300,8 @@ fn coding_tools(s: &Sequence, h: &FrameHeader) -> u32 {
         h.reference_select,
         h.skip_mode_present,
         h.reduced_tx_set,
-        h.size.superres_denom != 8,
+        // Super-resolution: refused as the film grain is.
+        false,
     ]);
     // reference_frame_update: a frame that is decoded always ends with it.
     let high = flags(&[h.use_ref_frame_mvs, s.has_ref_frame_mvs, true]);

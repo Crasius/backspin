@@ -30,6 +30,7 @@ use bsp_media::{MediaError, Mp4File, VideoConfig};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
+use crate::contract::check;
 use crate::decoder::{Decoded, Decoder};
 use crate::error::DecodeError;
 use crate::gpu::{Backend, Gpu, process};
@@ -237,6 +238,7 @@ impl Maker {
     fn queue(&mut self, file: &Mp4File, shown: Shown, fit: Fit) -> Result<Made, StillError> {
         let (index, track) = still::video(file)?;
         let config = &track.spec.as_video().ok_or(MediaError::NoVideo)?.config;
+        check(file, index)?;
         let decoded = self.decode(file, index, config, shown)?;
         let info = config.info();
         match decoded {

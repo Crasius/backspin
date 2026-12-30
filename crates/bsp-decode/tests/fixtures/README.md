@@ -28,6 +28,29 @@ ffmpeg -hide_banner -loglevel error -y -f h264 -i tmp/annexb/h264.bin -f framemd
 ffmpeg -hide_banner -loglevel error -y -f hevc -i tmp/annexb/hevc444.bin -f framemd5 $F/framemd5/hevc444.framemd5
 ```
 
+## The foreign clips
+
+`foreign/` holds small clips in the shapes other programs write and the recorder does not, about 600 KB
+of FFmpeg's test pattern: 320 x 180 or 192, 24 frames, a keyframe every 12. Beside each lies FFmpeg's list of its
+frames' hashes, in the order they show. `make_foreign.sh <folder>` makes them with FFmpeg 7.1.1; for
+`h264-gaps`, `drop_layer.py` takes the B-frames out of a stream and has its parameter set allow the gaps.
+
+| Clip | What the recorder does not write |
+|---|---|
+| `h264-plain`, `hevc-plain` | Another encoder, nothing else |
+| `h264-slices`, `hevc-slices`, `av1-tiles` | Pictures in 4 slices, 3 slices and 4 tiles |
+| `h264-b`, `hevc-b` | Pictures stored in another order than they are shown in |
+| `h264-open`, `hevc-open` | The same across keyframes: pictures shown before a keyframe are stored behind it |
+| `h264-crop`, `hevc-crop` | A picture cropped on all four sides |
+| `h264-gaps` | Reference pictures that were left out |
+| `h264-422`, `hevc-422`, `h264-gray` | Colours in 4:2:2 (10 bits in HEVC), and none |
+| `h264-lossless`, `h264-fields` | Blocks coded without loss; pictures that may be interlaced |
+| `av1-hidden` | Hidden pictures, shown later by a sample of their own |
+| `av1-grain` | Film grain |
+| `av1-switch` | Switch frames, in a sequence that says 16384 x 8704 |
+| `av1-ids` | Numbered frames, each header with the order hints of all references |
+| `av1-resized`, `av1-superres` | Smaller pictures between two keyframes; pictures coded narrower than they are |
+
 ## The large clips
 
 The ignored `gpu` test `every_frame_of_the_large_clips_matches_ffmpegs_hash_on_every_card` reads the

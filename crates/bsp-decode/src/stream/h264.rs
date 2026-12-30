@@ -7,7 +7,11 @@ use bsp_media::MediaError;
 use bsp_media::codec::nal::h264::{self, Marking, PictureOrder, Pps, References, SliceHeader, Sps};
 use bsp_media::codec::nal::{annex_b_units, sample_units};
 
-use super::{Matrices, Parameters, Picture, Slice, Step, flags, free_slot, range_in, short};
+use super::{
+    Matrices, Parameters, Picture, Slice, Step, StreamError, flags, free_slot, range_in,
+    represented, short,
+};
+use crate::error::Refusal;
 use crate::platform::d3d11::dxva::{H264Matrices, H264Parameters, Plain};
 
 const SLICE: u8 = 1;
@@ -61,7 +65,7 @@ struct Counts {
 }
 
 impl H264Stream {
-    pub(super) fn new(header: &[u8]) -> Result<Self, MediaError> {
+    pub(super) fn new(header: &[u8]) -> Result<Self, StreamError> {
         let mut stream = Self {
             sps: BTreeMap::new(),
             pps: BTreeMap::new(),
@@ -94,21 +98,24 @@ impl H264Stream {
     }
 
     /// Keeps a parameter set; anything else is passed over.
-    fn set(&mut self, nal: &[u8]) -> Result<(), MediaError> {
+    fn set(&mut self, nal: &[u8]) -> Result<(), StreamError> {
         match nal.first().map(|first| first & 0x1f) {
             Some(SPS) => {
                 let sps = h264::sps(nal)?;
-                let is_other = self.sps.values().next().is_some_and(|old| {
-                    (old.width_mbs, old.height_mbs, old.chroma_format_idc, old.info.bit_depth)
-                        != (
-                            sps.width_mbs,
-                            sps.height_mbs,
-                            sps.chroma_format_idc,
-                            sps.info.bit_depth,
-                        )
-                });
-                if is_other {
-                    return Err(MediaError::Malformed("H.264 stream that changes its pictures"));
+                check(&sps)?;
+                let shape = |sps: &Sps| {
+                    let info = &sps.info;
+                    (
+                        sps.width_mbs,
+                        sps.height_mbs,
+                        info.width,
+                        info.height,
+                        info.chroma,
+                        info.bit_depth,
+                    )
+                };
+                if self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps)) {
+                    return Err(Refusal::Changes.into());
                 }
                 self.sps.insert(sps.id, sps);
             }
@@ -121,13 +128,15 @@ impl H264Stream {
         Ok(())
     }
 
-    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, MediaError> {
+    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
         let mut picture: Option<Picture> = None;
         for nal in sample_units(sample) {
             let nal = nal?;
             match nal.first().map(|first| first & 0x1f) {
                 Some(SLICE | IDR_SLICE) => {}
-                Some(2..=4) => return Err(MediaError::Unsupported("H.264 data partitions")),
+                Some(2..=4) => {
+                    return Err(MediaError::Unsupported("H.264 data partitions").into());
+                }
                 _ => {
                     self.set(nal)?;
                     continue;
@@ -147,7 +156,11 @@ impl H264Stream {
                     picture.slices.push(slice);
                 }
                 None if header.first_mb == 0 => picture = Some(self.begin(&header, slice)?),
-                _ => return Err(MediaError::Malformed("H.264 sample of more than one picture")),
+                _ => {
+                    return Err(
+                        MediaError::Malformed("H.264 sample of more than one picture").into()
+                    );
+                }
             }
         }
         let picture = picture.ok_or(MediaError::Malformed("H.264 sample without a picture"))?;
@@ -162,16 +175,20 @@ impl H264Stream {
     }
 
     /// The picture that starts with `header`, and what it leaves for the next one.
-    fn begin(&mut self, header: &SliceHeader, slice: Slice) -> Result<Picture, MediaError> {
+    fn begin(&mut self, header: &SliceHeader, slice: Slice) -> Result<Picture, StreamError> {
         let (sps, pps) = self.sets(header.pps_id)?;
         let max_frame_num = 1 << sps.log2_max_frame_num;
         if !header.is_idr {
             if !self.order.started {
-                return Err(MediaError::Malformed("H.264 stream that starts without a keyframe"));
+                let why = "H.264 stream that starts without a keyframe";
+                return Err(MediaError::Malformed(why).into());
             }
             let last = self.order.reference_frame_num;
             if header.frame_num != last && header.frame_num != (last + 1) % max_frame_num {
-                return Err(MediaError::Malformed("H.264 frame number after a lost frame"));
+                if sps.gaps_in_frame_num {
+                    return Err(Refusal::Gaps.into());
+                }
+                return Err(MediaError::Malformed("H.264 frame number after a lost frame").into());
             }
         }
         // A copy: a picture that fails leaves the stream's own references as they are.
@@ -276,6 +293,15 @@ impl H264Stream {
             }
         }
     }
+}
+
+/// Whether the parameters of a picture can say all that `sps` asks for (`super`, module doc).
+fn check(sps: &Sps) -> Result<(), Refusal> {
+    represented(sps.info.chroma, (sps.info.bit_depth, sps.bit_depth_chroma))?;
+    if !sps.frame_mbs_only || sps.transform_bypass || sps.separate_colour_plane {
+        return Err(Refusal::Kind);
+    }
+    if sps.origin == (0, 0) { Ok(()) } else { Err(Refusal::Crop) }
 }
 
 /// The decoded reference picture marking (8.2.5) with the picture `own` and its `header`; `true`

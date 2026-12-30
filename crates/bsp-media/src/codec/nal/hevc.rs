@@ -17,7 +17,7 @@ mod vui;
 
 pub use scaling::ScalingLists;
 
-use super::sps::{chroma_of, crop_units, cropped, depth_of};
+use super::sps::{chroma_of, crop_units, cropped, depth_of, origin};
 use crate::codec::PictureInfo;
 use crate::codec::bits::{Bits, rbsp};
 use crate::error::{MediaError, Result};
@@ -93,6 +93,8 @@ pub type LongTermSets = Vec<(u32, bool)>;
 #[expect(clippy::struct_excessive_bools, reason = "the flags of the recommendation's syntax")]
 pub struct Sps {
     pub info: PictureInfo,
+    /// The first sample that is shown, after cropping.
+    pub origin: (u32, u32),
     /// The twelve bytes of the general profile, tier and level.
     pub profile: [u8; 12],
     /// `sps_max_sub_layers_minus1` and `sps_temporal_id_nesting_flag`.
@@ -189,6 +191,8 @@ pub struct LongTerm {
 pub struct SliceHeader {
     pub is_first: bool,
     pub pps_id: u8,
+    /// `pic_output_flag`: the picture is shown.
+    pub is_output: bool,
     pub pic_order_cnt_lsb: u32,
     pub short_term: ShortTermSet,
     /// `NumDeltaPocs[RefRpsIdx]` and the bits of `st_ref_pic_set()`, when the set stands in the
@@ -352,6 +356,7 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
         extension(&mut b, |b| Ok(u16::try_from(b.bits(9)?.reverse_bits() >> 23).unwrap_or(0)))?;
     Ok(Sps {
         info: PictureInfo { width, height, bit_depth: luma, chroma, color, full_range },
+        origin: origin(chroma, 1, left, top),
         profile,
         sub_layers: (sub_layers, nesting),
         id,
@@ -548,6 +553,7 @@ pub fn slice<'a>(
     let mut header = SliceHeader {
         is_first,
         pps_id,
+        is_output: true,
         pic_order_cnt_lsb: 0,
         short_term: ShortTermSet::default(),
         short_term_in_slice: None,
@@ -560,7 +566,7 @@ pub fn slice<'a>(
     b.skip(usize::from(pps.extra_slice_header_bits))?;
     b.ue()?; // slice_type
     if pps.output_flag_present {
-        b.flag()?; // pic_output_flag
+        header.is_output = b.flag()?;
     }
     if sps.separate_colour_plane {
         b.bits(2)?; // colour_plane_id

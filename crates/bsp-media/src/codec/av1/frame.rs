@@ -6,8 +6,7 @@
 //!   and, for each of the eight reference slots, what the frame in it left behind (7.20 and 7.21).
 //!   [`FrameHeaders::read`] reads one header, [`FrameHeaders::finish`] puts its frame into the slots
 //!   it refreshes.
-//! - **Film grain** is read over: the recorder's encoders write none, and a clip that asks for it
-//!   shows its decoded pictures without it.
+//! - **Film grain** is read over: [`FrameHeader::film_grain`] says that a frame asks for it.
 //! - Written from the spec. The names are the spec's, in snake case, so a field can be looked up.
 //!
 //! A damaged header ends in an error, never in a panic (RS-DONT-04): slots, tiles and points are
@@ -190,6 +189,8 @@ pub struct FrameHeader {
     pub primary_ref_frame: u8,
     pub refresh_frame_flags: u8,
     pub size: FrameSize,
+    /// `RenderWidth` and `RenderHeight`: the size the picture is meant to be shown at.
+    pub render_size: (u32, u32),
     pub allow_intrabc: bool,
     /// The slot of each reference.
     pub ref_frame_idx: [u8; REFS],
@@ -213,6 +214,8 @@ pub struct FrameHeader {
     pub reduced_tx_set: bool,
     /// Towards each of the seven references.
     pub motion: [Motion; REFS],
+    /// `apply_grain`: noise is added to the picture that is shown.
+    pub film_grain: bool,
 }
 
 /// What [`FrameHeaders::read`] found.
@@ -402,7 +405,7 @@ impl Reading<'_, '_> {
         }
         if intra {
             self.frame_size(h, size_override)?;
-            self.render_size()?;
+            self.render_size(h)?;
             if h.allow_screen_content_tools && h.size.upscaled_width == h.size.width {
                 h.allow_intrabc = self.b.flag()?;
             }
@@ -412,7 +415,7 @@ impl Reading<'_, '_> {
                 self.frame_size_with_refs(h)?;
             } else {
                 self.frame_size(h, size_override)?;
-                self.render_size()?;
+                self.render_size(h)?;
             }
         }
         Ok(())
@@ -462,22 +465,25 @@ impl Reading<'_, '_> {
         Ok(())
     }
 
-    fn render_size(&mut self) -> Result<()> {
-        if self.b.flag()? {
-            self.b.bits(32)?; // render_width_minus_1, render_height_minus_1
-        }
+    fn render_size(&mut self, h: &mut FrameHeader) -> Result<()> {
+        h.render_size = if self.b.flag()? {
+            (self.b.bits(16)? + 1, self.b.bits(16)? + 1)
+        } else {
+            (h.size.upscaled_width, h.size.height)
+        };
         Ok(())
     }
 
     fn frame_size_with_refs(&mut self, h: &mut FrameHeader) -> Result<()> {
         for slot in h.ref_frame_idx {
             if self.b.flag()? {
-                let size = self.slot(slot)?.size;
+                let FrameHeader { size, render_size, .. } = *self.slot(slot)?;
+                h.render_size = render_size;
                 return self.superres(h, size.upscaled_width, size.height);
             }
         }
         self.frame_size(h, true)?;
-        self.render_size()
+        self.render_size(h)
     }
 
     /// The rest of the inter frame's branch, up to `disable_frame_end_update_cdf`.
@@ -552,7 +558,7 @@ impl Reading<'_, '_> {
             }
         }
         if s.has_film_grain && (h.show_frame || h.showable_frame) {
-            tools::skip_film_grain(&mut self.b, s, h.frame_type)?;
+            h.film_grain = tools::film_grain(&mut self.b, s, h.frame_type)?;
         }
         Ok(())
     }

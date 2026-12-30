@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use bsp_gpu::GpuDevice;
-use bsp_media::{MediaError, VideoConfig};
+use bsp_media::VideoConfig;
 use bsp_model::units::FrameSize;
 
 use super::device::{VideoDecoder, VideoDevice, empty};
@@ -15,18 +15,25 @@ use crate::drivers::is_faulty;
 use crate::error::{DecodeError, RuntimeState};
 use crate::gpu::Backend;
 use crate::shape::Shape;
-use crate::stream::{Step, Stream};
+use crate::stream::{Step, Stream, StreamError};
 
 /// One stream on the card (module doc).
 pub(crate) struct D3d11Session {
+    shape: Shape,
     stream: Stream,
     decoder: VideoDecoder,
     ready: VecDeque<Output>,
 }
 
-fn broken(error: &MediaError) -> DecodeError {
-    tracing::warn!(%error, "decode: the stream's headers do not read");
-    DecodeError::Failed { backend: Backend::D3d11, call: "the stream's headers", code: 0 }
+/// `error` of a stream of `shape` as the seam's error.
+pub(crate) fn unread(error: StreamError, shape: &Shape) -> DecodeError {
+    match error {
+        StreamError::Broken(error) => {
+            tracing::warn!(%error, "decode: the stream's headers do not read");
+            DecodeError::Failed { backend: Backend::D3d11, call: "the stream's headers", code: 0 }
+        }
+        StreamError::Refused(why) => shape.refused(why),
+    }
 }
 
 impl D3d11Session {
@@ -42,16 +49,15 @@ impl D3d11Session {
             tracing::warn!(%error, gpu = device.adapter_name(), "decode: refused");
             return Err(error);
         }
-        let stream = Stream::new(config).map_err(|error| broken(&error))?;
+        let stream = Stream::new(config).map_err(|error| unread(error, &shape))?;
         let video = VideoDevice::of(device)?;
         let offer = video.offer(&shape, stream.coded_size()).map_err(|why| {
             tracing::info!(?why, ?shape, gpu = device.adapter_name(), "decode: refused");
-            let Shape { codec, full_chroma, bit_depth, .. } = shape;
-            DecodeError::Refused { codec, full_chroma, bit_depth, why }
+            shape.refused(why)
         })?;
         let shown = FrameSize::new(shape.width, shape.height);
         let decoder = video.open(&offer, shown, stream.slots(), frames)?;
-        Ok(Self { stream, decoder, ready: VecDeque::new() })
+        Ok(Self { shape, stream, decoder, ready: VecDeque::new() })
     }
 }
 
@@ -62,7 +68,7 @@ impl Session for D3d11Session {
     }
 
     fn send(&mut self, sample: &mut [u8], pts: i64, wanted: Wanted<'_>) -> Result<(), DecodeError> {
-        let steps = self.stream.read(sample).map_err(|error| broken(&error))?;
+        let steps = self.stream.read(sample).map_err(|error| unread(error, &self.shape))?;
         for step in steps {
             match step {
                 Step::Decode(picture) => self.decoder.decode(&picture, sample)?,

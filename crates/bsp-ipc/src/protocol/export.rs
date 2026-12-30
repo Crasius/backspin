@@ -169,7 +169,8 @@ pub enum Undecodable {
     Failed,
 }
 
-/// The part of a stream a graphics card's decoder does not take ([`Undecodable::Refused`]).
+/// The part of a stream that is not decoded ([`Undecodable::Refused`]), as `bsp_decode::Refusal` has
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecodeLack {
@@ -177,6 +178,13 @@ pub enum DecodeLack {
     FullChroma,
     BitDepth,
     Size,
+    Chroma,
+    Order,
+    Grain,
+    Crop,
+    Changes,
+    Gaps,
+    Kind,
 }
 
 /// What the worker tells the app (module doc).

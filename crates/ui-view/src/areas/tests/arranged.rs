@@ -100,6 +100,22 @@ fn with_tabs_one_stands_there_and_the_others_are_not_asked() {
 }
 
 #[test]
+fn in_an_empty_region_the_others_stand_in_the_middle_of_its_room() {
+    let mut page = league(page(), vec![beside("notes")], arranged(Arrange::Tabs));
+    page.state().shows("notes", words("Ward the river"));
+    let ways = [Arrange::Below, Arrange::Tabs, Arrange::Grid(2)];
+    let ways = ways.map(|how| vec![arranged(how)]).into_iter().chain([Vec::new()]);
+    for inside in ways {
+        let own = with(MATCH, inside.clone());
+        page.state().shows("league", column(vec![words("Top"), own, words("End")]));
+        page.step();
+        let [top, notes, end] = ["Top", "Ward the river", "End"].map(|own| at(&page, own));
+        let (before, after) = (notes.top() - top.bottom(), end.top() - notes.bottom());
+        assert!(before > 0.0 && (before - after).abs() < 0.5, "{before} {after}: {inside:?}");
+    }
+}
+
+#[test]
 fn the_pick_of_a_tab_holds_for_the_next_place_and_after_a_restart() {
     let kept = Memory::default();
     let all = || vec![beside("tips"), beside("notes")];

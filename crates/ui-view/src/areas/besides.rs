@@ -52,10 +52,14 @@ impl Sizes {
     pub fn high(&self, own: f32) -> f32 {
         match self.side {
             Side::InLine => own.max(self.tallest),
-            // Without anything in it, nothing stands between.
-            Side::Above | Side::Below if own <= 0.0 => (self.all() - self.gap).max(0.0),
-            Side::Above | Side::Below => own + self.all(),
+            Side::Above | Side::Below => own + self.room(own),
         }
+    }
+
+    /// The height they take above or below what is `own` high. Without anything there, nothing
+    /// stands between that and them.
+    fn room(&self, own: f32) -> f32 {
+        if own > 0.0 { self.all() } else { (self.all() - self.gap).max(0.0) }
     }
 }
 
@@ -124,16 +128,17 @@ pub(super) fn split(
         return Split { high: most, own, beside };
     }
     // What was there has no more than it needs either, so they follow right below it.
-    let (own, room) = if at.fills {
-        let room = sizes.all().min(most * MOST);
-        (most - room, room)
+    let (own, all, room) = if at.fills {
+        let (all, room) = (sizes.all(), sizes.all().min(most * MOST));
+        (most - room, all, room)
     } else {
         let own = stand.inmost_high(ui, painter, rect.width());
-        let room = sizes.all().min((most - own).max(0.0));
-        let is_out_of_reach = room < sizes.all().min(LEAST);
-        (own, if is_out_of_reach { sizes.all() } else { room })
+        let all = sizes.room(own);
+        let room = all.min((most - own).max(0.0));
+        let is_out_of_reach = room < all.min(LEAST);
+        (own, all, if is_out_of_reach { all } else { room })
     };
-    let part = room / sizes.all();
+    let part = if all > 0.0 { room / all } else { 1.0 };
     let high = own + room;
     let (whole, mut top) = match sizes.side {
         Side::Above => {
@@ -142,11 +147,14 @@ pub(super) fn split(
         Side::Below | Side::InLine => (rect.with_max_y(rect.top() + own), rect.top() + own),
     };
     let mut beside = Vec::with_capacity(sizes.each.len());
+    let gap = sizes.gap * part;
+    if sizes.side != Side::Above && own > 0.0 {
+        top += gap;
+    }
     for height in &sizes.each {
-        let (height, gap) = (height * part, sizes.gap * part);
-        let before = if sizes.side == Side::Above { 0.0 } else { gap };
-        beside.push(Rect::from_x_y_ranges(rect.x_range(), top + before..=top + before + height));
-        top += height + gap;
+        let bottom = top + height * part;
+        beside.push(Rect::from_x_y_ranges(rect.x_range(), top..=bottom));
+        top = bottom + gap;
     }
     Split { high, own: whole, beside }
 }

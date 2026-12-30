@@ -92,7 +92,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 
-use crate::audio::{AudioEncoding, AudioStart, AudioTracks};
+use crate::audio::{AudioCommand, AudioEncoding, AudioStart, AudioTracks};
 use crate::clips::timeline::SessionSpecs;
 use crate::clock::SharedClock;
 use crate::config;
@@ -100,13 +100,15 @@ use crate::control::ControlMessage;
 use crate::detect::{self, DetectorWatch, GpuRegions, Hud, Wiring};
 use crate::frame::capture::{CaptureHandOff, CaptureSink};
 use crate::frame::convert::{Conversion, ConvertParts, SessionDetector};
-use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderHealth};
+use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth};
 use crate::frame::pacing::OutputSize;
 use crate::frame::video::VideoStage;
 use crate::frame::{content::ContentWatch, tone::ToneLatch};
 use crate::health::{self, CaptureHealth, REBUILD_TRIES, RebuildStep};
+use crate::recording::AudioFeeds;
 use crate::recording::feed::{Cut, FeedProducer};
 use crate::ring::SharedRing;
+use crate::ring::order::{self, Settled};
 use crate::ring::spill::{self, SpillThread};
 use crate::stats::{OuterStats, StageCounters};
 
@@ -209,9 +211,9 @@ pub(crate) struct Live {
     /// A recording's feed while no video thread runs (module doc, Device loss, A recording
     /// waits).
     feed: Option<FeedProducer>,
-    /// A recording's audio feed while a parked buffer waits for its resume (module doc, A
-    /// recording waits).
-    audio_feed: Option<FeedProducer>,
+    /// A recording's audio feeds while a parked buffer waits for its resume (module doc, A
+    /// recording waits); empty otherwise.
+    audio_feeds: AudioFeeds,
     /// The detector's switch (`crate::detect`, When); unused by a game without a detector.
     detector_on: Arc<AtomicBool>,
     /// The detector's report or why it did not set up; `None` for a game without one, or one
@@ -273,7 +275,7 @@ impl Live {
             output: Arc::new(OutputSize::default()),
             rebuild: None,
             feed: None,
-            audio_feed: None,
+            audio_feeds: AudioFeeds::new(),
             detector_on: Arc::new(AtomicBool::new(false)),
             detector_watch: None,
             content: Arc::new(ContentWatch::default()),
@@ -395,13 +397,33 @@ impl Live {
         self.video.take()?.end()
     }
 
-    /// Has the ring hold every frame of the capture the encoder was handed so far, before a clip
-    /// up to `end` is cut (`frame::video`, A cut). Nothing to do for a clip that ends before the
-    /// ring's newest frame, or while no video thread runs.
+    /// Has the ring hold everything the encoders were handed so far before a clip up to `end` is
+    /// cut (`crate::ring::order`), and logs what it does not. Waits for a finished frame and two
+    /// more chunks of sound (`crate::audio`, Boundaries), at most a few seconds when an encoder
+    /// fails; not at all for a stream the ring already holds up to `end`, nor for a parked buffer.
     pub(crate) fn settle(&self, end: Timestamp) {
-        let Some(video) = self.video.as_ref() else { return };
-        if self.ring.newest_video().is_none_or(|newest| newest < end) {
-            video.drain();
+        let (answer, answers) = order::answers();
+        if let Some(video) = self.video.as_ref()
+            && self.ring.newest_video().is_none_or(|newest| newest < end)
+            && !video.send(EncoderCommand::Cut(answer.clone()))
+        {
+            tracing::error!("the video thread is gone; the clip gets what the ring holds");
+        }
+        if let Some(audio) = self.audio.as_ref()
+            && !self.ring.has_sound_until(&self.specs, end)
+        {
+            // A session without sound has no thread that would answer.
+            let _asked = audio.command(AudioCommand::Cut(answer.clone()));
+        }
+        drop(answer);
+        match answers.wait() {
+            Settled::Whole => {}
+            Settled::Lost(lost) => {
+                tracing::warn!("{lost} of a clip's last packets are missing: an encoder failed");
+            }
+            Settled::Unanswered => {
+                tracing::error!("an encoder does not answer; the clip gets what the ring holds");
+            }
         }
     }
 
@@ -413,13 +435,13 @@ impl Live {
         // A recording pins its run to the capture, so none runs here; a feed left over ends.
         drop(self.park_video());
         self.feed = None;
-        self.audio_feed = None;
+        self.audio_feeds.clear();
         if let Some(audio) = self.audio.take() {
             audio.stop(counters);
         }
         #[cfg(test)]
         if let Some(took) = self.threadless.as_mut() {
-            took.audio = None;
+            took.audio.clear();
         }
         self.ring.park();
         self.rebuild = None;

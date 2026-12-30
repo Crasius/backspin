@@ -2,9 +2,10 @@
 //! threads ([`feed`]), the writer thread ([`writer`]), the input track it writes beside the file
 //! ([`input`]) and the state file that makes a crash recoverable ([`state`]).
 //!
-//! A [`RecordingRun`] is started by the control thread: it creates both feeds, starts the writer
+//! A [`RecordingRun`] is started by the control thread: it creates the feeds, starts the writer
 //! and hands the producers back for the encoder and audio threads. Stopping is the producers'
-//! end: the control thread tells both threads to drop them, the writer reads what is left,
+//! end: the control thread tells both threads that the recording ends, each drops its feeds behind
+//! what it was handed until then (`crate::ring::order`), the writer reads what is left,
 //! finishes and reports through the callback, and the control thread joins it when the report
 //! arrives. A writer that panics reports a failed recording, so whoever waits for the report
 //! gets one. What the game said before the stop may reach the control thread after it
@@ -32,14 +33,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle, Thread};
 
 use bsp_i18n::t;
-use bsp_model::clip::Facet;
+use bsp_model::clip::{AudioTrackKind, Facet};
 use bsp_model::event::{Event, RoundState};
 use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
 use crate::clips::known::Ext;
 use crate::clips::window::Label;
-use crate::recording::feed::FeedProducer;
+use crate::recording::feed::{FeedConsumer, FeedProducer};
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 
 pub(crate) const MAX_MARKERS: usize = 4096;
@@ -104,23 +105,33 @@ pub(crate) struct RecordingRun {
     thread: Option<JoinHandle<()>>,
 }
 
+/// A recording's feeds of the sound, one per kind of track, whether the session has it or not.
+pub(crate) type AudioFeeds = Vec<(AudioTrackKind, FeedProducer)>;
+
 /// The producers the encoder and audio threads write into.
 pub(crate) struct Feeds {
     pub(crate) video: FeedProducer,
-    pub(crate) audio: FeedProducer,
+    pub(crate) audio: AudioFeeds,
 }
 
 impl RecordingRun {
-    /// Starts the writer on feeds of the given sizes; `build` completes its parts with the
-    /// consumers and the marker log, `report` gets the outcome on the writer thread.
+    /// Starts the writer on feeds of the given sizes, the audio's for each track; `build`
+    /// completes its parts with the consumers and the marker log, `report` gets the outcome on the
+    /// writer thread.
     pub(crate) fn start(
         video_feed_bytes: usize,
         audio_feed_bytes: usize,
-        build: impl FnOnce(feed::FeedConsumer, feed::FeedConsumer, Arc<Mutex<Marks>>) -> WriterParts,
+        build: impl FnOnce(FeedConsumer, Vec<FeedConsumer>, Arc<Mutex<Marks>>) -> WriterParts,
         report: impl FnOnce(RecordingOutcome) + Send + 'static,
     ) -> Result<(Self, Feeds), String> {
         let (mut video, video_out) = feed::feed(video_feed_bytes);
-        let (mut audio, audio_out) = feed::feed(audio_feed_bytes);
+        let (mut audio, audio_out): (AudioFeeds, _) = AudioTrackKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let (producer, consumer) = feed::feed(audio_feed_bytes);
+                ((kind, producer), consumer)
+            })
+            .unzip();
         let markers = Arc::new(Mutex::new(Marks::default()));
         let parts = build(video_out, audio_out, Arc::clone(&markers));
         let game = parts.draft.game.clone();
@@ -139,7 +150,9 @@ impl RecordingRun {
             })
             .map_err(|e| t!("recording.writer_thread", error = e.to_string()))?;
         video.wakes(thread.thread().clone());
-        audio.wakes(thread.thread().clone());
+        for (_, audio) in &mut audio {
+            audio.wakes(thread.thread().clone());
+        }
         let run = Self { game, markers, facets, known, rate_changed, thread: Some(thread) };
         Ok((run, Feeds { video, audio }))
     }

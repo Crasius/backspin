@@ -129,6 +129,11 @@ impl Tracks {
         Some(at + 1)
     }
 
+    /// The kinds of the sound tracks.
+    pub(crate) fn audio_kinds(&self) -> impl Iterator<Item = AudioTrackKind> {
+        self.audio.iter().filter_map(|spec| spec.as_audio().map(|audio| audio.kind))
+    }
+
     /// Every spec in file order.
     pub(crate) fn all(&self) -> Vec<TrackSpec> {
         std::iter::once(&self.video).chain(&self.audio).cloned().collect()

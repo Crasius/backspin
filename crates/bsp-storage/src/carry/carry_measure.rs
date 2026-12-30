@@ -117,7 +117,7 @@ fn steady(y: &Counts, from: usize) {
         middle.iter().min().map_or(0, |own| share(*own)),
         middle.len()
     );
-    println!("  Mbit/s by second: {:?}", &seconds[..seconds.len().min(40)]);
+    println!("  Mbit/s by second: {seconds:?}");
 }
 
 /// The carrier: many clips at once, right from bucket to bucket, the copies in the first deleted.

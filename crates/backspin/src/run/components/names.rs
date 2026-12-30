@@ -5,10 +5,10 @@
 use std::collections::BTreeMap;
 use std::panic::Location;
 
-use super::with;
+use crate::run::with;
 
 #[derive(Default)]
-pub(super) struct Names {
+pub(in crate::run) struct Names {
     /// The rooms something stands in now, each with a `/` behind it.
     room: String,
     /// Rows of long lists that are known by a key and not by their number: the room each was made in,
@@ -21,7 +21,7 @@ pub(super) struct Names {
 }
 
 impl Names {
-    pub(super) fn begin(&mut self) {
+    pub(in crate::run) fn begin(&mut self) {
         self.room.clear();
         self.rows.clear();
         self.again.clear();

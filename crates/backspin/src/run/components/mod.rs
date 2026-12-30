@@ -14,6 +14,8 @@
 //!   ends, and what it remembers is put away until the place shows the same thing again. At most one
 //!   is put away for each place, the last.
 
+mod names;
+
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -22,11 +24,13 @@ use std::rc::Rc;
 
 use backspin_contract::place::Subject;
 
-use super::names::{go_back, go_into, name_here, name_of, number_of};
 use super::subject::{is_about_the_same, only_which};
 use super::{Owners, cancel, drawing, is_at_work, owned, owners, spawn, warn_once, with};
 use crate::component::{Component, Made, Place};
 use crate::view::View;
+pub(super) use names::Names;
+pub(crate) use names::{begin_row, end_row, name_here, scoped};
+use names::{go_back, go_into, name_of, number_of};
 
 /// A component as somebody put it into a view (module doc).
 #[derive(Clone)]

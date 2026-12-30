@@ -8,7 +8,6 @@
 mod ask;
 mod components;
 mod held;
-mod names;
 mod notes;
 mod owners;
 mod points;
@@ -45,12 +44,13 @@ use crate::view::Draft;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
-pub(crate) use components::{Described, appear, stand, stood};
+pub(crate) use components::{
+    Described, appear, begin_row, end_row, name_here, scoped, stand, stood,
+};
 pub(crate) use held::{
     close_sheet, injected, keep_instance, live, local, only_reads, open_sheet, rows_handler,
     rows_of,
 };
-pub(crate) use names::{begin_row, end_row, name_here, scoped};
 pub(crate) use notes::{log, misused, misused_outside, out_of_place, say_once, warn_once};
 pub(crate) use owners::{Owned, Owners, nearest, owned, owners};
 pub(crate) use points::gifts;
@@ -135,7 +135,7 @@ pub(crate) struct Runtime {
     drawing: Cell<Option<ViewId>>,
     /// The values in the app that the view being drawn has named, and the room its names stand in.
     lives: RefCell<Vec<Rc<RefCell<Draft>>>>,
-    names: RefCell<names::Names>,
+    names: RefCell<components::Names>,
     /// The component a place shows, by the place's name, while it is not open.
     put_away: RefCell<BTreeMap<String, components::PutAway>>,
     /// Whose handler runs or whose view is drawn, besides the add-on itself.

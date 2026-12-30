@@ -7,11 +7,15 @@
 //!   memory also while they wait. So a pause ends the try, whose [`Turn`] is over, everything it had
 //!   on the card goes at once, and the work begins again after the pause: that costs the seconds the
 //!   unfinished pass had run and nothing of the game's.
+//! - **No wait keeps the card.** What a try waits for ends with it ([`Turn::ends`]), and what it reads
+//!   and writes is the work of threads beside it (`super::pass::beside`): those are waited for when the
+//!   card is free, so a file that hangs holds up the export alone.
 //! - **A card that was reset** (a driver update, a hang that Windows ended) takes the try with it. It
 //!   gets one more, on a new device.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::thread::Scope;
 
 use super::ExportError;
 use super::platform::Event;
@@ -29,8 +33,20 @@ struct Pause {
     is_on: bool,
     /// How many there were: a try during which one came and went is over all the same.
     count: u64,
-    /// What a try waits on in the system, to be ended with it ([`Turn::wait`]).
-    waiting: Option<Arc<Event>>,
+    /// What the tries wait on, to be ended with them ([`Turn::ends`]).
+    waits: Vec<Weak<dyn Wait>>,
+}
+
+/// Something a try waits on.
+pub(crate) trait Wait: Send + Sync {
+    /// Ends the wait for good, also one that begins later.
+    fn end(&self);
+}
+
+impl Wait for Event {
+    fn end(&self) {
+        self.set();
+    }
 }
 
 impl Control {
@@ -75,20 +91,31 @@ impl Control {
     }
 
     /// Does `work` on the card, from its start again after a pause or a reset of the card (module
-    /// doc). `kept` is what one work leaves on the card for the next, given back at a pause.
-    pub(crate) fn on_the_card<K, T>(
+    /// doc). It gets the scope for the threads beside it, which end after everything of the work's own
+    /// went. `kept` is what one work leaves on the card for the next, given back at a pause.
+    pub(crate) fn on_the_card<'env, K, T>(
         &self,
         kept: &mut Option<K>,
-        mut work: impl FnMut(&Turn<'_>, &mut Option<K>) -> Result<T, ExportError>,
+        mut work: impl for<'scope> FnMut(
+            &'scope Scope<'scope, 'env>,
+            &Turn<'_>,
+            &mut Option<K>,
+        ) -> Result<T, ExportError>,
     ) -> Result<T, ExportError> {
         let mut was_reset = false;
         loop {
             let turn = self.turn(kept)?;
-            let error = match work(&turn, kept) {
+            let made = std::thread::scope(|files| {
+                let made = work(files, &turn, kept);
+                if made.is_err() {
+                    *kept = None;
+                }
+                made
+            });
+            let error = match made {
                 Ok(done) => return Ok(done),
                 Err(error) => error,
             };
-            *kept = None;
             let is_reset = matches!(error, ExportError::CardLost(_));
             if self.is_cancelled() {
                 return Err(ExportError::Cancelled);
@@ -126,8 +153,8 @@ impl Control {
 
     fn wake(&self, pause: &Pause) {
         self.changed.notify_all();
-        if let Some(waiting) = &pause.waiting {
-            waiting.set();
+        for wait in pause.waits.iter().filter_map(Weak::upgrade) {
+            wait.end();
         }
     }
 
@@ -155,6 +182,18 @@ impl Turn<'_> {
         if self.is_over() { Err(ExportError::Cancelled) } else { Ok(()) }
     }
 
+    /// Ends `wait` when the try is over, at once if it is.
+    pub(crate) fn ends(&self, wait: &Arc<dyn Wait>) {
+        let mut pause = self.control.pause_state();
+        pause.waits.retain(|wait| wait.strong_count() > 0);
+        pause.waits.push(Arc::downgrade(wait));
+        drop(pause);
+        // Whoever pauses or cancels from here on finds it; who did before is seen here.
+        if self.is_over() {
+            wait.end();
+        }
+    }
+
     /// Runs `wait`, a wait in the system that ends without a result once the event it gets is set:
     /// that is when the try is over.
     pub(crate) fn wait<T>(
@@ -162,11 +201,8 @@ impl Turn<'_> {
         wait: impl FnOnce(&Event) -> std::io::Result<Option<T>>,
     ) -> Result<T, ExportError> {
         let ended = Arc::new(Event::new().map_err(ExportError::Wait)?);
-        self.control.pause_state().waiting = Some(Arc::clone(&ended));
-        // Whoever pauses or cancels from here on finds the event; who did before is seen here.
-        let waited = self.check().and_then(|()| wait(&ended).map_err(ExportError::Wait));
-        self.control.pause_state().waiting = None;
-        waited?.ok_or(ExportError::Cancelled)
+        self.ends(&(Arc::clone(&ended) as Arc<dyn Wait>));
+        wait(&ended).map_err(ExportError::Wait)?.ok_or(ExportError::Cancelled)
     }
 }
 
@@ -220,7 +256,7 @@ mod tests {
         let (said, heard) = mpsc::channel();
         let mut tries = 0;
         let mut kept = Some(Held(said.clone()));
-        let done = control.on_the_card(&mut kept, |turn, kept| {
+        let done = control.on_the_card(&mut kept, |_, turn, kept| {
             tries += 1;
             kept.get_or_insert_with(|| Held(said.clone()));
             turn.check()?;
@@ -244,7 +280,7 @@ mod tests {
                 assert_eq!(heard.recv().unwrap(), "given back");
                 control.resume();
             });
-            let is_free = control.on_the_card(&mut kept, |_, kept| Ok(kept.is_none())).unwrap();
+            let is_free = control.on_the_card(&mut kept, |_, _, kept| Ok(kept.is_none())).unwrap();
             assert!(is_free, "the wait began without it");
         });
     }
@@ -256,7 +292,7 @@ mod tests {
         let mut tries = 0;
         let mut run = |failures: &mut Vec<ExportError>| {
             tries = 0;
-            let ended = control.on_the_card(&mut None::<()>, |_, _| {
+            let ended = control.on_the_card(&mut None::<()>, |_, _, _| {
                 tries += 1;
                 failures.pop().map_or(Ok(()), Err)
             });

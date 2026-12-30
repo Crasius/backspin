@@ -130,7 +130,9 @@ fn by_key(app: &mut App, ctx: &Context, asked: KeyTurn) {
     let action = app.host.places.at(&Place::Command, None).into_iter().find(is_pressed);
     let does = action.map(Does::Run).or_else(|| {
         let mut pages = app.host.places.at(&Place::Page, None);
-        pages.retain(|added| added.contribution.key.is_some() && app.host.places.stands(added));
+        pages.retain(|added| {
+            added.contribution.key.is_some() && app.host.places.stands(added, &About::None)
+        });
         let page = pages.into_iter().find(is_pressed)?;
         Some(Does::Open(Page::Own(app.host.slot(&page.addon, &page.contribution.id))))
     });
@@ -183,20 +185,16 @@ fn entries(app: &mut App) -> Vec<Entry> {
     };
     page(t!("command.clips"), icons::FILM_STRIP, "", None, Page::Library);
     for (place, icon) in [(Place::Page, icons::STACK), (Place::Settings, icons::GEAR)] {
-        for added in app.host.places.at(&place, None) {
-            if !app.host.places.stands(&added) {
-                continue;
+        for tab in super::pages::tabs(app, &place) {
+            let is_group = tab.pages.len() > 1;
+            for (to, name) in &tab.pages {
+                let (Page::Own(slot) | Page::OwnSettings(slot)) = *to else { continue };
+                let Some(added) = super::pages::added(&app.host, slot) else { continue };
+                let label = if is_group { format!("{}: {name}", tab.title) } else { name.clone() };
+                let whose = if *name == added.addon_name { "" } else { &added.addon_name };
+                let key = added.contribution.key.as_ref();
+                page(&label, super::own_icon(&added).unwrap_or(icon), whose, key, *to);
             }
-            let slot = app.host.slot(&added.addon, &added.contribution.id);
-            let to = if place == Place::Page { Page::Own(slot) } else { Page::OwnSettings(slot) };
-            let own = &added.contribution.title;
-            let (label, whose) = if own.is_empty() || *own == added.addon_name {
-                (&added.addon_name, "")
-            } else {
-                (own, added.addon_name.as_str())
-            };
-            let key = added.contribution.key.as_ref();
-            page(label, super::own_icon(&added).unwrap_or(icon), whose, key, to);
         }
     }
     let settings = t!("settings.name");

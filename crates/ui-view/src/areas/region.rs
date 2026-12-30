@@ -5,24 +5,44 @@
 //! While nobody stands in a region of the add-on's own, its tree is drawn as every other part of the
 //! view is. Else it is the surface of an area ([`Tree`]): a view of its own, which a node of another
 //! add-on's tree calls for. Another region in that tree which somebody puts elsewhere is drawn as it
-//! is: who stands in it was asked where it was put.
+//! is: who stands in it was asked where it was put. What the view itself stands around, and the areas
+//! in that, stand in it once, in whichever of its regions they are
+//! ([`Level::puts`](super::composed::Level::puts)).
+//!
+//! In what an add-on makes of those who stand in a place ([`super::arranged`]) every `Kind::Guest` is
+//! one of them, in the add-on's own colours and with its own hands; a part of the arranging view
+//! itself is the child of its node.
 
 use std::borrow::Cow;
+use std::iter::once;
 use std::ops::Deref;
 
 use backspin_contract::Blob;
 use backspin_contract::area::{Side, is_inside};
 use backspin_contract::link::About;
 use backspin_contract::view::{Kind, Node};
+use bsp_i18n::t;
 use bsp_view::{Id, Size, look};
-use egui::{Rect, Ui};
+use egui::{Rect, ScrollArea, Sense, Ui, vec2};
 use ui_theme::theme::Palette;
 
+use super::arranged::{Arranger, Guests, Shown};
 use super::nest::Nest;
-use super::{At, Now, Spot, Stand, Surface};
+use super::{At, Level, Now, Spot, Stand, Surface, Walk, ask_view, besides, draw_view};
+use crate::limits::{self, Refused};
 use crate::painter::{Drawer, Hand, Painter, done};
 use crate::places::{Added, Here};
-use crate::stage::area as own_rect;
+use crate::stage::{area as own_rect, eid, scrolling};
+
+/// Whose place a node in an arrangement is.
+#[derive(Clone, Copy)]
+enum Leaf<'n> {
+    /// A part of the view itself, the child of the node.
+    Its,
+    View(&'n Level, &'n At<'n>),
+    /// A line that says why nothing is there.
+    Line(&'n Shown),
+}
 
 /// What a node stands for.
 enum Is<'n> {
@@ -31,13 +51,29 @@ enum Is<'n> {
     /// An area that lies in the one the view stands around or instead of.
     Inside(&'n str),
     Original,
+    /// Where the view that stands instead of an area has the others.
+    Others,
+    /// One of those this tree arranges.
+    One(Leaf<'n>),
     /// Nothing the view could hold here.
     Nothing,
 }
 
-fn which<'n>(d: &Drawer<'_, '_>, node: &'n Node) -> Is<'n> {
+fn which<'n, 'a: 'n>(d: &Drawer<'_, 'a>, node: &'n Node) -> Is<'n> {
     let stand = d.stage.painter.stand.as_ref();
     match &node.kind {
+        Kind::Guest(name) => {
+            let Some(guests) = d.stage.painter.guests else { return Is::Nothing };
+            Is::One(match guests.shown(d.stage.painter.places, name) {
+                Some(Shown::View(level)) => Leaf::View(level, guests.at()),
+                Some(shown) => Leaf::Line(shown),
+                None => Leaf::Its,
+            })
+        }
+        Kind::Added => match stand.and_then(|own| own.own.arranged.as_ref()) {
+            Some(arranged) if arranged.stands_at(node) => Is::Others,
+            _ => Is::Nothing,
+        },
         Kind::Original if stand.is_some() => Is::Original,
         Kind::Region { name, subject } if is_inside(name, &d.stage.added.addon) => {
             Is::Ours(name, subject)
@@ -45,8 +81,9 @@ fn which<'n>(d: &Drawer<'_, '_>, node: &'n Node) -> Is<'n> {
         // In the original it is there already.
         Kind::Region { name, .. }
             if stand.is_some_and(|own| {
-                is_inside(name, own.at.spot.area) && own.surface.knows(name)
-            }) && !d.stage.root().holds_original() =>
+                let has_it = own.of.is_some_and(|level| level.has_original);
+                !has_it && is_inside(name, own.at.spot.area) && own.surface.knows(name)
+            }) =>
         {
             Is::Inside(name)
         }
@@ -62,7 +99,22 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
             all.map(|(own, id)| d.wide(ui, own, id)).fold(0.0, f32::max)
         }
         // As much as there is; in a row it gives way to what stands beside it.
-        Is::Inside(_) | Is::Original => d.stage.place.x,
+        Is::Inside(_) | Is::Original | Is::One(Leaf::Line(_)) => d.stage.place.x,
+        Is::Others => {
+            let width = d.stage.place.x;
+            others(d, (node, id), |d, (node, id)| {
+                d.begin(ui, node, id, width);
+                d.wide(ui, node, id)
+            })
+        }
+        Is::One(Leaf::Its) => {
+            let all = bsp_view::children(node, id);
+            all.map(|(own, id)| d.wide(ui, own, id)).fold(0.0, f32::max)
+        }
+        Is::One(Leaf::View(level, at)) => {
+            let width = d.stage.place.x;
+            one(d, ui, (level, at), width, |d, node, id| d.wide(ui, node, id))
+        }
         Is::Nothing => 0.0,
     }
 }
@@ -73,6 +125,7 @@ pub(crate) fn high<'d>(
     (node, id): (&'d Node, Id),
     width: f32,
 ) -> f32 {
+    d.stage.is_asked_at(node, width);
     match which(d, node) {
         Is::Ours(name, about) => match d.stage.painter.places.here(name) {
             None => d.stacked(ui, node, id, width),
@@ -87,6 +140,15 @@ pub(crate) fn high<'d>(
             inside(d, ui, (name, width), |ui, mut stand, painter| stand.high(ui, painter, width))
         }
         Is::Original => original(d, |mut stand, painter| stand.high(ui, painter, width)),
+        Is::Others => others(d, (node, id), |d, (node, id)| {
+            d.begin(ui, node, id, width);
+            d.high(ui, node, id, width)
+        }),
+        Is::One(Leaf::Its) => d.stacked(ui, node, id, width),
+        Is::One(Leaf::View(level, at)) => {
+            one(d, ui, (level, at), width, |d, node, id| d.high(ui, node, id, width))
+        }
+        Is::One(Leaf::Line(_)) => besides::LINE,
         Is::Nothing => 0.0,
     }
 }
@@ -105,7 +167,19 @@ pub(crate) fn fills<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) -> bool
             inside(d, ui, (name, width), |ui, mut stand, painter| stand.fills(ui, painter))
         }
         Is::Original => original(d, |mut stand, painter| stand.fills(ui, painter)),
-        Is::Nothing => false,
+        Is::Others => {
+            let id = d.stage.id_in_view(node);
+            others(d, (node, id), |d, (node, id)| {
+                d.begin(ui, node, id, width);
+                d.gives_way(ui, node)
+            })
+        }
+        Is::One(_) if d.stage.painter.guests.is_some_and(Guests::fill) => true,
+        Is::One(Leaf::Its) => node.children.iter().any(|child| d.gives_way(ui, child)),
+        Is::One(Leaf::View(level, at)) => {
+            one(d, ui, (level, at), width, |d, node, _| d.gives_way(ui, node))
+        }
+        Is::One(Leaf::Line(_)) | Is::Nothing => false,
     }
 }
 
@@ -126,32 +200,120 @@ pub(crate) fn draw<'d>(
             }
         },
         Is::Inside(name) => {
-            if d.stage.puts(name) {
+            if puts(d, name) {
                 inside(d, ui, (name, rect.width()), |ui, mut stand, painter| {
                     stand.draw(ui, painter, rect);
                 });
             }
         }
         Is::Original => {
-            if d.stage.puts("") {
+            if puts(d, "") {
                 original(d, |mut stand, painter| stand.draw(ui, painter, rect));
+            }
+        }
+        Is::Others => others(d, (node, id), |d, (node, id)| {
+            d.begin(ui, node, id, rect.width());
+            d.hear(ui);
+            d.stage.stands_in(rect);
+            d.draw(ui, node, id, own_rect(rect));
+            done(d, ui);
+        }),
+        Is::One(Leaf::Its) => its(d, ui, (node, id), rect),
+        Is::One(Leaf::View(level, at)) => {
+            let (mut painter, _) = lend(d);
+            draw_view(ui, &mut painter, (level, at), rect);
+        }
+        Is::One(Leaf::Line(shown)) => match shown {
+            Shown::Refused(added) => {
+                besides::line(ui, rect, &limits::words(&Refused::Large, &added.addon_name));
+            }
+            _ => besides::line(ui, rect, t!("areas.nothing")),
+        },
+        Is::Nothing => {}
+    }
+}
+
+/// Draws a part of the arranging view itself: where it is higher than its room and does not scroll
+/// in that, all of it does.
+fn its<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, (node, id): (&'d Node, Id), rect: Rect) {
+    let high = d.stacked(ui, node, id, rect.width());
+    let scrolls = node.children.iter().any(|child| d.gives_way(ui, child));
+    if scrolls || high <= rect.height() + 0.5 {
+        return d.column(ui, node, id, own_rect(rect));
+    }
+    ui_widgets::within(ui, rect, |ui| {
+        let area = ScrollArea::vertical().id_salt(eid(id)).auto_shrink(false);
+        let own = scrolling::known(ui, eid(id));
+        scrolling::show_carried(area, ui, (own, false), |ui| {
+            let (room, _) = ui.allocate_exact_size(vec2(rect.width(), high), Sense::hover());
+            d.column(ui, node, id, own_rect(room));
+        });
+    });
+}
+
+/// Whether the area `name`, or what the view stands around where it has no name, is drawn in the view
+/// now for the first time.
+fn puts(d: &Drawer<'_, '_>, name: &str) -> bool {
+    let level = d.stage.painter.stand.as_ref().and_then(|own| own.of);
+    level.is_some_and(|level| level.puts(name))
+}
+
+/// Goes with `walk` through what stands for `node` now; whether that is what the view itself has
+/// there.
+pub(super) fn walk<'d>(
+    d: &mut Drawer<'d, '_>,
+    ui: &Ui,
+    (node, id): (&'d Node, Id),
+    walk: &mut Walk<'_>,
+) -> bool {
+    if !matches!(node.kind, Kind::Original | Kind::Region { .. } | Kind::Added | Kind::Guest(_)) {
+        return true;
+    }
+    let width = d.stage.asked_at(node).unwrap_or_else(|| d.room_wide());
+    match which(d, node) {
+        Is::Ours(name, about) => {
+            let Some(here) = d.stage.painter.places.here(name) else { return true };
+            let own = (name, about, &*here);
+            ours(d, ui, (node, id, width), own, |ui, mut stand, painter| {
+                stand.walk(ui, painter, width, walk);
+            });
+        }
+        Is::Inside(name) => inside(d, ui, (name, width), |ui, mut stand, painter| {
+            stand.walk(ui, painter, width, walk);
+        }),
+        Is::Original => original(d, |mut stand, painter| stand.walk(ui, painter, width, walk)),
+        Is::Others => others(d, (node, id), |d, (node, id)| {
+            d.begin(ui, node, id, width);
+            walk.tree(ui, d, once((node, id)), width);
+        }),
+        Is::One(Leaf::Its) => walk.tree(ui, d, bsp_view::children(node, id), width),
+        Is::One(Leaf::View(level, at)) => {
+            one(d, ui, (level, at), width, |d, node, id| walk.view(ui, d, (node, id), width));
+        }
+        Is::One(Leaf::Line(_)) => walk.by.reads(),
+        Is::Nothing if d.stage.painter.stand.is_none() => {
+            walk.by.stops_at(node);
+            if node.kind == Kind::Added {
+                walk.tree(ui, d, bsp_view::children(node, id), width);
             }
         }
         Is::Nothing => {}
     }
+    false
 }
 
 /// The painter of a view for something in it, and what the view stands around.
 fn lend<'x>(d: &'x mut Drawer<'_, '_>) -> (Painter<'x>, Option<Stand<'x>>) {
     let is_resting = d.stage.is_resting();
-    let Painter { places, pictures, parts, stand, nest, is_painted_only } = &mut *d.stage.painter;
+    let Painter { places, pictures, parts, stand, nest, paints, .. } = &mut *d.stage.painter;
     let painter = Painter {
         places,
         pictures: &mut **pictures,
         parts: &mut **parts,
         stand: None,
         nest: nest.clone(),
-        is_painted_only: *is_painted_only || is_resting,
+        paints: if is_resting { paints.at_most_painted() } else { *paints },
+        guests: None,
     };
     (painter, stand.as_mut().map(Stand::again))
 }
@@ -183,6 +345,42 @@ fn ours<'d, U: Deref<Target = Ui>, R>(
     let (mut painter, outer) = lend(d);
     let mut tree = Tree { name, added, about, node, id, palette, nest, place, outer, is_resting };
     at.stands(ui, &mut painter, &mut tree, (here, width), then)
+}
+
+/// Does `then` with the hand on what the view makes of the others at its `Kind::Added`.
+fn others<'d, R: Default>(
+    d: &mut Drawer<'d, '_>,
+    (node, id): (&'d Node, Id),
+    then: impl for<'x, 'p> FnOnce(&mut Drawer<'x, 'p>, (&'x Node, Id)) -> R,
+) -> R {
+    let hand = &d.stage;
+    let by = Arranger {
+        added: hand.added,
+        about: hand.about,
+        root: hand.root(),
+        node,
+        id,
+        palette: hand.palette,
+        nest: hand.nest(),
+        place: hand.place,
+        is_resting: hand.is_resting(),
+    };
+    let (mut painter, Some(stand)) = lend(d) else { return R::default() };
+    let (composed, at) = (stand.own, stand.at);
+    let Some(arranged) = &composed.arranged else { return R::default() };
+    arranged.ask(&mut painter, &by, (at, Some(stand)), then)
+}
+
+/// Asks the view of one of those this tree arranges.
+fn one<R: Default>(
+    d: &mut Drawer<'_, '_>,
+    ui: &Ui,
+    (level, at): (&Level, &At<'_>),
+    width: f32,
+    ask: impl for<'x, 'p> FnOnce(&mut Drawer<'x, 'p>, &'x Node, Id) -> R,
+) -> R {
+    let look = (at.now.palette, at.id_of(level));
+    ask_view(ui, &mut lend(d).0, (level, look), width, ask)
 }
 
 /// Does `then` in the area `name`, which lies in the one the view stands around or instead of.
@@ -268,6 +466,19 @@ impl Surface for Tree<'_> {
         });
     }
 
+    fn walk(
+        &mut self,
+        ui: &Ui,
+        painter: &mut Painter<'_>,
+        (area, width): (&str, f32),
+        walk: &mut Walk<'_>,
+    ) {
+        self.ask(painter, area, |d, (node, id)| {
+            d.begin(ui, node, id, width);
+            walk.tree(ui, d, bsp_view::children(node, id), width);
+        });
+    }
+
     fn fills(&mut self, ui: &Ui, painter: &mut Painter<'_>, area: &str) -> bool {
         self.ask(painter, area, |d, (node, _)| {
             node.children.iter().any(|child| d.gives_way(ui, child))
@@ -282,6 +493,23 @@ impl Surface for Tree<'_> {
         let all = self.node.regions();
         let all = all.into_iter().map(|(name, _)| name).filter(|name| is_inside(name, area));
         all.map(str::to_owned).collect()
+    }
+
+    fn arranger(&self, area: &str) -> Option<Arranger<'_>> {
+        let own = (area == self.name).then_some((&*self.node, self.id));
+        let (node, id) = own.or_else(|| find(&self.node, self.id, area))?;
+        let is_said = node.children.iter().any(|own| matches!(own.kind, Kind::Arranged(_)));
+        is_said.then(|| Arranger {
+            added: self.added,
+            about: self.about,
+            root: &self.node,
+            node,
+            id: id.with("others"),
+            palette: self.palette,
+            nest: self.nest.clone(),
+            place: self.place,
+            is_resting: self.is_resting,
+        })
     }
 
     fn about(&self, area: &str) -> Option<About> {

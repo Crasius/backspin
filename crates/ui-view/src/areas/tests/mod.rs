@@ -1,5 +1,6 @@
 //! What always holds where add-ons stand around, beside and instead of a part of the app.
 
+mod arranged;
 mod composed;
 mod measure;
 mod regions;
@@ -131,6 +132,18 @@ fn over_the_next_clip_the_view_of_the_one_before_stands_and_hears_nothing() {
     page.get_by_label("Notes").click();
     page.step();
     assert_eq!(page.state().acts(), [1]);
+}
+
+/// The add-on crashes and is there again before the page draws the next clip: what the run that ended
+/// showed of the clip before is nobody's any more.
+#[test]
+fn over_the_next_clip_nothing_stands_of_a_run_that_ended() {
+    let mut page = coached();
+    page.state_mut().goes_to(2, "league");
+    page.state().is_now("coach", &Condition::Stopped("crashed".to_owned()));
+    page.state().is_now("coach", &Condition::Working);
+    page.step();
+    assert!(!is_the_coachs(&page));
 }
 
 #[test]

@@ -4,9 +4,13 @@
 //! The add-on's pictures are its own, read from its folder; a clip's is a painted one, and the big
 //! parts of the app are plain surfaces ([`Surfaces`]). What stands around or instead of an area has
 //! the areas in it as such surfaces too, each with its name.
+//!
+//! What other add-ons have in its regions stands there as in the app ([`Guest`]), from what their
+//! own tests show. A region is about one match, and their test about another: they show the same
+//! for each.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -15,8 +19,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
-use backspin_contract::place::{Content, Contribution, Place, Stands};
-use backspin_contract::view::{Node, Picture, Shows, Value};
+use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::view::{Kind, Node, Picture, Shows, Value};
 use backspin_contract::{Blob, encode};
 use bsp_view::{Drawn, Forced, Probe};
 use egui::accesskit::Role;
@@ -53,6 +57,14 @@ pub(crate) struct Author {
     pub folder: PathBuf,
 }
 
+/// What somebody has in a region, as a test of theirs shows it.
+#[derive(Clone, Debug)]
+pub(crate) struct Guest {
+    pub author: Author,
+    pub own: Contribution,
+    pub node: Node,
+}
+
 /// One view that is open.
 pub(crate) struct Stand {
     places: Places,
@@ -65,42 +77,57 @@ pub(crate) struct Stand {
 }
 
 impl Stand {
-    /// Shows `node` at `place`, in the states that are `forced`.
-    pub fn new(
-        author: &Author,
-        (place, stands, node): (&Place, Stands, &Node),
-        forced: Forced,
-    ) -> Self {
+    /// Shows `node` as what `own` has there, in the states that are `forced`.
+    pub fn new(author: &Author, (own, node): (&Contribution, &Node), forced: Forced) -> Self {
         let host = Rc::new(Host::default());
         let places = Places::new(Box::new(Line(Rc::clone(&host))), Box::new(NothingKept));
         let probe = Rc::new(Probe::new(forced.clone()));
         places.watch(Rc::clone(&probe));
-        let own = Contribution::new("view", place.clone(), author.name.as_str());
-        let contribution = Contribution { stands, ..own };
-        let id = opens(place, node).unwrap_or(&author.id).to_owned();
-        let added = Added { addon: id, addon_name: author.name.clone(), contribution };
-        host.has(&added);
-        places.set_picks(Pick::of(&added).into_iter().collect());
-        let art = Art { folder: author.folder.clone(), made: HashMap::new() };
-        let own = Self { places, host, probe, forced, added, art, surfaces: Surfaces };
+        let (addon, addon_name) = (author.id.clone(), author.name.clone());
+        let added = Added { addon, addon_name, contribution: always(own) };
+        let folders = HashMap::from([(added.addon.clone(), author.folder.clone())]);
+        let art = Art { folders, made: HashMap::new() };
+        let mut own = Self { places, host, probe, forced, added, art, surfaces: Surfaces };
+        own.stands_with(&[]);
         own.answers(node);
         own
     }
 
+    /// These have something in its regions, and nobody else.
+    pub fn stands_with(&mut self, guests: &[Guest]) {
+        let is_itself = |own: &&Guest| {
+            own.author.id == self.added.addon && own.own.id == self.added.contribution.id
+        };
+        let mut all = vec![(self.added.clone(), None)];
+        for own in guests.iter().filter(|own| !is_itself(own)) {
+            let Author { id, name, folder } = &own.author;
+            let contribution = always(&own.own);
+            let added = Added { addon: id.clone(), addon_name: name.clone(), contribution };
+            self.art.folders.entry(id.clone()).or_insert_with(|| folder.clone());
+            let node = with_its_own(&own.node, &added);
+            all.push((added, Some(node)));
+        }
+        // As with add-ons that were just switched on: the first one has an area nobody has.
+        let mut picks: Vec<Pick> = Vec::new();
+        for own in all.iter().filter_map(|own| Pick::of(&own.0)) {
+            if !picks.iter().any(|before| before.area == own.area) {
+                picks.push(own);
+            }
+        }
+        self.host.has(all);
+        self.places.set_picks(picks);
+    }
+
     /// The add-on answers with `node`: what the user is in the middle of stays.
     pub fn answers(&self, node: &Node) {
-        let mut node = node.clone();
+        let mut node = with_its_own(node, &self.added);
         self.forced.say(&mut node);
-        self.host.now_shows(node);
+        self.host.now_shows(&node);
     }
 
-    pub const fn place(&self) -> &Place {
-        &self.added.contribution.place
-    }
-
-    /// How it stands there, in an area.
-    pub const fn stands(&self) -> Stands {
-        self.added.contribution.stands
+    /// What it is among the things its add-on has.
+    pub const fn own(&self) -> &Contribution {
+        &self.added.contribution
     }
 
     /// What the user did since the last time that an add-on hears of: the number of the action, and
@@ -165,13 +192,33 @@ impl Stand {
     }
 }
 
-/// Whose the regions are that a view opens. A test calls the add-on as it likes, and the app draws
-/// such a region for its owner alone.
-fn opens<'n>(place: &Place, node: &'n Node) -> Option<&'n str> {
+/// What is there whatever clip and game it is for: a test showed it.
+fn always(own: &Contribution) -> Contribution {
+    let Contribution { id, place, stands, title, icon, group, order, .. } = own.clone();
+    Contribution { stands, icon, group, order, ..Contribution::new(id, place, title) }
+}
+
+/// The view with the regions it opens under the id of its add-on. A test calls that as it likes, and
+/// the app draws such a region for its owner alone.
+fn with_its_own(node: &Node, added: &Added) -> Node {
+    fn each(node: &mut Node, rename: &impl Fn(&mut String)) {
+        if let Kind::Region { name, .. } = &mut node.kind {
+            rename(name);
+        }
+        node.children.iter_mut().for_each(|own| each(own, rename));
+    }
+    let place = &added.contribution.place;
     let stands_in = |name: &str| matches!(place, Place::Region(area) if is_inside(name, area));
-    let regions = node.regions().into_iter().map(|(name, _)| name);
-    let mut own = regions.filter(|name| !area::is_the_apps(name) && !stands_in(name));
-    own.next()?.split('/').next()
+    let mut node = node.clone();
+    each(&mut node, &|name| {
+        if let Some((_, short)) = name.split_once('/')
+            && !area::is_the_apps(name)
+            && !stands_in(name)
+        {
+            *name = format!("{}/{short}", added.addon);
+        }
+    });
+    node
 }
 
 /// The area the view stands around or instead of.
@@ -180,39 +227,69 @@ fn spot(added: &Added) -> Option<Spot<'_>> {
     Some(Spot { area, about: &About::None, game: None })
 }
 
-/// The host's side: whatever is asked for is the one view.
+/// An add-on and what it has, by their ids.
+type Whose = (String, String);
+
+/// The host's side of the view and its guests.
 #[derive(Default)]
 struct Host {
-    content: RefCell<Blob>,
+    /// Whose the view itself is: only what a hand does in it is heard.
+    own: RefCell<Whose>,
+    shows: RefCell<BTreeMap<Whose, Blob>>,
     revision: Cell<u64>,
-    /// The view the app asked for.
-    open: Cell<Option<ViewId>>,
+    /// The views the app asked for.
+    open: RefCell<BTreeMap<ViewId, Whose>>,
     waiting: RefCell<VecDeque<FromHost>>,
     heard: RefCell<Vec<(u32, Value)>>,
 }
 
 impl Host {
-    /// The one add-on there is has this view.
-    fn has(&self, own: &Added) {
-        let setup = Setup { contributions: vec![own.contribution.clone()], ..Setup::default() };
-        let (id, name) = (own.addon.clone(), own.addon_name.clone());
-        let package = Package { id, name, setup, ..Package::default() };
-        let own = AddonState { package, is_on: true, ..AddonState::default() };
-        self.waiting.borrow_mut().push_back(FromHost::Addons(vec![own]));
-    }
-
-    fn now_shows(&self, node: Node) {
-        self.content.replace(Blob(encode(&Content::View(node))));
-        self.revision.set(self.revision.get() + 1);
-        if let Some(view) = self.open.get() {
-            self.tells(view);
+    /// Whoever is there: first the view itself, which goes on showing what it shows, then its
+    /// guests, each with what it shows.
+    fn has(&self, all: Vec<(Added, Option<Node>)>) {
+        let mut addons: Vec<AddonState> = Vec::new();
+        let mut shows = BTreeMap::new();
+        for (at, (own, node)) in all.into_iter().enumerate() {
+            let whose = (own.addon.clone(), own.contribution.id.clone());
+            let before = self.shows.borrow_mut().remove(&whose);
+            shows.insert(whose.clone(), node.as_ref().map(written).or(before).unwrap_or_default());
+            if at == 0 {
+                self.own.replace(whose);
+            }
+            let is_it = |state: &&mut AddonState| state.package.id == own.addon;
+            if let Some(state) = addons.iter_mut().find(is_it) {
+                state.package.setup.contributions.push(own.contribution);
+                continue;
+            }
+            let setup = Setup { contributions: vec![own.contribution], ..Setup::default() };
+            let (id, name) = (own.addon, own.addon_name);
+            let package = Package { id, name, setup, ..Package::default() };
+            addons.push(AddonState { package, is_on: true, ..AddonState::default() });
         }
+        self.shows.replace(shows);
+        self.waiting.borrow_mut().push_back(FromHost::Addons(addons));
+        self.revision.set(self.revision.get() + 1);
+        self.open.borrow().iter().for_each(|(&view, whose)| self.tells(view, whose));
     }
 
-    fn tells(&self, view: ViewId) {
-        let (revision, content) = (self.revision.get(), self.content.borrow().clone());
+    fn now_shows(&self, node: &Node) {
+        let own = self.own.borrow();
+        self.shows.borrow_mut().insert(own.clone(), written(node));
+        self.revision.set(self.revision.get() + 1);
+        let open = self.open.borrow();
+        let its = open.iter().filter(|(_, whose)| **whose == *own);
+        its.for_each(|(&view, whose)| self.tells(view, whose));
+    }
+
+    fn tells(&self, view: ViewId, whose: &Whose) {
+        let Some(content) = self.shows.borrow().get(whose).cloned() else { return };
+        let revision = self.revision.get();
         self.waiting.borrow_mut().push_back(FromHost::Shown { view, revision, content });
     }
+}
+
+fn written(node: &Node) -> Blob {
+    Blob(encode(&Content::View(node.clone())))
 }
 
 /// The app's end of the line to it.
@@ -221,12 +298,16 @@ struct Line(Rc<Host>);
 impl Link for Line {
     fn send(&self, message: ToHost) {
         match message {
-            ToHost::Show { view, .. } => {
-                self.0.open.set(Some(view));
-                self.0.tells(view);
+            ToHost::Show { view, addon, contribution, .. } => {
+                let whose = (addon, contribution);
+                self.0.tells(view, &whose);
+                self.0.open.borrow_mut().insert(view, whose);
             }
+            ToHost::Hide(view) => _ = self.0.open.borrow_mut().remove(&view),
             ToHost::Act { view, action, value, .. } => {
-                self.0.heard.borrow_mut().push((action, value));
+                if self.0.open.borrow().get(&view) == Some(&*self.0.own.borrow()) {
+                    self.0.heard.borrow_mut().push((action, value));
+                }
                 self.0.waiting.borrow_mut().push_back(FromHost::Done(view));
             }
             _ => {}
@@ -248,18 +329,19 @@ impl Kept for NothingKept {
     fn keep(&self, _: &str, _: &[u8]) {}
 }
 
-/// The add-on's own pictures from its folder; every other one is painted.
+/// The add-ons' own pictures from their folders; every other one is painted.
 struct Art {
-    folder: PathBuf,
-    made: HashMap<Picture, Option<TextureHandle>>,
+    /// By the id of the add-on.
+    folders: HashMap<String, PathBuf>,
+    made: HashMap<(String, Picture), Option<TextureHandle>>,
 }
 
 impl Pictures for Art {
-    fn picture(&mut self, ctx: &Context, _: &str, picture: &Picture, _: Vec2) -> Shown {
-        let folder = &self.folder;
-        let made = self.made.entry(picture.clone()).or_insert_with(|| {
+    fn picture(&mut self, ctx: &Context, addon: &str, picture: &Picture, _: Vec2) -> Shown {
+        let folder = self.folders.get(addon);
+        let made = self.made.entry((addon.to_owned(), picture.clone())).or_insert_with(|| {
             let image = match picture {
-                Picture::Asset(path) => read(&folder.join(path))?,
+                Picture::Asset(path) => read(&folder?.join(path))?,
                 other => painted(&format!("{other:?}")),
             };
             Some(ctx.load_texture("shot", image, TextureOptions::LINEAR))

@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::error::DecodeError;
 use crate::gpu::Gpu;
-use crate::pattern::{Plan, hold_hardware};
+use crate::pattern::{Plan, hardware_held, hold_hardware};
 
 pub use crate::pattern::picture;
 
@@ -82,6 +82,11 @@ impl Drop for Hardware {
     fn drop(&mut self) {
         hold_hardware(false);
     }
+}
+
+/// Whether a test holds the real adapter.
+pub fn is_hardware_held() -> bool {
+    hardware_held()
 }
 
 /// Decode on the real adapter until the returned value drops (module doc).

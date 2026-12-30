@@ -14,6 +14,7 @@ use backspin_contract::{Blob, answer};
 use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{Clock as _, QpcClock, utc_offset_minutes};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry, ClipName};
 use bsp_store::{AppPaths, settings_file};
 use bsp_studio::worker::Recorder;
@@ -103,14 +104,25 @@ impl MediaWork for StudioWork {
     }
 }
 
+/// The clip as its files are now. The name `library` has of it may be another one's by then.
+fn clip_of(library: &Library, now: &Catalogue, clip: ClipId) -> Result<ClipEntry, Fault> {
+    let gone = || fault(FaultKind::Missing, t!("clip.gone"));
+    let known = library.get(clip).ok_or_else(gone)?;
+    let id = bsp_model::ids::ClipId::from_u128(clip.0);
+    let found = now.find(id, &known.video).ok_or_else(gone)?;
+    if !found.is_here {
+        return Err(fault(FaultKind::Missing, t!("clip.not_here")));
+    }
+    Ok(found.entry)
+}
+
 impl bsp_studio::Library for Parts {
     fn clip(&self, clip: ClipId) -> Result<ClipEntry, Fault> {
-        let gone = || fault(FaultKind::Missing, t!("clip.gone"));
-        let video = self.library.get(clip).ok_or_else(gone)?.video.clone();
-        library::read_entry(&video).map_err(|error| {
-            tracing::info!("A clip is not here: {error}");
-            fault(FaultKind::Missing, t!("clip.not_here"))
-        })
+        clip_of(&self.library, &self.catalogue(), clip)
+    }
+
+    fn catalogue(&self) -> Arc<Catalogue> {
+        Catalogue::now(&self.paths)
     }
 
     fn place(&self, sidecar: &Sidecar) -> io::Result<ClipName> {
@@ -132,5 +144,33 @@ impl bsp_studio::Library for Parts {
         let file = self.paths.kept_picture_file(addon, name);
         keep::write(&self.paths.addon_data_dir(addon), &file, &picture)
             .map_err(|error| keep::fault_of("The picture", &error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::scratch::Scratch;
+
+    /// Regression: a video was made of the clip that had the name the asked one had before.
+    #[test]
+    fn a_clip_is_found_by_its_id_whatever_has_its_name() {
+        let scratch = Scratch::new("studio-renamed");
+        let [first, now] = ["first.mp4", "now.mp4"].map(|own| scratch.paths.clips_dir().join(own));
+        for (id, video) in [(1_u128, &now), (2, &first)] {
+            let json = include_str!("../../tests/clip.json");
+            let json = json.replace("0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d", &format!("{id:032x}"));
+            fs::write(video.with_extension("json"), json).unwrap();
+            fs::write(video, [7]).unwrap();
+        }
+        let library = Library::with(ClipId(1), first);
+        let catalogue = Catalogue::of(&scratch.paths);
+
+        let found = clip_of(&library, &catalogue, ClipId(1)).unwrap();
+        assert_eq!((found.id.as_u128(), found.video_path.as_path()), (1, now.as_path()));
+        fs::remove_file(now.with_extension("json")).unwrap();
+        assert!(clip_of(&library, &catalogue, ClipId(1)).is_err());
     }
 }

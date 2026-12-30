@@ -82,16 +82,14 @@
 mod compose;
 mod convert;
 mod error;
-mod pending;
+mod later;
 mod platform;
 mod pool;
-mod reads;
 mod regions;
 mod shaders;
 mod shrink;
 mod size;
 mod thumbnail;
-mod timer;
 mod tone;
 
 #[cfg(test)]
@@ -102,14 +100,14 @@ mod measure_tests;
 pub use compose::{ColourRange, Composer, Composition, Layer, MAX_LAYERS};
 pub use convert::Converter;
 pub use error::GpuError;
+pub use later::reads::Reads;
 pub use platform::texture::surface_size;
 pub use platform::{
     Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, GPU_CLASS, GpuClass,
     GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray, PictureFormat, PictureLayout,
-    PictureLease, Topology, gpu_class, list_adapters,
+    PictureLease, Topology, card_of_display, gpu_class, list_adapters, software_device,
 };
 pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
-pub use reads::Reads;
 pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};
 pub use shrink::{Colours, IN_FLIGHT, Shrinker};
 pub use size::{MAX_DIMENSION, MAX_TAPS, ScalePlan, output_size};

@@ -18,6 +18,8 @@ pub enum GpuError {
     Missing(&'static str),
     #[error("no adapter has the LUID {0:#018x}")]
     AdapterNotFound(u64),
+    #[error("the PC has no graphics card")]
+    NoCard,
     /// The chosen adapter is a software rasteriser (Microsoft Basic Render Driver).
     #[error("adapter '{0}' is a software adapter")]
     SoftwareAdapter(String),

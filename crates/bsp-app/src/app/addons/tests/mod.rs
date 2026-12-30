@@ -18,9 +18,8 @@ use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use bsp_store::packages::{Choices, PACKAGE_FILE};
-use egui::{Painter, Rect};
 use serde_json::Value;
-use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Sound, Surface};
+use ui_player::{ClipSource, Env, Nowhere, Player, PlayerState, Sound};
 use ui_theme::test_support::wait::{Wake, Wakes};
 
 use super::fake::{self, FakeDial, Serve};
@@ -193,29 +192,10 @@ fn a_job_ends_with_its_outcome_or_with_its_storage() {
     assert!(addons.link(ID).is_none());
 }
 
-/// A surface that takes the pictures and draws nothing.
-#[derive(Default)]
-struct NoSurface {
-    has_picture: bool,
-}
-
-impl Surface for NoSurface {
-    fn show(&mut self, _painter: &Painter, _rect: Rect, upload: Option<Picture>) {
-        self.has_picture |= upload.is_some();
-    }
-    fn release(&mut self, _painter: &Painter) {
-        self.has_picture = false;
-    }
-    fn release_again(&mut self, _painter: &Painter) {}
-    fn has_picture(&self) -> bool {
-        self.has_picture
-    }
-}
-
 /// A player without sound and without a window, and what its decode thread made of `clip`.
 fn play(clip: ClipSource) -> (Player, PlayerState) {
     let env = Env { clock: standing_clock(), sound: Sound::Off, wake: wake() };
-    let mut player = Player::with_surface(env, Box::<NoSurface>::default());
+    let mut player = Player::with_surface(env, Box::new(Nowhere));
     player.open_source(clip);
     until("the clip to open", || {
         player.update();

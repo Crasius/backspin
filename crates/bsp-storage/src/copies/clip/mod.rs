@@ -13,11 +13,14 @@
 pub(super) mod actions;
 pub(super) mod stream;
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use bsp_cloud::source::Cache;
+use bsp_cloud::transfer::forget_download;
 use bsp_cloud::wait::Timing;
 use bsp_i18n::Kept;
+use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
@@ -58,6 +61,18 @@ impl Site {
         });
         cache.set_budget(budget);
         cache
+    }
+
+    /// Where the Bring back of `clip` keeps what it has.
+    pub(crate) fn download_file(&self, clip: ClipId) -> PathBuf {
+        self.files.download_file(clip)
+    }
+
+    /// Removes what a Bring back of `clip` has so far.
+    pub(crate) fn forget_download(&self, clip: &str) {
+        if let Ok(clip) = clip.parse() {
+            forget_download(&self.files.download_file(clip));
+        }
     }
 
     /// The clip `clip` as its sidecar says now (module doc), or why not in the user's words.

@@ -13,7 +13,8 @@
 //!   acts on ("Delete the 3 clips selected"). The menu of a selected clip acts on the selection
 //!   too, and its keys with it (`super::menu`).
 
-use backspin_contract::place::{Place, counted};
+use backspin_contract::place::{Contribution, counted};
+use bsp_groups::Row;
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
@@ -21,11 +22,14 @@ use egui::{Align, Id, Key, Layout, Modifiers, Rect, Ui};
 use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
+use ui_view::Added;
+use ui_view::menu::Choice;
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::elide;
 
 use super::Page;
-use super::added::menu;
+use super::added::menu::Target;
+use super::added::{buttons as own, menu};
 use super::dialog::Confirming;
 use crate::logic::Change;
 
@@ -66,24 +70,15 @@ pub(super) fn favourite(page: &mut Page<'_>, clips: &[ClipId], is_favourite: boo
 pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
     let count = page.state.selection.len();
     let palette = theme::palette(ui.ctx());
-    let order = page.order();
-    let chosen: Vec<ClipId> = page.state.selection.in_order(&order).collect();
-    let is_all_starred = !chosen.is_empty()
-        && chosen
-            .iter()
-            .all(|&clip| page.model.entry(clip).is_some_and(|entry| entry.sidecar.favourite));
+    let picked = crate::ui::card::answer::picked(page);
+    let (chosen, is_all_starred) = (&picked.clips, picked.said.is_all_starred);
     let star_name = if is_all_starred {
         t!("select.unstar_name", count)
     } else {
         t!("select.star_name", count)
     };
     let delete_name = t!("select.delete_name", count);
-    let target = page.places.map(|places| {
-        let (place, model) = (Place::ClipMenu, page.model);
-        let is_saving = chosen.iter().any(|clip| model.is_pending(*clip));
-        menu::Target { places, place, model, clips: &chosen, at: None, is_saving }
-    });
-    let added = target.as_ref().map(menu::Buttons::of);
+    let target = page.places.map(|places| picked.target(places, page.model, None));
     let asked = ui_widgets::within(ui, row, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
@@ -91,26 +86,7 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
             let clear = clear.named(t!("select.clear")).show(ui);
             let delete = Button::danger(t!("select.delete")).head().named(&delete_name).show(ui);
             let star = buttons::favourite(is_all_starred).head().named(&star_name).show(ui);
-            let mut picked = None;
-            // From the right, so the first one stands first.
-            let own: Vec<_> = added.iter().flat_map(menu::Buttons::each).collect();
-            for (index, words, own) in own.into_iter().rev() {
-                let name = match count {
-                    1 => words.name_of_one.clone(),
-                    _ => counted(&words.name_of_many, count),
-                };
-                let name = if name.is_empty() { &words.label } else { &name };
-                let button = Button::secondary(&words.label).tooltip(&words.hint).head();
-                let icon = own.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
-                let button = match icon {
-                    Some(icon) => button.with_icon(icon),
-                    None => button,
-                };
-                let button = button.named(name).show(ui);
-                if button.clicked() {
-                    picked = Some((index, (button.rect, Some(button.id))));
-                }
-            }
+            let picked = target.as_ref().and_then(|target| added(ui, target));
             let left = ui.min_rect().left();
             ((star.clicked(), delete.clicked(), clear.clicked()), picked, left)
         })
@@ -129,16 +105,50 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
         node.set_role(Role::Heading);
         node.set_label(text.as_str());
     });
-    if let (Some((index, owner)), Some(added), Some(target)) = (picked, &added, &target) {
-        added.pick(target, index, owner);
+    if let (Some((choice, owner)), Some(target)) = (picked, &target) {
+        menu::choose(target.places, &choice, owner);
     }
     if star {
-        favourite(page, &chosen, !is_all_starred);
+        favourite(page, chosen, !is_all_starred);
     }
     if delete && !chosen.is_empty() {
-        page.state.confirming = Some(Confirming::new(chosen));
+        page.state.confirming = Some(Confirming::new(chosen.clone()));
     }
     if clear {
         page.state.selection.clear();
     }
+}
+
+/// The add-ons' buttons in the bar, the first one leftmost: what the user picked, and on which.
+fn added(ui: &mut Ui, target: &Target<'_>) -> Option<(Choice, (Rect, Option<Id>))> {
+    let mut all = target.added();
+    all.retain(|added| added.contribution.on_selection.is_some());
+    let mut picked = None;
+    // From the right, so the first one stands first.
+    for row in own::rows(&all, |_| true).into_iter().rev() {
+        let (choice, button) = match &row {
+            Row::One { what, .. } => {
+                let button = button(ui, &what.contribution, target.clips.len());
+                (button.clicked().then(|| target.choice(what)), button)
+            }
+            Row::Group { word, icon, rows, .. } => {
+                let button = own::with_icon(Button::secondary(word).head(), icon.as_ref());
+                own::group(ui, button, rows, &|added: &Added| target.in_bar(added))
+            }
+        };
+        picked = picked.or_else(|| Some((choice?, (button.rect, Some(button.id)))));
+    }
+    picked
+}
+
+/// The button of `own` for a selection of `count` clips.
+fn button(ui: &mut Ui, contribution: &Contribution, count: usize) -> egui::Response {
+    let words = contribution.on_selection.clone().unwrap_or_default();
+    let name = match count {
+        1 => words.name_of_one.clone(),
+        _ => counted(&words.name_of_many, count),
+    };
+    let name = if name.is_empty() { &words.label } else { &name };
+    let button = Button::secondary(&words.label).tooltip(&words.hint).head();
+    own::with_icon(button, contribution.icon.as_ref()).named(name).show(ui)
 }

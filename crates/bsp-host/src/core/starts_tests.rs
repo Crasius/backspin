@@ -4,43 +4,81 @@
 #[path = "../../tests/support/module.rs"]
 mod module;
 
+use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt as _;
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
-use backspin_contract::package::{Package, Permission, Setup};
+use backspin_contract::op::Question;
+use backspin_contract::package::{Package, Permission, Setup, Wish};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_cloud::KeyStore;
-use bsp_ipc::{ClientId, HostClient, PipeEvent};
+use bsp_ipc::{HostClient, HostServer, PipeEvent};
 use bsp_store::packages::{CODE_FILE, PACKAGE_FILE};
 use bsp_wasm::{Engine, Limits};
 
 use bsp_model::time::TimeSpan;
 
+use crate::core::packages::seam;
 use crate::core::{Core, Event, Then};
-use crate::runner::code::Kept;
+use crate::permission;
+use crate::runner::code::{Codes, Kept};
 use crate::runner::mail::Letter;
+use crate::runner::seam as after;
 use crate::scratch::Scratch;
 use crate::{Compile, Launch, Made, RESTS_AFTER, Seams};
 
 struct Here;
 
 impl Compile for Here {
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
-        let module = fs::read(wasm).map_err(|error| error.to_string())?;
-        let made = Engine::new().and_then(|engine| engine.compile(&module));
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let made = Engine::new().and_then(|engine| engine.compile(module));
         fs::write(code, made.map_err(|error| error.to_string())?).map_err(|error| error.to_string())
+    }
+}
+
+/// One that has the module of another version in the package's file by the time it begins.
+struct Late(PathBuf);
+
+impl Compile for Late {
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        fs::write(&self.0, module::showing(2, "")).map_err(|error| error.to_string())?;
+        Here.compile(module, code)
+    }
+}
+
+/// One whose first module is not done before the test lets go of the other end.
+struct Slow(Mutex<Option<Receiver<()>>>);
+
+impl Compile for Slow {
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let first = self.0.lock().ok().and_then(|mut first| first.take());
+        if let Some(first) = first {
+            return first.recv().map_err(|_| "nobody wants it any more".to_owned());
+        }
+        Here.compile(module, code)
     }
 }
 
 /// A host with one package `bad`, that does what `code` says in every call.
 fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
+    with_compiler(name, setup, code, Box::new(Here))
+}
+
+/// [`with_one`] with a compiler of the test's own.
+fn with_compiler(
+    name: &str,
+    setup: Setup,
+    code: &[u8],
+    compiler: Box<dyn Compile>,
+) -> (Scratch, String, Made) {
     let own = Scratch::new(name);
     let folder = own.paths.user_packages_dir().join("bad");
     fs::create_dir_all(&folder).unwrap();
@@ -59,7 +97,7 @@ fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
         paths: own.paths.clone(),
         programs: own.paths.local_dir().join("programs"),
         pipe: pipe.clone(),
-        compiler: Box::new(Here),
+        compiler,
         secrets: Box::new(|_| KeyStore::in_memory()),
         limits: Limits::default(),
         seams: Seams::default(),
@@ -82,6 +120,16 @@ fn window(
     arrived: &Receiver<Event>,
     pipe: &str,
 ) -> (HostClient, Receiver<FromHost>) {
+    line(core, arrived, pipe, Who::App)
+}
+
+/// The line of `who`, whom the host has welcomed, and what it hears from then on.
+fn line(
+    core: &mut Core,
+    arrived: &Receiver<Event>,
+    pipe: &str,
+    who: Who,
+) -> (HostClient, Receiver<FromHost>) {
     let (seen, notices) = channel();
     let app = HostClient::connect(pipe, move |event| {
         if let PipeEvent::Notice(notice) = event {
@@ -89,7 +137,7 @@ fn window(
         }
     });
     let app = app.unwrap();
-    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
+    app.send(&ToHost::Hello { who, contract: CONTRACT, speaks: SPEAKS }).unwrap();
     while core.clients.is_empty() {
         core.take(arrived.recv().unwrap());
     }
@@ -109,8 +157,8 @@ fn an_event_that_woke_an_add_on_waits_for_the_start_that_comes_up() {
     let held = alone(&own.paths.user_packages_dir().join("bad").join(CODE_FILE));
     core.switch("bad", true);
     let clip = Blob(encode(&ClipId(7)));
-    core.publish(topic::CLIP_SAVED, &clip);
-    core.publish(topic::GAME_ENDED, &Blob::default());
+    core.publish(topic::CLIP_SAVED, &clip, None);
+    core.publish(topic::GAME_ENDED, &Blob::default(), None);
 
     let ended = arrived.iter().find(|event| matches!(event, Event::Ended { .. })).unwrap();
     drop(held);
@@ -205,8 +253,27 @@ fn a_late_load_of_a_package_that_was_replaced_is_nobody_elses_code() {
     assert!(load(&core, &core.addons["bad"].code).is_err(), "the new package has no code at all");
 }
 
+/// Regression: a package that was replaced while its code was compiled had the code of the new version
+/// under the name of the old one's bytes, and whoever went back to those ran the new one.
+#[test]
+fn the_code_in_the_cache_is_of_the_bytes_that_name_it() {
+    let own = Scratch::new("late-compiler");
+    let (file, cache) =
+        (own.paths.local_dir().join(CODE_FILE), own.paths.local_dir().join("cache"));
+    let first = module::showing(1, "");
+    fs::write(&file, &first).unwrap();
+    let codes = Codes::new(Engine::new().unwrap(), cache.clone(), Box::new(Late(file.clone())));
+    let package = ("bad", own.paths.local_dir(), false);
+    codes.load(&Kept::new(), package).unwrap();
+    assert_ne!(fs::read(&file).unwrap(), first, "it was replaced meanwhile");
+
+    let made = fs::read_dir(&cache).unwrap().map(|file| fs::read(file.unwrap().path()).unwrap());
+    assert!(made.eq([Engine::new().unwrap().compile(&first).unwrap()]));
+}
+
 /// Regression: the code of an add-on that was switched off stayed until the host ended, and its
-/// file with it.
+/// file with it; and its thread said that it had ended while it still had both, so the files of one
+/// that was removed did not go.
 #[test]
 fn an_add_on_that_is_off_keeps_no_code() {
     let setup = Setup { works_in_background: true, ..Setup::default() };
@@ -217,10 +284,10 @@ fn an_add_on_that_is_off_keeps_no_code() {
     let code = Arc::downgrade(&core.addons["bad"].code);
     assert!(code.upgrade().is_some_and(|code| code.get().is_some()));
 
+    let _held = after::hold();
     core.switch("bad", false);
-    core.take(arrived.iter().find(|event| matches!(event, Event::Ended { .. })).unwrap());
-    let is_there = || code.upgrade().is_some();
-    assert!(!is_there() || !core.leaving.is_empty());
+    arrived.iter().find(|event| matches!(event, Event::Ended { .. })).unwrap();
+    assert!(code.upgrade().is_none());
     assert!(core.addons["bad"].code.get().is_none());
 }
 
@@ -297,48 +364,197 @@ fn a_window_hears_how_an_add_on_stands_before_what_it_shows_then() {
     notices.iter().find(|notice| matches!(notice, FromHost::Shown { .. })).unwrap();
 }
 
-/// A recorder whose line ended says a clip again. It has its answer each time, and add-ons hear of
-/// the clip once.
+/// What an add-on says when it hears of a clip.
+fn heard() -> Vec<FromAddon> {
+    vec![FromAddon::Cancel(Ticket(9))]
+}
+
+/// What a test of a saved clip looks at, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    Heard,
+    Told,
+    Ended,
+}
+
+/// A host with one add-on that listens to clips, does what `it` says when it hears of one and
+/// answers with [`heard`]; and a clip that lies there.
+struct Listens {
+    core: Core,
+    arrived: Receiver<Event>,
+    clip: ClipId,
+    video: PathBuf,
+    recorder: (HostClient, Receiver<FromHost>),
+    host: (Scratch, Sender<Event>, HostServer),
+}
+
+impl Listens {
+    fn new(name: &str, it: &str) -> Self {
+        Self::with_compiler(name, it, Box::new(Here))
+    }
+
+    fn with_compiler(name: &str, it: &str, compiler: Box<dyn Compile>) -> Self {
+        let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
+        let code = module::Module::new(setup.clone()).on("Event", it, heard()).made();
+        let (own, pipe, made) = with_compiler(name, setup, &code, compiler);
+        let Made { mut core, arrived, events, server } = made;
+        let video = own.paths.clips_dir().join("one.mp4");
+        fs::write(video.with_extension("json"), include_str!("../../tests/clip.json")).unwrap();
+        fs::write(&video, [7]).unwrap();
+        let clip = ClipId(0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d);
+        let recorder = line(&mut core, &arrived, &pipe, Who::Recorder);
+        core.switch("bad", true);
+        Self { core, arrived, clip, video, recorder, host: (own, events, server) }
+    }
+
+    /// The recorder says that it wrote the clip.
+    fn is_saved(&mut self) {
+        let recorder = *self.core.clients.keys().next().unwrap();
+        self.core.saved(recorder, self.clip, self.video.clone());
+    }
+
+    /// What happens before `is_it`, which the core has not taken.
+    fn before(&mut self, is_it: impl Fn(&Event) -> bool) -> (Vec<Seen>, Event) {
+        let mut seen = Vec::new();
+        loop {
+            let event = self.arrived.recv().unwrap();
+            if is_it(&event) {
+                return (seen, event);
+            }
+            seen.extend(match &event {
+                Event::Told(_) => Some(Seen::Told),
+                Event::Ended { .. } => Some(Seen::Ended),
+                Event::Said { said, .. } if *said == heard() => Some(Seen::Heard),
+                _ => None,
+            });
+            self.core.take(event);
+        }
+    }
+
+    /// What happens until the add-on is done with everything it was told so far.
+    fn until_done(&mut self) -> Vec<Seen> {
+        self.core.wake("bad", Letter::Message(ToAddon::Changed(Changed::Settings)));
+        let mail = Arc::clone(&self.core.addons["bad"].up.as_ref().unwrap().mail);
+        let is_done = |event: &Event| matches!(event, Event::Quiet { until, .. } if mail.is_quiet_since(*until));
+        self.before(is_done).0
+    }
+
+    /// How often the recorder heard that everybody was told.
+    fn answers(&self) -> usize {
+        let notices = &self.recorder.1;
+        // The word after them says that it has read them.
+        self.core.to_recorder(&FromHost::Release("none".to_owned()));
+        let before = notices.iter().take_while(|own| !matches!(own, FromHost::Release(_)));
+        before.filter(|own| *own == FromHost::Took(self.clip)).count()
+    }
+}
+
+/// A recorder whose line ended says a clip again, also while the first word is on its way. It has its
+/// answer each time it says one that was told, and add-ons hear of the clip once.
 #[test]
 fn a_clip_the_recorder_says_twice_is_told_once() {
-    let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
-    let heard = vec![FromAddon::Cancel(Ticket(9))];
-    let code = module::Module::new(setup.clone()).on("Event", "", heard.clone()).made();
-    let (own, _pipe, made) = with_one("saved-twice", setup, &code);
-    let Made { mut core, arrived, events: _events, server: _server } = made;
-    core.switch("bad", true);
-    let sidecar = include_str!("../../tests/clip.json");
-    let clip = ClipId(0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d);
-    let video = own.paths.clips_dir().join("one.mp4");
-    fs::write(video.with_extension("json"), sidecar).unwrap();
-    fs::write(&video, [7]).unwrap();
+    let mut stage = Listens::new("saved-twice", "");
+    stage.is_saved();
+    stage.is_saved();
+    let (before, told) = stage.before(|event| matches!(event, Event::Told(_)));
+    assert_eq!((before, stage.answers()), (vec![Seen::Heard], 0));
+    stage.core.take(told);
+    assert_eq!(stage.answers(), 1);
+    stage.is_saved();
+    assert_eq!(stage.answers(), 1, "at once");
+    assert_eq!(stage.until_done(), []);
+}
 
-    let mut told = 0;
-    let mut counts = |event: &Event| {
-        told += usize::from(matches!(event, Event::Said { said, .. } if *said == heard));
+/// Regression: the recorder heard that everybody was told of its clip once the word lay in the
+/// mailboxes. A host that ended before an add-on had read its own took the clip along, and no other
+/// host was told of it.
+#[test]
+fn a_clip_counts_as_told_once_its_listener_has_run() {
+    let mut stage = Listens::new("told-late", "");
+    // The first start does not get at its code.
+    let held = alone(&stage.host.0.paths.user_packages_dir().join("bad").join(CODE_FILE));
+    stage.is_saved();
+    let (before, ended) = stage.before(|event| matches!(event, Event::Ended { .. }));
+    assert_eq!((before, stage.answers()), (vec![], 0), "it waits for the next start");
+    drop(held);
+    stage.core.take(ended);
+    let (before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
+    assert_eq!(before, [Seen::Heard]);
+}
+
+/// Regression: a package that was read anew, or came in a new version, took what the one before it had
+/// not heard yet along, and the recorder heard that everybody was told of its clip.
+#[test]
+fn what_an_add_on_did_not_hear_the_one_in_its_place_does() {
+    let (_lets_go, first) = channel();
+    let slow = Box::new(Slow(Mutex::new(Some(first))));
+    let mut stage = Listens::with_compiler("told-replaced", "", slow);
+    stage.is_saved();
+    while stage.core.addons["bad"].up.is_none() {
+        let event = stage.arrived.recv().unwrap();
+        stage.core.take(event);
+    }
+    // The first one still waits for its code.
+    stage.core.reload("bad");
+    let (before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
+    assert_eq!((before, stage.answers()), (vec![Seen::Heard], 0));
+
+    // Off is off: nobody is left who has it to hear.
+    let mut stage = Listens::new("told-off", "");
+    let held = alone(&stage.host.0.paths.user_packages_dir().join("bad").join(CODE_FILE));
+    stage.is_saved();
+    let (_, ended) = stage.before(|event| matches!(event, Event::Ended { .. }));
+    stage.core.switch("bad", false);
+    drop((held, ended));
+    let (before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
+    assert_eq!(before, []);
+}
+
+/// One that ends on a clip has heard of it: the recorder does not wait for it, and its next start is
+/// not told again.
+#[test]
+fn a_listener_that_ends_on_a_clip_was_told_of_it() {
+    let mut stage = Listens::new("told-trap", "unreachable");
+    stage.is_saved();
+    let (before, ended) = stage.before(|event| matches!(event, Event::Ended { .. }));
+    assert_eq!((before, stage.answers()), (vec![Seen::Told], 1));
+    stage.core.take(ended);
+    assert_eq!(stage.until_done(), []);
+}
+
+/// Regression: what the user took back was refused only once it was written down, and a slow disk
+/// gave a running add-on that long.
+#[test]
+fn what_the_user_takes_back_is_refused_before_the_disk_hears_of_it() {
+    let wish = Wish { permission: Permission::Input, reason: "for the test".to_owned() };
+    let setup = Setup { works_in_background: true, permissions: vec![wish], ..Setup::default() };
+    let (_own, _pipe, made) = with_one("refused-first", setup, &module::showing(1, ""));
+    let Made { mut core, arrived: _arrived, events: _events, server: _server } = made;
+    core.switch("bad", true);
+    let own = &core.addons["bad"];
+    let gate = (Arc::clone(&own.package), Arc::clone(&own.refused), Arc::clone(&own.keep));
+    let may_ask = move || {
+        let refused = gate.1.read().unwrap();
+        permission::may_ask(&gate.0, &refused, &gate.2, &Question::AboutInput(ClipId(1)))
     };
-    for _ in 0..2 {
-        core.saved(ClientId::default(), clip, video.clone());
-        loop {
-            let event = arrived.recv().unwrap();
-            counts(&event);
-            let is_answered = matches!(event, Event::Took { .. });
-            core.take(event);
-            if is_answered {
-                break;
-            }
-        }
-    }
-    // The letters are read by the time it is done with all of them.
-    core.wake("bad", Letter::Message(ToAddon::Changed(Changed::Settings)));
-    let mail = Arc::clone(&core.addons["bad"].up.as_ref().unwrap().mail);
-    for event in &arrived {
-        counts(&event);
-        if matches!(event, Event::Quiet { until, .. } if mail.is_quiet_since(until)) {
-            break;
-        }
-    }
-    assert_eq!(told, 1);
+    let may_ask = Rc::new(may_ask);
+    let in_the_write = |core: &mut Core, is_allowed| {
+        let (then, own) = (Rc::new(Cell::new(None)), Rc::clone(&may_ask));
+        let said = Rc::clone(&then);
+        seam::at_the_next_write(move || said.set(Some(own())));
+        core.allow("bad", Permission::Input, is_allowed);
+        (then.get(), may_ask())
+    };
+    assert!(may_ask());
+    assert_eq!(in_the_write(&mut core, false), (Some(false), false));
+    assert_eq!(in_the_write(&mut core, true), (Some(false), true), "given once it is kept");
+
+    let life = Arc::clone(&core.addons["bad"].up.as_ref().unwrap().life);
+    let lives = Rc::new(Cell::new(None));
+    let said = Rc::clone(&lives);
+    seam::at_the_next_write(move || said.set(Some(life.while_living(|| ()).is_some())));
+    core.switch("bad", false);
+    assert_eq!(lives.get(), Some(false), "off at once");
 }
 
 /// The recorder has a line for such an add-on as long as it runs. Without it and without a window

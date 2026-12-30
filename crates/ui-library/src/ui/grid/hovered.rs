@@ -76,7 +76,8 @@ pub(super) fn show(
         (mode, view.preview.as_deref_mut()),
     );
     let clip = entry.id;
-    let many = card::answer::many_of(page, clip, card::answer::many(page));
+    let picked = card::answer::picked(page);
+    let many = card::answer::many_of(page, clip, picked.many());
     // The overlay grows only from a clip whose video is here.
     let about = menu::Facts {
         clip,
@@ -88,7 +89,7 @@ pub(super) fn show(
         is_selected: page.state.selection.contains(clip),
         many,
         copies: view.copies,
-        joined: &card::answer::joined_of(page, clip),
+        joined: card::answer::joined(page, clip, &picked.clips),
         export: card::answer::export_of((view.exports, view.recordings), entry, many),
         added: page.places.map(|places| menu::Added { places, model: page.model }),
     };
@@ -96,13 +97,12 @@ pub(super) fn show(
         card::answer::drag(ui.ctx(), page, clip);
     }
     let has_panel = page.state.details.is_open();
-    let (ask, has_opened) =
-        tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
-    if has_opened {
-        card::answer::opened(page, view, clip);
+    let (ask, opens) = tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
+    if opens {
+        card::answer::opens(page, view, clip);
     }
     if let Some(ask) = ask {
-        answer(ui.ctx(), page, view, (clip, place), ask, layout);
+        answer(ui.ctx(), page, view, (clip, place), &ask, layout);
     }
 }
 

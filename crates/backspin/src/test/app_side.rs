@@ -128,10 +128,7 @@ impl<T: Addon> TestApp<T> {
     }
 
     pub(super) fn answer(&mut self, ticket: Ticket, op: Op, next: &mut VecDeque<ToAddon>) {
-        if let Some(fault) = self.fault(&op) {
-            return next.push_back(ToAddon::Done { ticket, result: Err(fault) });
-        }
-        if let Err(fault) = self.ask_user(&op) {
+        if let Some(fault) = self.fault(&op).or_else(|| self.ask_user(&op).err()) {
             return next.push_back(ToAddon::Done { ticket, result: Err(fault) });
         }
         let mut progress = |data: Blob| next.push_back(ToAddon::Progress { ticket, data });
@@ -148,6 +145,11 @@ impl<T: Addon> TestApp<T> {
             }
             Op::Sleep(span) => {
                 self.asleep.push((self.library.world.now.get() + *span, ticket));
+                return self.open.push((ticket, op));
+            }
+            Op::Point { point, about, .. } => {
+                let given = self.gifts.get(&(point.clone(), about.0.clone()));
+                progress(answer::GIFTS.write(&given.cloned().unwrap_or_default()));
                 return self.open.push((ticket, op));
             }
             Op::Http(_) => {

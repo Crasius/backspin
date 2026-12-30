@@ -4,15 +4,17 @@
 //!
 //! The state stands here; what is done with it, by topic, in the modules: [`packages`] and their
 //! [`starts`], the [`clients`], the [`operations`] of add-ons with their [`interfaces`] and what
-//! they ask the user ([`asks`]), the [`storage`] of those that keep clips elsewhere, and what
-//! changes [`outside`].
+//! they ask the user ([`asks`]), the [`storage`] of those that keep clips elsewhere, who stands
+//! where ([`guests`]), what they give to each other ([`points`]), and what changes [`outside`].
 
 mod asks;
 mod clients;
+mod guests;
 mod interfaces;
 mod operations;
 mod outside;
 mod packages;
+mod points;
 mod starts;
 mod storage;
 mod times;
@@ -21,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use backspin_contract::Blob;
@@ -42,6 +44,7 @@ use crate::manners::{Behave, Stance};
 use crate::net::http;
 use crate::net::places::Places;
 use crate::permission::Hosts;
+use crate::points::Points;
 use crate::runner::clicks::Click;
 use crate::runner::code::Kept;
 use crate::runner::mail::Mail;
@@ -54,6 +57,11 @@ use clients::{Open, Peer};
 use interfaces::Call;
 use operations::Opened;
 
+pub(crate) use guests::Guests;
+#[cfg(feature = "test-support")]
+pub(crate) use guests::guests;
+pub(crate) use outside::Telling;
+pub(crate) use points::is_for_a_point;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};
@@ -125,6 +133,13 @@ pub(crate) enum Event {
         run: u64,
         content: Blob,
     },
+    /// What an add-on gives to a point (`points`).
+    Gave {
+        addon: String,
+        run: u64,
+        view: ViewId,
+        content: Blob,
+    },
     /// A storage does something else now, or (not `is_up`) its engine ended.
     Stored {
         addon: String,
@@ -158,11 +173,8 @@ pub(crate) enum Event {
         client: ClientId,
         result: Result<Box<Found>, String>,
     },
-    /// Everybody who listens was told of this clip of the recorder.
-    Took {
-        client: ClientId,
-        clip: ClipId,
-    },
+    /// Everybody who listens was told of this clip of the recorder ([`Telling`]).
+    Told(ClipId),
     /// A run of a game is over, and its clips are in the library.
     Over(GameRun),
     /// A test moved the clock (`crate::world`).
@@ -195,6 +207,12 @@ struct Own {
 }
 
 impl Own {
+    /// What the user took back is refused from here on, whatever the add-on is doing.
+    fn refuses_now(&self) {
+        let mut gate = self.refused.write().unwrap_or_else(PoisonError::into_inner);
+        gate.clone_from(&self.choice.refused);
+    }
+
     /// What its requests go by; `is_waited_for` as in [`Core::is_waited_for`].
     fn for_requests(&self, is_waited_for: bool) -> http::Own {
         http::Own {
@@ -269,6 +287,7 @@ pub(crate) struct Core {
     asks: HashMap<u64, Ask>,
     jobs: BTreeMap<u64, (Key, JobState)>,
     calls: HashMap<u64, Call>,
+    points: Points<Key>,
     /// What the recorder does right now, by the orders' names.
     orders: HashMap<String, Key>,
     /// The storages of add-ons, by the add-on.
@@ -291,7 +310,7 @@ pub(crate) struct Core {
     /// Runs that are over, until their last clips are in the library.
     ending: Vec<GameRun>,
     /// The clips the recorder named last ([`Core::saved`]).
-    saved: VecDeque<ClipId>,
+    saved: VecDeque<outside::Saved>,
     /// The click behind what an add-on says, while it is read ([`Core::said`]).
     behind: Option<Click>,
     /// Starts that were closed and whose threads have not ended yet.
@@ -326,6 +345,7 @@ impl Core {
             asks: HashMap::new(),
             jobs: BTreeMap::new(),
             calls: HashMap::new(),
+            points: Points::default(),
             orders: HashMap::new(),
             storages: HashMap::new(),
             going: HashSet::new(),
@@ -458,6 +478,11 @@ impl Core {
                     self.declared(&addon, &content);
                 }
             }
+            Event::Gave { addon, run, view, content } => {
+                if self.current(&addon, run).is_some() {
+                    self.gave(view, &content);
+                }
+            }
             Event::Stored { addon, is_up } => self.stored(&addon, is_up),
             Event::StorageGone(addon) => self.storage_gone(&addon),
             Event::Sign { addon, method, args, answer } => {
@@ -473,7 +498,7 @@ impl Core {
             }
             Event::Clips(changed) => self.clips_changed(changed),
             Event::Installed { client, result } => self.installed(client, result),
-            Event::Took { client, clip } => self.send(client, &FromHost::Took(clip)),
+            Event::Told(clip) => self.told_of(clip),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),
             Event::Stop => self.is_over = true,

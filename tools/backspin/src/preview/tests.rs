@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
+use backspin_contract::Blob;
 use backspin_contract::drawing::Color;
-use backspin_contract::place::{Place, Stands};
+use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{
     Cond, Fill, Kind, Node, On, Paint, Reaction, State, TextStyle, Weight, When,
 };
@@ -52,8 +53,7 @@ fn ranks(title: &str) -> Node {
 fn view(name: &str, node: Node) -> View {
     View {
         name: name.into(),
-        place: Place::Page,
-        stands: Stands::Beside,
+        own: Contribution::new("page", Place::Page, "A page"),
         node,
         pose: Pose::default(),
     }
@@ -68,11 +68,19 @@ struct Window {
 impl Window {
     /// The window of one add-on, which has shown nothing yet.
     fn new(size: egui::Vec2, theme: Theme) -> Self {
+        Self::of(&["Ranks"], size, theme)
+    }
+
+    fn of(names: &[&str], size: egui::Vec2, theme: Theme) -> Self {
         let (told, news) = channel();
         let clock = ManualClock::default();
-        let author = Author { id: "ranks".into(), name: "Ranks".into(), folder: PathBuf::new() };
+        let author = |name: &&str| {
+            let (id, name) = (name.to_lowercase(), (*name).to_owned());
+            Author { id, name, folder: PathBuf::new() }
+        };
+        let authors = names.iter().map(author).collect();
         let is_light = theme == Theme::Light;
-        let desk = Desk::new(vec![author], news, Arc::new(clock.clone()), is_light);
+        let desk = Desk::new(authors, news, Arc::new(clock.clone()), is_light);
         let base = if is_light { egui::Theme::Light } else { egui::Theme::Dark };
         let harness = Harness::builder()
             .with_size(size)
@@ -110,9 +118,13 @@ impl Window {
     }
 
     fn built(&mut self, views: Vec<View>, trouble: Option<&str>) {
+        self.built_of(0, views, trouble);
+    }
+
+    fn built_of(&mut self, addon: usize, views: Vec<View>, trouble: Option<&str>) {
         let trouble = trouble.map(str::to_owned);
         let saved = Some(self.clock.now());
-        self.hears(News::Built { of: Of::Addon(0), views, trouble, saved });
+        self.hears(News::Built { of: Of::Addon(addon), views, trouble, saved });
     }
 
     fn sees(&self, words: &str) -> bool {
@@ -267,6 +279,28 @@ fn a_hand_on_a_view_says_what_the_add_on_would_hear() {
     own.click(Role::Button, "Save");
     let told = format!("Click on \"Save\"   {SAVE}");
     assert!(own.harness.query_by_value(&told).is_some(), "at the foot");
+}
+
+#[test]
+fn what_another_add_on_has_in_a_region_stands_there_and_follows_its_saves() {
+    let mut own = Window::of(&["League", "Notes"], SIZE, Theme::Dark);
+    let region = Kind::Region { name: "league/match".into(), subject: Blob::default() };
+    let page = Node { children: vec![text("Match 7"), region.into()], ..Kind::Column.into() };
+    own.built_of(0, vec![view("a match", page)], None);
+    assert!(own.sees("Match 7") && !own.sees("Too early"));
+    let notes = |title| {
+        let place = Place::Region("league/match".into());
+        View { own: Contribution::new("notes", place, ""), ..view("notes", ranks(title)) }
+    };
+    own.built_of(1, vec![notes("Too early")], None);
+    assert!(own.sees("Match 7") && own.sees("Too early"), "both in the view of the first");
+    own.click(Role::Button, "Save");
+    assert!(own.says("Click in the view"), "a hand in it is nothing the first one hears of");
+    own.click(Role::Button, "States");
+    assert!(own.sees("Too early"), "in every state of it");
+    own.click(Role::Button, "States");
+    own.built_of(1, vec![notes("Too greedy")], None);
+    assert!(own.sees("Too greedy") && !own.sees("Too early"));
 }
 
 #[test]

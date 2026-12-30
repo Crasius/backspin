@@ -17,7 +17,7 @@ use std::sync::Arc;
 use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::source::{RemoteSource, StreamSetup, StreamedClip, fetch_layout};
-use bsp_cloud::transfer::Transfer;
+use bsp_cloud::transfer::{Bringing, Transfer};
 use bsp_cloud::wait::StopSignal;
 use bsp_decode::stills;
 use bsp_i18n::{Kept, kept};
@@ -125,7 +125,7 @@ impl Hands<'_> {
         let (pace, progress) =
             (Pace::new(self.site.clock.as_ref(), self.stop), Progress::default());
         Transfer::new(line.as_ref(), &pace, &progress)
-            .download_told(&copy, dest, told)
+            .download(Bringing { copy: &copy, dest, map: None }, told)
             .map(|_proven| ())
             .map_err(|error| kept!("clip.not_downloaded", error = error.words()))
     }

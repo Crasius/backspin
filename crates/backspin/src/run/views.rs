@@ -4,19 +4,15 @@ use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
+use backspin_contract::limits::ANSWERS;
 use backspin_contract::message::{FromAddon, ViewId};
-use backspin_contract::place::Subject;
+use backspin_contract::place::{Stands, Subject};
 use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
 use super::held::{self, Local};
-use super::{Draw, Program, passed_over, spawn, subject, with, working_at};
+use super::{Draw, Program, passed_over, points, spawn, subject, with, working_at};
 use crate::action::Handler;
-
-/// The answers of a view a click still finds its handler in (our own). A view that reads its storage
-/// or a state is drawn several times in a row when a clip is through, before the app has shown one of
-/// them.
-const ANSWERS: usize = 8;
 
 /// A view on the screen.
 pub(super) struct Live {
@@ -25,7 +21,9 @@ pub(super) struct Live {
     /// The method that draws it, for a message to the author; empty where there is none.
     pub(super) method: String,
     /// The area it stands around or instead of, whose parts it can put into its view.
-    pub(super) area: Option<String>,
+    pub(super) area: Option<(String, Stands)>,
+    /// The point it gives to; empty for a view.
+    pub(super) gives_to: String,
     pub(super) draw: Draw,
     pub(super) owner: Rc<dyn Any>,
     pub(super) subject: Rc<Subject>,
@@ -67,6 +65,7 @@ pub(super) fn show(
     let live = Live {
         method: program.method(&contribution).unwrap_or_default(),
         area: program.area(&contribution),
+        gives_to: program.gives_to(&contribution).unwrap_or_default(),
         name: contribution,
         draw,
         owner,
@@ -105,6 +104,8 @@ pub(super) fn hide(program: &Rc<dyn Program>, view: ViewId) {
         own.views.borrow_mut().remove(&view)
     });
     let Some(Live { grips, owner, name, .. }) = gone else { return };
+    points::begins(view);
+    points::ends();
     for (grip, handler) in grips {
         let hand = HandAt { grip, phase: Phase::Cancel, ..HandAt::default() };
         let task = working_at(&name, || handler(&owner, Value::Hand(hand)));
@@ -166,7 +167,9 @@ pub(super) fn draw(view: ViewId) {
         own.reads_words.set(None);
     });
     held::begin_names(view);
+    points::begins(view);
     let mut content = draw(&subject, &mut handlers);
+    points::ends();
     held::end_names(view, &mut content, &mut handlers);
     with(|own| {
         own.drawing.set(None);

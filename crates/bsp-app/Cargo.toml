@@ -35,6 +35,8 @@ bsp-media.workspace = true
 # What add-ons show and ask, from the add-on host (src/app/host/).
 backspin-contract.workspace = true
 ui-view.workspace = true
+# The add-ons' pages that are one entry.
+bsp-groups.workspace = true
 # The GPU the app decodes on follows the settings.
 bsp-decode.workspace = true
 ui-theme.workspace = true
@@ -45,9 +47,8 @@ ui-player.workspace = true
 ui-library.workspace = true
 ui-settings.workspace = true
 ui-editor.workspace = true
-eframe.workspace = true
 egui.workspace = true
-# The pictures of an add-on's package (src/app/host/pictures.rs).
+# The pictures of an add-on's package (src/app/host/pictures.rs) and the app's own mark.
 image.workspace = true
 serde.workspace = true
 # The fields of `ui-state.json` that the app does not read itself.

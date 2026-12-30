@@ -1,6 +1,7 @@
 //! A page with an area, a host that is played, and the add-ons that stand in it.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use backspin_contract::Blob;
@@ -19,8 +20,8 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support;
 
 use crate::Painter;
-use crate::areas::{self, Held, SeenIn, Spot, Surface};
-use crate::places::{Added, Places};
+use crate::areas::{self, Held, SeenIn, Spot, Surface, Walk};
+use crate::places::{Added, Kept, Places};
 use crate::tests::bench::{Host, NothingKept, Painted, Stage, node, on, text};
 
 pub(super) const PLAYER: &str = "backspin/player";
@@ -41,8 +42,12 @@ pub(super) struct Own {
     pub drawn: Vec<(String, Rect)>,
     /// The scope each was drawn in.
     pub scopes: Vec<(String, egui::Id)>,
-    /// What add-ons have on the page's timeline by an older way.
+    /// What add-ons have on the page's timeline by an older way, and what they have so in the player,
+    /// as views of their own.
     pub marks: Vec<Rc<Added>>,
+    pub parts: Vec<Rc<Added>>,
+    /// Whether the page's own player was drawn without the latter.
+    pub is_bare: bool,
     pub clicked: Vec<String>,
     about: About,
     game: Option<String>,
@@ -62,6 +67,7 @@ impl Surface for Own {
             self.clicked.push(area.to_owned());
         }
         if area == PLAYER {
+            self.is_bare = painter.has_moved(PLAYER);
             let line = |up: f32| {
                 let bottom = rect.bottom() - up * LOW;
                 Rect::from_min_max(pos2(rect.left(), bottom - LOW), pos2(rect.right(), bottom))
@@ -73,10 +79,30 @@ impl Surface for Own {
         }
     }
 
+    fn walk(
+        &mut self,
+        ui: &Ui,
+        painter: &mut Painter<'_>,
+        (area, width): (&str, f32),
+        walk: &mut Walk<'_>,
+    ) {
+        if area == PLAYER {
+            let (about, game) = (self.about.clone(), self.game.clone());
+            let spot = Spot { area, about: &about, game: game.as_deref() };
+            for part in [TIMELINE, CONTROLS] {
+                walk.area(ui, painter, self, spot.at(part), width);
+            }
+        }
+    }
+
     fn held(&self, area: &str) -> Vec<Held> {
-        let marks = self.marks.iter().filter(|_| area == TIMELINE);
-        let held = |added| Held { added, about: self.about.clone(), seen_in: SeenIn::Apps };
-        marks.cloned().map(held).collect()
+        let (all, seen_in) = match area {
+            TIMELINE => (&self.marks, SeenIn::Apps),
+            PLAYER => (&self.parts, SeenIn::Itself),
+            _ => return Vec::new(),
+        };
+        let held = |added| Held { added, about: self.about.clone(), seen_in };
+        all.iter().cloned().map(held).collect()
     }
 }
 
@@ -124,6 +150,12 @@ impl Who {
         self
     }
 
+    /// With regions of its own.
+    pub fn opens(mut self, regions: &[&'static str]) -> Self {
+        self.opens = regions.to_vec();
+        self
+    }
+
     fn state(self, condition: Condition) -> AddonState {
         let regions = self.opens.into_iter().map(str::to_owned).collect();
         let contributions = std::iter::once(self.own).chain(self.also).collect();
@@ -142,6 +174,8 @@ pub(super) struct Town {
     pub room: Rect,
     /// The page of an add-on that stands there instead.
     pub page: Option<Added>,
+    /// The page laid itself out for a player so wide first, before it knew the room it has.
+    pub laid_for: Option<f32>,
     /// How many answers there were.
     revision: RefCell<u64>,
     pictures: Painted,
@@ -161,7 +195,10 @@ impl Town {
         }
         let (about, game) = (self.own.about.clone(), self.own.game.clone());
         let spot = Spot { area: PLAYER, about: &about, game: game.as_deref() };
-        areas::keys(ui, &mut painter, PLAYER, &about);
+        if let Some(width) = self.laid_for {
+            areas::resolve(ui, &mut painter, &mut self.own, spot, width);
+        }
+        areas::keys(ui, &mut painter, &mut self.own, spot, self.room.width());
         areas::show(ui, &mut painter, &mut self.own, spot, self.room);
     }
 
@@ -206,12 +243,28 @@ impl Town {
     }
 
     pub fn is_asked(&self, id: &str) -> bool {
-        self.asked(id, |_| true).is_some()
+        self.asked(id, is_for_a_view).is_some()
+    }
+
+    /// `id`, which was asked for it, says whether it is there at all.
+    pub fn is_there(&self, id: &str, is_there: bool) {
+        let content = if is_there { Content::View(Node::default()) } else { Content::Nothing };
+        self.answer(self.asked(id, |own| !is_for_a_view(own)), &content);
+    }
+
+    /// Whether the view `id` was asked for last is closed again.
+    pub fn is_closed(&self, id: &str) -> bool {
+        let view = self.asked(id, is_for_a_view).expect("it was asked");
+        self.host.said.borrow().iter().any(|own| matches!(own, ToHost::Hide(gone) if *gone == view))
+    }
+
+    pub fn is_asked_about(&self, id: &str, about: &About) -> bool {
+        self.asked(id, |own| own == about).is_some()
     }
 
     /// `id` answers what it was asked last.
     pub fn answers(&self, id: &str, content: &Content) {
-        self.answer(self.asked(id, |_| true), content);
+        self.answer(self.asked(id, is_for_a_view), content);
     }
 
     /// `id` answers what it was asked last of this.
@@ -255,17 +308,42 @@ impl Town {
     }
 }
 
+/// Whether what is asked is what the add-on shows, not only whether it is there.
+fn is_for_a_view(about: &About) -> bool {
+    !matches!(about, About::Whether(_))
+}
+
+/// What the app keeps over its restarts.
+#[derive(Clone, Default)]
+pub(super) struct Memory(Rc<RefCell<HashMap<String, Vec<u8>>>>);
+
+impl Kept for Memory {
+    fn load(&self, key: &str) -> Option<Vec<u8>> {
+        self.0.borrow().get(key).cloned()
+    }
+
+    fn keep(&self, key: &str, content: &[u8]) {
+        self.0.borrow_mut().insert(key.to_owned(), content.to_vec());
+    }
+}
+
 pub(super) type Page = Harness<'static, Town>;
 
 /// The page before there is any add-on.
 pub(super) fn page() -> Page {
+    page_that(Box::new(NothingKept))
+}
+
+/// The same in an app that keeps this.
+pub(super) fn page_that(kept: Box<dyn Kept>) -> Page {
     let host = Host::default();
-    let places = Rc::new(Places::new(Box::new(host.clone()), Box::new(NothingKept)));
+    let places = Rc::new(Places::new(Box::new(host.clone()), kept));
     let about = About::Clip(ClipId(1));
     let own = Own { about, game: Some("league".to_owned()), ..Own::default() };
     let (pictures, parts) = (Painted::default(), Stage::default());
     let (room, revision) = (Rect::NOTHING, RefCell::default());
-    let town = Town { host, places, own, room, page: None, revision, pictures, parts };
+    let (page, laid_for) = (None, None);
+    let town = Town { host, places, own, room, page, laid_for, revision, pictures, parts };
     let mut page = Harness::builder()
         .with_size(vec2(600.0, 400.0))
         .with_step_dt(STEP)
@@ -307,7 +385,12 @@ pub(super) fn original() -> Node {
 }
 
 pub(super) fn region(name: &str) -> Node {
-    node(Kind::Region { name: name.to_owned(), subject: Blob::default() }, Vec::new())
+    with(name, Vec::new())
+}
+
+/// A region with what stands there by itself.
+pub(super) fn with(name: &str, inside: Vec<Node>) -> Node {
+    node(Kind::Region { name: name.to_owned(), subject: Blob::default() }, inside)
 }
 
 pub(super) fn column(all: Vec<Node>) -> Node {

@@ -129,7 +129,9 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Item { .. } => items::wide(view, ui, node),
             Kind::Setting { .. } => settings::wide(view, ui, node, id),
             Kind::Sentence { .. } => sentence::wide(view, ui, node, id),
-            Kind::Region { .. } | Kind::Original => region::wide(view, ui, node, id),
+            Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
+                region::wide(view, ui, node, id)
+            }
             _ => controls::size(ui, node).x,
         }
     }
@@ -148,13 +150,20 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Clips { clips, in_one_line } => {
                 view.stage.painter.parts.clips_height(ui.ctx(), clips, *in_one_line, width)
             }
-            Kind::Region { .. } | Kind::Original => region::high(view, ui, (node, id), width),
+            Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
+                region::high(view, ui, (node, id), width)
+            }
             _ => controls::size(ui, node).y,
         }
     }
 
     fn own_gives_way(view: &mut View<'d, Self>, ui: &Ui, node: &'d Node) -> bool {
-        region::fills(view, ui, node)
+        if !matches!(node.kind, Kind::Item { .. }) {
+            return region::fills(view, ui, node);
+        }
+        let id = view.stage.id_in_view(node);
+        !items::is_folded(view, ui, node, id)
+            && node.children.iter().any(|own| view.gives_way(ui, own))
     }
 
     fn own(view: &mut View<'d, Self>, ui: &mut Ui, node: &'d Node, id: Id, own: Rect) {
@@ -197,7 +206,9 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Player(clip) => {
                 ui_widgets::within(ui, own, |ui| view.stage.painter.parts.player(ui, *clip));
             }
-            Kind::Region { .. } | Kind::Original => region::draw(view, ui, (node, id), own),
+            Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
+                region::draw(view, ui, (node, id), own);
+            }
             // The core draws these.
             Kind::Nothing
             | Kind::Newer
@@ -213,6 +224,8 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             | Kind::Scroll
             | Kind::Card
             | Kind::Section { .. }
+            | Kind::Titled { .. }
+            | Kind::Arranged(_)
             | Kind::Columns { .. }
             | Kind::Setting { .. }
             | Kind::Figures(_)

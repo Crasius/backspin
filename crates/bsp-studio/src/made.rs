@@ -15,24 +15,23 @@
 //! tags and mouse and key track, under a new id and title.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io;
 use std::path::Path;
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::op::{Compose, Cover, FaultKind, Track};
-use bsp_ipc::{MEDIA_ARG, MEDIA_WHOLE, MediaNotice};
+use bsp_ipc::{MEDIA_WHOLE, MediaNotice, ToWorker};
 use bsp_model::clip::{AudioTrackInfo, ClipKind, ClipMarker, MarkerKind, SIDECAR_VERSION, Sidecar};
 use bsp_model::game::GameId;
 use bsp_model::ids;
 use bsp_model::media_job::{ComposeCover, ComposeJob, ComposePart, MediaJob, MediaMade};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{ClipEntry, ClipName, input};
+use bsp_store::library::{ClipEntry, ClipName, input, write_new};
 
 use crate::pictures;
 use crate::worker;
-use crate::{Result, Scratch, Studio, Work, failed, fault};
+use crate::{Result, Scratch, Studio, Work, failed, fault, is_of};
 
 /// What the worker writes every sound track as.
 const SOUND: (u32, u8) = (48_000, 2);
@@ -148,7 +147,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         tracks,
         fade_out: time(compose.fade_out),
     });
-    let made = media(studio, (&job, Some(&name)), work)?;
+    let made = media(studio, (job, Some(&name)), &clips, work)?;
     measured(&mut sidecar, &made);
     sidecar.kinds = kinds(&clips);
     sidecar.keep_markers(moments(&clips, &made));
@@ -179,45 +178,45 @@ pub(crate) fn copied(
     let name = studio.library.place(&sidecar);
     let name = name.map_err(|error| failed("The new clip has no place", &error))?;
     let destination = name.video();
-    let made = media(studio, (&job(destination), Some(&name)), work)?;
+    let of = std::slice::from_ref(clip);
+    let made = media(studio, (job(destination), Some(&name)), of, work)?;
     measured(&mut sidecar, &made);
-    let track = copied_track(clip, destination).unwrap_or_else(|error| {
+    let mut track = input::Source::of(studio.library.catalogue(), clip.id, &clip.video_path);
+    let copy = copied_track(&mut track, destination).unwrap_or_else(|error| {
         tracing::warn!("studio: a copy has no input track: {error}");
         None
     });
-    add(studio, sidecar, (destination, &made), None, track)
+    add(studio, sidecar, (destination, &made), None, Some((&mut track, copy)))
 }
 
-/// A copy of the input track of `clip` for its copy at `destination`; `None` when it has none.
-fn copied_track(clip: &ClipEntry, destination: &Path) -> io::Result<Option<input::Part>> {
-    let mut track = match File::open(input::input_path(&clip.video_path)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        track => track?,
-    };
-    let part = input::Part::of((clip.id, &clip.video_path, &track), destination)?;
-    io::copy(&mut track, &mut File::create(part.file())?)?;
+/// A copy of the input track `track` for a clip's copy at `destination`; `None` when it has none.
+fn copied_track(track: &mut input::Source, destination: &Path) -> io::Result<Option<input::Part>> {
+    let Some(mut track) = track.track()? else { return Ok(None) };
+    let part = input::Part::new(destination)?;
+    io::copy(&mut track, &mut part.file())?;
     Ok(Some(part))
 }
 
-/// Runs `job` in the worker, which holds the name of the clip it writes.
+/// Runs `job` of `clips` in the worker, which holds the name of the clip it writes. What it made of
+/// another clip goes.
 pub(crate) fn media(
     studio: &Studio,
-    (job, name): (&MediaJob, Option<&ClipName>),
+    (job, name): (MediaJob, Option<&ClipName>),
+    clips: &[ClipEntry],
     work: Work<'_>,
 ) -> Result<MediaMade> {
-    let text = job.to_json().map_err(|error| failed("The job", &error))?;
-    let file = studio.scratch(work.addon, "json")?;
-    worker::run(&*studio.program, (MEDIA_ARG, &text, &file), name, work.cancel, &mut |line| {
-        match MediaNotice::from_line(line)? {
-            MediaNotice::Progress(done) => {
-                #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]
-                (work.told)(done.min(MEDIA_WHOLE) as f32 / MEDIA_WHOLE as f32);
-                None
-            }
-            MediaNotice::Made(made) => Some(Ok(made)),
-            MediaNotice::Failed { reason, detail } => Some(Err((reason, detail))),
+    let job = (ToWorker::Media(job), name);
+    let made = worker::run(&*studio.program, job, work.cancel, &mut |notice| match notice {
+        MediaNotice::Progress(done) => {
+            #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]
+            (work.told)(done.min(MEDIA_WHOLE) as f32 / MEDIA_WHOLE as f32);
+            None
         }
-    })
+        MediaNotice::Made(made) => Some(Ok(made)),
+        MediaNotice::Failed { reason, detail } => Some(Err((reason, detail))),
+    })?;
+    is_of(clips).inspect_err(|_| drop(name.map(|name| Scratch(name.video().to_path_buf()))))?;
+    Ok(made)
 }
 
 /// Puts the new clip into the library: `shown` as its picture, then the sidecar, with which it
@@ -227,7 +226,7 @@ fn add(
     sidecar: Sidecar,
     (video, made): (&Path, &MediaMade),
     shown: Option<&[u8]>,
-    track: Option<input::Part>,
+    track: Option<(&mut input::Source, Option<input::Part>)>,
 ) -> Result<ClipId> {
     if let Some(shown) = shown {
         let stamp = Stamp { moment: picture::moment(&sidecar), video_bytes: made.bytes.as_bytes() };
@@ -239,7 +238,11 @@ fn add(
             tracing::warn!("studio: the cover is not the clip's picture: {error}");
         }
     }
-    match input::write_new_with(sidecar, video, track) {
+    let written = match track {
+        Some(track) => input::write_new_with(sidecar, video, track),
+        None => write_new(&sidecar, video),
+    };
+    match written {
         Ok(entry) => {
             let id = ClipId(entry.id.as_u128());
             studio.library.added(entry);

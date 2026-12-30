@@ -14,6 +14,7 @@ use backspin_contract::package::{
 };
 use backspin_contract::place::{Wall, WallFilter};
 use backspin_contract::storage::{Plays, StorageState};
+use backspin_contract::view::Guest;
 use backspin_contract::{Blob, decode};
 
 use crate::input;
@@ -62,6 +63,8 @@ pub(super) struct Library {
     pub(super) storage: RefCell<Option<Box<StorageState>>>,
     /// What links to its clips play.
     pub(super) plays: RefCell<BTreeMap<ClipId, Plays>>,
+    /// Who stands in its regions and in the areas it replaces.
+    pub(super) guests: RefCell<BTreeMap<String, Vec<Guest>>>,
     /// What `setup` asks for.
     pub(super) may: RefCell<Vec<Permission>>,
     /// The clips of every wall the test showed, the first one with the number 1.
@@ -171,6 +174,9 @@ impl Library {
             Question::OnWall { wall, first, count } => {
                 Answer::OnWall(self.on_wall(wall, first as usize, count as usize))
             }
+            Question::Guests(name) => {
+                Answer::Guests(self.guests.borrow().get(&name).cloned().unwrap_or_default())
+            }
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))
@@ -205,12 +211,12 @@ impl Library {
         Wall { id: walls.len() as u64, filter, count, all }
     }
 
-    fn on_wall(&self, wall: u64, first: usize, count: usize) -> Vec<Clip> {
+    fn on_wall(&self, wall: u64, first: usize, count: usize) -> Vec<Option<Clip>> {
         let walls = self.walls.borrow();
         let own = usize::try_from(wall).ok().and_then(|own| walls.get(own.checked_sub(1)?));
         let ids = own.into_iter().flatten().skip(first).take(count);
         let clips = self.world.clips.borrow();
-        ids.filter_map(|id| clips.iter().find(|clip| clip.id == *id)).cloned().collect()
+        ids.map(|id| clips.iter().find(|clip| clip.id == *id).cloned()).collect()
     }
 
     pub(super) fn find(&self, query: &Query) -> Vec<Clip> {

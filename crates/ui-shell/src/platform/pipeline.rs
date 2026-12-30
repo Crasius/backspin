@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_RENDER_TARGET_BLEND_DESC, D3D11_USAGE_DEFAULT, D3D11_VIEWPORT, ID3D11BlendState,
     ID3D11Buffer, ID3D11ClassInstance, ID3D11ClassLinkage, ID3D11DepthStencilState,
     ID3D11DepthStencilView, ID3D11InputLayout, ID3D11PixelShader, ID3D11RasterizerState,
-    ID3D11RenderTargetView, ID3D11VertexShader,
+    ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_FLOAT,
@@ -22,7 +22,6 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::core::{PCSTR, s};
 
 use super::meshes::Place;
-use super::pictures::Picture;
 use super::{Card, byte_size_of};
 use crate::error::{CallContext as _, DrawError, created};
 use crate::shaders;
@@ -55,7 +54,7 @@ impl Pipeline {
     pub(crate) fn new(card: &Card, pixel: &[u8]) -> Result<Self, DrawError> {
         Ok(Self {
             layout: layout(card)?,
-            corner: corner_shader(card)?,
+            corner: vertex_shader(card, shaders::CORNER)?,
             pixel: pixel_shader(card, pixel)?,
             over: blend_state(card, Blend::Over)?,
             clear: blend_state(card, Blend::Clear)?,
@@ -144,12 +143,16 @@ pub(crate) fn clip(card: &Card, area: RECT) {
     unsafe { card.context.RSSetScissorRects(Some(&[area])) };
 }
 
-/// The next draws read `picture`.
-pub(crate) fn bind_picture(card: &Card, picture: &Picture) {
-    // SAFETY: a view of this device, held by the picture beyond the draws of the frame.
-    unsafe { card.context.PSSetShaderResources(0, Some(&picture.view)) };
+/// The next draws read the picture of `view`.
+pub(crate) fn bind_picture(
+    card: &Card,
+    view: &Slot<ID3D11ShaderResourceView>,
+    sampler: &Slot<ID3D11SamplerState>,
+) {
+    // SAFETY: a view of this device, held by its owner beyond the draws of the frame.
+    unsafe { card.context.PSSetShaderResources(0, Some(view)) };
     // SAFETY: a sampler of this device, held likewise.
-    unsafe { card.context.PSSetSamplers(0, Some(&picture.sampler)) };
+    unsafe { card.context.PSSetSamplers(0, Some(sampler)) };
 }
 
 /// Draws the triangles at `place` in the bound buffers.
@@ -159,22 +162,18 @@ pub(crate) fn draw(card: &Card, place: Place) {
     unsafe { card.context.DrawIndexed(place.indices, place.first_index, place.first_vertex) };
 }
 
-fn corner_shader(card: &Card) -> Result<ID3D11VertexShader, DrawError> {
+pub(super) fn vertex_shader(card: &Card, code: &[u8]) -> Result<ID3D11VertexShader, DrawError> {
     let mut made = None;
     // SAFETY: bytecode of ours, which the runtime checks before it reads it as a shader; no class
     // linkage; the out pointer is a valid local.
     unsafe {
-        card.device.CreateVertexShader(
-            shaders::CORNER,
-            None::<&ID3D11ClassLinkage>,
-            Some(&raw mut made),
-        )
+        card.device.CreateVertexShader(code, None::<&ID3D11ClassLinkage>, Some(&raw mut made))
     }
     .context("CreateVertexShader")?;
     created("CreateVertexShader", made)
 }
 
-fn pixel_shader(card: &Card, code: &[u8]) -> Result<ID3D11PixelShader, DrawError> {
+pub(super) fn pixel_shader(card: &Card, code: &[u8]) -> Result<ID3D11PixelShader, DrawError> {
     let mut made = None;
     // SAFETY: as for the corners' shader.
     unsafe {

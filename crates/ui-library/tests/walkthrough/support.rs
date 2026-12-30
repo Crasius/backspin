@@ -38,11 +38,11 @@ use egui_kittest::kittest::Queryable;
 use ui_base::runtime::{Background, WORKER_THREADS};
 use ui_library::logic::filter::Filter;
 use ui_library::{
-    Action, Copies, DrawnCard, HoverPreview, Library, Live, Offer, PictureSource, Sources,
+    Action, Copies, DrawnCard, HoverPreview, Library, Live, Offer, PictureSource, Sources, Storage,
     Unplayable, View,
 };
 use ui_theme::keys;
-use ui_theme::test_support::wait::Wakes;
+use ui_theme::test_support::wait::{Wakes, is_at_once};
 use ui_theme::toasts::Toasts;
 use ui_view::Places;
 
@@ -377,6 +377,9 @@ pub struct FakeCopies {
     pub live: HashMap<ClipId, Live>,
     pub unreachable: HashMap<ClipId, String>,
     pub offers: HashMap<ClipId, Vec<Offer>>,
+    pub storages: Vec<Storage>,
+    /// The storages whose answer is still on its way.
+    pub slow: Vec<String>,
 }
 
 impl Copies for FakeCopies {
@@ -393,8 +396,12 @@ impl Copies for FakeCopies {
     }
 
     /// The add-on answered for every clip that has entries here.
-    fn answered(&self, _addon: &str, clip: ClipId) -> bool {
-        self.offers.contains_key(&clip)
+    fn answered(&self, addon: &str, clip: ClipId) -> bool {
+        self.offers.contains_key(&clip) && !self.slow.iter().any(|slow| slow == addon)
+    }
+
+    fn storages(&self) -> Vec<Storage> {
+        self.storages.clone()
     }
 }
 
@@ -502,7 +509,7 @@ impl App {
         let background = app.background.get_or_insert_with(|| {
             let wake = app.wakes.wake();
             ui.ctx().set_repaint_observer(move |info| {
-                if info.delay.is_zero() {
+                if is_at_once(&info) {
                     wake();
                 }
             });

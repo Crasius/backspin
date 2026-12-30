@@ -1,4 +1,5 @@
-//! The export's encoder: pictures made on the card in, the target's codec out, into the spool.
+//! The export's encoder: pictures made on the card in, the target's codec out, on their way into the
+//! spool.
 //!
 //! - **The stream.** The hardware encoder through `bsp-encode`, on the adapter vendor's native
 //!   SDK (`bsp_encode::backend_of`): NVENC, AMF or oneVPL. The codec, the size, the
@@ -32,9 +33,9 @@ use bsp_model::settings::{RateControl, SharpRegions};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{FrameRate, FrameSize};
 
+use super::beside::Packets;
 use crate::export::ExportError;
 use crate::export::control::Turn;
-use crate::export::spool::Spool;
 
 /// The textures beyond the ones the encoder holds: the one being written and one spare.
 const SPARE_TEXTURES: usize = 2;
@@ -113,15 +114,15 @@ impl Stage {
         self.encoder.sequence_header().map_err(|e| encoder_failed(&e))
     }
 
-    /// Encodes the picture `draw` makes in the texture it gets as the next frame; finished packets go
-    /// into `spool`.
+    /// Encodes the picture `draw` makes in the texture it gets as the next frame; finished frames go
+    /// to `packets`.
     pub(crate) fn encode(
         &mut self,
         draw: impl FnOnce(&GpuDevice, &OutputTexture) -> Result<(), GpuError>,
-        spool: &mut Spool,
+        packets: &Packets,
         (clock, turn): Watch<'_>,
     ) -> Result<(), ExportError> {
-        let lease = self.free_texture(spool, (clock, turn))?;
+        let lease = self.free_texture(packets, (clock, turn))?;
         draw(&self.device, lease.texture())?;
         let slot = self.inputs.get_mut(lease.index()).ok_or(ExportError::Picture("a pool slot"))?;
         let input = if let Some(input) = *slot {
@@ -136,7 +137,7 @@ impl Stage {
             let outcome = self.encoder.submit(input, pts, KeyframeRequest::Auto);
             match outcome.map_err(|e| encoder_failed(&e))? {
                 SubmitOutcome::Submitted => break,
-                SubmitOutcome::Busy => self.drain(DrainWait::Oldest(ROUND), spool)?,
+                SubmitOutcome::Busy => _ = self.drain(DrainWait::Oldest(ROUND), packets)?,
             }
             turn.check()?;
             if clock.now().since(started) > STALL {
@@ -145,27 +146,31 @@ impl Stage {
         }
         self.submitted += 1;
         self.held.push((lease, input));
-        self.drain(DrainWait::Never, spool)
+        self.drain(DrainWait::Never, packets).map(drop)
     }
 
-    /// Ends the stream: every frame still in the encoder goes into `spool`.
-    pub(crate) fn finish(self, spool: &mut Spool) -> Result<(), ExportError> {
+    /// Ends the stream: every frame still in the encoder goes to `packets`.
+    pub(crate) fn finish(mut self, packets: &Packets, turn: &Turn<'_>) -> Result<(), ExportError> {
+        // In rounds, as every wait: the end itself waits for all that is left in one go.
+        while self.drain(DrainWait::Oldest(ROUND), packets)? > 0 {
+            turn.check()?;
+        }
         let Self { encoder, held, .. } = self;
         let mut written = Ok(());
         let finished = encoder.finish(|packet| {
             if written.is_ok() {
-                written = spool.push(packet.data, packet.keyframe);
+                written = packets.push(packet.data, packet.keyframe);
             }
         });
         drop(held);
         finished.map_err(|e| encoder_failed(&e))?;
-        written.map_err(ExportError::Write)
+        written
     }
 
     /// A texture the encoder does not read, waiting for one if all are in flight.
     fn free_texture(
         &mut self,
-        spool: &mut Spool,
+        packets: &Packets,
         (clock, turn): Watch<'_>,
     ) -> Result<Lease<OutputTexture>, ExportError> {
         let started = clock.now();
@@ -175,7 +180,7 @@ impl Stage {
             if let Some(lease) = self.pool.acquire() {
                 return Ok(lease);
             }
-            self.drain(DrainWait::Oldest(ROUND), spool)?;
+            self.drain(DrainWait::Oldest(ROUND), packets)?;
             turn.check()?;
             if clock.now().since(started) > STALL {
                 return Err(ExportError::Encoder("the encoder kept every texture".to_owned()));
@@ -183,14 +188,15 @@ impl Stage {
         }
     }
 
-    fn drain(&mut self, wait: DrainWait, spool: &mut Spool) -> Result<(), ExportError> {
+    /// Hands on the frames that are done, and says how many.
+    fn drain(&mut self, wait: DrainWait, packets: &Packets) -> Result<usize, ExportError> {
         let mut written = Ok(());
         let drained = self.encoder.drain(wait, |packet| {
             if written.is_ok() {
-                written = spool.push(packet.data, packet.keyframe);
+                written = packets.push(packet.data, packet.keyframe);
             }
         });
-        drained.map_err(|e| encoder_failed(&e))?;
-        written.map_err(ExportError::Write)
+        let drained = drained.map_err(|e| encoder_failed(&e))?;
+        written.map(|()| drained)
     }
 }

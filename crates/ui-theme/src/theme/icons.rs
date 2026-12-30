@@ -69,7 +69,7 @@ mod raster;
 
 use bsp_i18n::t;
 
-pub use raster::paint;
+pub use raster::{forget, paint};
 
 /// A dropdown's chevron.
 pub const SIZE_SMALL: f32 = super::tokens::ICON_SMALL;

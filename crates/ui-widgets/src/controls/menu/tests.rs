@@ -1,4 +1,6 @@
-use std::cell::Cell;
+mod deep;
+
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Sense, pos2, vec2};
@@ -13,12 +15,14 @@ use super::{
 };
 use crate::controls::buttons::Button;
 
-const ENTRIES: [Entry<'static>; 4] = [
-    Entry::item("Show in folder").with_icon(icons::FOLDER_OPEN),
-    Entry::item("Copy path").with_icon(icons::COPY),
-    Entry::Separator,
-    Entry::item("Delete clip").with_icon(icons::TRASH),
-];
+fn entries() -> [Entry<'static>; 4] {
+    [
+        Entry::item("Show in folder").with_icon(icons::FOLDER_OPEN),
+        Entry::item("Copy path").with_icon(icons::COPY),
+        Entry::Separator,
+        Entry::item("Delete clip").with_icon(icons::TRASH),
+    ]
+}
 
 fn harness<'a>(app: impl FnMut(&mut egui::Ui) + 'a) -> Harness<'a> {
     Harness::builder()
@@ -48,8 +52,9 @@ fn a_secondary_click_opens_the_menu_at_the_pointer_inside_the_window() {
     let shared = chosen.clone();
     let mut harness = harness(move |ui| {
         let owner = ui.allocate_response(ui.available_size(), Sense::click());
-        let entries = [ENTRIES[0], ENTRIES[1].shortcut("Ctrl+C"), ENTRIES[2], ENTRIES[3].danger()];
-        if let Some(index) = context_menu(ui, &owner, &entries) {
+        let [show, copy, line, delete] = entries();
+        let entries = [show, copy.shortcut("Ctrl+C"), line, delete.danger()];
+        if let Some(index) = context_menu(ui, &owner, entries) {
             shared.set(Some(index));
         }
     });
@@ -85,7 +90,7 @@ fn the_keyboard_opens_it_below_the_owner_with_the_first_item_focused() {
         if owner.clicked() {
             toggle_below(ui, &owner);
         }
-        context_menu(ui, &owner, &ENTRIES);
+        context_menu(ui, &owner, entries());
         let first = item_id(menu_id(&owner), 0);
         shared.set(ui.ctx().memory(|memory| memory.has_focus(first)));
     });
@@ -135,7 +140,7 @@ fn a_press_outside_the_windows_frame_and_a_lost_focus_close_the_menu() {
         if owner.clicked() {
             toggle_below(ui, &owner);
         }
-        context_menu(ui, &owner, &ENTRIES);
+        context_menu(ui, &owner, entries());
     });
     harness.run();
     let is_open = |harness: &Harness<'_>| harness.query_by_label("Copy path").is_some();
@@ -184,7 +189,7 @@ fn a_press_outside_the_windows_frame_and_a_lost_focus_close_the_menu() {
 fn a_press_on_the_owner_closes_a_menu_opened_at_the_pointer() {
     let mut harness = harness(|ui| {
         let (_, owner) = ui.allocate_exact_size(vec2(380.0, 280.0), Sense::click());
-        context_menu(ui, &owner, &ENTRIES);
+        context_menu(ui, &owner, entries());
     });
     harness.run();
     secondary_click(&harness, pos2(40.0, 40.0));
@@ -221,7 +226,7 @@ fn presets() -> [Entry<'static>; 5] {
 /// Export have the focus.
 #[derive(Default)]
 struct Seen {
-    pick: Cell<Option<Pick>>,
+    pick: RefCell<Option<Pick>>,
     sub_first_focused: Cell<bool>,
     export_focused: Cell<bool>,
 }
@@ -239,17 +244,16 @@ fn export_menu() -> (Harness<'static>, Rc<Seen>) {
         })
         .build_ui(move |ui| {
             let owner = Button::icon(icons::DOTS_THREE, "More").show(ui);
-            let entries = presets();
-            let sub = Menu::new(&entries).note("Re-encodes a copy into the Exports folder.");
+            let sub = Menu::new(presets()).note("Re-encodes a copy into the Exports folder.");
             let menu = [
                 Entry::item("Play").shortcut("Enter"),
                 Entry::item("Copy file").shortcut("Ctrl+C"),
-                Entry::item("Export").shortcut("X").submenu(&sub),
+                Entry::item("Export").shortcut("X").submenu(sub),
                 Entry::Separator,
                 Entry::item("Delete").shortcut("Del").danger(),
             ];
-            if let Some(pick) = show(ui, &owner, &Menu::new(&menu)) {
-                shared.pick.set(Some(pick));
+            if let Some(pick) = show(ui, &owner, &Menu::new(menu)) {
+                shared.pick.replace(Some(pick));
             }
             let id = menu_id(&owner);
             let focused = |item| ui.ctx().memory(|memory| memory.has_focus(item));
@@ -293,7 +297,7 @@ fn a_sub_menu_opens_on_right_and_closes_on_left_and_escape() {
     assert!(harness.query_by_label("Play").is_some(), "the menu stays open");
     press_key(&mut harness, Key::Escape);
     assert!(harness.query_by_label("Play").is_none(), "a second Escape closes the menu");
-    assert_eq!(seen.pick.get(), None, "nothing was chosen");
+    assert_eq!(*seen.pick.borrow(), None, "nothing was chosen");
 }
 
 #[test]
@@ -313,7 +317,7 @@ fn a_sub_menu_opens_on_hover_and_a_digit_picks_its_entry() {
     harness.run();
     assert!(harness.query_by_label("Compact").is_some(), "the pointer on the sub menu keeps it");
     press_key(&mut harness, Key::Num2);
-    assert_eq!(seen.pick.get(), Some(Pick { entry: 2, sub: Some(1) }), "2 is YouTube");
+    assert_eq!(*seen.pick.borrow(), Some(Pick(vec![2, 1])), "2 is YouTube");
     assert!(harness.query_by_label("Play").is_none(), "a pick closes the menu");
 }
 
@@ -321,54 +325,53 @@ fn a_sub_menu_opens_on_hover_and_a_digit_picks_its_entry() {
 /// open what stands beside it.
 #[test]
 fn an_entry_with_variants_is_picked_itself_or_as_one_of_them() {
-    let picked = Rc::new(Cell::new(None));
+    let picked = Rc::new(RefCell::new(None));
     let shared = Rc::clone(&picked);
     let mut harness = harness(move |ui| {
         let owner = Button::icon(icons::DOTS_THREE, "More").show(ui);
-        let variants = [Entry::check("Original", true), Entry::check("Small", false)];
-        let sub = Menu::new(&variants);
-        let menu = [Entry::item("Share link").variants(&sub), Entry::item("Copy file")];
-        if let Some(pick) = show(ui, &owner, &Menu::new(&menu)) {
-            shared.set(Some(pick));
+        let sub = Menu::new([Entry::check("Original", true), Entry::check("Small", false)]);
+        let menu = [Entry::item("Share link").variants(sub), Entry::item("Copy file")];
+        if let Some(pick) = show(ui, &owner, &Menu::new(menu)) {
+            shared.replace(Some(pick));
         }
     });
     // Room for the sub menu beside its item.
     harness.set_size(vec2(900.0, 500.0));
     harness.run();
     let open = |harness: &mut Harness<'_>| {
-        picked.set(None);
+        picked.replace(None);
         harness.get_by_label("More").focus();
         harness.run();
         harness.key_press_modifiers(Modifiers::SHIFT, Key::F10);
         harness.run();
     };
-    let itself = Some(Pick { entry: 0, sub: None });
+    let itself = Some(Pick(vec![0]));
     open(&mut harness);
     press_key(&mut harness, Key::Enter);
-    assert_eq!(picked.get(), itself);
+    assert_eq!(*picked.borrow(), itself);
     open(&mut harness);
     press_key(&mut harness, Key::ArrowRight);
     press_key(&mut harness, Key::ArrowDown);
     press_key(&mut harness, Key::Enter);
-    assert_eq!(picked.get(), Some(Pick { entry: 0, sub: Some(1) }));
+    assert_eq!(*picked.borrow(), Some(Pick(vec![0, 1])));
     open(&mut harness);
     harness.get_by_label("Share link").hover();
     harness.run();
     assert!(harness.query_by_label("Small").is_some(), "the pointer shows the variants");
     harness.get_by_label("Share link").click();
     harness.run();
-    assert_eq!(picked.get(), itself, "one click");
+    assert_eq!(*picked.borrow(), itself, "one click");
     assert!(harness.query_by_label("Small").is_none(), "and the menu is closed");
 }
 
 #[test]
-fn a_click_in_the_sub_menu_picks_and_the_old_call_ignores_it() {
+fn a_click_in_the_sub_menu_picks() {
     let (mut harness, seen) = export_menu();
     harness.get_by_label("Export").click();
     harness.run();
     harness.get_by_label("Discord").click();
     harness.run();
-    assert_eq!(seen.pick.get(), Some(Pick { entry: 2, sub: Some(0) }));
+    assert_eq!(*seen.pick.borrow(), Some(Pick(vec![2, 0])));
     assert_eq!(digit_pick(&presets(), 3), Some(2), "3 stands at Compact");
     assert_eq!(digit_pick(&presets(), 4), None, "no preset has 4");
     let disabled = [Entry::item("Discord").digit(1).disabled_because("Too long for 20 MB.")];

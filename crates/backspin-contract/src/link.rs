@@ -40,8 +40,8 @@ pub const GAME_ASK: &str = "ask";
 pub enum About {
     #[default]
     None,
-    /// Only whether it is there now ([`crate::place::Subject::Whether`]).
-    Whether,
+    /// Only whether it is there now, about this ([`crate::place::Subject::Whether`]).
+    Whether(Box<Self>),
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),
@@ -63,6 +63,13 @@ pub enum About {
         drawn: Blob,
     },
     Own(Blob),
+}
+
+impl About {
+    /// What it is about, where only whether it is there is asked too.
+    pub fn itself(&self) -> &Self {
+        if let Self::Whether(about) = self { about.itself() } else { self }
+    }
 }
 
 /// What the wall shows ([`crate::place::Wall`]), as the app tells it.
@@ -303,8 +310,8 @@ pub enum FromHost {
     Release(String),
     /// To the recorder: this add-on stopped, and nothing it said holds any more.
     Silent(String),
-    /// To the recorder: everybody who listens was told of this clip ([`ToHost::Saved`]), or there is
-    /// no such clip any more.
+    /// To the recorder: everybody who listens has heard of this clip ([`ToHost::Saved`]) and is done
+    /// with that, or there is no such clip any more.
     Took(ClipId),
     /// To the recorder: what the add-on called `from` says about its entry of the tray menu that the
     /// user picked ([`ToHost::Run`]), while no window is open to show it.

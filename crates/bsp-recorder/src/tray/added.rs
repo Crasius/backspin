@@ -1,20 +1,30 @@
 //! The entries of add-ons in the tray's menu (`Place::Tray` of the contract).
 //!
 //! They come from the packages that are on, so the menu has them without the add-on host, which
-//! starts when the user picks one ([`crate::host`]). They stand together before Quit, those of one
-//! add-on below each other, by their own order. What an entry has to say while no window of Backspin
-//! is open comes as a balloon of the icon ([`balloon`]). Bound (our own): [`MOST`] entries, because
-//! the menu does not scroll; the log names how many are left out.
+//! starts when the user picks one ([`crate::host`]). They stand together before Quit, merged by the
+//! groups they name as everywhere in the app (`bsp_groups`). What an entry has to say while no
+//! window of Backspin is open comes as a balloon of the icon ([`balloon`]).
+//!
+//! **A group opens in the menu's place** ([`Pages`]), with a line on top that leads back. A second
+//! window beside the menu would have to share the activation and the announcement that keep
+//! Windows' overflow flyout open (`crate::platform`, menu), and there is no sure place for it beside
+//! a menu that opens at the edge of the screen.
+//!
+//! The menu does not scroll, so a page has at most [`MOST`] lines of add-ons (our own bound). What
+//! is more stands on a page of its own behind the last line, "More".
 
+use backspin_contract::group::Known;
 use backspin_contract::package::Package;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Contribution, Place};
+use bsp_groups::{Own, Row};
+use bsp_i18n::t;
 
 use super::{
-    Balloon, MAX_BALLOON_TEXT_UNITS, MAX_BALLOON_TITLE_UNITS, MenuCommand, MenuEntry, MenuIcon,
-    MenuItem, clip_utf16, menu_name,
+    Balloon, Does, MAX_BALLOON_TEXT_UNITS, MAX_BALLOON_TITLE_UNITS, MenuCommand, MenuEntry,
+    MenuIcon, MenuItem, clip_utf16, menu_name,
 };
 
-/// How many entries the menu takes at most.
+/// How many lines of add-ons a page has at most.
 pub const MOST: usize = 12;
 
 /// An entry of an add-on.
@@ -27,54 +37,132 @@ pub struct Added {
 }
 
 /// What the add-ons `on` put into the menu, in the language `tag`.
-pub fn entries<'a>(on: impl IntoIterator<Item = &'a Package>, tag: &str) -> Vec<Added> {
-    let is_own =
-        |package: &&Package| package.setup.contributions.iter().any(|own| own.place == Place::Tray);
+pub fn entries<'a>(on: impl IntoIterator<Item = &'a Package>, tag: &str) -> Vec<Row<Added>> {
+    let is_own = |own: &&Contribution| own.place == Place::Tray;
+    let has_own = |package: &&Package| package.setup.contributions.iter().any(|own| is_own(&own));
     let mut packages: Vec<Package> =
-        on.into_iter().filter(is_own).map(|own| own.in_language(tag)).collect();
+        on.into_iter().filter(has_own).map(|own| own.in_language(tag)).collect();
     packages.sort_by_key(|own| own.name.to_lowercase());
-    let of_one = |package: Package| {
-        let mut own = package.setup.contributions;
-        own.retain(|own| own.place == Place::Tray);
-        own.sort_by_key(|own| own.order);
-        own.into_iter().map(move |own| Added {
-            addon: package.id.clone(),
-            contribution: own.id,
-            title: own.title,
-        })
-    };
-    let mut entries: Vec<Added> = packages.into_iter().flat_map(of_one).collect();
-    if let Some(more @ 1..) = entries.len().checked_sub(MOST) {
-        tracing::warn!("the tray menu leaves out {more} entries of add-ons");
-        entries.truncate(MOST);
+    let own = packages.iter().flat_map(|package| {
+        let own = package.setup.contributions.iter().filter(is_own);
+        own.map(move |own| (package, own))
+    });
+    let merged = bsp_groups::merge(own.map(|(package, own)| Own {
+        addon: &package.id,
+        addon_name: &package.name,
+        order: own.order,
+        group: own.group.as_ref(),
+        can_stand_alone: !own.alone.is_empty(),
+        size: 1,
+        what: Some((package, own)),
+    }));
+    for left in &merged.left_out {
+        tracing::warn!(addon = left.addon, why = left.why, "an entry or its group is left out");
     }
-    entries
+    merged.rest().into_iter().map(called).collect()
 }
 
-/// `menu` with the entries of add-ons, as a group of their own before Quit.
-pub fn beside(menu: &[MenuEntry], added: &[Added]) -> Vec<MenuEntry> {
-    let mut menu = menu.to_vec();
-    if added.is_empty() {
-        return menu;
+/// `row` with the words its entries have where they stand.
+fn called(row: Row<(&Package, &Contribution)>) -> Row<Added> {
+    match row {
+        Row::One { what: (package, own), is_alone } => {
+            let stands_alone = is_alone && !own.alone.is_empty();
+            let title = if stands_alone { &own.alone } else { &own.title };
+            let (addon, contribution) = (package.id.clone(), own.id.clone());
+            Row::One { what: Added { addon, contribution, title: title.clone() }, is_alone }
+        }
+        Row::Group { key, word, icon, rows } => {
+            let rows = rows.into_iter().map(called).collect();
+            Row::Group { key, word, icon, rows }
+        }
     }
-    let quit = |entry: &MenuEntry| {
-        matches!(entry, MenuEntry::Item(MenuItem { command: MenuCommand::Quit, .. }))
-    };
-    let at = menu.iter().position(quit).unwrap_or(menu.len());
-    let items = added.iter().enumerate().map(|(index, own)| {
-        MenuEntry::Item(MenuItem {
-            command: MenuCommand::Added(index),
-            label: menu_name(&own.title),
-            icon: MenuIcon::Added,
-            key: None,
-            switch: None,
-            enabled: true,
-            primary: false,
-        })
-    });
-    let group: Vec<MenuEntry> = items.chain([MenuEntry::Separator]).collect();
-    menu.splice(at..at, group);
-    menu
+}
+
+/// The menu and the pages its lines open, as they were when the user opened it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pages {
+    /// The menu itself, then each other page.
+    all: Vec<Vec<MenuEntry>>,
+    /// Which of them stands.
+    here: usize,
+    /// What [`MenuCommand::Added`] counts through.
+    entries: Vec<Added>,
+}
+
+impl Pages {
+    /// `menu` with the entries of add-ons, as a part of their own before Quit.
+    pub fn new(menu: &[MenuEntry], added: &[Row<Added>]) -> Self {
+        let mut pages = Self { all: vec![menu.to_vec()], here: 0, entries: Vec::new() };
+        if added.is_empty() {
+            return pages;
+        }
+        let at = menu.iter().position(MenuEntry::is_quit).unwrap_or(menu.len());
+        let mut lines = pages.lines(added, 0);
+        lines.push(MenuEntry::Separator);
+        if let Some(own) = pages.all.first_mut() {
+            own.splice(at..at, lines);
+        }
+        pages
+    }
+
+    /// The lines of the page that stands.
+    pub fn here(&self) -> &[MenuEntry] {
+        self.all.get(self.here).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Lets page `to` stand, which a line of this menu opens or leads back to. Returns the one that
+    /// stood before.
+    pub fn turn(&mut self, to: usize) -> usize {
+        std::mem::replace(&mut self.here, to)
+    }
+
+    /// The entry [`MenuCommand::Added`] names.
+    pub fn into_entry(self, index: usize) -> Option<Added> {
+        self.entries.into_iter().nth(index)
+    }
+
+    /// The lines of `rows` on the page `at`.
+    fn lines(&mut self, rows: &[Row<Added>], at: usize) -> Vec<MenuEntry> {
+        let count = if rows.len() > MOST { MOST - 1 } else { rows.len() };
+        let (shown, more) = rows.split_at(count);
+        let mut lines = Vec::with_capacity(count + 1);
+        for row in shown {
+            let line = match row {
+                Row::One { what, .. } => {
+                    let command = MenuCommand::Added(self.entries.len());
+                    self.entries.push(what.clone());
+                    line(Does::Runs(command), &what.title, MenuIcon::Added)
+                }
+                Row::Group { key, word, rows, .. } => {
+                    let known = Known::ALL.into_iter().find(|known| known.key() == key);
+                    self.opens(word, MenuIcon::Group(known), rows, at)
+                }
+            };
+            lines.push(MenuEntry::Item(line));
+        }
+        if !more.is_empty() {
+            lines.push(MenuEntry::Item(self.opens(t!("tray.more"), MenuIcon::More, more, at)));
+        }
+        lines
+    }
+
+    /// Puts `rows` on a page of their own, and returns the line on the page `from` that opens it.
+    fn opens(&mut self, word: &str, icon: MenuIcon, rows: &[Row<Added>], from: usize) -> MenuItem {
+        let at = self.all.len();
+        self.all.push(Vec::new());
+        let back = MenuItem { primary: true, ..line(Does::Back(from), word, MenuIcon::Back) };
+        let mut lines = vec![MenuEntry::Item(back), MenuEntry::Separator];
+        lines.extend(self.lines(rows, at));
+        if let Some(page) = self.all.get_mut(at) {
+            *page = lines;
+        }
+        line(Does::Opens(at), word, icon)
+    }
+}
+
+fn line(does: Does, label: &str, icon: MenuIcon) -> MenuItem {
+    let label = menu_name(label);
+    MenuItem { does, label, icon, key: None, switch: None, enabled: true, primary: false }
 }
 
 /// What the add-on called `from` says about an entry the user picked.
@@ -85,8 +173,8 @@ pub fn balloon(from: &str, text: &str, is_warning: bool) -> Balloon {
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::group::{Group, Step};
     use backspin_contract::package::Setup;
-    use backspin_contract::place::Contribution;
     use bsp_model::control::PipelineStatus;
     use bsp_model::settings::Settings;
 
@@ -106,6 +194,16 @@ mod tests {
         Contribution { order, ..Contribution::new(id, Place::Tray, title) }
     }
 
+    /// An add-on with one entry in the group `of`, which says `alone` where no other is there.
+    fn within(of: Known, name: &str, alone: &str) -> Package {
+        let group = Some(Group(vec![Step { key: of.key().to_owned(), ..Step::default() }]));
+        package(name, vec![Contribution { group, alone: alone.to_owned(), ..entry("up", name, 0) }])
+    }
+
+    fn own_menu() -> Vec<MenuEntry> {
+        TrayView::new(&PipelineStatus::default(), &[], None, &Settings::default(), &[]).menu
+    }
+
     fn labels(menu: &[MenuEntry]) -> Vec<&str> {
         let mut labels = Vec::new();
         for entry in menu {
@@ -115,6 +213,39 @@ mod tests {
             });
         }
         labels
+    }
+
+    /// What the lines of the page that stands say between the app's own and Quit.
+    fn added(pages: &Pages) -> Vec<&str> {
+        let own = own_menu();
+        let count = pages.here().len() - own.len();
+        labels(pages.here()).into_iter().skip(own.len() - 1).take(count).collect()
+    }
+
+    /// What the line called `label` does.
+    fn does(pages: &Pages, label: &str) -> Does {
+        let is_it =
+            |entry: &&MenuEntry| matches!(entry, MenuEntry::Item(own) if own.label == label);
+        match pages.here().iter().find(is_it) {
+            Some(MenuEntry::Item(own)) => own.does,
+            _ => panic!("no {label} in {:?}", labels(pages.here())),
+        }
+    }
+
+    fn turn(pages: &mut Pages, label: &str) {
+        let (Does::Opens(page) | Does::Back(page)) = does(pages, label) else {
+            panic!("{label} opens no page")
+        };
+        pages.turn(page);
+    }
+
+    /// The add-on and the entry that a pick of `label` runs.
+    fn picked(pages: &Pages, label: &str) -> [String; 2] {
+        let Does::Runs(MenuCommand::Added(index)) = does(pages, label) else {
+            panic!("{label} runs no add-on")
+        };
+        let own = pages.clone().into_entry(index).unwrap();
+        [own.addon, own.contribution]
     }
 
     /// Add-ons by their names, their entries by the order they give, and nothing of another place;
@@ -127,30 +258,82 @@ mod tests {
         let page = Contribution::new("page", Place::Page, "Page");
         let lamp = package("Lamp", vec![entry("off", "Off", 2), page, entry("on", "On", 1)]);
 
-        let added = entries([&party, &lamp], "de");
-        let own = |own: &Added| (own.addon.clone(), own.contribution.clone(), own.title.clone());
-        let expected =
-            [("lamp", "on", "On"), ("lamp", "off", "Off"), ("party", "on", "Party starten")];
-        let expected = expected.map(|(a, b, c)| (a.to_owned(), b.to_owned(), c.to_owned()));
-        assert_eq!(added.iter().map(own).collect::<Vec<_>>(), expected);
-
-        let view = TrayView::new(&PipelineStatus::default(), &[], None, &Settings::default(), &[]);
-        let before = labels(&view.menu);
-        let menu = beside(&view.menu, &added);
-        let [head @ .., quit] = before.as_slice() else { panic!("a menu ends with Quit") };
+        let menu = own_menu();
+        let pages = Pages::new(&menu, &entries([&party, &lamp], "de"));
+        let own = labels(&menu);
+        let [head @ .., quit] = own.as_slice() else { panic!("a menu ends with Quit") };
         let expected = [head, &["On", "Off", "Party starten", "-"], &[*quit]].concat();
-        assert_eq!(labels(&menu), expected);
-        let commands = menu.iter().filter_map(|entry| match entry {
-            MenuEntry::Item(MenuItem { command: MenuCommand::Added(index), .. }) => Some(*index),
-            _ => None,
-        });
-        assert_eq!(commands.collect::<Vec<_>>(), [0, 1, 2]);
-        assert_eq!(beside(&view.menu, &[]), view.menu, "without add-ons nothing is different");
+        assert_eq!(labels(pages.here()), expected);
+        assert_eq!(picked(&pages, "On"), ["lamp", "on"]);
+        assert_eq!(picked(&pages, "Off"), ["lamp", "off"]);
+        assert_eq!(picked(&pages, "Party starten"), ["party", "on"]);
+        assert_eq!(Pages::new(&menu, &[]).here(), menu, "without add-ons nothing is different");
     }
 
+    /// Three storages that do not know each other: one line, which opens them in the menu's place;
+    /// every pick goes to the one it names. It needs nothing but the packages, so it is there
+    /// without the app and without the add-on host.
     #[test]
-    fn the_menu_takes_no_more_than_it_can_show() {
-        let many = (0..20).map(|at| entry(&format!("e{at}"), "Entry", at)).collect();
-        assert_eq!(entries([&package("Many", many)], "en").len(), MOST);
+    fn a_group_of_several_add_ons_is_one_line_that_opens_a_page() {
+        let three = [
+            within(Known::Uploads, "Backblaze", "Upload to Backblaze"),
+            within(Known::Uploads, "NAS", "Copy to the NAS"),
+            within(Known::Uploads, "Cloud", "Upload to the cloud"),
+        ];
+        let lamp = package("Lamp", vec![entry("off", "Lamp off", 0)]);
+        let on = [&three[0], &lamp, &three[1], &three[2]];
+        let mut pages = Pages::new(&own_menu(), &entries(on, "en"));
+        assert_eq!(added(&pages), ["Uploads", "Lamp off", "-"], "where the first of them stands");
+        let menu = pages.here().to_vec();
+
+        turn(&mut pages, "Uploads");
+        assert_eq!(labels(pages.here()), ["Uploads", "-", "Backblaze", "Cloud", "NAS"]);
+        for (label, addon) in [("Backblaze", "backblaze"), ("Cloud", "cloud"), ("NAS", "nas")] {
+            assert_eq!(picked(&pages, label), [addon, "up"]);
+        }
+        turn(&mut pages, "Uploads");
+        assert_eq!(pages.here(), menu, "the way back leads to the menu as it was");
+        assert_eq!(picked(&pages, "Lamp off"), ["lamp", "off"]);
+
+        // Two of them switched off: the last one says it all itself.
+        let pages = Pages::new(&own_menu(), &entries([&lamp, &three[1]], "en"));
+        assert_eq!(added(&pages), ["Lamp off", "Copy to the NAS", "-"]);
+    }
+
+    /// Backspin's own words for a group come in the language in use, whatever the add-ons say.
+    #[test]
+    fn a_group_backspin_knows_reads_in_the_language_in_use() {
+        bsp_i18n::set_language(bsp_i18n::Language::of_tag("de").unwrap());
+        let two = [within(Known::Export, "YouTube", ""), within(Known::Export, "Discord", "")];
+        let pages = Pages::new(&own_menu(), &entries(&two, "de"));
+        assert_eq!(added(&pages), ["Exportieren", "-"]);
+    }
+
+    /// The menu does not scroll: what is more than a page takes stands behind its last line, and
+    /// nothing is lost.
+    #[test]
+    fn what_is_too_much_for_a_page_stands_under_more() {
+        let many = (0..30).map(|at| entry(&format!("e{at}"), &format!("Entry {at}"), at)).collect();
+        let mut pages = Pages::new(&own_menu(), &entries([&package("Many", many)], "en"));
+        let mut found = Vec::new();
+        for from in [own_menu().len() - 1, 2, 2] {
+            let page = labels(pages.here());
+            let page: Vec<&str> = page.into_iter().skip(from).filter(|own| *own != "-").collect();
+            assert!(page.len() <= MOST + 1, "{page:?}");
+            found.extend(
+                page.iter().filter(|own| own.starts_with("Entry")).map(|&own| own.to_owned()),
+            );
+            if page.contains(&"More") {
+                let is_page = |entry: &MenuEntry| match entry {
+                    MenuEntry::Item(MenuItem { does: Does::Opens(page), .. }) => Some(*page),
+                    _ => None,
+                };
+                let next = pages.here().iter().find_map(is_page).unwrap();
+                pages.turn(next);
+            }
+        }
+        let all: Vec<String> = (0..30).map(|at| format!("Entry {at}")).collect();
+        assert_eq!(found, all);
+        assert_eq!(picked(&pages, "Entry 29"), ["many", "e29"]);
     }
 }

@@ -24,6 +24,7 @@ use bsp_integration::{GameAnswer, GameAsk, GameCode, Native};
 use bsp_ipc::host_pipe_name;
 use bsp_model::time::QpcClock;
 use bsp_recorder::host::HostLink;
+use bsp_store::AppPaths;
 
 use super::{Line, needs, plays};
 
@@ -164,8 +165,9 @@ fn measure_the_host_beside_a_game() {
         *own.lock().unwrap() = Some(Process(Command::new(&program).spawn()?));
         Ok(())
     };
-    let link = HostLink::new(host_pipe_name().unwrap(), Box::new(start), Arc::new(QpcClock));
-    let link = link.unwrap();
+    let (pipe, untold) =
+        (host_pipe_name().unwrap(), AppPaths::for_user().unwrap().untold_clips_file());
+    let link = HostLink::new(pipe, Box::new(start), Arc::new(QpcClock), untold).unwrap();
     link.listen(|_| 1);
     link.needs(needs(&[play.game.id]));
     let run = GameRun { id: RunId(1), game: play.game.id.to_owned(), ..GameRun::default() };

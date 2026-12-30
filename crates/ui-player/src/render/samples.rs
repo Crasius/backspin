@@ -60,13 +60,13 @@ fn visible(plane: &PlaneRef<'_>, wide: bool) -> Vec<u16> {
     samples
 }
 
-/// A picture's samples; a frame in video memory is copied down first, as planes in their own
+/// A picture's samples; one on the graphics card is copied down first, as planes in their own
 /// chroma format (panics when that fails: a test helper).
 pub(super) fn read(content: &Content) -> Samples {
     match content {
         Content::Host(frame) => Samples::of(&frame.lock().unwrap_or_else(PoisonError::into_inner)),
-        Content::Video(frame) => {
-            let picture = frame.download(0).expect("the frame copies down");
+        Content::Card(lease) => {
+            let picture = bsp_decode::download(lease, 0).expect("the frame copies down");
             let wide = picture.bytes() == 2;
             let words: Vec<u16> = if wide {
                 let pairs = picture.data.as_chunks::<2>().0.iter();

@@ -170,6 +170,12 @@ impl AppPaths {
         self.local.join("recording-state.json")
     }
 
+    /// The clips no add-on had heard of when the recorder ended, by their ids. The recorder is its
+    /// only reader and writer.
+    pub fn untold_clips_file(&self) -> PathBuf {
+        self.local.join("untold-clips.json")
+    }
+
     /// The log folder, created on demand.
     pub fn logs_dir(&self) -> io::Result<PathBuf> {
         created(self.local.join("logs"))

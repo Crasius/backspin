@@ -107,7 +107,7 @@ A no ends the handler without an error message, because the user knows what they
 ## An entry in the clip's menu
 
 ```rust
-app.clip_menu("Send to Discord", Self::send).group(Topic::Share).needs_video();
+app.clip_menu("Send to Discord", Self::send).group(group::SHARE).needs_video();
 ```
 
 The group puts it beside the other ways to share a clip. [Which groups there are](places.md#one-clip-or-several).
@@ -221,6 +221,8 @@ match Tags.add(clips, tags).await {
 ```
 
 Change what a method takes or gives, and the interface gets a new number, `backspin.tags/2`. An add-on that was built for the old one is told so, also where the new type looks the same.
+
+When everybody who knows something shall say it, and your view shows all of it, open a [point](regions.md#values-instead-of-views).
 
 For news instead of questions, tell an event:
 

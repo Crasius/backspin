@@ -403,18 +403,28 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         all
     }
 
-    /// Calls `look` with `node` and everything in it that takes room now, after [`Self::begin`].
-    pub fn each_there(&mut self, node: &'d Node, id: Id, look: &mut dyn FnMut(&'d Node)) {
+    /// Calls `look` with `node` and everything in it that takes room now, after [`Self::begin`]. It
+    /// says whether what is in the node is looked at too.
+    pub fn each_there(
+        &mut self,
+        node: &'d Node,
+        id: Id,
+        look: &mut dyn FnMut(&mut Self, &'d Node, Id) -> bool,
+    ) {
         let own = self.own(node);
-        if own.presence <= 0.0 {
+        if own.presence <= 0.0 || !look(self, node, id) {
             return;
         }
-        look(node);
         let before = self.give(&own, own.fixed());
         for (child, id) in self.children(node, id) {
             self.each_there(child, id, look);
         }
         self.given = before;
+    }
+
+    /// The room a condition of the node that is looked at asks for: as wide as it can be at most.
+    pub const fn room_wide(&self) -> f32 {
+        self.given.width
     }
 
     /// Hands down what a node gives what stands in it: letters, and its width where it has one of

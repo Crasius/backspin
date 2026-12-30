@@ -59,10 +59,12 @@ pub trait Stage<'d>: Sized {
         width: f32,
     ) -> f32;
 
-    /// Whether a place for somebody else's content ([`Kind::Region`], [`Kind::Original`]) scrolls in a
-    /// room that is lower than it ([`View::gives_way`]). A painter that shows only what its owner put
-    /// there keeps this answer.
+    /// Whether a place for somebody else's content, as [`Kind::Region`] and [`Kind::Original`], or
+    /// what a [`Kind::Item`] folds below it scrolls in a room that is lower than it
+    /// ([`View::gives_way`]). A painter that shows only what its owner put there, and folds nothing,
+    /// keeps this answer.
     ///
+    /// [`Kind::Item`]: backspin_contract::view::Kind::Item
     /// [`Kind::Region`]: backspin_contract::view::Kind::Region
     /// [`Kind::Original`]: backspin_contract::view::Kind::Original
     fn own_gives_way(view: &mut View<'d, Self>, on: &Self::Floor, node: &'d Node) -> bool {

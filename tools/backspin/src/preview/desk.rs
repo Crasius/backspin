@@ -29,8 +29,8 @@ use super::list::{self, Chosen};
 use super::told::{Told, told};
 use super::work::{News, Of};
 use super::{inspector, kit};
-use crate::shot::{Pose, View};
-use crate::stand::{Author, Stand, around};
+use crate::shot::{Pose, View, guests};
+use crate::stand::{Author, Guest, Stand, around};
 
 /// The widths of the app's places, and all the room there is.
 const WIDTHS: [(&str, Option<f32>); 4] =
@@ -171,9 +171,21 @@ impl Desk {
                 None => {}
             }
         }
+        // What this add-on has in the view of another one is new as well.
+        let guests = self.guests();
+        if let Some(open) = &mut self.open {
+            open.stand.stands_with(&guests);
+            open.board = None;
+        }
         if self.chosen.is_none() {
             self.choose_first(group);
         }
+    }
+
+    /// What the add-ons have in each other's regions; the kit is no add-on.
+    fn guests(&self) -> Vec<Guest> {
+        let addons = self.groups.split_last().map_or(&[][..], |own| own.1);
+        guests(addons.iter().map(|own| (&own.author, &own.views[..])))
     }
 
     fn view(&self, chosen: &Chosen) -> Option<(&Author, &View)> {
@@ -200,8 +212,9 @@ impl Desk {
                 }
             }
             let pose = view.pose.clone();
-            let stand = Stand::new(author, (&view.place, view.stands, &node), pose.forced());
-            let size = pose.size.map(|own| own + around(&view.place));
+            let mut stand = Stand::new(author, (&view.own, &node), pose.forced());
+            stand.stands_with(&self.guests());
+            let size = pose.size.map(|own| own + around(&view.own.place));
             Some(Open { chosen: chosen.clone(), stand, answers, node, pose, size, board: None })
         };
         let open = self.chosen.as_ref().and_then(of);
@@ -321,6 +334,7 @@ impl Desk {
         let palette = theme::palette(ui.ctx());
         let given = self.width();
         ui.painter().rect_filled(ui.max_rect(), 0, palette.deep);
+        let guests = if self.shows_states { self.guests() } else { Vec::new() };
         let Some(open) = &mut self.open else {
             let words = match (self.is_building, &self.chosen) {
                 (true, None) => "Building the views",
@@ -336,14 +350,14 @@ impl Desk {
             let group = self.groups.get(open.chosen.group);
             let view = View {
                 name: open.chosen.name.clone(),
-                place: open.stand.place().clone(),
-                stands: open.stand.stands(),
+                own: open.stand.own().clone(),
                 node: open.node.clone(),
                 pose: open.pose.clone(),
             };
             let Some(group) = group else { return Vec::new() };
             let only = self.held.as_ref().map(|own| own.0.as_str());
-            let board = open.board.get_or_insert_with(|| Board::of(&group.author, &view, only));
+            let board =
+                open.board.get_or_insert_with(|| Board::of(&group.author, &view, &guests, only));
             board.lists(self.inspects);
             let clicks = self.inspects.then(|| hold_clicks(ui));
             board.show(ui, given);

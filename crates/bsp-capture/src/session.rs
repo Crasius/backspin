@@ -8,19 +8,18 @@
 //!   start's format (Colour below). The pool is recreated when the content size changes (a resized
 //!   window, a new display mode), once every buffer is back: after the first frame of another size
 //!   the callback hands on none more and gives each back unseen, and whoever gives back the last
-//!   one on its way makes the pool again there and then, on that thread, so the
-//!   next picture has a surface of its size. Until then a texture can be larger or smaller than the
-//!   content,
-//!   so [`CapturedFrame::size`] is the region of the texture that holds the picture: the content
-//!   cut to the frame's own surface (`FrameFit`), never to the size the pool was recreated with. A
-//!   surface has the pool's size \[docs: "always the size specified when creating (or
-//!   recreating)" the pool\] and a recreation discards the frames in the pool \[docs\], yet while
-//!   the picture was cut to the pool's size the engine got a 3826x2153 surface with a 3842x2192
-//!   picture \[measured\]: a frame composed while the pool
-//!   grew still came on a surface of the old size \[inference\]. Such a frame is delivered cut to
-//!   its surface and counted ([`CaptureStats::stale`]); an arrival whose frame a recreation
-//!   discarded finds none and counts as a failure \[inference\]. A resize so costs the frames
-//!   until the consumer gave the last one back, all counted ([`CaptureStats::withheld`]).
+//!   one on its way makes the pool again there and then, on that thread, so the next picture has a
+//!   surface of its size. Until then a texture can be larger or smaller than the content, so
+//!   [`CapturedFrame::size`] is the region of the texture that holds the picture: the content cut
+//!   to the frame's own surface (`FrameFit`), never to the size the pool was recreated with. A
+//!   surface has the pool's size \[docs: "always the size specified when creating (or recreating)"
+//!   the pool\] and a recreation discards the frames in the pool \[docs\], yet while the picture
+//!   was cut to the pool's size the engine got a 3826x2153 surface with a 3842x2192 picture
+//!   \[measured\]: a frame composed while the pool grew still came on a surface of the old size
+//!   \[inference\]. Such a frame is delivered cut to its surface and counted
+//!   ([`CaptureStats::stale`]); an arrival whose frame a recreation discarded finds none and counts
+//!   as a failure \[inference\]. A resize so costs the frames until the consumer gave the last one
+//!   back, all counted ([`CaptureStats::withheld`]).
 //! - **Colour**. Each start and rebuild reads the target's display (`platform::colour`):
 //!   on an HDR display the pool is FP16 scRGB with the display's SDR white level and peak
 //!   ([`CaptureFormat::Rgba16Float`]), so no highlight is clipped before `bsp-gpu` tone-maps the
@@ -68,11 +67,10 @@
 //!   changes it in the running session: `IsCursorCaptureEnabled` is a property of the session,
 //!   set like the border's \[docs\], and the pool, the sink and the frames in flight stay as they
 //!   are \[measured: the pattern check
-//!   `the_cursor_switches_in_the_running_session_and_its_frames_go_on` got 240 of 240
-//!   frames over its switches, without a recreation\]. To hide the yellow
-//!   border the session asks for borderless access once per process
-//!   (`RequestAccessAsync(Borderless)` of `GraphicsCaptureAccess`, which `start` waits for) and
-//!   sets `IsBorderRequired(false)`.
+//!   `the_cursor_switches_in_the_running_session_and_its_frames_go_on` got 240 of 240 frames over
+//!   its switches, without a recreation\]. To hide the yellow border the session asks for
+//!   borderless access once per process (`RequestAccessAsync(Borderless)` of
+//!   `GraphicsCaptureAccess`, which `start` waits for) and sets `IsBorderRequired(false)`.
 //!   [`SessionSetup`] says what took effect; without access the border shows on screen only, never
 //!   in the frames.
 //! - **Health inputs** (PL-09). [`CaptureStats`] counts arrivals, frames, failures, pool
@@ -100,11 +98,10 @@
 //!   two buffers a parked session needs: each time a pool is made again one of its buffers stays
 //!   behind, as with a session. A park and a resume cost 67 MB for good on a monitor and 2 MB on a
 //!   640x360 window \[measured on an RTX 5090\], more after three of them than five buffers less
-//!   save. What a parked session costs is what
-//!   a running one costs without its sink: WGC's copy of each composition into the pool, which the
-//!   compositor does, and one callback per composition; its pool stays in GPU memory. A caller that
-//!   switches its capture off and on parks and resumes; it stops a session only when it is done
-//!   with the target or the device.
+//!   save. What a parked session costs is what a running one costs without its sink: WGC's copy of
+//!   each composition into the pool, which the compositor does, and one callback per composition;
+//!   its pool stays in GPU memory. A caller that switches its capture off and on parks and resumes;
+//!   it stops a session only when it is done with the target or the device.
 //! - **Rebuild** (PL-09, "restarts the failing stage"). [`CaptureSession::rebuild`] closes the
 //!   WGC session and its pool and starts new ones for the same target on the same device with
 //!   the same options; the sink and the counters carry over, so the consumer sees a gap in the

@@ -32,7 +32,7 @@ use ui_theme::theme::{self, Palette, tokens};
 use ui_widgets::controls::filmstrip::preview::{UNDER_CARD, UNDER_POPUP, preview_card};
 use ui_widgets::controls::filmstrip::{self, Look, Strip, Tick};
 
-use super::act::Intent;
+use super::act::{self, Intent};
 use super::session::Grab;
 use super::{Mode, Stage, details};
 use crate::logic::moments::{self, Detail};
@@ -224,7 +224,8 @@ fn press(
         |own: Rangef| (own.min - rect.left()).abs() > 0.5 || (own.max - rect.right()).abs() > 0.5;
     let is_lost = |across| is_elsewhere(across) || !response.enabled();
     if stage.session.drag.is_some_and(|drag| is_lost(drag.across)) {
-        stage.intents.push(Intent::DragLost);
+        // At once: a command that waits for the end of the frame finds all as it was before.
+        act::drag_back(stage.session, stage.player, stage.mode);
         return;
     }
     let held = stage.session.drag.map(|drag| drag.grab);

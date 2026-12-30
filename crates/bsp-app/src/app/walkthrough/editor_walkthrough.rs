@@ -201,7 +201,7 @@ fn a_destinations_key_closes_trim_and_keeps_the_unsaved_points() {
     assert_eq!(kept, trim, "the points the user set and left (UW-07)");
 }
 
-/// The input of a logic pass of the minimized window that the user closes from the taskbar: eframe
+/// The input of a logic pass of the minimized window that the user closes from the taskbar: the loop
 /// runs only the logic then.
 fn closed_while_minimized() -> RawInput {
     minimized(vec![ViewportEvent::Close])

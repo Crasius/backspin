@@ -67,7 +67,7 @@ use self::connection::{Dial, Trust};
 pub use self::lines::{Calls, Line, Lines};
 use crate::limit::Limits;
 use crate::pace::is_stopped;
-use crate::target::{Problem, TargetError};
+use crate::target::{ByteRange, Problem, Sink, TargetError};
 
 /// Resolving a name (module doc, Timeouts).
 pub const RESOLVE: Duration = Duration::from_secs(10);
@@ -234,42 +234,72 @@ pub fn read_into(what: impl Into<Kept>, body: Body, into: &mut [u8]) -> Result<u
     Ok(filled)
 }
 
-/// Fills `into` with the bytes from `start` on that an answer to a ranged request holds; how many
-/// came. A server may answer with fewer than it was asked for (the object ends there, or it hands on
-/// less at once) or with the whole object, which is taken for a range from its beginning. An answer
-/// that begins elsewhere or does not say where is [`Problem::Unsupported`]: bytes of another place
-/// are never handed on.
+/// Fills `into` with the bytes from `start` on that an answer to a ranged request holds
+/// ([`held_from`]); how many came.
 pub fn read_range(
     what: impl Into<Kept> + Clone,
     (status, headers): (StatusCode, &HeaderMap),
     body: Body,
     (start, into): (u64, &mut [u8]),
 ) -> Result<usize, TargetError> {
-    let wrong =
-        |what| Err(TargetError::of_call(Problem::Unsupported, what, text!("why.other_range")));
-    // How many bytes the answer says it holds.
-    let said = if status == StatusCode::PARTIAL_CONTENT {
-        let range = headers.get("content-range").and_then(|own| own.to_str().ok());
-        match range.and_then(range_in) {
-            Some((first, last)) if first == start => Some(last - first + 1),
-            _ => return wrong(what),
-        }
-    } else if start == 0 {
-        body.content_length()
-    } else {
-        return wrong(what);
-    };
+    let said = held_from(what.clone(), (status, headers), &body, start)?;
     let said = said.map(|said| usize::try_from(said).unwrap_or(usize::MAX).min(into.len()));
     let room = said.unwrap_or(into.len());
     let read = read_into(what.clone(), body, into.get_mut(..room).unwrap_or_default())?;
-    if said.is_some_and(|said| read < said) {
-        return Err(TargetError::of_call(
-            Problem::Unreachable,
-            what,
-            text!("why.answer_broke_off"),
-        ));
+    if said.is_some_and(|said| read < said) { Err(broke_off(what)) } else { Ok(read) }
+}
+
+/// Hands the bytes of `range` that an answer to a ranged request holds ([`held_from`]) to `into` as
+/// they come; how many did.
+pub fn fetch_range(
+    what: impl Into<Kept> + Clone,
+    (status, headers): (StatusCode, &HeaderMap),
+    body: Body,
+    (range, into): (ByteRange, &mut dyn Sink),
+) -> Result<u64, TargetError> {
+    let said = held_from(what.clone(), (status, headers), &body, range.start)?;
+    let most = said.unwrap_or(u64::MAX).min(range.len);
+    let mut reader = body.into_reader();
+    let mut came = 0;
+    while came < most {
+        let room = into.room();
+        let left = usize::try_from(most - came).unwrap_or(usize::MAX).min(room.len());
+        let read = reader.read(room.get_mut(..left).unwrap_or_default());
+        let count = read.map_err(|error| io_error(what.clone(), &error))?;
+        if count == 0 {
+            return if said.is_some() { Err(broke_off(what)) } else { Ok(came) };
+        }
+        into.came(count).map_err(|_told_by_the_sink| TargetError::stopped(what.clone()))?;
+        came += u64::try_from(count).unwrap_or(0);
     }
-    Ok(read)
+    // Its end, so the connection can be kept; the bytes are there whatever comes of it.
+    let _end = reader.read(&mut [0]);
+    Ok(came)
+}
+
+fn broke_off(what: impl Into<Kept>) -> TargetError {
+    TargetError::of_call(Problem::Unreachable, what, text!("why.answer_broke_off"))
+}
+
+/// How many bytes from `start` on an answer to a ranged request says it holds; `None` when it does
+/// not say how long it is. A server may answer with fewer than it was asked for (the object ends
+/// there, or it hands on less at once) or with the whole object, which is taken for a range from its
+/// beginning. An answer that begins elsewhere or does not say where is [`Problem::Unsupported`]:
+/// bytes of another place are never handed on.
+fn held_from(
+    what: impl Into<Kept>,
+    (status, headers): (StatusCode, &HeaderMap),
+    body: &Body,
+    start: u64,
+) -> Result<Option<u64>, TargetError> {
+    let range = headers.get("content-range").and_then(|own| own.to_str().ok()).and_then(range_in);
+    match range {
+        Some((first, last)) if status == StatusCode::PARTIAL_CONTENT && first == start => {
+            Ok(Some(last - first + 1))
+        }
+        _ if status != StatusCode::PARTIAL_CONTENT && start == 0 => Ok(body.content_length()),
+        _ => Err(TargetError::of_call(Problem::Unsupported, what, text!("why.other_range"))),
+    }
 }
 
 /// First and last byte in `bytes 0-9/100`, or in `bytes 0-9/*` of a server that does not say the

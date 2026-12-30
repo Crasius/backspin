@@ -4,6 +4,7 @@
 //! **Shipped add-ons come first** where one is asked by name of what it does ([`Core::reader`],
 //! [`Core::provider`]): a stranger's never takes a game or an interface from ours.
 
+use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
 use backspin_contract::Blob;
@@ -15,7 +16,7 @@ use bsp_ipc::ClientId;
 
 use super::operations::Doing;
 use super::storage::nobody;
-use super::{Core, Own};
+use super::{Core, Own, Telling};
 use crate::library::fault;
 use crate::permission;
 use crate::runner::mail::Letter;
@@ -132,14 +133,15 @@ impl Core {
         }
     }
 
-    /// Tells every add-on that listens to `topic`, and starts those that rest.
-    pub(super) fn publish(&mut self, topic: &str, data: &Blob) {
+    /// Tells every add-on that listens to `topic`, and starts those that rest. Each holds `telling`
+    /// until it has heard of it.
+    pub(super) fn publish(&mut self, topic: &str, data: &Blob, telling: Option<&Arc<Telling>>) {
         let listens = |own: &Own| own.package.setup.listens.iter().any(|own| own == topic);
         let own = self.addons.iter().filter(|(_, own)| listens(own));
         let ids: Vec<String> = own.map(|(id, _)| id.clone()).collect();
         for id in ids {
-            let (topic, data) = (topic.to_owned(), data.clone());
-            self.wake(&id, Letter::Message(ToAddon::Event { topic, data }));
+            let (topic, data, telling) = (topic.to_owned(), data.clone(), telling.cloned());
+            self.wake(&id, Letter::Event { topic, data, telling });
         }
     }
 

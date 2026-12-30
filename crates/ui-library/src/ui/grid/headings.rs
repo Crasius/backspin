@@ -51,7 +51,8 @@ pub(super) fn show(
         return is_open;
     };
     let count = section.range.len();
-    let said = Said::over(page.places, group, || newest_first(page, section.range.clone()), count);
+    let clips = || page.derived.newest_first(index, page.model.shown()).to_vec();
+    let said = Said::over(page.places, group, clips, count);
     if page.filter.game.is_some() && said.heading().single_game_view.is_some() {
         return is_open;
     }
@@ -112,19 +113,8 @@ fn own_said(page: &Page<'_>, index: usize) -> Option<(Group, Said)> {
     if page.filter.game.is_none() || group.own().heading.single_game_view.is_none() {
         return None;
     }
-    let clips = || newest_first(page, section.range.clone());
+    let clips = || page.derived.newest_first(index, page.model.shown()).to_vec();
     Some((group.clone(), Said::over(page.places, group, clips, section.range.len())))
-}
-
-/// The clips at `places` of the wall as an add-on is asked about them.
-fn newest_first(
-    page: &Page<'_>,
-    places: std::ops::Range<usize>,
-) -> Vec<backspin_contract::clip::ClipId> {
-    let mut clips = page.derived.order().get(places).unwrap_or_default().to_vec();
-    clips.sort_unstable();
-    let ids = clips.into_iter().filter_map(|index| page.model.shown().get(index));
-    ids.map(|entry| backspin_contract::clip::ClipId(entry.id.as_u128())).collect()
 }
 
 /// The menu of the heading `owner` of `section`; whether it stands open.
@@ -140,9 +130,7 @@ fn heading_menu(
     }
     let clips: Vec<ClipId> =
         section.range.clone().filter_map(|place| clip_at(page, place)).collect();
-    let (place, model) = (Place::GroupMenu, page.model);
-    let is_saving = clips.iter().any(|clip| model.is_pending(*clip));
-    let target = added::menu::Target { places, place, model, clips: &clips, at: None, is_saving };
+    let target = added::menu::Target::of((places, Place::GroupMenu), page.model, &clips, None);
     added::menu::heading(ui, owner, group, &target)
 }
 

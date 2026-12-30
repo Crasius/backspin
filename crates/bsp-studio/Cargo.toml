@@ -26,5 +26,7 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# An export worker that is a thread (tests/studio.rs).
+bsp-ipc = { workspace = true, features = ["test-support"] }
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }

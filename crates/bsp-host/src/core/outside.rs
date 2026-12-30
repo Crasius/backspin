@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, PoisonError};
 
 use backspin_contract::clip::{ClipId, Time};
@@ -24,6 +25,30 @@ use crate::work::{Cancel, Key};
 
 /// The clips the host knows it was told of: as many as wait in the recorder.
 const MOST_SAVED: usize = 128;
+
+/// A clip the recorder named.
+pub(super) struct Saved {
+    clip: ClipId,
+    /// Everybody who listens has heard of it.
+    is_told: bool,
+}
+
+/// The word of a clip on its way to the add-ons that listen. Everybody who still has it to hear
+/// holds it; the last one lets go of it once it ran, or failed, or is not there, and only then the
+/// core hears that all of them were told. A host that dies before that never says so, and the
+/// recorder tells the next one: each hears of a clip at least once.
+#[derive(Debug)]
+pub(crate) struct Telling {
+    pub(crate) clip: ClipId,
+    pub(crate) events: Sender<Event>,
+}
+
+impl Drop for Telling {
+    fn drop(&mut self) {
+        // It fails only when the host ends.
+        let _ending = self.events.send(Event::Told(self.clip));
+    }
+}
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for clips and games")]
 impl Core {
@@ -75,7 +100,7 @@ impl Core {
     }
 
     pub(super) fn clips_changed(&mut self, changed: ClipsChanged) {
-        let ClipsChanged { clips, is_ours, saved } = changed;
+        let ClipsChanged { clips, is_ours, saved, telling } = changed;
         if is_ours {
             self.windows_hear(&FromHost::ClipsChanged(clips.clone()));
         }
@@ -90,7 +115,7 @@ impl Core {
         let library = self.parts.shared.library.known().unwrap_or_default();
         let ids: HashSet<&ClipId> = clips.iter().collect();
         let has = |own: &[ClipId]| ids.is_empty() || own.iter().any(|id| ids.contains(id));
-        let is_about = |about: &About| match about {
+        let is_about = |about: &About| match about.itself() {
             About::Clip(id) | About::Frames { clip: id, .. } => has(&[*id]),
             About::Clips(ids) => has(ids),
             About::Library(game) => {
@@ -102,14 +127,14 @@ impl Core {
             // Who asked for clips of the wall read them, and hears of it above.
             About::Wall
             | About::None
-            | About::Whether
+            | About::Whether(_)
             | About::Game(_)
             | About::Shown(_)
             | About::Own(_) => false,
         };
         self.ask_again(is_about);
         if let Some(id) = saved {
-            self.publish(topic::CLIP_SAVED, &Blob(encode(&id)));
+            self.publish(topic::CLIP_SAVED, &Blob(encode(&id)), telling.as_ref());
         }
     }
 
@@ -130,21 +155,30 @@ impl Core {
         self.ask_again(|about| matches!(about, About::Wall));
     }
 
-    /// The recorder wrote `clip` to `video`. It hears when everybody who listens was told, and says
-    /// it again when a line ended before that: then the clip is told of already.
+    /// The recorder wrote `clip` to `video`. It hears when everybody who listens was told
+    /// ([`Telling`]), and says it again when its line ended before that: then the clip is on its way
+    /// already, or was told of.
     pub(super) fn saved(&mut self, client: ClientId, clip: ClipId, video: PathBuf) {
-        let librarian = &self.parts.librarian;
-        if !self.saved.contains(&clip) {
-            self.saved.push_back(clip);
-            if self.saved.len() > MOST_SAVED {
-                self.saved.pop_front();
+        if let Some(own) = self.saved.iter().find(|own| own.clip == clip) {
+            if own.is_told {
+                self.send(client, &FromHost::Took(clip));
             }
-            librarian.saved(clip, video);
+            return;
+        }
+        self.saved.push_back(Saved { clip, is_told: false });
+        if self.saved.len() > MOST_SAVED {
+            self.saved.pop_front();
         }
         let events = self.parts.events.clone();
-        librarian.after(move || {
-            let _ending = events.send(Event::Took { client, clip });
-        });
+        self.parts.librarian.saved(Telling { clip, events }, video);
+    }
+
+    /// Everybody who listens has heard of `clip`.
+    pub(super) fn told_of(&mut self, clip: ClipId) {
+        if let Some(own) = self.saved.iter_mut().find(|own| own.clip == clip) {
+            own.is_told = true;
+        }
+        self.to_recorder(&FromHost::Took(clip));
     }
 
     /// A run is over when it leaves the list; what the recorder tells of one that goes on changes
@@ -171,7 +205,7 @@ impl Core {
         let new = self.games.iter().filter(|run| !is_in(&before, run));
         let started: Vec<GameRun> = new.cloned().collect();
         for run in started {
-            self.publish(topic::GAME_STARTED, &Blob(encode(&run)));
+            self.publish(topic::GAME_STARTED, &Blob(encode(&run)), None);
         }
         self.games_let_rest();
         self.behave();
@@ -181,7 +215,7 @@ impl Core {
 
     /// The clips of a run are in the library.
     pub(super) fn over(&mut self, run: &GameRun) {
-        self.publish(topic::GAME_ENDED, &Blob(encode(run)));
+        self.publish(topic::GAME_ENDED, &Blob(encode(run)), None);
         self.ending.retain(|own| own.id != run.id);
         self.games_let_rest();
     }

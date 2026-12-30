@@ -6,8 +6,8 @@ use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
-    BoardPart, Figure, Icon, Kind, MenuEntry, On, Phrase, PickRow, Picture, TextStyle, Value,
-    Weight,
+    Arranged, BoardPart, Figure, Icon, Kind, MenuEntry, On, Phrase, PickRow, Picture, TextStyle,
+    Value, Weight,
 };
 use painter::{PAGE, Tiny, frame, on, text, with};
 
@@ -129,7 +129,11 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Clips { .. } => Kind::Player(ClipId(1)),
         Kind::Player(_) => Kind::Region { name: "region".into(), subject: Blob::default() },
         Kind::Region { .. } => Kind::Original,
-        Kind::Original => Kind::Board {
+        Kind::Original => Kind::Added,
+        Kind::Added => Kind::Arranged(Arranged::default()),
+        Kind::Arranged(_) => Kind::Guest("notes/own".into()),
+        Kind::Guest(_) => Kind::Titled { title: "titled".into() },
+        Kind::Titled { .. } => Kind::Board {
             size: [16.0, 9.0],
             step: 0.0,
             parts: vec![BoardPart { label: "part".into(), size: [4.0; 2], ..BoardPart::default() }],
@@ -167,8 +171,9 @@ const fn holds(kind: &Kind) -> bool {
 #[test]
 fn a_view_of_every_kind_stands_on_the_page_and_says_all_its_words() {
     let mut kinds: Vec<Kind> = std::iter::successors(Some(Kind::Nothing), after).collect();
-    // A setting that stands among others is one of the painter's rows, and says its name there.
-    kinds.retain(|kind| !matches!(kind, Kind::Setting { .. }));
+    // A setting that stands among others is one of the painter's rows, and says its name there. A
+    // title is said by whoever puts the part it is for among others.
+    kinds.retain(|kind| !matches!(kind, Kind::Setting { .. } | Kind::Titled { .. }));
     let parts = kinds.into_iter().map(|kind| {
         let inside = if holds(&kind) { vec![text("inside"), text("beside")] } else { Vec::new() };
         with(kind.into(), inside)

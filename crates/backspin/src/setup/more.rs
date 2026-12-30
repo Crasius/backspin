@@ -1,32 +1,75 @@
 //! What can follow the line that adds something.
 
+use std::marker::PhantomData;
 use std::rc::Rc;
 
 use backspin_contract::layer::Layer;
+use backspin_contract::name_of;
 use backspin_contract::op::Track;
-use backspin_contract::place::{COUNT, Contribution, Does, SelectionButton, Topic};
+use backspin_contract::place::{COUNT, Contribution, Does, Place, SelectionButton};
 use backspin_contract::view::Icon;
 
-use super::Added;
+use super::{Added, When};
 use crate::action::{Action, Handler, erase};
+use crate::group::Group;
+use crate::region::Fills;
 
 /// What was just added, to say more about it.
-pub struct More<'a>(
+pub struct More<'a, W = ()>(
     pub(super) &'a mut Contribution,
     pub(super) &'a mut bool,
     pub(super) &'a mut Option<Handler>,
+    W,
 );
 
-#[expect(clippy::return_self_not_must_use, reason = "each says its word on the entry itself")]
+/// Whether what the add-on `T` shows about an `S` is there now ([`More::when`]).
+pub struct IsThere<'a, T, S: ?Sized>(&'a mut Option<When<T>>, PhantomData<fn(&S)>);
+
 impl<'a> More<'a> {
     pub(super) fn of<T>(added: &'a mut Vec<Added<T>>, new: Added<T>) -> Self {
-        let at = added.len();
-        added.push(new);
-        #[expect(clippy::indexing_slicing, reason = "the entry pushed a line above")]
-        let new = &mut added[at];
-        Self(&mut new.contribution, &mut new.has_own_id, &mut new.closes)
+        let new = pushed(added, new);
+        Self(&mut new.contribution, &mut new.has_own_id, &mut new.closes, ())
+    }
+}
+
+fn pushed<T>(added: &mut Vec<Added<T>>, new: Added<T>) -> &mut Added<T> {
+    let at = added.len();
+    added.push(new);
+    #[expect(clippy::indexing_slicing, reason = "the entry pushed a line above")]
+    &mut added[at]
+}
+
+impl<'a, T: 'static, S: ?Sized> More<'a, IsThere<'a, T, S>> {
+    pub(super) fn about(added: &'a mut Vec<Added<T>>, new: Added<T>) -> Self {
+        let new = pushed(added, new);
+        let is_there = IsThere(&mut new.stands, PhantomData);
+        Self(&mut new.contribution, &mut new.has_own_id, &mut new.closes, is_there)
     }
 
+    /// Only there while this is so: `fn has_notes(&self) -> bool`, or with what the place is about,
+    /// `fn has_notes(&self, clip: &Clip) -> bool`. A view that shows nothing leaves its place too;
+    /// this says it without making the view, and so before it is on the screen: the place has a tab
+    /// for it only while there is something behind it. It is asked again when something it read
+    /// changes.
+    ///
+    /// ```ignore
+    /// app.beside(area::PLAYER_DETAILS, Self::notes).title("Notes").when(Self::has_notes);
+    /// ```
+    #[expect(clippy::return_self_not_must_use, reason = "it says its word on the entry itself")]
+    pub fn when<M>(self, stands: impl Fills<T, S, M, Gives = bool>) -> Self {
+        let region = match &self.0.place {
+            Place::Region(name) => name.clone(),
+            place => name_of(place),
+        };
+        self.0.does = Does::Asks;
+        *self.3.0 =
+            Some(Rc::new(move |this, about| stands.of(this, &region, about).unwrap_or_default()));
+        self
+    }
+}
+
+#[expect(clippy::return_self_not_must_use, reason = "each says its word on the entry itself")]
+impl<W> More<'_, W> {
     /// One of the app's icons. The menus of clips and groups show words alone.
     pub fn icon(self, icon: Icon) -> Self {
         self.0.icon = Some(icon);
@@ -42,7 +85,8 @@ impl<'a> More<'a> {
     }
 
     /// Its words on a selection of several, from their number:
-    /// `.for_many(|count| t!("tag_many", count))`.
+    /// `.for_many(|count| t!("tag_many", count))`. An entry with [`More::alone`] says them only
+    /// where it stands alone.
     pub fn for_many(self, words: impl Fn(u32) -> String) -> Self {
         self.0.title_of_many = of_many(&words);
         self
@@ -94,11 +138,20 @@ impl<'a> More<'a> {
         self
     }
 
-    /// What an entry of a menu belongs to, so it stands with what is alike, of the app and of
-    /// other add-ons: `.group(Topic::Share)`; [`Topic`] says where. Without one it stands last
-    /// before Delete.
-    pub fn group(self, topic: Topic) -> Self {
-        self.0.group = Some(topic);
+    /// What it belongs to, so it stands with what is alike, of the app and of other add-ons:
+    /// `.group(group::UPLOADS)`. [`mod@crate::group`] says which there are and how they look. An
+    /// entry of a clip's menu without one stands last before Delete.
+    pub fn group(self, group: Group) -> Self {
+        self.0.group = Some(group.into());
+        self
+    }
+
+    /// Its words while no other add-on is in its group, where no word of the group stands over it:
+    /// "NAS" under Uploads, `.alone("Upload to the NAS")` in the menu itself. Without them the
+    /// group stands with this entry alone. Whether an add-on is alone does not change from clip to
+    /// clip: every one that is on and in the group counts.
+    pub fn alone(self, words: impl Into<String>) -> Self {
+        self.0.alone = words.into();
         self
     }
 
@@ -108,12 +161,6 @@ impl<'a> More<'a> {
     #[track_caller]
     pub fn on_close<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
         *self.2 = Some(erase(action));
-        self
-    }
-
-    /// The submenu it stands in; entries of several add-ons can share one.
-    pub fn submenu(self, name: &str) -> Self {
-        self.0.submenu = Some(name.to_owned());
         self
     }
 
@@ -184,10 +231,16 @@ impl<T> AddedPage<'_, T> {
         self
     }
 
-    /// Which pages are one to the user, by the name they share, also over several add-ons:
-    /// `.group(Topic::Named("matches".into()))`.
-    pub fn group(self, topic: Topic) -> Self {
-        self.0.contribution.group = Some(topic);
+    /// Which pages are one entry in the navigation, with a tab for each, also of several add-ons:
+    /// `.group(group::MATCHES)`.
+    pub fn group(self, group: Group) -> Self {
+        self.0.contribution.group = Some(group.into());
+        self
+    }
+
+    /// Its words in the navigation while no other page is in its group; its title without them.
+    pub fn alone(self, words: impl Into<String>) -> Self {
+        self.0.contribution.alone = words.into();
         self
     }
 
@@ -211,7 +264,7 @@ impl<T> AddedPage<'_, T> {
     /// ```
     pub fn when(self, stands: impl Fn(&T) -> bool + 'static) -> Self {
         self.0.contribution.does = Does::Asks;
-        self.0.stands = Some(Rc::new(stands));
+        self.0.stands = Some(Rc::new(move |this, _| stands(this)));
         self
     }
 }

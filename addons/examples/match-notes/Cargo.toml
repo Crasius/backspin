@@ -1,0 +1,24 @@
+[package]
+name = "match-notes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+icon = "pencil_simple"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+match-marks = { path = "../match-marks" }
+
+[dev-dependencies]
+# Whom it gives its notes to, in a test of the two together.
+match-timeline = { path = "../match-timeline" }

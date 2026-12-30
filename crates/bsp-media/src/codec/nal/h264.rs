@@ -11,7 +11,7 @@
 
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
-use super::sps::{chroma_of, crop_units, cropped, depth_of, vui_colours};
+use super::sps::{chroma_of, crop_units, cropped, depth_of, origin, vui_colours};
 use crate::codec::PictureInfo;
 use crate::codec::bits::{Bits, rbsp};
 use crate::error::{MediaError, Result};
@@ -68,25 +68,81 @@ pub enum PictureOrder {
     Decoding,
 }
 
+/// What the pictures of a sequence need of a decoder (E.2.1, `bitstream_restriction`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Buffering {
+    /// `max_num_reorder_frames`: the most frames that are decoded before one and shown after it.
+    pub reordered: u8,
+    /// `max_dec_frame_buffering`: the most a decoder keeps, references and those that wait.
+    pub frames: u8,
+}
+
 /// A sequence parameter set.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "the flags of the recommendation's syntax")]
 pub struct Sps {
     pub info: PictureInfo,
+    /// The first sample that is shown, after cropping.
+    pub origin: (u32, u32),
     /// `profile_idc`, the constraint flags and `level_idc`, as `avcC` repeats them.
     pub profile: [u8; 3],
     pub id: u8,
     pub chroma_format_idc: u8,
     pub separate_colour_plane: bool,
     pub bit_depth_chroma: u8,
+    /// `qpprime_y_zero_transform_bypass_flag`: blocks may be coded without loss.
+    pub transform_bypass: bool,
     /// The lists the set codes, if it does.
     pub lists: Option<ScalingLists>,
     pub log2_max_frame_num: u8,
     pub order: PictureOrder,
     pub max_num_ref_frames: u8,
+    /// `gaps_in_frame_num_value_allowed_flag`: frames may be missing that others count on.
+    pub gaps_in_frame_num: bool,
     pub width_mbs: u16,
     pub height_mbs: u16,
     pub frame_mbs_only: bool,
     pub direct_8x8_inference: bool,
+    /// As the set says it; [`Sps::buffering`] knows it for every set.
+    pub restriction: Option<Buffering>,
+}
+
+impl Sps {
+    /// What a decoder has to keep. A set that does not say it leaves a decoder with as much as its level
+    /// allows (A.3.1), unless its frames are shown in the order of decoding.
+    pub fn buffering(&self) -> Buffering {
+        let references = self.max_num_ref_frames;
+        let said = match (&self.order, self.restriction) {
+            (PictureOrder::Decoding, _) => Buffering { reordered: 0, frames: references },
+            (_, Some(said)) => said,
+            (_, None) => {
+                let blocks = u32::from(self.width_mbs) * u32::from(self.height_mbs);
+                let most = most_blocks(self.profile[2]) / blocks.max(1);
+                let frames = u8::try_from(most.min(16)).unwrap_or(16);
+                Buffering { reordered: frames, frames }
+            }
+        };
+        let frames = if said.reordered == 0 { references } else { said.frames.max(references) };
+        Buffering { frames, ..said }
+    }
+}
+
+/// `MaxDpbMbs` (Table A-1) of a `level_idc`. Level 1b counts as 1.1: a picture more does no harm.
+const fn most_blocks(level: u8) -> u32 {
+    match level {
+        ..=10 => 396,
+        11 => 900,
+        12..=20 => 2_376,
+        21 => 4_752,
+        22..=30 => 8_100,
+        31 => 18_000,
+        32 => 20_480,
+        33..=41 => 32_768,
+        42 => 34_816,
+        43..=50 => 110_400,
+        51..=59 => 184_320,
+        _ => 696_320,
+    }
 }
 
 /// A picture parameter set, with the lists that hold for its pictures.
@@ -214,13 +270,13 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let profile = [b.byte()?, b.byte()?, b.byte()?];
     let id = b.ue_to(31)?;
     let (mut format, mut separate_colour_plane, mut luma, mut bit_depth_chroma) = (1, false, 8, 8);
-    let mut lists = None;
+    let (mut transform_bypass, mut lists) = (false, None);
     if is_high(profile[0]) {
         format = b.ue_to(3)?;
         separate_colour_plane = format == 3 && b.flag()?;
         luma = depth_of(b.ue()?)?;
         bit_depth_chroma = depth_of(b.ue()?)?;
-        b.flag()?; // qpprime_y_zero_transform_bypass_flag
+        transform_bypass = b.flag()?;
         if b.flag()? {
             let eight = if format == 3 { 6 } else { 2 };
             lists = Some(scaling_lists(&mut b, &ScalingLists::DEFAULT, eight)?);
@@ -230,7 +286,7 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let log2_max_frame_num = b.ue_to(12)? + 4;
     let order = picture_order(&mut b)?;
     let max_num_ref_frames = b.ue_to(16)?;
-    b.flag()?; // gaps_in_frame_num_value_allowed_flag
+    let gaps_in_frame_num = b.flag()?;
     let width_mbs = b.ue()?.saturating_add(1);
     let height_units = b.ue()?.saturating_add(1);
     let frame_mbs_only = b.flag()?;
@@ -246,24 +302,76 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let height_mbs = height_units.checked_mul(fields).ok_or(MediaError::Malformed("SPS size"))?;
     let width = cropped(size(width_mbs)?, unit_x, left, right)?;
     let height = cropped(size(height_mbs)?, unit_y * fields, top, bottom)?;
-    let (color, full_range) = if b.flag()? { vui_colours(&mut b)? } else { (None, false) };
+    let (mut color, mut full_range, mut restriction) = (None, false, None);
+    if b.flag()? {
+        (color, full_range) = vui_colours(&mut b)?;
+        // A set that ends early says nothing about its pictures.
+        restriction = bitstream_restriction(&mut b).ok().flatten();
+    }
     let mbs = |count| u16::try_from(count).map_err(|_| MediaError::TooLarge("H.264 picture"));
     Ok(Sps {
         info: PictureInfo { width, height, bit_depth: luma, chroma, color, full_range },
+        origin: origin(chroma, fields, left, top),
         profile,
         id,
         chroma_format_idc: format,
         separate_colour_plane,
         bit_depth_chroma,
+        transform_bypass,
         lists,
         log2_max_frame_num,
         order,
         max_num_ref_frames,
+        gaps_in_frame_num,
         width_mbs: mbs(width_mbs)?,
         height_mbs: mbs(height_mbs)?,
         frame_mbs_only,
         direct_8x8_inference,
+        restriction,
     })
+}
+
+/// The rest of `vui_parameters()` (E.1.1) behind the colours.
+fn bitstream_restriction(b: &mut Bits<'_>) -> Result<Option<Buffering>> {
+    if b.flag()? {
+        for _ in ["top", "bottom"] {
+            b.ue()?; // chroma_sample_loc_type
+        }
+    }
+    if b.flag()? {
+        b.skip(65)?; // timing_info
+    }
+    let mut has_hrd = false;
+    for _ in ["nal", "vcl"] {
+        if b.flag()? {
+            has_hrd = true;
+            hrd(b)?;
+        }
+    }
+    if has_hrd {
+        b.flag()?; // low_delay_hrd_flag
+    }
+    b.flag()?; // pic_struct_present_flag
+    if !b.flag()? {
+        return Ok(None);
+    }
+    b.flag()?; // motion_vectors_over_pic_boundaries_flag
+    for _ in 0..4 {
+        b.ue()?; // the most bytes and bits, and the longest vectors
+    }
+    Ok(Some(Buffering { reordered: b.ue_to(16)?, frames: b.ue_to(16)? }))
+}
+
+/// `hrd_parameters()` (E.1.2), read over.
+fn hrd(b: &mut Bits<'_>) -> Result<()> {
+    let count = b.ue_to(31)?;
+    b.skip(8)?;
+    for _ in 0..=count {
+        b.ue()?; // bit_rate_value
+        b.ue()?; // cpb_size_value
+        b.flag()?; // cbr_flag
+    }
+    b.skip(20)
 }
 
 fn picture_order(b: &mut Bits<'_>) -> Result<PictureOrder> {
@@ -388,8 +496,8 @@ pub fn slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<SliceHeader> {
         }
         PictureOrder::Cycle { .. } | PictureOrder::Decoding => {}
     }
-    if pps.redundant_pic_cnt_present {
-        b.ue()?; // redundant_pic_cnt
+    if pps.redundant_pic_cnt_present && b.ue()? > 0 {
+        return Err(MediaError::Unsupported("H.264 redundant slices"));
     }
     if is_reference {
         prediction(&mut b, sps, pps, kind)?;

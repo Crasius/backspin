@@ -1,5 +1,5 @@
 //! The library's and the editor's writes next to a clip, with the clip a move has on its way left
-//! alone ([`Guarded`]): it is not renamed or deleted, because an add-on fetches its video to the
+//! alone ([`Guarded`]), and the next one: it is not renamed or deleted, because an add-on fetches its video to the
 //! path it has now, or uploads it from there. The writes run on workers, so the app tells them
 //! which clip that is ([`Held`]). Every other write goes through: a sidecar's change does not
 //! disturb a move, and a cut makes a new video, which goes up as one.
@@ -22,12 +22,12 @@ use crate::app::parts::Parts;
 /// Why a clip on its way stays as it is.
 pub const MOVING: Text = text!("moves.busy");
 
-/// The clip a move has on its way, for every thread.
+/// The clips a move has on their way, two at most, for every thread.
 #[derive(Clone, Default)]
-pub struct Held(Arc<Mutex<Option<ClipId>>>);
+pub struct Held(Arc<Mutex<Vec<ClipId>>>);
 
 impl Held {
-    /// The clip on its way, which the writes of `parts` leave alone from now on.
+    /// The clips on their way, which the writes of `parts` leave alone from now on.
     pub fn guarding(parts: &mut Parts) -> Self {
         let held = Self::default();
         let writes = Guarded { held: held.clone(), writes: Arc::clone(&parts.writes) };
@@ -37,13 +37,13 @@ impl Held {
         held
     }
 
-    pub fn set(&self, clip: Option<ClipId>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = clip;
+    pub fn set(&self, clips: Vec<ClipId>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = clips;
     }
 
     /// The refusal for a write that `clip` does not take now.
     fn check(&self, clip: ClipId) -> io::Result<()> {
-        if *self.0.lock().unwrap_or_else(PoisonError::into_inner) == Some(clip) {
+        if self.0.lock().unwrap_or_else(PoisonError::into_inner).contains(&clip) {
             return Err(io::Error::new(io::ErrorKind::ResourceBusy, MOVING.get()));
         }
         Ok(())

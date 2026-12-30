@@ -1,101 +1,48 @@
 //! An add-on's menus as the app's own: the same popup, the same keys.
 //!
-//! The app's menu opens one menu beside an entry; what an add-on nests deeper stands in that one,
-//! after a line. An entry with an action and entries is picked itself or as one of them
-//! ([`Entry::variants`]).
+//! What stands in one is what the view showed as it opened, and a pick is for that
+//! ([`crate::menu`]). The keys of its entries are always for what the view shows now.
 
 use backspin_contract::view::{Kind, MenuEntry, Node, On, Value};
 use bsp_view::Stage as _;
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Response, Ui};
-use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
+use ui_widgets::controls::menu;
 
-use crate::look;
+use crate::menu::{Choice, Line, Rests, Whose, held, lines, show as shown};
 use crate::painter::{Drawer, Hand};
 
 /// Draws the menu of `owner` while it is open and runs what the user picks.
 pub(crate) fn show(hand: &mut Hand<'_, '_>, ui: &Ui, owner: &Response, entries: &[MenuEntry]) {
-    if let Some(action) = pick(ui, owner, entries) {
-        hand.send(action, Value::None, false);
-        hand.painter.places.picked_at(owner.rect, Some(owner.id));
-    }
-}
-
-/// Draws the menu of `owner` while it is open; the action of what the user picked.
-pub(crate) fn pick(ui: &Ui, owner: &Response, entries: &[MenuEntry]) -> Option<u32> {
     // Most frames have no menu open, and a menu's entries are only made for one that has.
-    let is_asked = owner.secondary_clicked() || owner.has_focus() || menu::is_open(ui, owner);
-    if !is_asked {
-        return None;
+    if !(owner.secondary_clicked() || owner.has_focus() || menu::is_open(ui, owner)) {
+        return;
     }
-    let below: Vec<Vec<&MenuEntry>> = entries.iter().map(|entry| flat(&entry.entries)).collect();
-    let made: Vec<Vec<Entry<'_>>> =
-        entries.iter().zip(&below).map(|(entry, below)| beside(entry, below)).collect();
-    let menus: Vec<Menu<'_>> = entries
-        .iter()
-        .zip(&made)
-        .map(|(entry, made)| {
-            let note = Some(entry.note.as_str()).filter(|note| !note.is_empty());
-            Menu { note, ..Menu::new(made) }
-        })
-        .collect();
-    let all: Vec<Entry<'_>> = entries
-        .iter()
-        .zip(&menus)
-        .map(|(entry, menu)| match entry.action {
-            _ if menu.entries.is_empty() => item(entry, false),
-            Some(_) => item(entry, false).variants(menu),
-            None => item(entry, false).submenu(menu),
-        })
-        .collect();
-    let Pick { entry, sub } = menu::show(ui, owner, &Menu::new(&all))?;
-    match sub {
-        Some(sub) => below.get(entry)?.get(sub)?.action,
-        None => entries.get(entry)?.action,
+    let places = hand.painter.places;
+    let Some(stands) = held(ui, owner, || [opened(hand, entries)]) else { return };
+    if let Some(choice) = shown(ui, owner, &*stands.what) {
+        places.choose(&choice);
+        places.picked_at(owner.rect, Some(owner.id));
     }
 }
 
-/// What stands beside `entry`: the ways it runs all have room for the check mark.
-fn beside<'a>(entry: &MenuEntry, below: &[&'a MenuEntry]) -> Vec<Entry<'a>> {
-    let is_way = entry.action.is_some();
-    below.iter().map(|entry| item(entry, is_way)).collect()
-}
-
-/// The entries of a menu with those below them behind it.
-fn flat(entries: &[MenuEntry]) -> Vec<&MenuEntry> {
-    let mut all = Vec::new();
-    for entry in entries {
-        if entry.entries.is_empty() {
-            all.push(entry);
-        } else {
-            all.extend(flat(&entry.entries));
+/// `entries` as they stand in the view now. While that is not about what the user sees, or from
+/// before the add-on answered, nothing in them can be picked.
+fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Choice>> {
+    let Hand { added, about, painter, .. } = hand;
+    let answer = painter.places.answer_in(added, about).filter(|_| hand.is_heard());
+    let whose = || Whose {
+        addon: added.addon.clone(),
+        contribution: added.contribution.id.clone(),
+        about: (*about).clone(),
+    };
+    let choice = |action| Choice { whose: whose(), entry: answer.map(|answer| (answer, action)) };
+    let mut all = lines(entries, &choice);
+    if answer.is_none() {
+        for line in all.iter_mut().filter(|line| !line.is_separator()) {
+            line.rests = Rests::Silent;
         }
     }
     all
-}
-
-fn item(entry: &MenuEntry, is_way: bool) -> Entry<'_> {
-    if entry.label.is_empty() {
-        return Entry::Separator;
-    }
-    let mut item = if entry.is_checked || is_way {
-        Entry::check(&entry.label, entry.is_checked)
-    } else {
-        let item = Entry::item(&entry.label);
-        entry.icon.as_ref().map_or(item, |icon| item.with_icon(look::icon(icon)))
-    };
-    if !entry.detail.is_empty() {
-        item = item.columns("", &entry.detail);
-    }
-    if !entry.key.is_empty() {
-        item = item.shortcut(&entry.key);
-    }
-    if entry.is_danger {
-        item = item.danger();
-    }
-    match &entry.disabled_because {
-        Some(because) => item.disabled_because(because),
-        None => item,
-    }
 }
 
 /// Runs the entry whose key is pressed, while `is_listening`.
@@ -115,7 +62,7 @@ pub(crate) fn keys(hand: &mut Hand<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_l
     }
 }
 
-/// The keys of `node` and what is in it that work on the whole page ([`crate::Painter::keys`]).
+/// The keys of `node` that work on the whole page ([`crate::Painter::keys`]).
 pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
     if let Kind::Opener { key, .. } = &node.kind
         && !key.is_empty()
@@ -133,9 +80,6 @@ pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
                 d.stage.send(action, Value::None, false);
             }
         }
-    }
-    for child in &node.children {
-        page_keys(d, ui, child);
     }
 }
 

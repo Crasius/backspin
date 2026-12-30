@@ -1,4 +1,4 @@
-//! The two texture kinds the passes work on and their views.
+//! The texture kinds the passes work on and their views.
 //!
 //! - [`CaptureTexture`]: a WGC surface, BGRA8 (SDR) or FP16 scRGB (HDR), read where it is through
 //!   a shader resource view, which WGC's surfaces allow \[measured\]: a copy is a second render
@@ -17,6 +17,7 @@
 //!   driver spends a pass of the graphics engine a frame on an AV1 encode of some heights, 1440
 //!   and 720 among them (`bsp_encode`, `platform::nvenc::inputs`, Rows). The encoders of the
 //!   other vendors take a texture of exactly their picture's size.
+//! - [`Halfway`]: what one pass leaves for the next.
 #![expect(unsafe_code, reason = "D3D11 texture and view creation")]
 
 use windows::Win32::Graphics::Direct3D11::{
@@ -370,6 +371,41 @@ impl PoolTexture for OutputTexture {
             }
         };
         Ok(Self { texture, uavs, size, format })
+    }
+}
+
+/// A picture between two passes, luma and chroma in textures of their own: one writes them, the next
+/// reads them.
+pub(crate) struct Halfway {
+    uavs: [Option<ID3D11UnorderedAccessView>; 2],
+    views: [Option<ID3D11ShaderResourceView>; 2],
+}
+
+impl Halfway {
+    /// Room for a 4:2:0 picture of `size`, both sides even.
+    pub(crate) fn new(device: &GpuDevice, size: FrameSize) -> Result<Self, GpuError> {
+        let bind = D3D11_BIND_UNORDERED_ACCESS.0 | D3D11_BIND_SHADER_RESOURCE.0;
+        let half = FrameSize::new(size.width / 2, size.height / 2);
+        let mut planes = Self { uavs: [None, None], views: [None, None] };
+        let formats = [(size, DXGI_FORMAT_R8_UNORM), (half, DXGI_FORMAT_R8G8_UNORM)];
+        for (((size, format), uav), view) in
+            formats.into_iter().zip(&mut planes.uavs).zip(&mut planes.views)
+        {
+            let texture = create_texture(device, size, format, bind)?;
+            *uav = Some(plane_view(device, &texture, format, 0)?);
+            // SAFETY: a texture of this device bound as a shader resource; no desc views all of it.
+            unsafe { device.device().CreateShaderResourceView(&texture, None, Some(view)) }
+                .context("CreateShaderResourceView(halfway)")?;
+        }
+        Ok(planes)
+    }
+
+    pub(crate) const fn uavs(&self) -> &[Option<ID3D11UnorderedAccessView>; 2] {
+        &self.uavs
+    }
+
+    pub(crate) const fn views(&self) -> &[Option<ID3D11ShaderResourceView>; 2] {
+        &self.views
     }
 }
 

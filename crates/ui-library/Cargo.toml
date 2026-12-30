@@ -26,6 +26,8 @@ ui-widgets.workspace = true
 # What add-ons put on the wall.
 ui-view.workspace = true
 backspin-contract.workspace = true
+# What several add-ons put into one menu.
+bsp-groups.workspace = true
 egui.workspace = true
 serde.workspace = true
 
@@ -39,6 +41,8 @@ bsp-model = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }
 # The walkthroughs' temp libraries are scratch (`bsp_model::scratch`).
 bsp-store = { workspace = true, features = ["test-support"] }
+# What a frame asks of the heap (`tests/walkthrough/frame.rs`).
+ui-base = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
 serde_json.workspace = true

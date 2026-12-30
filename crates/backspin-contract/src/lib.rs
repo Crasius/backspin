@@ -13,6 +13,7 @@
 //! - [`place`]: where an add-on can add something, and what it answers there.
 //! - [`group`]: what belongs together, whichever add-on it is from.
 //! - [`area`]: the parts of the app an add-on can stand beside, around or instead of.
+//! - [`point`]: values add-ons give to a place of another one.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
 //! - [`answer`]: what each of them answers with.
@@ -61,18 +62,19 @@ pub mod storage;
 pub mod view;
 
 pub use bytes::packed;
+pub use place::point;
 pub use view::icons;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// The generation of this contract. A package says with which one it was made.
-pub const CONTRACT: u32 = 4;
+pub const CONTRACT: u32 = 5;
 
 /// The oldest generation this one still reads. What a later one only added to it is unknown to its
 /// add-ons and harms none of them; one that takes something away or changes what it means raises
 /// this too.
-pub const OLDEST: u32 = 4;
+pub const OLDEST: u32 = 5;
 
 /// Whether an add-on that was made with this generation runs here.
 pub const fn is_known(contract: u32) -> bool {

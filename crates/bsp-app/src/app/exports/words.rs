@@ -293,6 +293,12 @@ fn decoder_sentence(why: Undecodable) -> &'static str {
                 DecodeLack::FullChroma => Refusal::FullChroma,
                 DecodeLack::BitDepth => Refusal::BitDepth,
                 DecodeLack::Size => Refusal::Size,
+                DecodeLack::Chroma => Refusal::Chroma,
+                DecodeLack::Order => Refusal::Order,
+                DecodeLack::Grain => Refusal::Grain,
+                DecodeLack::Crop => Refusal::Crop,
+                DecodeLack::Changes => Refusal::Changes,
+                DecodeLack::Kind => Refusal::Kind,
             };
             DecodeError::Refused { codec, full_chroma, bit_depth, why }
         }
@@ -332,10 +338,7 @@ pub fn failure(fault: Fault, order: &Order) -> (String, Vec<Act>) {
         // A preset's export makes 4:2:0 of a 4:4:4 clip, and a cancelled export leaves the batch:
         // these reach the card only from a worker of another version.
         Fault::Worker(
-            ExportFailure::FullChroma
-            | ExportFailure::Job
-            | ExportFailure::Other
-            | ExportFailure::Cancelled,
+            ExportFailure::FullChroma | ExportFailure::Other | ExportFailure::Cancelled,
         )
         | Fault::Crashed => plain(t!("exports.stopped"), &[Act::TryAgain]),
         Fault::NoWorker => plain(t!("exports.no_worker"), &[Act::TryAgain]),

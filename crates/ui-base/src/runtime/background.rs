@@ -1,7 +1,8 @@
 //! Background work on a small pool of std threads, without tokio: the UI's jobs are file reads,
 //! decodes and scans, none of them async; the app makes no network call, add-ons do. Finished jobs
 //! wake the UI with one repaint after their result is stored (UR-05); nothing polls in between, so
-//! an idle app does no work at all.
+//! an idle app does no work at all. Work whose result shows nowhere wakes nobody
+//! ([`Spawner::spawn_quiet`]).
 //!
 //! - [`Background::spawn`] returns a [`Task`] the view polls each frame it draws.
 //! - [`Spawner`] starts fire-and-forget jobs from where the [`Background`] is out of reach
@@ -128,7 +129,16 @@ pub struct Spawner {
 
 impl Spawner {
     pub fn spawn(&self, job: impl FnOnce() + Send + 'static) {
-        let running = Running::start(&self.running, &self.ctx);
+        self.start(Some(self.ctx.clone()), job);
+    }
+
+    /// Like [`Self::spawn`], for work whose result shows nowhere: its end wakes no frame.
+    pub fn spawn_quiet(&self, job: impl FnOnce() + Send + 'static) {
+        self.start(None, job);
+    }
+
+    fn start(&self, wakes: Option<egui::Context>, job: impl FnOnce() + Send + 'static) {
+        let running = Running::start(&self.running, wakes);
         let job: Job = Box::new(move || {
             let _counted_out_and_woken_when_dropped = running;
             job();
@@ -215,19 +225,22 @@ impl Count {
 /// workers finds every repaint already asked for.
 struct Running {
     count: Arc<Count>,
-    ctx: egui::Context,
+    /// The UI to wake; none for a quiet job.
+    wakes: Option<egui::Context>,
 }
 
 impl Running {
-    fn start(count: &Arc<Count>, ctx: &egui::Context) -> Self {
+    fn start(count: &Arc<Count>, wakes: Option<egui::Context>) -> Self {
         count.add();
-        Self { count: count.clone(), ctx: ctx.clone() }
+        Self { count: count.clone(), wakes }
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.ctx.request_repaint();
+        if let Some(ctx) = &self.wakes {
+            ctx.request_repaint();
+        }
         self.count.sub();
     }
 }

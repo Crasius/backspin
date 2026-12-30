@@ -47,7 +47,7 @@ use ui_player::{Listening, Player, PlayerState, Speed};
 use ui_theme::toasts::take_retry;
 
 use super::receive::SAVE_RETRY;
-use super::session::{Course, Cut, Delete, Drag, Grab};
+use super::session::{Course, Cut, Delete, Drag, Grab, Session};
 use super::{Editor, EditorAction, Mode, files, full, mode, overlay, presets, strip};
 use crate::logic::keys::{self, Command, Focus};
 use crate::logic::moments;
@@ -71,8 +71,6 @@ pub(super) enum Intent {
     Grab(Grab, TimeSpan, f32, Rangef),
     DragTo(TimeSpan),
     DragEnd(TimeSpan),
-    /// The strip under a drag is not there any more or stands elsewhere: all is as before it.
-    DragLost,
     /// A stepper's − or +: the start moves this many frames.
     StepStart(i64),
     /// The same for the end.
@@ -158,17 +156,20 @@ pub(super) fn ask_to_play(editor: &Editor, ctx: &Context) {
 }
 
 /// The kept part's end while playing (module doc): stop on its last frame, or with Trim's Loop go
-/// round to its start. A frame that finds the player past the end, or at the file's end, puts it
-/// back on the kept part's last frame.
+/// round to its start. The player ends the play there by itself, whether or not the page draws then,
+/// and wakes the page; a frame that finds it past the end puts it back on the kept part's last frame.
 pub(super) fn bounds(editor: &mut Editor, now: f64) {
+    let Some(Playing { range, .. }) = Playing::of(editor) else { return };
     let Some(session) = editor.session.as_ref() else { return };
+    let end = range.kept_end(&session.grid);
+    let is_dragging = session.drag.is_some();
+    editor.player.set_stop((!is_dragging).then_some(end));
     let state = editor.player.state();
-    if !matches!(state, PlayerState::Playing | PlayerState::Ended) || session.drag.is_some() {
+    if !matches!(state, PlayerState::Playing | PlayerState::Ended) || is_dragging {
         return;
     }
-    let Some(Playing { range, .. }) = Playing::of(editor) else { return };
-    let grid = session.grid;
-    let is_past = state == PlayerState::Ended || editor.player.position() >= range.kept_end(&grid);
+    let Some(session) = editor.session.as_ref() else { return };
+    let is_past = state == PlayerState::Ended || editor.player.position() >= end;
     if !is_past {
         return;
     }
@@ -447,7 +448,9 @@ fn escape(editor: &mut Editor) {
     if overlay::escape(session, &mut editor.overlay_defaults) {
         return;
     }
-    if drag_back(editor) {
+    if let Some(session) = editor.session.as_mut()
+        && drag_back(session, &mut editor.player, editor.mode)
+    {
         return;
     }
     let Some(session) = editor.session.as_mut() else { return };
@@ -471,13 +474,12 @@ fn escape(editor: &mut Editor) {
 }
 
 /// Ends a drag on the strip with all as it was before; whether there was one.
-pub(super) fn drag_back(editor: &mut Editor) -> bool {
-    let Some(session) = editor.session.as_mut() else { return false };
+pub(super) fn drag_back(session: &mut Session, player: &mut Player, mode: Mode) -> bool {
     let Some(drag) = session.drag.take() else { return false };
     session.range = drag.before;
     session.legacy = drag.was_legacy;
-    if editor.mode == Mode::Viewer {
-        editor.player.seek(drag.position);
+    if mode == Mode::Viewer {
+        player.seek(drag.position);
     }
     true
 }
@@ -507,9 +509,6 @@ fn points(editor: &mut Editor, intent: &Intent) {
             drag_to(editor, *at);
         }
         Intent::DragTo(at) => drag_to(editor, *at),
-        Intent::DragLost => {
-            drag_back(editor);
-        }
         Intent::DragEnd(at) => {
             let at = *at;
             drag_to(editor, at);

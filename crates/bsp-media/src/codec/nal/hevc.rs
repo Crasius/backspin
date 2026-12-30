@@ -17,7 +17,7 @@ mod vui;
 
 pub use scaling::ScalingLists;
 
-use super::sps::{chroma_of, crop_units, cropped, depth_of};
+use super::sps::{chroma_of, crop_units, cropped, depth_of, origin};
 use crate::codec::PictureInfo;
 use crate::codec::bits::{Bits, rbsp};
 use crate::error::{MediaError, Result};
@@ -93,6 +93,8 @@ pub type LongTermSets = Vec<(u32, bool)>;
 #[expect(clippy::struct_excessive_bools, reason = "the flags of the recommendation's syntax")]
 pub struct Sps {
     pub info: PictureInfo,
+    /// The first sample that is shown, after cropping.
+    pub origin: (u32, u32),
     /// The twelve bytes of the general profile, tier and level.
     pub profile: [u8; 12],
     /// `sps_max_sub_layers_minus1` and `sps_temporal_id_nesting_flag`.
@@ -106,6 +108,9 @@ pub struct Sps {
     pub log2_max_poc_lsb: u8,
     /// `sps_max_dec_pic_buffering_minus1` of the highest layer.
     pub max_dec_pic_buffering_minus1: u8,
+    /// `sps_max_num_reorder_pics` of the highest layer: the most pictures that are decoded before one
+    /// and shown after it.
+    pub max_num_reorder: u8,
     pub log2_min_cb_minus3: u8,
     pub log2_diff_cb: u8,
     pub log2_min_tb_minus2: u8,
@@ -189,6 +194,13 @@ pub struct LongTerm {
 pub struct SliceHeader {
     pub is_first: bool,
     pub pps_id: u8,
+    /// `slice_segment_address`: the first coding tree block, in the order of the tiles.
+    pub address: u32,
+    /// Whether the slice refers to no other picture; `None` for a dependent segment, which says what
+    /// the one before it does.
+    pub is_intra: Option<bool>,
+    /// `pic_output_flag`: the picture is shown.
+    pub is_output: bool,
     pub pic_order_cnt_lsb: u32,
     pub short_term: ShortTermSet,
     /// `NumDeltaPocs[RefRpsIdx]` and the bits of `st_ref_pic_set()`, when the set stands in the
@@ -328,10 +340,10 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let height = cropped(coded.1, unit_y, top, bottom)?;
     let (luma, bit_depth_chroma) = (depth_of(b.ue()?)?, depth_of(b.ue()?)?);
     let log2_max_poc_lsb = b.ue_to(12)? + 4;
-    let mut max_dec_pic_buffering_minus1 = 0;
+    let (mut max_dec_pic_buffering_minus1, mut max_num_reorder) = (0, 0);
     for _ in if b.flag()? { 0 } else { sub_layers }..=sub_layers {
         max_dec_pic_buffering_minus1 = b.ue_to(15)?;
-        b.ue()?; // sps_max_num_reorder_pics
+        max_num_reorder = b.ue_to(15)?;
         b.ue()?; // sps_max_latency_increase_plus1
     }
     let (log2_min_cb_minus3, log2_diff_cb) = (b.ue_to(3)?, b.ue_to(3)?);
@@ -352,6 +364,7 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
         extension(&mut b, |b| Ok(u16::try_from(b.bits(9)?.reverse_bits() >> 23).unwrap_or(0)))?;
     Ok(Sps {
         info: PictureInfo { width, height, bit_depth: luma, chroma, color, full_range },
+        origin: origin(chroma, 1, left, top),
         profile,
         sub_layers: (sub_layers, nesting),
         id,
@@ -361,6 +374,7 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
         coded,
         log2_max_poc_lsb,
         max_dec_pic_buffering_minus1,
+        max_num_reorder,
         log2_min_cb_minus3,
         log2_diff_cb,
         log2_min_tb_minus2,
@@ -530,7 +544,7 @@ fn pps_range(b: &mut Bits<'_>, transform_skip: bool) -> Result<PpsRange> {
 
 /// Reads the header of a slice segment, NAL header included, as far as this module needs it; `sets`
 /// finds the parameter sets of a `slice_pic_parameter_set_id`. A segment that is not the first of
-/// its picture comes back with that id alone.
+/// its picture comes back as far as its picture order, a dependent one as far as its address.
 pub fn slice<'a>(
     nal: &[u8],
     sets: impl Fn(u8) -> Option<(&'a Sps, &'a Pps)>,
@@ -548,19 +562,26 @@ pub fn slice<'a>(
     let mut header = SliceHeader {
         is_first,
         pps_id,
+        address: 0,
+        is_intra: None,
+        is_output: true,
         pic_order_cnt_lsb: 0,
         short_term: ShortTermSet::default(),
         short_term_in_slice: None,
         long_term: Vec::new(),
     };
-    if !is_first {
-        return Ok(header);
-    }
     let (sps, pps) = sets(pps_id).ok_or(MediaError::Malformed("slice without its PPS"))?;
+    if !is_first {
+        let is_dependent = pps.dependent_slices && b.flag()?;
+        header.address = b.bits(address_bits(sps))?;
+        if is_dependent {
+            return Ok(header);
+        }
+    }
     b.skip(usize::from(pps.extra_slice_header_bits))?;
-    b.ue()?; // slice_type
+    header.is_intra = Some(b.ue_to(2)? == 2);
     if pps.output_flag_present {
-        b.flag()?; // pic_output_flag
+        header.is_output = b.flag()?;
     }
     if sps.separate_colour_plane {
         b.bits(2)?; // colour_plane_id
@@ -569,6 +590,9 @@ pub fn slice<'a>(
         return Ok(header);
     }
     header.pic_order_cnt_lsb = b.bits(u32::from(sps.log2_max_poc_lsb))?;
+    if !is_first {
+        return Ok(header);
+    }
     let count = sps.short_term_sets.len();
     if b.flag()? {
         let bits = count.max(1).next_power_of_two().ilog2();
@@ -586,6 +610,13 @@ pub fn slice<'a>(
         header.long_term = long_term(&mut b, listed, sps.log2_max_poc_lsb)?;
     }
     Ok(header)
+}
+
+/// The length of `slice_segment_address`: `Ceil(Log2(PicSizeInCtbsY))`.
+fn address_bits(sps: &Sps) -> u32 {
+    let block = 1 << (3 + u32::from(sps.log2_min_cb_minus3) + u32::from(sps.log2_diff_cb));
+    let blocks = u64::from(sps.coded.0.div_ceil(block)) * u64::from(sps.coded.1.div_ceil(block));
+    blocks.next_power_of_two().ilog2()
 }
 
 /// The long-term references of a slice header (7.3.6.1).

@@ -50,6 +50,7 @@ pub(super) fn at_folders(library: &Catalogue) -> Option<Look> {
         let place = listing::of_root(root, &library.roots, &mut look.notes);
         look.has_changed |= library.with(|own| own.write(|own| settle_root(own, root, &place)))?;
         if let Place::Here { folders, .. } = place {
+            folders.iter().flat_map(|folder| &folder.staged).for_each(|own| input::end_part(own));
             let asked = library.with(|own| differing(own, root, &folders))?;
             for asked in asked.chunks(AT_ONCE) {
                 read_again(library, asked, mark.seq, &mut look)?;

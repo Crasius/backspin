@@ -36,6 +36,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
 
+use backspin_contract::area::is_inside;
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::link::About;
 use backspin_contract::message::{
@@ -43,14 +44,15 @@ use backspin_contract::message::{
 };
 use backspin_contract::op::{Answer, Op, Question, Words};
 use backspin_contract::package::{Package, Permission};
-use backspin_contract::place::{Content, Subject};
+use backspin_contract::place::{Content, Contribution, Place, Stands, Subject};
 use backspin_contract::storage::Plays;
+use backspin_contract::view::Guest;
 use backspin_contract::{Blob, decode, encode};
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::{Limits, thread_time};
 
-use crate::core::{Event, STORAGE, Stored};
+use crate::core::{Event, Guests, STORAGE, Stored, is_for_a_point};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
 use crate::library::{Clips, Held, Library, clip_of};
@@ -80,6 +82,7 @@ pub(crate) struct Shared {
     pub(crate) running: RwLock<Vec<GameRun>>,
     /// What the wall shows, as the app said it last.
     pub(crate) wall: RwLock<Arc<Wall>>,
+    pub(crate) guests: RwLock<Arc<Guests>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
@@ -167,7 +170,13 @@ impl Run {
             let why = Runner::new(&own).and_then(|mut runner| runner.work()).err();
             // Its mail stays for the core, which gives the next start what still waits there.
             own.life.while_living(|| own.usage.memory.store(0, Ordering::Relaxed));
-            own.send(Event::Ended { addon: own.package.id.clone(), run: own.run, why });
+            let (addon, run, events) = (own.package.id.clone(), own.run, own.events.clone());
+            // First, for the files of a removed add-on go once it has ended: its code is one.
+            drop(own);
+            // It fails only when the host ends.
+            let _ending = events.send(Event::Ended { addon, run, why });
+            #[cfg(test)]
+            seam::after_the_last_word();
         })?;
         Ok(())
     }
@@ -230,6 +239,7 @@ impl Run {
                 let own = (self.package.id.as_str(), account.as_str());
                 Answer::Plays(plays(&self.shared.paths, clips().get(clip).map(|held| &**held), own))
             }
+            Question::Guests(region) => Answer::Guests(self.guests(&region)),
             Question::AboutInput(clip) => {
                 Answer::AboutInput(self.inputs.about(&self.shared.library, clip).map(Box::new))
             }
@@ -238,6 +248,18 @@ impl Run {
                 Answer::Input(input.map(Box::new))
             }
         }
+    }
+
+    /// Who stands in a region of this add-on or in an area it stands instead of; anywhere else that
+    /// is not its business.
+    fn guests(&self, region: &str) -> Vec<Guest> {
+        let is_instead = |own: &Contribution| {
+            own.stands == Stands::Instead && own.place == Place::Region(region.to_owned())
+        };
+        let is_its = is_inside(region, &self.package.id)
+            || self.package.setup.contributions.iter().any(is_instead);
+        let all = self.shared.guests.read().unwrap_or_else(PoisonError::into_inner);
+        all.get(region).filter(|_| is_its).cloned().unwrap_or_default()
     }
 
     /// Whether the package asked for what a question needs and the user lets it.
@@ -301,6 +323,11 @@ impl Runner {
         while let Some(taken) = self.run.mail.take() {
             match taken {
                 Taken::Letter(letter) => {
+                    // Held until the add-on is done with it, also when that ends it.
+                    let _telling = match &*letter {
+                        Letter::Event { telling, .. } => telling.clone(),
+                        _ => None,
+                    };
                     let by = self.behind(&letter);
                     if let Some(mut message) = self.opened(*letter) {
                         for ahead in ahead_of(&mut message) {
@@ -333,7 +360,7 @@ impl Runner {
                 Some(Turn::of(*click, self.run.shared.world.now()))
             }
             Letter::Message(message) => self.clicks.turn(message, self.run.shared.world.now()),
-            Letter::Show { .. } => None,
+            Letter::Show { .. } | Letter::Gifts { .. } | Letter::Event { .. } => None,
         }
     }
 
@@ -374,10 +401,12 @@ impl Runner {
                 self.sees(&subject);
                 Some(ToAddon::Run { contribution, subject })
             }
+            Letter::Gifts { ticket, gifts } => Some(ToAddon::Progress { ticket, data: gifts }),
             Letter::Act { view, revision, action, value, .. } => {
                 let revision = self.run.own(revision)?;
                 Some(ToAddon::Act { view, revision, action, value })
             }
+            Letter::Event { topic, data, .. } => Some(ToAddon::Event { topic, data }),
             Letter::Message(message) => {
                 match &message {
                     ToAddon::Hide(view) => {
@@ -483,13 +512,17 @@ impl Runner {
 
     /// `revision` is the add-on's own.
     fn show(&self, view: ViewId, revision: u64, content: Blob) {
-        if view == STORAGE {
+        if view == STORAGE || is_for_a_point(view) {
             // It says what it said before.
             if content.0.is_empty() {
                 return;
             }
             let (addon, run) = (self.run.package.id.clone(), self.run.run);
-            return self.run.send(Event::Declared { addon, run, content });
+            return self.run.send(if view == STORAGE {
+                Event::Declared { addon, run, content }
+            } else {
+                Event::Gave { addon, run, view, content }
+            });
         }
         let told = self.run.told(revision);
         self.run.life.while_living(|| self.run.shared.windows.show(view, told, content));
@@ -530,12 +563,12 @@ fn identity(about: &About, clips: &Clips, wall: &Wall) -> u64 {
     let mut hasher = DefaultHasher::new();
     about.hash(&mut hasher);
     let mut version = |id: &ClipId| clips.get(*id).map(|held| held.version).hash(&mut hasher);
-    match about {
+    match about.itself() {
         About::Clip(id) | About::Frames { clip: id, .. } => version(id),
         About::Clips(ids) => ids.iter().for_each(version),
         About::Wall => wall.id.hash(&mut hasher),
         About::Library(game) => clips.of_game(game).for_each(|held| version(&held.clip.id)),
-        About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {}
+        About::None | About::Whether(_) | About::Game(_) | About::Shown(_) | About::Own(_) => {}
     }
     hasher.finish()
 }
@@ -543,9 +576,9 @@ fn identity(about: &About, clips: &Clips, wall: &Wall) -> u64 {
 /// The library, for what is about clips. Anything else is shown while the first scan after the
 /// start still reads it, which takes a while for a large one.
 fn clips_for(about: &About, library: &Library) -> Arc<Clips> {
-    match about {
+    match about.itself() {
         About::None
-        | About::Whether
+        | About::Whether(_)
         | About::Game(_)
         | About::Shown(_)
         | About::Wall
@@ -589,6 +622,7 @@ fn update(
 fn ahead_of(message: &mut ToAddon) -> Vec<ToAddon> {
     let ToAddon::Show { view, subject, .. } = message else { return Vec::new() };
     let view = *view;
+    let subject = if let Subject::Whether(about) = subject { &mut **about } else { subject };
     let (Subject::Clips(clips) | Subject::Library { clips, .. }) = subject else {
         return Vec::new();
     };
@@ -617,7 +651,7 @@ pub(crate) fn subject(
     };
     Some(match about {
         About::None => Subject::None,
-        About::Whether => Subject::Whether,
+        About::Whether(about) => Subject::Whether(Box::new(subject(*about, clips, (addon, wall))?)),
         About::Game(game) => Subject::Game(game),
         About::Clip(id) => Subject::Clip(clip(id)?),
         About::Clips(ids) => Subject::Clips(held(&ids)),
@@ -634,6 +668,23 @@ pub(crate) fn subject(
         About::Wall => Subject::Wall(wall.told_to(addon)),
         About::Own(own) => Subject::Own(own),
     })
+}
+
+/// Where a test looks at what an add-on's thread still has once it said that it ended.
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::sync::{Mutex, MutexGuard};
+
+    static HELD: Mutex<()> = Mutex::new(());
+
+    /// Every such thread stays behind its last word until this is let go of.
+    pub(crate) fn hold() -> MutexGuard<'static, ()> {
+        HELD.lock().unwrap()
+    }
+
+    pub(super) fn after_the_last_word() {
+        drop(HELD.lock());
+    }
 }
 
 #[cfg(test)]

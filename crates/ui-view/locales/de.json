@@ -1,11 +1,21 @@
 {
   "areas": {
+    "nothing": "Hier ist nichts",
     "more": "Mehr",
-    "more_hint": "Was andere Add-ons hier zeigen"
+    "more_hint": "Was andere Add-ons hier zeigen",
+    "picture": "Bild",
+    "timeline": "Zeitleiste",
+    "controls": "Steuerung",
+    "details": "Details",
+    "actions": "Knöpfe"
   },
   "board": {
     "size": "Größe von {part}",
     "taken": "Dieser Platz ist belegt"
+  },
+  "menu": {
+    "nothing": "Hier gibt es dafür nichts",
+    "gone": "Das Menü hatte sich geändert. Öffne es noch einmal."
   },
   "number": {
     "less": "{name} verringern",

@@ -13,7 +13,7 @@ use crate::pace::Progress;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetTraits,
+    Resume, Session, Target, TargetTraits, Unfinished,
 };
 use crate::transfer::Lanes;
 use crate::wait::Wait;
@@ -144,7 +144,7 @@ impl Target for Line {
         self.target.abort(session)
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.target.unfinished(object)
     }
 

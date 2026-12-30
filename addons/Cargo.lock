@@ -424,6 +424,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "match-marks"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
+name = "match-notes"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "match-marks",
+ "match-timeline",
+]
+
+[[package]]
+name = "match-timeline"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+ "match-marks",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

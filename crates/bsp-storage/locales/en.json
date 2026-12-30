@@ -187,7 +187,8 @@
       "refused": "the storage refused it"
     },
     "not_written": "The clips folder could not be written ({error}).",
-    "not_looked": "The look for clips did not start: {error}."
+    "not_looked": "The look for clips did not start: {error}.",
+    "unproven": "Clips that stay there because the storage gives no checksum for them: {count}."
   },
   "wait": {
     "gate": "{why} {until}",

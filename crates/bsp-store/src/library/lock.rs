@@ -65,6 +65,8 @@ impl ClipLock {
     /// [`Self::take`] with its bound; without one it waits until the lock is free, as the race
     /// of two processes does.
     pub(super) fn take_within(clip: ClipId, wait: Option<Duration>) -> io::Result<Self> {
+        #[cfg(test)]
+        seam::asked(wait);
         HeldMutex::take(&name(clip), wait).map(|held| Self { _held: held })
     }
 }
@@ -164,6 +166,28 @@ pub(crate) fn change_file(
     held.change(change)?;
     held.write(path)?;
     Ok(held.sidecar)
+}
+
+/// Where a test hears that a thread is about to take a clip's lock.
+#[cfg(test)]
+pub(super) mod seam {
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    type Hears = dyn Fn(Option<Duration>);
+
+    thread_local! {
+        static ASKED: RefCell<Option<Box<Hears>>> = const { RefCell::new(None) };
+    }
+
+    /// Has `own` run each time this thread asks for a lock, with the bound of its wait.
+    pub(in crate::library) fn hears(own: impl Fn(Option<Duration>) + 'static) {
+        ASKED.with_borrow_mut(|asked| *asked = Some(Box::new(own)));
+    }
+
+    pub(super) fn asked(wait: Option<Duration>) {
+        ASKED.with_borrow(|asked| asked.iter().for_each(|own| own(wait)));
+    }
 }
 
 #[cfg(test)]

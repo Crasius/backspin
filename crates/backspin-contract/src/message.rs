@@ -83,6 +83,8 @@ pub enum Changed {
     Day,
     /// How its storage does; while clips go up at most once a second.
     Storage,
+    /// Who has something in a region or an area.
+    Guests,
     /// Something this version does not know yet, so nothing here has read it.
     #[serde(other)]
     Newer,
@@ -142,7 +144,8 @@ pub enum Level {
 
 /// The topics Backspin itself publishes, with what each carries.
 pub mod topic {
-    /// A clip was saved. A [`super::ClipId`].
+    /// A clip was saved. A [`super::ClipId`]. Each comes at least once: the same one may come again
+    /// after a crash, or when Backspin was closed right then.
     pub const CLIP_SAVED: &str = "backspin/clip-saved";
     /// A game started or ended. [`super::GameRun`].
     pub const GAME_STARTED: &str = "backspin/game-started";

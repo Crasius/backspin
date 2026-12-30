@@ -16,6 +16,7 @@ doctest = false
 [dependencies]
 backspin-contract.workspace = true
 bsp-draw.workspace = true
+bsp-groups.workspace = true
 bsp-i18n.workspace = true
 bsp-view.workspace = true
 egui.workspace = true

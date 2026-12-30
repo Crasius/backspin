@@ -3,7 +3,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, RwLock};
 
 use backspin_contract::link::{Condition, FromHost};
 use backspin_contract::package::Permission;
@@ -15,6 +15,7 @@ use super::{Core, Event, Own, Untold};
 use crate::files;
 use crate::keep::Keep;
 use crate::net::places::Places;
+use crate::runner::mail::Letter;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for packages")]
 impl Core {
@@ -36,9 +37,12 @@ impl Core {
         self.take_over(&new, &done);
     }
 
-    /// Takes a package in, in the place of the one of its id.
+    /// Takes a package in, in the place of the one of its id. What that one was still to hear, the new
+    /// one hears.
     fn put(&mut self, found: Found, choice: Choice) {
         let id = found.package.id.clone();
+        let up = self.addons.get(&id).and_then(|own| own.up.as_ref());
+        let left = up.map(|up| up.mail.events_left()).unwrap_or_default();
         self.close(&id);
         // It was installed again.
         self.removed.remove(&id);
@@ -67,9 +71,15 @@ impl Core {
             condition,
             faults: VecDeque::new(),
         };
+        let listens = own.package.setup.listens.clone();
         self.addons.insert(id.clone(), own);
         self.bind_storage(&id);
         self.untold = Untold::Packages;
+        for event in left {
+            if matches!(&event, Letter::Event { topic, .. } if listens.contains(topic)) {
+                self.wake(&id, event);
+            }
+        }
     }
 
     /// Writes what the user chose of the add-ons down; one that is not kept is only logged.
@@ -80,6 +90,8 @@ impl Core {
     }
 
     fn keep_choices(&mut self) -> io::Result<()> {
+        #[cfg(test)]
+        seam::write();
         // Those of an add-on that is not there now stay: it may be back tomorrow.
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         for (id, own) in &self.addons {
@@ -97,9 +109,9 @@ impl Core {
             .is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
     }
 
-    /// Switches the add-on `id`. Every other program reads the switch from the disk, so one that is
-    /// not kept there is none: the windows hear why, and it is off. One that was to be switched off
-    /// stays off until the host ends.
+    /// Switches the add-on `id`. Off holds before the disk hears of it, and until the host ends when
+    /// the disk does not keep it. On counts only once it is kept, for every other program reads the
+    /// switch from there: one that is not kept is off, and the windows hear why.
     pub(super) fn switch(&mut self, id: &str, is_on: bool) {
         // A window waits for the word, also when it was so already.
         self.told.remove(id);
@@ -119,18 +131,30 @@ impl Core {
         if !matches!(own.condition, Condition::Cannot(_)) {
             own.condition = Condition::Resting;
         }
-        let mut is_on = is_on;
-        if let Err(error) = self.keep_choices() {
-            self.not_kept(id, &error);
-            if let Some(own) = self.addons.get_mut(id).filter(|_| is_on) {
-                own.choice = before;
-                is_on = own.choice.is_on(&own.found);
-            }
+        if !is_on {
+            self.switched_off(id);
         }
-        if is_on {
-            self.start_needed(id);
+        let kept = self.keep_choices();
+        if let Err(error) = &kept {
+            self.not_kept(id, error);
+        }
+        if !is_on {
             return;
         }
+        if kept.is_ok() {
+            return self.start_needed(id);
+        }
+        let Some(own) = self.addons.get_mut(id) else { return };
+        own.choice = before;
+        if own.choice.is_on(&own.found) {
+            self.start_needed(id);
+        } else {
+            self.switched_off(id);
+        }
+    }
+
+    /// Nothing of the add-on `id` goes on.
+    fn switched_off(&mut self, id: &str) {
         self.close(id);
         self.no_storage(id);
         if let Some(own) = self.addons.get_mut(id) {
@@ -139,13 +163,15 @@ impl Core {
     }
 
     /// The user takes a permission back from the add-on `id`, or gives it again. What is taken back
-    /// holds also when the disk does not keep it; what is given counts only once it does.
+    /// holds before the disk hears of it, and also when the disk does not keep it; what is given
+    /// counts only once it is kept.
     pub(super) fn allow(&mut self, id: &str, permission: Permission, is_allowed: bool) {
         let Some(own) = self.addons.get_mut(id) else { return };
         let before = own.choice.refused.clone();
         own.choice.refused.retain(|own| *own != permission);
         if !is_allowed {
             own.choice.refused.push(permission);
+            own.refuses_now();
         }
         if let Err(error) = self.keep_choices() {
             self.not_kept(id, &error);
@@ -157,8 +183,7 @@ impl Core {
         // Before the add-on: what it shows from then on goes straight to the windows.
         self.tell();
         if let Some(own) = self.addons.get(id) {
-            let refused = own.choice.refused.clone();
-            *own.refused.write().unwrap_or_else(PoisonError::into_inner) = refused;
+            own.refuses_now();
         }
         self.show_again(id);
         self.storage_changed(id);
@@ -261,4 +286,25 @@ fn game_id(game: &str) -> Option<String> {
         id: String,
     }
     serde_json::from_str::<Game>(game).ok().map(|game| game.id)
+}
+
+/// Where a test stands in the middle of the write of what the user chose.
+#[cfg(test)]
+pub(super) mod seam {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static AT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Has `own` run once, in the next write of this thread.
+    pub(in crate::core) fn at_the_next_write(own: impl FnOnce() + 'static) {
+        AT.with_borrow_mut(|at| *at = Some(Box::new(own)));
+    }
+
+    pub(super) fn write() {
+        if let Some(own) = AT.with_borrow_mut(Option::take) {
+            own();
+        }
+    }
 }

@@ -30,9 +30,12 @@
 //! and [`groups::arrange`] puts the filtered clips into the wall's order. What stands together is a
 //! [`Section`].
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 
+use backspin_contract::clip::ClipId as ContractClip;
 use bsp_i18n::{Language, language, t};
 use bsp_model::clip::ClipKind;
 use bsp_model::clip::words::facet as said;
@@ -117,7 +120,12 @@ struct Stamp {
 pub struct Derived {
     texts: Vec<ClipTexts>,
     order: Vec<usize>,
+    /// The clips of [`Self::order`], and the place of each.
+    clips: Rc<[ClipId]>,
+    places: HashMap<ClipId, usize>,
     sections: Vec<Section>,
+    /// The clips of each section as [`Self::newest_first`] says them, once somebody asked.
+    newest: Vec<OnceCell<Vec<ContractClip>>>,
     stamp: Option<Stamp>,
     /// Every clip of the model at the last update, to tell an arrival.
     known: HashSet<ClipId>,
@@ -334,6 +342,10 @@ impl Derived {
                 range: start..self.order.len(),
             });
         }
+        self.clips =
+            self.order.iter().filter_map(|&index| shown.get(index)).map(|e| e.id).collect();
+        self.places = self.clips.iter().enumerate().map(|(place, &clip)| (clip, place)).collect();
+        self.newest = vec![OnceCell::new(); self.sections.len()];
         self.singles = singles;
         self.arranged += 1;
     }
@@ -376,8 +388,31 @@ impl Derived {
         &self.order
     }
 
+    /// The clips the grid shows, in its order.
+    pub fn clips(&self) -> &Rc<[ClipId]> {
+        &self.clips
+    }
+
+    /// Where `clip` stands in the grid's order; `None` for a clip it does not show.
+    pub fn place(&self, clip: ClipId) -> Option<usize> {
+        self.places.get(&clip).copied()
+    }
+
     pub fn sections(&self) -> &[Section] {
         &self.sections
+    }
+
+    /// The clips of section `index` as an add-on is asked about them, newest first; `shown` is
+    /// [`Model::shown`].
+    pub fn newest_first(&self, index: usize, shown: &[ClipEntry]) -> &[ContractClip] {
+        let (section, newest) = (self.sections.get(index), self.newest.get(index));
+        let Some((section, newest)) = section.zip(newest) else { return &[] };
+        newest.get_or_init(|| {
+            let mut clips = self.order.get(section.range.clone()).unwrap_or_default().to_vec();
+            clips.sort_unstable();
+            let ids = clips.into_iter().filter_map(|index| shown.get(index));
+            ids.map(|entry| ContractClip(entry.id.as_u128())).collect()
+        })
     }
 
     /// The lists the filter offers, and a number that rises whenever they are counted anew.
@@ -396,13 +431,10 @@ impl Derived {
     }
 
     /// The clips before and after `id` in the grid's order, for the editor's previous and next.
-    pub fn neighbours(&self, model: &Model, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
-        let shown = model.shown();
-        let id_at = |place: usize| self.order.get(place).and_then(|&i| shown.get(i)).map(|e| e.id);
-        let Some(place) = (0..self.order.len()).find(|&place| id_at(place) == Some(id)) else {
-            return (None, None);
-        };
-        (place.checked_sub(1).and_then(id_at), id_at(place + 1))
+    pub fn neighbours(&self, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
+        let Some(place) = self.place(id) else { return (None, None) };
+        let at = |place: usize| self.clips.get(place).copied();
+        (place.checked_sub(1).and_then(at), at(place + 1))
     }
 }
 
@@ -567,9 +599,9 @@ mod tests {
         derived.update(&model, &search, (TODAY, 0), Hold::None);
         assert_eq!(ids(&derived, &model), [1, 3, 200]);
         let id = ClipId::from_u128;
-        assert_eq!(derived.neighbours(&model, id(3)), (Some(id(1)), Some(id(200))));
-        assert_eq!(derived.neighbours(&model, id(1)), (None, Some(id(3))));
-        assert_eq!(derived.neighbours(&model, id(2)), (None, None), "not in the grid");
+        assert_eq!(derived.neighbours(id(3)), (Some(id(1)), Some(id(200))));
+        assert_eq!(derived.neighbours(id(1)), (None, Some(id(3))));
+        assert_eq!(derived.neighbours(id(2)), (None, None), "not in the grid");
         let both = Filter { favourites: true, search: "counter".to_owned(), ..Filter::default() };
         derived.update(&model, &both, (TODAY, 0), Hold::None);
         assert_eq!(ids(&derived, &model), Vec::<u128>::new(), "scope and search narrow together");

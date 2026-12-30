@@ -16,8 +16,8 @@ use ui_base::platform::{PickExe, PickFolder, PickPicture};
 use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier};
 use ui_editor::{ClipFiles, DiskFiles};
 use ui_library::{PictureSource, Sources, Unplayable, Writes};
+use ui_player::Sound;
 use ui_player::stills::{RgbaImage, StillError};
-use ui_player::{GlSurface, Sound, Surface};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
@@ -80,10 +80,8 @@ pub struct Parts {
     pub recorder: Recorder,
     /// How the threads of exports get what add-ons draw over a clip.
     pub layers: Layers,
-    /// Where the editor's sound and its video go: the default output device and egui's GL context
-    /// in the app. The walkthroughs have no sound, and a picture test, whose renderer runs no GL
-    /// callback, draws the video as a texture.
-    pub editor_out: (Sound, Box<dyn Surface>),
+    /// Where the editor's sound goes: the default output device in the app. The walkthroughs have none.
+    pub editor_sound: Sound,
     /// The disk tier of the editor's timeline strips; `None` keeps them in memory only.
     pub strips: Option<Arc<ColdTier>>,
     /// Windows' "Animation effects" is off.
@@ -186,20 +184,20 @@ impl Parts {
         let export =
             super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
-            paths,
+            paths: paths.clone(),
             settings,
             ui_state,
             clock,
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            editor_files: Arc::new(DiskFiles { export }),
+            editor_files: Arc::new(DiskFiles { paths, export }),
             layers,
             delete: retention::delete_for_good,
             addons: AddonParts::none(),
             host: HostParts::none(),
             recorder,
-            editor_out: (Sound::Device, Box::<GlSurface>::default()),
+            editor_sound: Sound::Device,
             strips,
             reduced_motion: ui_base::platform::prefers_reduced_motion(),
             text_scale: ui_base::platform::text_scale(),

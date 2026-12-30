@@ -63,20 +63,18 @@ fn pictures() -> Vec<image::RgbaImage> {
 struct PictureSurface {
     picture: Option<ColorImage>,
     texture: Option<TextureHandle>,
-    has_picture: bool,
 }
 
 impl PictureSurface {
     fn new(frame: &image::RgbaImage) -> Self {
         let size = [frame.width() as usize, frame.height() as usize];
         let picture = ColorImage::from_rgba_unmultiplied(size, frame.as_raw());
-        Self { picture: Some(picture), texture: None, has_picture: false }
+        Self { picture: Some(picture), texture: None }
     }
 }
 
 impl Surface for PictureSurface {
-    fn show(&mut self, painter: &Painter, rect: Rect, upload: Option<Picture>) {
-        self.has_picture |= upload.is_some();
+    fn show(&mut self, painter: &Painter, rect: Rect, _upload: Option<Picture>) {
         if let Some(picture) = self.picture.take() {
             let texture =
                 painter.ctx().load_texture("shot picture", picture, TextureOptions::LINEAR);
@@ -86,16 +84,6 @@ impl Surface for PictureSurface {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(texture.id(), rect, uv, Color32::WHITE);
         }
-    }
-
-    fn release(&mut self, _painter: &Painter) {
-        self.has_picture = false;
-    }
-
-    fn release_again(&mut self, _painter: &Painter) {}
-
-    fn has_picture(&self) -> bool {
-        self.has_picture
     }
 }
 

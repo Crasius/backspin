@@ -43,12 +43,12 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize};
 
 use crate::error::GpuError;
-use crate::pending::PendingRing;
+use crate::later::pending::PendingRing;
+use crate::later::timer::GpuTimer;
 use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
 use crate::platform::{CaptureTexture, GpuDevice};
 use crate::regions::READBACK_SLOTS;
 use crate::shaders;
-use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
 use platform::Target;
 

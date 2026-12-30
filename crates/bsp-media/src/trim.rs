@@ -15,6 +15,7 @@
 //! elsewhere in the source than in the new file, the sound lies some MB behind what was read of the
 //! video already. One window for all would be read anew at every turn.
 
+use std::fs::File;
 use std::path::Path;
 
 use bsp_model::time::TimeSpan;
@@ -71,6 +72,11 @@ impl Trimmer {
         Ok(Self::of(Mp4File::open(src)?))
     }
 
+    /// The source `file`, open already, which lay at `path`.
+    pub fn of_file(file: File, path: &Path) -> Result<Self> {
+        Ok(Self::of(Mp4File::of_file(file, path)?))
+    }
+
     fn of(file: Mp4File) -> Self {
         let presented = file.tracks().iter().map(Track::presented_range).collect();
         Self { file, presented, ahead: AHEAD }
@@ -113,6 +119,11 @@ fn cut(
     }
     if out_at < in_at {
         return Err(MediaError::InvalidInput("the out point lies before the in point"));
+    }
+    if video.is_reordered() {
+        return Err(MediaError::Unsupported(
+            "a cut of frames that are not stored as they are shown",
+        ));
     }
     let (presented_start, presented_end) = trimmer.presented(video_index);
     let span = VideoSpan::find(video, (presented_start, presented_end), in_at, out_at)?;

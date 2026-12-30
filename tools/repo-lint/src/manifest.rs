@@ -119,6 +119,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         "bsp-recorder",
         &[
             "backspin-contract",
+            "bsp-groups",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
@@ -132,8 +133,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
-    // What the app sees of its window, and an app without one for the tests.
-    ("ui-shell", &[], &[]),
+    // The app's window, and an app without one for the tests.
+    ("ui-shell", &["bsp-gpu", "bsp-model"], &[]),
     // The theme without a window: what the widgets and an add-on's view stand on.
     // `ui-shell` only for its tests' support, whose pictures the window's painter draws.
     ("ui-theme", &["bsp-model", "ui-shell"], &[]),
@@ -184,7 +185,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // What an add-on shows, drawn with the app's own widgets.
     (
         "ui-view",
-        &["backspin-contract", "bsp-draw", "bsp-view", "ui-theme", "ui-widgets"],
+        &["backspin-contract", "bsp-draw", "bsp-groups", "bsp-view", "ui-theme", "ui-widgets"],
         &["backspin", "bsp-model", "bsp-view-walks"],
     ),
     // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
@@ -197,7 +198,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     (
         "ui-player",
-        &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],
+        // `bsp-gpu` for the texture a decoded picture lies in, `ui-shell` for the film that shows it.
+        &["bsp-gpu", "bsp-model", "bsp-media", "bsp-decode", "ui-shell", "ui-theme", "ui-base"],
         &["bsp-testkit"],
     ),
     // How the user moves and sizes a layer on the player's picture: no window, no player, no store.
@@ -210,6 +212,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         "ui-library",
         &[
             "backspin-contract",
+            "bsp-groups",
             "ui-view",
             "bsp-model",
             "bsp-store",
@@ -270,6 +273,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-decode",
             "backspin-contract",
             "bsp-draw",
+            "bsp-groups",
             "bsp-input",
             "ui-theme",
             "ui-base",
@@ -300,6 +304,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "backspin",
             "backspin-contract",
             "backspin-words",
+            "bsp-groups",
             "bsp-integration",
             "bsp-ipc",
             "bsp-model",

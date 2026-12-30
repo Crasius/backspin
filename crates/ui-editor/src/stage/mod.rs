@@ -48,6 +48,7 @@ mod ahead;
 mod details;
 mod dialog;
 mod files;
+mod frame;
 mod full;
 mod head;
 pub(crate) mod jobs;
@@ -55,6 +56,7 @@ mod kept;
 mod lanes;
 mod language;
 pub mod layout;
+mod marks;
 mod mode;
 mod on_copy;
 mod opening;
@@ -93,6 +95,7 @@ use crate::logic::export::{Labels, take_others};
 use crate::strips::{self, Strips};
 use act::Intent;
 pub use adds::{ADDED, PLAYER};
+use frame::Stage;
 pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
 use kept::TrimSwitches;
@@ -256,11 +259,24 @@ impl Editor {
     pub fn close(&mut self) {
         opening::leave(self);
         self.plays_on = false;
-        self.strips.clear();
-        self.firsts.clear();
+        self.forget_pictures();
         if self.fullscreen.is_on {
             self.fullscreen.set(false);
         }
+    }
+
+    /// Whether anybody sees the window: while nobody does the clip's sound plays on, and no picture is
+    /// made.
+    pub fn set_unseen(&mut self, is_unseen: bool) {
+        self.player.set_unseen(is_unseen);
+    }
+
+    /// Lets the strips, the first frames and the player's pictures go; those that are drawn next are
+    /// made anew.
+    pub fn forget_pictures(&mut self) {
+        self.player.forget_pictures();
+        self.strips.clear();
+        self.firsts.clear();
     }
 
     /// Clips the player opened since the stage was made.
@@ -324,6 +340,7 @@ impl Editor {
     ) -> Shown {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
+        self.player.update();
         language::follow(self);
         receive::receive(self, &ctx, toasts, tick);
         if let Some(remote) = self.remote.as_mut() {
@@ -340,7 +357,7 @@ impl Editor {
             _ => adds::Here::default(),
         };
         if self.mode == Mode::Viewer {
-            painter = painter.map(|own| own.of_area(PLAYER, &here.about));
+            painter = painter.map(|own| own.of_area(PLAYER));
         }
         match (&painter, &self.session) {
             (Some(painter), Some(session)) => {
@@ -364,17 +381,21 @@ impl Editor {
             self.strip_height = strips::pixel_height(ctx.pixels_per_point());
             act::sync(self);
             act::bounds(self, tick.now);
+            self.settle_aside(&here);
             let at_host = painter.as_ref().map(|painter| painter.places);
+            // What add-ons have in the player is laid out and takes its keys first, then their parts
+            // of the details, then the app its own.
+            let laid = self.lay_out(ui, (&places, lanes), tick, (&here, painter.as_mut()));
             if let Some(places) = at_host {
-                viewer::added::take_keys(self, &ctx, &here, places);
-            }
-            if let Some(painter) = painter.as_mut().filter(|_| self.is_viewer()) {
-                viewer::areas::take_keys(ui, painter, &here);
+                viewer::added::take_keys(self, &ctx, (&here, laid.has_details), places);
             }
             act::take_keys(self, &ctx);
-            self.draw(ui, (&mut places, lanes), tick, (&here, painter));
-            if !places.strip.is_positive() {
-                act::drag_back(self);
+            self.sliders.clear();
+            self.on_stage(tick, (&here, painter), |stage| {
+                frame::draw(ui, stage, (&mut places, lanes), &laid);
+            });
+            if let Some(session) = self.session.as_mut().filter(|_| !places.strip.is_positive()) {
+                act::drag_back(session, &mut self.player, self.mode);
             }
             if let Some(remote) = self.remote.as_mut() {
                 remote::show(ui, remote, places.picture, &mut self.player);
@@ -385,26 +406,20 @@ impl Editor {
                 viewer::added::settle(self, places);
             }
             act::ask_to_play(self, &ctx);
+            marks::watch(self, &places, &ctx);
             ahead::strip(self);
             ahead::neighbours(self);
             ahead::keep(self, tick);
-        } else {
-            // Lets the player free its GL objects after a close.
-            self.player.show(ui, Rect::NOTHING);
         }
         self.fullscreen.send(&ctx);
         Shown { actions: std::mem::take(&mut self.actions), places, toasts: places.toasts }
     }
 
-    /// Takes finished jobs on frames the stage is not drawn (a save that ends after the user left)
-    /// and lets the player free its GL objects after a close.
+    /// Takes finished jobs on frames the stage is not drawn (a save that ends after the user left).
     pub fn poll(&mut self, ui: &mut Ui, toasts: &mut Toasts) -> Vec<EditorAction> {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
         receive::receive(self, &ctx, toasts, tick);
-        if self.session.is_none() {
-            self.player.show(ui, Rect::NOTHING);
-        }
         self.fullscreen.send(&ctx);
         std::mem::take(&mut self.actions)
     }
@@ -567,123 +582,33 @@ impl Editor {
         self.mode == Mode::Viewer && !self.fullscreen.is_on
     }
 
-    /// Draws the page's parts in reading order (the keyboard's order too); they record what the
-    /// user did as intents. `places` are those of its parts afterwards.
-    fn draw(
-        &mut self,
-        ui: &mut Ui,
-        (places, lanes): (&mut Places, Lanes),
-        tick: Tick,
-        (here, mut painter): (&adds::Here, Option<Painter<'_>>),
-    ) {
-        let export_blocker = files::export_blocker(self);
-        let list_blocker = presets::blocker(self);
-        let is_saving = self.saving.is_some();
+    /// The inspector belongs only to the Viewer. Shortcuts that need a control on the details page
+    /// must reveal it before the picture is drawn and the input there is handled.
+    fn settle_aside(&mut self, here: &adds::Here) {
+        let is_viewer = self.is_viewer();
         let Some(session) = self.session.as_mut() else { return };
-        // The inspector belongs only to the Viewer. Shortcuts that need a control on the
-        // details page must reveal it before drawing the picture and handling input there.
-        if self.fullscreen.is_on
-            || self.mode != Mode::Viewer
-            || session.name.wants_focus
-            || self.list.asked
-            || viewer::added::is_alone(here)
-        {
+        let needs_details =
+            session.name.wants_focus || self.list.asked || viewer::added::is_alone(here);
+        if !is_viewer || needs_details {
             overlay::back_to_details(session);
         }
-        let overlay_export =
-            self.exports.row(session, (&self.overlay_defaults, &self.layers), tick.now);
-        self.sliders.clear();
-        let mut stage = Stage {
-            player: &mut self.player,
-            strips: &mut self.strips,
-            firsts: &mut self.firsts,
-            intents: &mut self.intents,
-            sliders: &mut self.sliders,
-            tick,
-            mode: self.mode,
-            session,
-            strip_height: self.strip_height,
-            is_saving,
-            export_blocker,
-            overlay_export,
-            presets: &self.presets,
-            list: &mut self.list,
-            list_blocker,
-            switches: self.switches,
-            is_fullscreen: self.fullscreen.is_on,
-            full: &mut self.full,
-            overlay_defaults: &mut self.overlay_defaults,
-            recorded_keys: self.recorded_keys,
-            buffered: self.remote.as_ref().and_then(remote::Remote::buffered),
-            on_copy: self.remote.is_some(),
-            here,
-            panel: &mut self.adds.panel,
-            details: &mut self.adds.details,
-            layers: &self.layers,
-            // Lent anew: the page's borrow is shorter than the app's.
-            painter: painter.as_mut().map(Painter::borrowed),
-        };
-        if stage.is_fullscreen {
-            full::show(ui, &mut stage, places);
-        } else if stage.mode == Mode::Viewer {
-            *places = viewer::show(ui, &mut stage, places, lanes);
-        } else {
-            parts::panels(ui, places);
-            head::trim(ui, &mut stage, places.head);
-            video::show(ui, &mut stage, places.picture.shrink(1.0), video::Frame::Panel);
-            parts::round_picture(ui, places.picture);
-            trim::aside(ui, &mut stage, places.aside);
-            strip::show(ui, &mut stage, places.strip, ui_widgets::controls::filmstrip::Look::Panel);
-            overlay::lane::show(ui, &mut stage, places.lane);
-            lanes::show(ui, &mut stage, places.added);
-            trim::controls(ui, &mut stage, places.controls);
-        }
-        dialog::show(ui, &mut stage);
     }
-}
 
-/// What the parts of one frame borrow from the editor.
-struct Stage<'a> {
-    session: &'a mut Session,
-    player: &'a mut Player,
-    strips: &'a mut Strips,
-    firsts: &'a mut FirstFrames,
-    intents: &'a mut Vec<Intent>,
-    /// The sliders drawn this frame.
-    sliders: &'a mut Vec<Id>,
-    tick: Tick,
-    mode: Mode,
-    /// The strips' cell height this frame.
-    strip_height: u16,
-    is_saving: bool,
-    /// Why Trim's saves cannot run now.
-    export_blocker: Option<&'static str>,
-    /// The rows of "Save with overlay"; `None` for a clip without input data.
-    overlay_export: Option<overlay::export::Row>,
-    /// The export presets in menu order (`presets`).
-    presets: &'a [ExportPreset],
-    list: &'a mut presets::List,
-    /// Why the Export list cannot run now (`presets::blocker`).
-    list_blocker: Option<&'static str>,
-    switches: TrimSwitches,
-    is_fullscreen: bool,
-    /// The full-screen player's state.
-    full: &'a mut full::Full,
-    overlay_defaults: &'a mut OverlaySettings,
-    /// The keys the open clip's game records (`Editor::set_recorded_keys`).
-    recorded_keys: Option<KeySet>,
-    /// What of a clip only on a copy plays without a fetch (`remote`, What is buffered).
-    buffered: Option<Buffered>,
-    /// The clip plays from a copy: its stream says what is wrong with it (`remote`).
-    on_copy: bool,
-    /// The add-ons' lanes and panels of this clip.
-    here: &'a adds::Here,
-    /// The panel beside the player the user chose ([`adds::Adds::panel`]).
-    panel: &'a mut Option<adds::Name>,
-    /// What the stage remembers of the add-ons' parts of the details.
-    details: &'a mut viewer::Parts,
-    /// The layers of add-ons, the overlay's parts.
-    layers: &'a Layers,
-    /// Draws what add-ons show; `None` where the app has no add-ons.
-    painter: Option<Painter<'a>>,
+    /// The Viewer in this frame, in `places` as long as nobody stands in it.
+    fn lay_out(
+        &mut self,
+        ui: &Ui,
+        (places, lanes): (&Places, Lanes),
+        tick: Tick,
+        (here, painter): (&adds::Here, Option<&mut Painter<'_>>),
+    ) -> viewer::Laid {
+        let is_taken = |own: &&mut Painter<'_>| own.places.taken(PLAYER).is_any(Some(&here.game));
+        let painter = painter.filter(|_| self.is_viewer()).filter(is_taken);
+        let laid = painter.and_then(|painter| {
+            self.on_stage(tick, (here, Some(painter.borrowed())), |stage| {
+                viewer::Laid::of(ui, stage, places, lanes)
+            })
+        });
+        laid.unwrap_or_else(|| viewer::Laid::plain(*places))
+    }
 }

@@ -6,7 +6,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 |---|---|
 | This page | From nothing to an add-on in your Backspin, in five minutes |
 | [places.md](places.md) | Where an add-on can add something, with the line that does it |
-| [regions.md](regions.md) | How you add to a part of Backspin itself, wrap it or show it your own way |
+| [regions.md](regions.md) | How you add to a part of Backspin itself, wrap it or show it your own way, and how others add to yours |
 | [views.md](views.md) | How a view is built, and why it is always up to date |
 | [design.md](design.md) | Your own look: states such as hover, motion, layout, every kind of click, controls and drawings of your own |
 | [reference.md](reference.md) | What a `Clip`, a `Heading`, an error and the others hold, and the names of the icons |
@@ -120,6 +120,7 @@ It is drawn as it stands in the test: with the room `sized` gives it, the pointe
 - **Widths and Dark/Light** are in the head. Pull the edge of the view for any other width.
 - **States** puts every state the view can be in side by side: hover, pressed, focus, disabled and what else it answers to.
 - **Inspect** (F12) says of what is under the pointer where you wrote it, how large it is and which line of its look counts. A click holds it.
+- **Several add-ons at once** stand together: `backspin preview league-of-legends build-tips` shows in the regions of the one what the other's tests show there, in tabs or whatever its owner chose. A save of either is seen in both. `backspin shot` draws them the same way.
 - **A click in the view** says at the foot what your add-on would get. The kit's components answer it.
 
 For pictures of the same, `backspin shot --states hover,focus --widths 380,1100` draws one of each: `narrow-0380-hover.png`.

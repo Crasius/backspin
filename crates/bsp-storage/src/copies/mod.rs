@@ -236,7 +236,7 @@ pub trait Shows: Send + Sync {
 }
 
 /// The storage's data folder, which only it writes: `uploads\<clip id>.json`, the journals of the
-/// running copies, and `cache\<clip id>\`, the blocks read of clips that play from the place.
+/// running copies, `downloads\<clip id>.json`, the maps of the Bring backs, and `cache\<clip id>\`, the blocks read of clips that play from the place.
 #[derive(Clone, Debug)]
 pub struct Files {
     dir: PathBuf,
@@ -255,6 +255,17 @@ impl Files {
     /// The journal of the running copy of `clip`.
     pub fn journal_file(&self, clip: ClipId) -> PathBuf {
         self.journals_dir().join(format!("{clip}.json"))
+    }
+
+    /// What a Bring back that ended has of its clips so far, one map per clip
+    /// (`bsp_cloud::transfer::download`).
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.dir.join("downloads")
+    }
+
+    /// The map of the Bring back of `clip`.
+    pub fn download_file(&self, clip: ClipId) -> PathBuf {
+        self.downloads_dir().join(format!("{clip}.json"))
     }
 
     /// Names the speed test's upload while there is one (`crate::storage`).

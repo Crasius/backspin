@@ -291,23 +291,22 @@ struct FramePath {
 /// The thread of a [`FramePath`].
 enum Stage {
     Whole(VideoStage),
-    /// The conversion without an encoder: its frames go nowhere, and the thread sends the card its
-    /// work, which an encoder's submit does otherwise.
+    /// The conversion without an encoder: its frames go nowhere.
     Converting(Arc<AtomicBool>, std::thread::JoinHandle<()>),
 }
 
 impl Stage {
-    fn converting(mut conversion: Conversion, device: Arc<GpuDevice>) -> Self {
+    fn converting(mut conversion: Conversion) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let run = move || {
             conversion.register();
             while !stopped.load(Ordering::Acquire) {
+                conversion.give_back();
                 while let Some(arrival) = conversion.next_arrival() {
                     conversion.arrive(arrival, &mut drop);
-                    device.flush();
                 }
-                conversion.give_back();
+                let _next_arrival_looks = conversion.look_again(Timestamp::default());
                 std::thread::park();
             }
             conversion.end();
@@ -342,6 +341,7 @@ impl FramePath {
             width_step: 2,
             format: bsp_gpu::OutputFormat::Nv12,
             input: Arc::clone(&input),
+            newest: Arc::default(),
             counters: Arc::clone(&counters),
             loss: Arc::clone(&loss),
             size: Arc::clone(&size),
@@ -364,7 +364,7 @@ impl FramePath {
         let stage = if whole {
             Stage::Whole(VideoStage::spawn(conversion, encoder).unwrap())
         } else {
-            Stage::converting(conversion, Arc::clone(&device))
+            Stage::converting(conversion)
         };
         let sink = CaptureSink::new(
             Arc::clone(&device),
@@ -378,12 +378,11 @@ impl FramePath {
     /// Frame `counter` of the pattern at `size`, captured at `at`, as the WGC callback hands it on.
     fn capture(&mut self, size: FrameSize, counter: u32, at: Timestamp) {
         let surface = pattern_surface(&self.device, size, counter);
-        self.hand_on(&surface, size, at);
+        self.hand_on(CaptureBuffer::of(surface), size, at);
     }
 
-    /// `surface`, of `size`, handed on by the WGC callback's code as captured at `at`.
-    fn hand_on(&mut self, surface: &ID3D11Texture2D, size: FrameSize, at: Timestamp) {
-        let buffer = CaptureBuffer::of(surface.clone());
+    /// `buffer`, with a picture of `size`, handed on by the WGC callback's code as captured at `at`.
+    fn hand_on(&mut self, buffer: CaptureBuffer, size: FrameSize, at: Timestamp) {
         self.sink.on_frame(CapturedFrame { buffer, size, format: CaptureFormat::Bgra8, time: at });
     }
 
@@ -666,6 +665,24 @@ fn e2e_the_last_frames_packet_comes_without_a_next_frame() {
     let last = Timestamp::from_hns(28 * 10_000_000 / i64::from(FPS));
     seam::await_until(|| seam::last_pts() >= last);
     assert_eq!(seam::items_handled(), taken, "no slot was closed for it");
+    path.stop();
+}
+
+/// Regression: a surface that only a check read, of a frame the pacer left out, waited for the next
+/// frame an encoder took. On a screen that stood still from then on it never went back, and a new
+/// size, which waits for the last surface, never came.
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_a_surface_goes_back_without_a_frame_for_the_encoder() {
+    let clock = ManualClock::new(Timestamp::default(), CREATED);
+    let mut path = FramePath::start(SharedClock::new(Arc::new(clock)));
+    let size = FrameSize::new(1280, 720);
+    let surface = pattern_surface(&path.device, size, 0);
+    let (tells, back) = mpsc::channel();
+    // Both in the first slot, which nothing closes: the clock stands still.
+    path.hand_on(CaptureBuffer::telling(surface.clone(), tells), size, Timestamp::default());
+    path.hand_on(CaptureBuffer::of(surface), size, Timestamp::from_hns(10_000));
+    assert_eq!(back.recv(), Err(mpsc::RecvError), "it is back");
     path.stop();
 }
 

@@ -411,7 +411,9 @@ impl Encoding {
                 match self.inputs.id(encoder, &self.parts.device, &target) {
                     Ok(Some(id)) => {
                         self.inputs.show(target, id);
-                        self.submit(id, pts);
+                        if self.submit(id, pts) {
+                            self.parts.device.sent_by_reader();
+                        }
                     }
                     // The next frame comes in a texture the encoder takes.
                     Ok(None) => StageCounters::bump(&self.parts.counters.dropped),
@@ -423,16 +425,17 @@ impl Encoding {
             }
             EncodeItem::Repeat { pts } => {
                 if let Some(id) = self.inputs.current() {
-                    self.submit(id, pts);
+                    let _taken = self.submit(id, pts);
                 }
             }
         }
     }
 
-    fn submit(&mut self, id: InputId, pts: Timestamp) {
+    /// Whether the encoder took it.
+    fn submit(&mut self, id: InputId, pts: Timestamp) -> bool {
         let key = if self.force_key { KeyframeRequest::Force } else { KeyframeRequest::Auto };
         for attempt in 0..2 {
-            let Some(encoder) = self.encoder.as_mut() else { return };
+            let Some(encoder) = self.encoder.as_mut() else { break };
             #[cfg(test)]
             let stage = crate::stages::ENCODE_SUBMIT.time();
             let submitted = encoder.submit(id, pts, key);
@@ -446,7 +449,7 @@ impl Encoding {
                     self.latency.submitted(self.submitted);
                     let in_flight = u32::try_from(encoder.in_flight()).unwrap_or(u32::MAX);
                     StageCounters::raise(&self.parts.counters.encoder_queue_max, in_flight);
-                    return;
+                    return true;
                 }
                 Ok(SubmitOutcome::Busy) if attempt == 0 => {
                     let _taken = self.drain(DrainWait::Oldest(self.period));
@@ -455,10 +458,11 @@ impl Encoding {
                 Err(error) => {
                     StageCounters::bump(&self.parts.counters.dropped);
                     self.fail(&error);
-                    return;
+                    break;
                 }
             }
         }
+        false
     }
 
     /// Routes the packets that are done, the oldest waited for as `wait` says; how many.

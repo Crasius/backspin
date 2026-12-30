@@ -31,7 +31,7 @@
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_model::settings::GpuChoice;
@@ -125,6 +125,8 @@ pub struct GpuDevice {
     adapter: AdapterInfo,
     /// An encoder refused an output texture for its spare rows ([`GpuDevice::refuse_spare_rows`]).
     exact_rows: AtomicBool,
+    /// How often what was queued was sent to the card ([`GpuDevice::sent`]).
+    sent: AtomicU64,
 }
 
 /// The device's immediate context held by one thread, for calls that belong together
@@ -230,7 +232,8 @@ impl GpuDevice {
         let _was_protected = unsafe { multithread.SetMultithreadProtected(true) };
         let device3: ID3D11Device3 = device.cast().context("QueryInterface(ID3D11Device3)")?;
         let exact_rows = AtomicBool::new(false);
-        Ok(Self { device, device3, context, multithread, adapter: info, exact_rows })
+        let sent = AtomicU64::new(0);
+        Ok(Self { device, device3, context, multithread, adapter: info, exact_rows, sent })
     }
 
     /// The app's device on the card `luid` (module doc): one for everything in the process that works
@@ -323,8 +326,22 @@ impl GpuDevice {
 
     /// Submits the queued commands to the GPU without waiting for them.
     pub fn flush(&self) {
+        // Counted first: what another thread queues between the two is sent and counts as not.
+        self.sent.fetch_add(1, Ordering::Relaxed);
         // SAFETY: a valid context; Flush only submits queued commands.
         unsafe { self.context.Flush() };
+    }
+
+    /// How often what was queued was sent to the card, as far as the callers told: something queued
+    /// when it stood at a number is sent once it stands higher.
+    pub(crate) fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    /// The caller's thread just gave a texture this device wrote to an engine beside it, an encoder,
+    /// which got the writing before it sent to the card, and with it everything queued.
+    pub fn sent_by_reader(&self) {
+        self.sent.fetch_add(1, Ordering::Relaxed);
     }
 
     /// `None` while the device works; why it stopped once the driver reset or removed it. Cheap

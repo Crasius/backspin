@@ -59,7 +59,7 @@ fn e2e_the_frame_path_without_wgc_prints_its_submissions_per_frame() {
     let period = Duration::from_secs(1) / FPS;
     let feed = |path: &mut FramePath, frames: usize| {
         for surface in surfaces.iter().cycle().take(frames) {
-            path.hand_on(surface, size, QpcClock.now());
+            path.hand_on(CaptureBuffer::of(surface.clone()), size, QpcClock.now());
             #[expect(clippy::disallowed_methods, reason = "the test paces its frames like a game")]
             std::thread::sleep(period);
         }
@@ -189,7 +189,7 @@ impl Running {
             path.stop();
         }
         let stats = self.session.stop().unwrap();
-        assert_eq!(stats.overdue, 0);
+        assert_eq!(stats.pools, 0);
         stats.lent
     }
 }

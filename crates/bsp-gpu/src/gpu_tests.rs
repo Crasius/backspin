@@ -14,10 +14,10 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize, HdrLevels};
 use bsp_testkit::count_allocations;
 
-use crate::platform::fence::PATIENCE;
+use crate::platform::fence::{Fence, PATIENCE};
 use crate::{
-    Adapter, AdapterChoice, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
-    OutputPool, Reads, RegionStats, ToneState,
+    Adapter, AdapterChoice, CaptureTexture, Converter, GpuDevice, Lease, MAX_REGIONS, OutputFormat,
+    OutputPool, OutputTexture, Reads, RegionStats, ToneState,
 };
 
 pub(super) fn device() -> GpuDevice {
@@ -37,42 +37,86 @@ fn the_app_has_one_device_on_a_card_for_as_long_as_anybody_uses_it() {
     assert_eq!(GpuDevice::shared(luid).unwrap().luid(), luid);
 }
 
+/// What a test holds in [`Reads`], each with a pass over a texture of its own size.
+struct Reading {
+    device: Arc<GpuDevice>,
+    converter: Converter,
+    source: CaptureTexture,
+    target: Lease<OutputTexture>,
+    reads: Reads<Arc<()>>,
+}
+
+impl Reading {
+    /// With `most` queries.
+    fn new(most: usize) -> Self {
+        let device = Arc::new(device());
+        let size = FrameSize::new(640, 360);
+        let pool = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
+        Self {
+            converter: Converter::new(&device, OutputFormat::Nv12).unwrap(),
+            source: capture_texture(&device, size, &frame(size, pattern)),
+            target: pool.acquire().unwrap(),
+            reads: Reads::new(Arc::clone(&device), most).unwrap(),
+            device,
+        }
+    }
+
+    /// Queues a pass that reads `thing`.
+    fn read(&mut self, thing: &Arc<()>) {
+        let target = self.target.texture();
+        self.converter.convert(&self.device, &self.source, target).unwrap();
+        self.reads.hold(Arc::clone(thing));
+    }
+
+    /// Looks after each time the card is past everything until `left` things are out: the answer to
+    /// a query comes a moment after the fence.
+    fn settle(&mut self, left: usize) {
+        while self.reads.len() > left {
+            self.device.catch_up(PATIENCE).unwrap();
+            self.reads.give_back();
+        }
+    }
+}
+
 /// Regression: a captured surface went back to Windows when the pass over it was queued, before the
-/// card had read it.
+/// card had read it; and one beyond the number of queries stayed until another came.
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
 fn a_thing_the_card_reads_is_kept_until_the_card_is_past_the_pass() {
-    let device = device();
-    let (size, dst) = (FrameSize::new(640, 360), FrameSize::new(640, 360));
-    let pool = OutputPool::new(&device, dst, OutputFormat::Nv12, 1).unwrap();
-    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
-    let source = capture_texture(&device, size, &frame(size, pattern));
-    let (first, second, third) = (Arc::new(()), Arc::new(()), Arc::new(()));
-    let is_out = |thing: &Arc<()>| Arc::strong_count(thing) == 2;
-    let mut reads = Reads::new(&device, 2).unwrap();
-    let target = pool.acquire().unwrap();
-    let mut read = |reads: &mut Reads<Arc<()>>, thing: &Arc<()>| {
-        converter.convert(&device, &source, target.texture()).unwrap();
-        reads.hold(&device, Arc::clone(thing));
-    };
-    // Nothing is sent to the card before its flush, so it has read none of them.
-    for thing in [&first, &second, &third] {
-        read(&mut reads, thing);
+    let mut reading = Reading::new(2);
+    let things = [(); 4].map(|()| Arc::new(()));
+    let out = || things.each_ref().map(|thing| Arc::strong_count(thing) == 2);
+    // Nothing is sent to the card before a flush, so it has read none of them.
+    for thing in &things {
+        reading.read(thing);
     }
-    reads.give_back(&device);
-    assert!(is_out(&first) && is_out(&second) && is_out(&third));
-    let settle = || device.catch_up(PATIENCE).unwrap();
-    settle();
-    reads.give_back(&device);
-    assert!(!is_out(&first) && !is_out(&second), "the card is past them");
-    assert!(is_out(&third), "one more than its bound shares the next one's query");
-    read(&mut reads, &first);
-    settle();
-    reads.give_back(&device);
-    assert!(reads.is_empty(), "the third and the one after it");
-    read(&mut reads, &second);
-    reads.finish(&device).unwrap();
-    assert!(reads.is_empty() && !is_out(&second), "the end waits for the card");
+    reading.reads.give_back();
+    assert_eq!(out(), [true; 4]);
+    reading.settle(2);
+    assert_eq!(out(), [false, false, true, true], "the oldest first");
+    // Nothing else is queued: the first query that is free is theirs by itself.
+    reading.settle(0);
+    reading.read(&things[0]);
+    reading.reads.finish().unwrap();
+    assert!(reading.reads.is_empty() && !out()[0], "the end waits for the card");
+}
+
+/// Regression: a mark that nothing sent to the card never came back, and one that was sent was not
+/// answered before other work came. With no encoder that took a picture, the last surfaces of a
+/// capture stayed out and its pool waited for them.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn with_nothing_else_to_send_the_card_gets_the_work_and_is_asked_itself() {
+    let mut reading = Reading::new(2);
+    let mut fence = Fence::new(&reading.device).unwrap();
+    for thing in [Arc::new(()), Arc::new(())] {
+        reading.read(&thing);
+        let queued = fence.queue_mark().unwrap();
+        reading.reads.ask();
+        fence.wait(queued, PATIENCE).expect("the card got the work");
+        reading.reads.ask();
+        assert!(reading.reads.is_empty() && Arc::strong_count(&thing) == 1);
+    }
 }
 
 /// A frame of tightly packed BGRA8 bytes, each pixel from `rgb`.

@@ -79,8 +79,8 @@ impl Session for CaptureSession {
 
     fn stop(self) {
         match CaptureSession::stop(self) {
-            Ok(stats) if stats.overdue > 0 => {
-                tracing::error!("the capture ended under {} of its frames", stats.overdue);
+            Ok(stats) if stats.pools > 0 => {
+                tracing::error!("the capture ended with frames out, which keep their pool open");
             }
             Ok(stats) => tracing::info!(
                 "frames with one, two and more of the capture's {CAPTURE_BUFFERS} buffers out: {:?}",

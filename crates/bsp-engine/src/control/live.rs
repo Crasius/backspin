@@ -333,6 +333,7 @@ impl Live {
             width_step: bsp_encode::width_step(self.encoder_health.backend(), recording.codec),
             format: if recording.full_chroma { OutputFormat::Ayuv } else { OutputFormat::Nv12 },
             input: Arc::clone(&input),
+            newest: Arc::clone(&self.newest),
             counters: Arc::clone(start.counters),
             loss: Arc::clone(&self.loss),
             size: Arc::clone(&self.output),

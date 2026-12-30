@@ -15,6 +15,10 @@
 //!   60 fps, for the repeat. So no packet stays in the encoder for want of a next frame. A wait
 //!   ends up to a millisecond late (at 60 fps, waits of 8.3 ms took 9.0 to 9.5 ms), which delays a
 //!   repeat by as much and moves no stamp, so nothing here raises the system timer's resolution.
+//! - **The captured surfaces** the card still reads go back at every wake. Before the thread sleeps
+//!   the card has the work they wait for, whether or not an encoder took a frame, and while some are
+//!   out the thread wakes after a period and a half for them too (`Conversion::look_again`): the
+//!   capture may wait for the last one before it hands on another frame (`bsp_capture`, `pool`).
 //! - **One round** takes the frames that wait, at most as many as the hand-over holds, then closes
 //!   the slot that is due, then takes the commands: frames that come faster than they are encoded
 //!   hold up neither a cut nor a repeat, and a frame captured before a command comes before it.
@@ -162,7 +166,8 @@ impl VideoThread {
                 self.encoding.take_owed();
                 continue;
             }
-            let dues = [self.conversion.next_close(), self.encoding.overdue()];
+            let look = self.conversion.look_again(now);
+            let dues = [self.conversion.next_close(), self.encoding.overdue(), look];
             let statistics = published + PUBLISH_EVERY;
             let due = dues.into_iter().flatten().fold(statistics, Timestamp::min);
             thread::park_timeout(until(due, now));

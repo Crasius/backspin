@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
-use backspin_contract::package::{Package, Permission, is_id};
+use backspin_contract::package::{Opening, Package, Permission, is_id};
 use backspin_contract::storage::STORAGE;
 use backspin_contract::{CONTRACT, is_known};
 use bsp_i18n::t;
@@ -402,6 +402,13 @@ fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Op
     });
     let problem = package.setup.problems().into_iter().chain(games).next()?;
     Some(t!("package.wrong", problem))
+}
+
+/// What Backspin opens for the games of `package` (`Description::opens`): nothing for a description
+/// nobody can read, whose package cannot be used either.
+pub fn opens(package: &Package) -> Vec<Opening> {
+    let games = package.setup.games.iter().filter_map(|game| Description::read(game).ok());
+    games.flat_map(|game| game.opens()).collect()
 }
 
 /// The file name for something an add-on named: small letters, digits, `-`, `_` and `.` stay, every

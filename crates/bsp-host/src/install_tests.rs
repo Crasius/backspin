@@ -4,10 +4,12 @@
 use std::path::PathBuf;
 
 use backspin_contract::CONTRACT;
+use backspin_contract::package::{Opens, Setup, Wish};
 use bsp_store::packages::SHIPPED_FOLDER;
 use bsp_store::packages::arriving::is_unfinished;
 use bsp_store::packages::proof::MOST_FILES;
 use bsp_store::packages::proof::testing::{sign, signature};
+use serde_json::json;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -40,7 +42,7 @@ fn programs(paths: &AppPaths) -> PathBuf {
 
 /// One nobody switched, and that asks for nothing.
 fn put_in(from: &Path, paths: &AppPaths) -> Result<Found, String> {
-    let before = Before { choice: &Choice::default(), wishes: &[] };
+    let before = Before { choice: &Choice::default(), package: None };
     let arrived = bring(from, paths)?;
     place(arrived, before, None, (paths, &programs(paths))).map_err(|refused| match refused {
         Refused::Because(why) => why,
@@ -172,7 +174,7 @@ fn what_was_built_in_its_place_is_judged_like_any_other() {
 
     may(&user.join("tags"), ("tags", "1"), r#"{"permission":"ChangeClips","reason":"to tag"}"#);
     let on = Choice { is_on: Some(true), ..Choice::default() };
-    let before = Before { choice: &on, wishes: &[] };
+    let before = Before { choice: &on, package: None };
     let arrived = bring(&user.join("tags"), &scratch.paths).unwrap();
     let refused = place(arrived, before, None, (&scratch.paths, &programs(&scratch.paths)));
     assert!(matches!(refused, Err(Refused::WantsMore { .. })), "{refused:?}");
@@ -190,7 +192,7 @@ fn an_older_version_that_was_on_its_way_too_does_not_take_the_place_of_the_newer
     };
     let (older, newer) = (ready("1.5.0"), ready("2.0.0"));
     let put = |arrived: Arrived| {
-        let before = Before { choice: &Choice::default(), wishes: &[] };
+        let before = Before { choice: &Choice::default(), package: None };
         place(arrived, before, None, (&scratch.paths, &programs(&scratch.paths)))
     };
     assert_eq!(put(newer).unwrap().package.version, "2.0.0");
@@ -301,15 +303,18 @@ fn what_a_new_version_wants_beyond_the_one_before_takes_a_yes_when_it_will_be_on
         let _none = fs::remove_dir_all(&installed);
         let choice = Choice { is_on, ..Choice::default() };
         let wish = |own: &&Permission| Wish { permission: (*own).clone(), reason: String::new() };
-        let wishes: Vec<Wish> = may.iter().map(wish).collect();
-        let before = Before { choice: &choice, wishes: &wishes };
+        let permissions = may.iter().map(wish).collect();
+        let setup = Setup { permissions, ..Setup::default() };
+        let there = Package { setup, ..Package::default() };
+        let before = Before { choice: &choice, package: Some(&there) };
         let arrived = bring(&from, paths).unwrap();
         match place(arrived, before, agreed, (paths, &programs(paths))) {
             Ok(_) => Vec::new(),
             Err(Refused::WantsMore { package, sum: own, more }) => {
                 assert_eq!((package.version.as_str(), &own), ("2.0.0", &sum));
                 assert!(!installed.exists(), "nothing changed");
-                more
+                assert_eq!(more.opens, []);
+                more.permissions
             }
             Err(Refused::Because(why)) => unreachable!("{why}"),
         }
@@ -319,6 +324,7 @@ fn what_a_new_version_wants_beyond_the_one_before_takes_a_yes_when_it_will_be_on
         version: version.to_owned(),
         sum: sum.to_owned(),
         permissions: permissions.iter().map(|own| (*own).clone()).collect(),
+        opens: Vec::new(),
     };
     let on = Some(true);
     let both = vec![clips.clone(), internet.clone()];
@@ -345,4 +351,60 @@ fn what_a_new_version_wants_beyond_the_one_before_takes_a_yes_when_it_will_be_on
     };
     by_default(&shipped);
     assert_eq!(wants(None, &[], None), both);
+}
+
+/// What Backspin itself opens for a game is no permission of the add-on, and the user is asked
+/// about it like one: another host or port, and another game with the same ones.
+#[test]
+fn what_backspin_opens_for_a_game_takes_a_yes_like_a_permission() {
+    let scratch = Scratch::new("agreed-games");
+    let paths = &scratch.paths;
+    let from = paths.local_dir().join("from");
+    let game = |id: &str, hosts: &[&str], port: u16| {
+        let report = json!({ "hosts": hosts, "file": ["Client", "lock"] });
+        json!({ "id": id, "poll": { "port": port }, "report": report }).to_string()
+    };
+    let bringing = |games: &[String]| {
+        let setup = Setup { games: games.to_vec(), ..Setup::default() };
+        let (id, version) = ("discord".to_owned(), "2.0.0".to_owned());
+        Package { id, version, contract: CONTRACT, setup, ..Package::default() }
+    };
+    let on = Choice { is_on: Some(true), ..Choice::default() };
+    let wants = |games: &[String], there: Option<&Package>, yes: Option<Vec<Opening>>| {
+        let _none = fs::remove_dir_all(paths.user_packages_dir().join("discord"));
+        let _none = fs::remove_dir_all(&from);
+        fs::create_dir_all(&from).unwrap();
+        fs::write(from.join(PACKAGE_FILE), serde_json::to_vec(&bringing(games)).unwrap()).unwrap();
+        sign(&from);
+        let (addon, version) = ("discord".to_owned(), "2.0.0".to_owned());
+        let sum = proof::sum(&from).unwrap();
+        let yes = yes.map(|opens| Agreed { addon, version, sum, permissions: Vec::new(), opens });
+        let before = Before { choice: &on, package: there };
+        let arrived = bring(&from, paths).unwrap();
+        match place(arrived, before, yes.as_ref(), (paths, &programs(paths))) {
+            Ok(_) => Vec::new(),
+            Err(Refused::WantsMore { more, .. }) => {
+                assert_eq!(more.permissions, []);
+                more.opens
+            }
+            Err(Refused::Because(why)) => unreachable!("{why}"),
+        }
+    };
+    let opens = |game: &str, what: Opens| Opening { game: game.to_owned(), what };
+    let host = |game: &str, own: &str| opens(game, Opens::Host(own.to_owned()));
+    let file = |game: &str| opens(game, Opens::Reads(r"AppData\Local\Client\lock".to_owned()));
+    let port = |game: &str, own: u16| opens(game, Opens::Port(Some(own)));
+
+    let before = bringing(&[game("a", &["a.example"], 1)]);
+    let there = Some(&before);
+    assert_eq!(wants(&before.setup.games, there, None), []);
+    let all = [port("a", 1), host("a", "a.example"), file("a")];
+    assert_eq!(wants(&before.setup.games, None, None), all, "nothing was there");
+    let more = [game("a", &["a.example", "b.example"], 2)];
+    let new = [port("a", 2), host("a", "b.example")];
+    assert_eq!(wants(&more, there, None), new);
+    assert_eq!(wants(&more, there, Some(vec![new[0].clone()])), new[1..]);
+    assert_eq!(wants(&more, there, Some(new.to_vec())), []);
+    let another = [game("a", &["a.example"], 1), game("b", &["a.example"], 1)];
+    assert_eq!(wants(&another, there, None), [port("b", 1), host("b", "a.example"), file("b")]);
 }

@@ -13,7 +13,7 @@ use bsp_store::packages::arriving::put_back;
 use bsp_store::packages::{self, Choice, Choices, Found, SHIPPED_FOLDER};
 
 use super::{Core, Event, Own, Untold};
-use crate::install::{Arrived, Before, Refused, bring, place};
+use crate::install::{Arrived, Before, More, Refused, bring, place};
 use crate::keep::Keep;
 use crate::net::places::Places;
 use crate::runner::mail::Letter;
@@ -256,15 +256,13 @@ impl Core {
             Err(why) => return self.says_not_installed(client, why),
         };
         let choice = self.choice_of(arrived.id());
-        // One that could not be used did nothing of what it asks for.
         let own = self.addons.get(arrived.id()).filter(|own| own.found.problem.is_none());
-        let wishes = own.map_or(&[][..], |own| &own.package.setup.permissions);
-        let before = Before { choice: &choice, wishes };
+        let before = Before { choice: &choice, package: own.map(|own| &*own.package) };
         match place(arrived, before, agreed, (&self.parts.paths, &self.parts.programs)) {
             Ok(found) => self.takes(found, choice),
             Err(Refused::Because(why)) => self.says_not_installed(client, why),
             Err(Refused::WantsMore { package, sum, more }) => {
-                self.asks_for_more((client, path), &package, sum, &more);
+                self.asks_for_more((client, path), &package, sum, more);
             }
         }
     }
@@ -284,7 +282,7 @@ impl Core {
         (client, path): (ClientId, String),
         package: &Package,
         sum: String,
-        more: &[Permission],
+        more: More,
     ) {
         let language = &self.parts.shared.language;
         let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
@@ -293,9 +291,10 @@ impl Core {
             let text = t!("install.wants_more", name);
             return self.says_not_installed(client, text);
         }
+        let More { permissions, opens } = more;
         let mut wishes = setup.permissions;
-        wishes.retain(|own| more.contains(&own.permission));
-        self.send(client, &FromHost::WantsMore { path, addon, name, version, sum, wishes });
+        wishes.retain(|own| permissions.contains(&own.permission));
+        self.send(client, &FromHost::WantsMore { path, addon, name, version, sum, wishes, opens });
     }
 
     fn says_not_installed(&self, client: ClientId, text: String) {

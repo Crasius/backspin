@@ -89,6 +89,7 @@ dependencies = [
 name = "bsp-integration"
 version = "0.8.0"
 dependencies = [
+ "backspin-contract",
  "bsp-i18n",
  "bsp-model",
  "serde",

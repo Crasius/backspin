@@ -344,6 +344,7 @@ Agreed
   version: String
   sum: String
   permissions: Vec<Permission>
+  opens: Vec<Opening>
 Who
   | App
   | Recorder
@@ -391,7 +392,7 @@ FromHost
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
   | Failed addon: String what: String text: String detail?: String
-  | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish>
+  | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish> opens: Vec<Opening>
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -699,6 +700,14 @@ Theme
   dark?: std::collections::BTreeMap<String, String>
   light?: std::collections::BTreeMap<String, String>
   radius?: Option<u8>
+Opening
+  game: String
+  what: Opens
+Opens
+  | Host (String)
+  | Port (Option<u16>)
+  | Reads (String)
+  | Writes (String)
 Entered = BTreeMap<String, String>
 Wish
   permission: Permission

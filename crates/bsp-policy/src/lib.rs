@@ -90,6 +90,10 @@
 //!   game alike. The lead is zero but for a run and a moment like it, whose event comes at its
 //!   end: its pre-roll counts from its start. Times are the events' own, never the time of the poll or the
 //!   save (regression `clip_window_uses_event_time_not_save_time`).
+//! - **Two clips that share seconds share the moments in them.** A fight that is longer than a clip may
+//!   be goes on in the next one, whose pre-roll reaches back into the clip before. The next one has
+//!   every moment its window shows as a marker, also those of the clip before: who watches it sees the
+//!   kill. Whether a group makes a clip and how many kills its streak has go by its own moments.
 //! - [`TriggerPolicy::poll`] emits a final group once its last post-roll has passed, so the clip
 //!   holds the moment after the event, and finishes the open group once it is final. The ring
 //!   keeps minutes, and the ring rule above keeps the wait inside it. It emits the waiting final
@@ -103,7 +107,7 @@
 //!   `clips::budget`).
 //!
 //! Bounded (RS-ENG-03): one open group; at most 4 final groups waiting for a poll; the last 64
-//! marker-only events. Overflow drops the oldest; every drop and skip is in [`PolicyStats`]. A
+//! events that are in none of them. Overflow drops the oldest; every drop and skip is in [`PolicyStats`]. A
 //! poll drops only a waiting group that is not due yet; an event or a round start that ends the
 //! open group drops the oldest whatever its end, since only a poll tells the policy the time.
 //! Events should arrive in time order, as sources stamp them on arrival or at the frame they
@@ -137,7 +141,8 @@ pub const RING_MARGIN: TimeSpan = TimeSpan::from_secs(5);
 pub struct ClipRequest {
     pub start: Timestamp,
     pub end: Timestamp,
-    /// The group's events and the marker-only events inside the window, in time order.
+    /// Every event inside the window, in time order: the group's, the marker-only ones and those of the
+    /// clip before (module doc, Two clips that share seconds).
     pub markers: Vec<Event>,
     pub game: GameId,
     /// What the clip must hold to be saved: a run's start (module doc, A run's clip holds its
@@ -182,6 +187,8 @@ pub struct TriggerPolicy {
     decided: Option<Timestamp>,
     open: Option<Group>,
     ready: VecDeque<Group>,
+    /// Events in no group, the last ones in time order: the marker-only ones and those whose clip is
+    /// made.
     markers: VecDeque<Event>,
     /// The end of the last clip; the cooldown runs from here.
     last_end: Option<Timestamp>,
@@ -273,7 +280,7 @@ impl TriggerPolicy {
             decided: None,
             open: None,
             ready: VecDeque::with_capacity(READY_CAPACITY),
-            markers: VecDeque::with_capacity(MARKER_CAPACITY),
+            markers: VecDeque::with_capacity(MARKER_CAPACITY + 1),
             last_end: None,
             stats: PolicyStats::default(),
         }
@@ -404,7 +411,11 @@ impl TriggerPolicy {
         }
         let group = self.ready.pop_front()?;
         self.stats.requests += 1;
-        Some(self.request(group))
+        let request = self.request(&group);
+        for event in group.events {
+            self.remember(event);
+        }
+        Some(request)
     }
 
     pub fn stats(&self) -> PolicyStats {
@@ -462,21 +473,26 @@ impl TriggerPolicy {
     }
 
     fn keep_marker(&mut self, event: Event) {
-        if self.markers.len() >= MARKER_CAPACITY {
+        self.stats.markers += 1;
+        self.remember(event);
+    }
+
+    /// Keeps `event` for the clips whose window holds it.
+    fn remember(&mut self, event: Event) {
+        let at = self.markers.partition_point(|own| own.time <= event.time);
+        self.markers.insert(at, event);
+        if self.markers.len() > MARKER_CAPACITY {
             self.markers.pop_front();
             self.stats.markers_dropped += 1;
         }
-        self.markers.push_back(event);
-        self.stats.markers += 1;
     }
 
-    fn request(&self, group: Group) -> ClipRequest {
-        let Group { game, events, start, end, holds, .. } = group;
+    fn request(&self, group: &Group) -> ClipRequest {
+        let Group { start, end, holds, .. } = *group;
         let inside = self.markers.iter().filter(|m| m.time >= start && m.time <= end);
-        let mut markers = events;
-        markers.extend(inside);
+        let mut markers: Vec<Event> = group.events.iter().chain(inside).copied().collect();
         markers.sort_by_key(|event| event.time);
-        ClipRequest { start, end, markers, game, holds }
+        ClipRequest { start, end, markers, game: group.game.clone(), holds }
     }
 }
 

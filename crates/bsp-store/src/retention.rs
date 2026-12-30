@@ -145,7 +145,7 @@ impl Limits {
     /// Deletes for good what a plan removes of `entries`, the clips it chose (module doc).
     pub fn enforce(&self, entries: &[ClipEntry]) -> DeleteOutcome {
         let trigger = Trigger::Retention { rule: &self.rule };
-        delete_clips_if(entries, trigger, &|seen, now| self.still_takes(seen, now))
+        delete_clips_if(entries, trigger, &|seen, now| self.still_takes(seen, now.entry()))
     }
 
     fn still_takes(&self, seen: &ClipEntry, now: &ClipEntry) -> bool {

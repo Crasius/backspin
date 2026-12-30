@@ -1,18 +1,16 @@
 //! Deleting clips: their files are deleted for good, never moved to the Recycle Bin (the
 //! user wants the disk space back at once, and a clip in the bin still takes it).
 //!
-//! A file is removed with `std::fs::remove_file` (`DeleteFileW`), one by one, without a dialog,
-//! so retention at start and every delete of the user run the same path, and nothing asks
-//! here; the user's question is the app's. A file that cannot be deleted (another program holds
-//! it open without sharing the delete, no access) stays, and its clip is reported in
-//! [`DeleteOutcome::kept`] with the reason; nothing retries it. A file a player holds open with
-//! delete sharing may linger until it is closed: the check after the delete reports it the same
-//! way.
+//! A file goes through the handle that proved it ([`super::HeldFile`]), without a dialog, so
+//! retention at start and every delete of the user run the same path, and nothing asks
+//! here; the user's question is the app's. A clip's files go together or not at all: when one of
+//! them cannot be deleted (another program holds it open without sharing the delete, no access) the
+//! clip stays whole and is reported in [`DeleteOutcome::kept`] with the reason; nothing retries it.
+//! On a drive that keeps a file until a player closes it, the check after the delete reports it
+//! the same way.
 //!
-//! A clip's video goes first and its sidecar only after the video left: the library finds a clip
-//! by its sidecar, so a video that stays keeps its sidecar and the clip stays listed. Its picture
-//! ([`super::picture`]) and its input track ([`super::input`]) go last, the same way; one that
-//! stays does not keep the clip, since neither alone is a clip, and the log names it.
+//! Its picture ([`super::picture`]) and its input track ([`super::input`]) go with it. One that
+//! somebody holds does not keep the clip, since neither alone is a clip, and the log names it.
 //!
 //! # The video only
 //! A clip with a copy that stands for its video as it is now
@@ -22,20 +20,17 @@
 //! the retention plan names it per clip. Nothing here ever deletes a copy. A clip
 //! [`Trigger::CopyStays`] names without such a copy stays whole, with its reason.
 //!
-//! # Another clip under the name
-//! A clip may have been renamed since the caller read it, and a new one may have its old name. So
-//! every delete takes the clip's lock and looks whose the files are: another clip's stay, and the
-//! caller hears that the clip changed.
+//! # Whose the files are
+//! The clip may have changed since the caller read it: it was renamed and a new one has its old name,
+//! its copy went, the user brought it back, tagged it or cut it. So each delete proves under the
+//! clip's lock that the files are the clip's ([`super::HeldClip`]), and what goes is decided from what
+//! they say then. Another clip's stay, and so does everything nobody can tell anything about.
 //!
-//! # Decided again
-//! Whoever deletes on a decision made earlier, over entries in memory, deletes through
-//! [`delete_clips_if`]: the storage limits, an add-on after an upload, a move to a folder. The
-//! clip may have changed since: its copy went, the user brought it back, tagged it or cut it. So
-//! the clip's lock ([`super::lock`]) is taken, the clip is read from the disk, the caller is asked
-//! again and the files go, all under the one lock. Nobody can write a mark or take a copy out of
-//! the sidecar between the look and the delete. Whoever is about to take the last copy away
-//! somewhere else relies on that: it marks the clip first (`super::patch_brought_back`, under the
-//! same lock) and then looks whether the video is still here.
+//! Whoever deletes on a decision made earlier, over entries in memory, is asked again under the same
+//! lock ([`delete_clips_if`]): the storage limits, an add-on after an upload, a move to a folder.
+//! Nobody can write a mark or take a copy out of the sidecar between the look and the delete. Whoever
+//! is about to take the last copy away somewhere else relies on that: it marks the clip first
+//! (`super::patch_brought_back`, under the same lock) and then looks whether the video is still here.
 //!
 //! # Plain files
 //! [`delete_files`] deletes files that are no clips (the exports) the same way: one that
@@ -43,20 +38,18 @@
 //!
 //! # Log
 //! A delete logs a summary at `info` (count, total size, [`Trigger`]), a line per clip that went
-//! (its file name, which is inside the clips folder), and a `warn` per file that stayed, with the
-//! clip's name and the part. Afterwards the log tells whether the user or retention removed clips.
+//! (its file name, which is inside the clips folder), and a `warn` per clip or companion that stayed,
+//! with the clip's name. Afterwards the log tells whether the user or retention removed clips.
 
 use std::fmt;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
-use super::lock::ClipLock;
-use super::{ClipEntry, catalogue, input, ops, picture, read_listed};
+use super::proven::{HeldClip, HeldFile, NotProven};
+use super::{ClipEntry, catalogue, input, ops, picture};
 
 /// What [`delete_clips`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -86,10 +79,10 @@ pub enum KeptReason {
     /// [`Trigger::CopyStays`] for a clip without a copy that stands for its video (module doc,
     /// The video only): nothing was touched.
     NoStandingCopy,
-    /// The clip is not what the delete was decided on any more (module doc, Decided again):
+    /// The clip is not what the delete was decided on any more (module doc, Whose the files are):
     /// nothing was touched.
     Changed,
-    /// Windows could not delete a file (open in another program, no access): its message.
+    /// A file could not be deleted, or not even looked at (open in another program, no access): why.
     Failed(String),
 }
 
@@ -167,76 +160,35 @@ impl Removes {
     }
 }
 
-/// The part of a clip a delete concerns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
-    Video,
-    Sidecar,
-    Picture,
-    Input,
-}
-
-impl Part {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Video => "video",
-            Self::Sidecar => "sidecar",
-            Self::Picture => "picture",
-            Self::Input => "input track",
-        }
-    }
-}
-
 /// Deletes the entries' files for good, without a dialog (module doc); a clip that stays is in
 /// `kept`.
 pub fn delete_clips(entries: &[ClipEntry], trigger: Trigger<'_>) -> DeleteOutcome {
-    delete_through(entries, trigger, |path| fs::remove_file(path))
+    delete_each(entries, trigger, |entry| match HeldClip::of(entry.id, &entry.video_path) {
+        Ok(clip) => delete_clip(clip, trigger),
+        Err(NotProven::NotThere) => Ok(Removes::WholeClip),
+        Err(why) => Err(why.into()),
+    })
 }
 
 /// [`delete_clips`] for a decision made earlier: each clip goes only while `still` says so of the
-/// clip as it was seen and as its files are now (module doc, Decided again).
+/// clip as it was seen and as its files are now (module doc, Whose the files are).
 pub fn delete_clips_if(
     entries: &[ClipEntry],
     trigger: Trigger<'_>,
-    still: &dyn Fn(&ClipEntry, &ClipEntry) -> bool,
+    still: &dyn Fn(&ClipEntry, &HeldClip) -> bool,
 ) -> DeleteOutcome {
     delete_each(entries, trigger, |seen| {
-        let failed = |error: io::Error| KeptReason::Failed(error.to_string());
-        let _lock = ClipLock::take(seen.id).map_err(failed)?;
-        let now = match read_listed(&seen.video_path) {
-            Ok(now) if now.id == seen.id && still(seen, &now) => now,
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(failed(error)),
-            _ => return Err(KeptReason::Changed),
-        };
-        let removes = Removes::of(&now, trigger);
-        delete_clip(&now, removes, |path| fs::remove_file(path)).map(|()| removes)
+        let clip = HeldClip::of(seen.id, &seen.video_path)?;
+        if still(seen, &clip) { delete_clip(clip, trigger) } else { Err(KeptReason::Changed) }
     })
 }
 
-/// [`delete_clips`] with the delete of one file as a seam.
-fn delete_through(
-    entries: &[ClipEntry],
-    trigger: Trigger<'_>,
-    mut remove: impl FnMut(&Path) -> io::Result<()>,
-) -> DeleteOutcome {
-    delete_each(entries, trigger, |entry| {
-        let failed = |error: io::Error| KeptReason::Failed(error.to_string());
-        let _lock = ClipLock::take(entry.id).map_err(failed)?;
-        if is_anothers(entry) {
-            return Err(KeptReason::Changed);
+impl From<NotProven> for KeptReason {
+    fn from(why: NotProven) -> Self {
+        match why {
+            NotProven::NotThere | NotProven::Anothers => Self::Changed,
+            NotProven::CannotTell(error) => Self::Failed(error.to_string()),
         }
-        let removes = Removes::of(entry, trigger);
-        delete_clip(entry, removes, &mut remove).map(|()| removes)
-    })
-}
-
-/// Whether the files under the names of `entry` are another clip's by now: this one was renamed
-/// since the caller read it, and a new one took its name. A video without a sidecar is one that
-/// is just being saved.
-fn is_anothers(entry: &ClipEntry) -> bool {
-    match fs::read(&entry.sidecar_path) {
-        Ok(bytes) => serde_json::from_slice::<Sidecar>(&bytes).is_ok_and(|own| own.id != entry.id),
-        Err(error) => error.kind() == io::ErrorKind::NotFound && entry.video_path.exists(),
     }
 }
 
@@ -266,7 +218,10 @@ fn delete_each(
                 tracing::info!("{} deleted for good.", clip_name(entry));
                 outcome.deleted.push(entry.id);
             }
-            Err(reason) => outcome.kept.push(KeptClip { id: entry.id, reason }),
+            Err(reason) => {
+                tracing::warn!("{} stayed in place: {reason}.", clip_name(entry));
+                outcome.kept.push(KeptClip { id: entry.id, reason });
+            }
         }
     }
     outcome
@@ -301,7 +256,7 @@ pub fn delete_files(paths: &[PathBuf]) -> DeletedFiles {
     tracing::info!("Deleting {count} for good.");
     let mut outcome = DeletedFiles::default();
     for path in paths {
-        match delete_file(path, &mut |path| fs::remove_file(path)) {
+        match delete_file(path) {
             Ok(()) => outcome.deleted.push(path.clone()),
             Err(reason) => {
                 tracing::warn!("{} stayed in place: {reason}.", path.display());
@@ -316,73 +271,55 @@ fn clip_name(entry: &ClipEntry) -> String {
     ops::file_name(&entry.video_path)
 }
 
-/// Deletes what `removes` names of the clip: its video, then its sidecar, each through `remove`;
-/// stops at the first file that stays. Then its picture and its input track, whose staying only
-/// logs (module doc).
-/// Each file that stays logs a warning with the clip's name and the part.
-fn delete_clip(
-    entry: &ClipEntry,
-    removes: Removes,
-    mut remove: impl FnMut(&Path) -> io::Result<()>,
-) -> Result<(), KeptReason> {
-    let stayed = |part: Part, reason: &KeptReason| {
-        tracing::warn!("{}: its {} stayed in place: {reason}.", clip_name(entry), part.name());
-    };
+/// Deletes what `trigger` takes of the clip, all of it or nothing (module doc); what it took.
+fn delete_clip(clip: HeldClip, trigger: Trigger<'_>) -> Result<Removes, KeptReason> {
+    let removes = Removes::of(&clip.entry, trigger);
+    // The lock is the last to go.
+    let HeldClip { lock: _lock, entry, sidecar, video } = clip;
+    let mut going: Vec<HeldFile> = video.into_iter().collect();
     match removes {
-        Removes::Nothing => {
-            let reason = KeptReason::NoStandingCopy;
-            stayed(Part::Video, &reason);
-            return Err(reason);
-        }
-        Removes::VideoOnly => {
-            return delete_file(&entry.video_path, &mut remove)
-                .inspect_err(|reason| stayed(Part::Video, reason));
-        }
-        Removes::WholeClip => {}
-    }
-    for (part, path) in [(Part::Video, &entry.video_path), (Part::Sidecar, &entry.sidecar_path)] {
-        delete_file(path, &mut remove).inspect_err(|reason| stayed(part, reason))?;
-    }
-    let picture = picture::picture_path(&entry.video_path);
-    let input = input::input_path(&entry.video_path);
-    for (part, path) in [(Part::Picture, &picture), (Part::Input, &input)] {
-        if let Err(reason) = delete_file(path, &mut remove) {
-            stayed(part, &reason);
+        Removes::Nothing => return Err(KeptReason::NoStandingCopy),
+        Removes::VideoOnly => {}
+        Removes::WholeClip => {
+            going.push(sidecar);
+            for beside in [picture::picture_path, input::input_path] {
+                let beside = beside(&entry.video_path);
+                match HeldFile::open(&beside) {
+                    Ok(held) => going.push(held),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            "{} stays without its clip: {error}",
+                            ops::file_name(&beside)
+                        );
+                    }
+                }
+            }
         }
     }
-    Ok(())
+    HeldFile::delete_all(going).map_err(|error| KeptReason::Failed(error.to_string()))?;
+    Ok(removes)
 }
 
-/// Deletes one file through `remove`, once (module doc): a file that is gone already counts as
-/// deleted, and one still there afterwards stays with its reason.
-fn delete_file(
-    path: &Path,
-    remove: &mut impl FnMut(&Path) -> io::Result<()>,
-) -> Result<(), KeptReason> {
-    if !path.exists() {
-        return Ok(());
+/// Deletes one plain file; one that is gone already counts as deleted.
+fn delete_file(path: &Path) -> Result<(), KeptReason> {
+    match HeldFile::open(path).and_then(HeldFile::delete) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(KeptReason::Failed(error.to_string()))
+        }
+        _ => Ok(()),
     }
-    match remove(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(KeptReason::Failed(error.to_string())),
-    }
-    if path.exists() {
-        return Err(KeptReason::Failed("the file is still there".to_owned()));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::os::windows::fs::OpenOptionsExt;
-    use std::path::PathBuf;
 
     use bsp_model::clip::ClipKind;
 
     use super::*;
-    use crate::library::{scan, update_sidecar};
+    use crate::library::{rename, scan, update_sidecar};
     use crate::scratch::{Scratch, captured_log, copy_of, sidecar, write_clip};
 
     fn one_clip(scratch: &Scratch) -> ClipEntry {
@@ -396,15 +333,6 @@ mod tests {
         let entry = one_clip(scratch);
         fs::write(picture::picture_path(&entry.video_path), b"jpeg").unwrap();
         update_sidecar(&entry, |s| s.copies.push(copy_of(&entry, standing))).unwrap()
-    }
-
-    fn deleted_files(entries: &[ClipEntry], trigger: Trigger<'_>) -> (DeleteOutcome, Vec<PathBuf>) {
-        let mut asked = Vec::new();
-        let outcome = delete_through(entries, trigger, |path| {
-            asked.push(path.to_owned());
-            fs::remove_file(path)
-        });
-        (outcome, asked)
     }
 
     /// Opens `path` the way a program that shares nothing does: Windows refuses its delete.
@@ -448,10 +376,9 @@ mod tests {
             let scratch = Scratch::new("delete-video-only");
             let entry = uploaded_clip(&scratch, true);
             assert_eq!(Removes::of(&entry, trigger), Removes::VideoOnly);
-            let (outcome, asked) = deleted_files(std::slice::from_ref(&entry), trigger);
+            let outcome = delete_clips(std::slice::from_ref(&entry), trigger);
             assert_eq!(outcome.deleted, [entry.id]);
-            assert_eq!(asked, std::slice::from_ref(&entry.video_path), "{trigger:?}");
-            assert!(entry.sidecar_path.exists());
+            assert!(!entry.video_path.exists() && entry.sidecar_path.exists(), "{trigger:?}");
             assert!(
                 picture::picture_path(&entry.video_path).exists(),
                 "the card keeps its picture"
@@ -471,8 +398,8 @@ mod tests {
         let entry = uploaded_clip(&scratch, false);
         let keep = Trigger::CopyStays { why: "the user removed it from this PC" };
         assert_eq!(Removes::of(&entry, keep), Removes::Nothing);
-        let (outcome, asked) = deleted_files(std::slice::from_ref(&entry), keep);
-        assert_eq!(asked, Vec::<PathBuf>::new(), "nothing is touched");
+        let outcome = delete_clips(std::slice::from_ref(&entry), keep);
+        assert!(entry.video_path.exists(), "nothing is touched");
         assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::NoStandingCopy));
         let retention = Trigger::Retention { rule: "" };
         assert_eq!(Removes::of(&entry, retention), Removes::WholeClip, "not standing");
@@ -483,28 +410,72 @@ mod tests {
         assert_eq!(Removes::of(&stale, retention), Removes::WholeClip);
     }
 
+    /// A clip's files go together: one that somebody holds keeps the others, whichever it is.
     #[test]
-    fn a_clip_goes_video_first_and_one_windows_leaves_behind_is_kept_with_its_reason() {
-        let scratch = Scratch::new("delete-order");
-        let entry = one_clip(&scratch);
-        let mut asked: Vec<PathBuf> = Vec::new();
-        let deleted = delete_clip(&entry, Removes::WholeClip, |path| {
-            asked.push(path.to_owned());
-            fs::remove_file(path)
-        });
-        assert_eq!(deleted, Ok(()));
-        assert_eq!(asked, [entry.video_path.clone(), entry.sidecar_path]);
-        let entry = one_clip(&scratch);
-        let mut tries = 0;
-        let left = delete_clip(&entry, Removes::WholeClip, |_| {
-            tries += 1;
-            Ok(())
-        });
-        assert_eq!(left, Err(KeptReason::Failed("the file is still there".to_owned())));
-        assert_eq!(tries, 1, "a file that lingers is reported, not tried again");
-        let failed = delete_clip(&entry, Removes::WholeClip, |_| Err(io::Error::other("in use")));
-        assert_eq!(failed, Err(KeptReason::Failed("in use".to_owned())));
-        assert!(entry.sidecar_path.exists(), "the sidecar stays with a video that stays");
+    fn a_clip_whose_sidecar_or_video_is_held_stays_whole() {
+        for held in ["mp4", "json"] {
+            let scratch = Scratch::new("delete-together");
+            let entry = one_clip(&scratch);
+            let open = held_open(&entry.video_path.with_extension(held));
+            let outcome = delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
+            assert!(matches!(outcome.kept_reason(entry.id), Some(KeptReason::Failed(_))), "{held}");
+            drop(open);
+            assert_eq!(scan(&scratch.paths()).entries, [entry], "{held}");
+        }
+    }
+
+    /// Regression (review of 30 December): a delete was queued, the clip was renamed and a new one
+    /// took its old name. When the new one's sidecar could not be read at that moment, its video was
+    /// deleted.
+    #[test]
+    fn a_delete_takes_nothing_of_a_clip_nobody_can_tell_the_name_of() {
+        for is_locked in [true, false] {
+            let scratch = Scratch::new("delete-another");
+            let entry = one_clip(&scratch);
+            let renamed = rename(&entry, "Ace").unwrap();
+            let another = sidecar(2, "cs2", ClipKind::Auto, 0);
+            write_clip(&scratch.paths(), "a", &another, b"another");
+            let beside =
+                [entry.video_path.with_extension("jpg"), input::input_path(&entry.video_path)];
+            for path in &beside {
+                fs::write(path, b"another's").unwrap();
+            }
+            let open = is_locked.then(|| held_open(&entry.sidecar_path));
+            if !is_locked {
+                fs::write(
+                    &entry.sidecar_path,
+                    br#"{"version": 99, "clip": "in words of its own"}"#,
+                )
+                .unwrap();
+            }
+
+            let outcome = delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
+            assert!(
+                matches!(outcome.kept_reason(entry.id), Some(KeptReason::Failed(_))),
+                "the user hears that it stayed: {outcome:?}"
+            );
+            assert_eq!(fs::read(&entry.video_path).unwrap(), b"another", "locked: {is_locked}");
+            assert!(entry.sidecar_path.exists() && beside.iter().all(|path| path.exists()));
+            assert!(renamed.video_path.exists());
+            drop(open);
+        }
+    }
+
+    /// Regression (review of 30 December): what a delete takes was decided from what the caller had in
+    /// memory. A clip whose copy went since lost its last video.
+    #[test]
+    fn what_goes_is_decided_from_the_clip_as_it_is_now() {
+        for trigger in
+            [Trigger::CopyStays { why: "it was proven" }, Trigger::Retention { rule: "" }]
+        {
+            let scratch = Scratch::new("delete-stale");
+            let seen = uploaded_clip(&scratch, true);
+            let now = update_sidecar(&seen, |s| s.copies.clear()).unwrap();
+            assert_ne!(Removes::of(&seen, trigger), Removes::of(&now, trigger));
+            delete_clips(std::slice::from_ref(&seen), trigger);
+            // An add-on takes no video without a copy; the storage limit takes the clip, not a part.
+            assert_eq!(seen.video_path.exists(), seen.sidecar_path.exists(), "{trigger:?}");
+        }
     }
 
     #[test]
@@ -528,20 +499,18 @@ mod tests {
         let entry = one_clip(&scratch);
         let track = input::input_path(&entry.video_path);
         fs::write(&track, b"BSPI").unwrap();
-        let held = delete_clip(&entry, Removes::WholeClip, |path| {
-            if path == track {
-                return Err(io::Error::other("open in the editor"));
-            }
-            fs::remove_file(path)
-        });
-        assert_eq!(held, Ok(()), "the clip is gone; only its input track stayed");
+        let held = held_open(&track);
+        let outcome = delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
+        assert_eq!(outcome.deleted, [entry.id], "the clip is gone; only its input track stayed");
+        drop(held);
+        assert!(track.exists());
         assert_eq!(scan(&scratch.paths()).entries, []);
         // The video alone goes, its copy stands for it: the track stays with the sidecar.
         let entry = uploaded_clip(&scratch, true);
         fs::write(&track, b"BSPI").unwrap();
         let retention = Trigger::Retention { rule: "1 older than 30 days" };
-        let (_, deleted) = deleted_files(std::slice::from_ref(&entry), retention);
-        assert_eq!(deleted, std::slice::from_ref(&entry.video_path));
+        delete_clips(std::slice::from_ref(&entry), retention);
+        assert!(!entry.video_path.exists());
         assert!(track.exists(), "the clip on its copy keeps its input track");
     }
 
@@ -553,18 +522,15 @@ mod tests {
         write_clip(&paths, "b", &sidecar(2, "cs2", ClipKind::Auto, 1), b"video");
         let mut entries = scan(&paths).entries;
         entries.sort_by(|x, y| x.video_path.cmp(&y.video_path));
-        let held = entries[1].video_path.clone();
+        let held = held_open(&entries[1].video_path);
         let rule = "2 older than 30\u{a0}days";
         let mut outcome = DeleteOutcome::default();
         let lines = captured_log(|| {
-            outcome = delete_through(&entries, Trigger::Retention { rule }, |path| {
-                if path == held {
-                    return Err(io::Error::other("in use"));
-                }
-                fs::remove_file(path)
-            });
+            outcome = delete_clips(&entries, Trigger::Retention { rule });
         });
+        drop(held);
         assert_eq!(outcome.deleted.len(), 1);
+        let why = outcome.kept_reason(entries[1].id).unwrap();
         assert_eq!(
             lines,
             [
@@ -572,11 +538,11 @@ mod tests {
                     "INFO Deleting 2 clips (10\u{a0}B) for good: retention enforced its rule: {rule}."
                 ),
                 "INFO a.mp4 deleted for good.".to_owned(),
-                "WARN b.mp4: its video stayed in place: in use.".to_owned(),
+                format!("WARN b.mp4 stayed in place: {why}."),
             ]
         );
         let owner = captured_log(|| {
-            delete_through(&entries[..1], Trigger::Owner, |_| Ok(()));
+            delete_clips(&entries[..1], Trigger::Owner);
         });
         assert_eq!(owner[0], "INFO Deleting 1 clip (5\u{a0}B) for good: the user deleted them.");
     }

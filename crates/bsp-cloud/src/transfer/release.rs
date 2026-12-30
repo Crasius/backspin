@@ -80,7 +80,7 @@ pub fn release_copy(
     let is_it = |seen: &ClipEntry| (seen.size, seen.modified) == (now.size, now.modified);
     let trigger = Trigger::CopyStays { why };
     let outcome = delete_clips_if(std::slice::from_ref(entry), trigger, &|_, seen| {
-        is_it(seen) && still(seen)
+        is_it(seen.entry()) && still(seen.entry())
     });
     match outcome.kept.into_iter().next().map(|kept| kept.reason) {
         None => Ok(()),

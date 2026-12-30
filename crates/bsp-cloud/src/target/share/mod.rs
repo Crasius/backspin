@@ -50,8 +50,8 @@
 //! earlier build has the `ETag` an S3 target gives the same bytes ([`crate::verify::expected_etag`]
 //! over [`PartPlan::cut`]) and is held against that.
 //! - **The look right after an upload** ([`Target::stat`] after [`Target::finish`]) is at the file's
-//!   length and time. Every step of it was answered by the share and all of it flushed, and nothing is
-//!   deleted because of this look.
+//!   length and time (`publish::Made`). Every step of it was answered by the share and all of it
+//!   flushed, and nothing is deleted because of this look.
 //! - **Any other** reads the whole file back past Windows' cache, so what it sums up is what the share
 //!   holds and not this PC's cached pages. So a video leaves this PC only after its copy was opened
 //!   anew and read back whole, and a file changed since its copy was made is found then. It costs one
@@ -98,7 +98,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
 
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
@@ -116,15 +115,9 @@ use crate::transfer::{PART_SIZE, PartPlan};
 use crate::verify::{Crc64Nvme, bare_etag, expected_etag, md5_kind};
 use errors::of_io;
 use files::Going;
+use publish::Made;
 
 const DELETE: Text = text!("share.delete");
-
-/// A file as it was written (module doc, Proof).
-struct Made {
-    own: Recorded,
-    /// When the share says it was written last.
-    modified: SystemTime,
-}
 
 /// Whose clip a sidecar is.
 #[derive(Deserialize)]
@@ -147,8 +140,8 @@ pub struct ShareTarget {
     hang_ups: AtomicU64,
     /// The part size of each upload this target began or resumed, by its id.
     cuts: Mutex<HashMap<String, u64>>,
-    /// The file the last `finish` made, for the look at it that follows.
-    made: Mutex<Option<Made>>,
+    /// The files made, each for the look at it that follows.
+    made: Mutex<Vec<Made>>,
     /// The user's; none of its own holds a folder on this PC.
     limits: Limits,
 }
@@ -321,7 +314,7 @@ impl ShareTarget {
         self.cuts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn made(&self) -> MutexGuard<'_, Option<Made>> {
+    fn made(&self) -> MutexGuard<'_, Vec<Made>> {
         self.made.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -547,7 +540,7 @@ impl Target for ShareTarget {
         self.cuts().remove(id);
         let RemoteStat { etag, version, .. } = made.own.stat.clone();
         let object = session.object.clone();
-        *self.made() = Some(made);
+        made.keep_in(&mut self.made());
         Ok(RemoteRef { object, etag: Some(etag), version })
     }
 
@@ -568,12 +561,8 @@ impl Target for ShareTarget {
         let path = self.path_of(&remote.object)?;
         let found = std::fs::metadata(&path);
         let found = found.map_err(|error| self.failed(&error, text!("share.read")))?;
-        let made = self.made().take_if(|made| made.own.object == remote.object);
-        let is_as_made = |made: &Made| {
-            made.own.stat.size.as_bytes() == found.len()
-                && found.modified().is_ok_and(|now| now == made.modified)
-        };
-        if let Some(made) = made.filter(is_as_made) {
+        let made = Made::take_from(&mut self.made(), &remote.object);
+        if let Some(made) = made.filter(|made| made.is_still(&found)) {
             return Ok(made.own.stat);
         }
         self.read_back(&path, remote.etag.as_deref())

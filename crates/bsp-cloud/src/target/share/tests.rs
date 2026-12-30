@@ -693,6 +693,29 @@ fn a_look_takes_no_file_for_the_one_that_was_written() {
     }
 }
 
+/// Regression: the target remembered the last file alone, so of clips that ended together all but one
+/// were read back whole. A look that reads nothing is the one a changed byte under the old time deceives.
+#[test]
+fn clips_that_end_together_are_each_looked_at_without_a_read() {
+    let bench = Bench::new("share-together");
+    let (folder, target) = share(&bench);
+    let data = bytes(900);
+    let sum = Some(Crc64Nvme::of(&data));
+    let finished = ["cs2/one.mp4", "cs2/two.mp4", "cs2/three.mp4"].map(|name| {
+        let plan = ObjectPlan { name: name.to_owned(), ..one_piece(900, None) };
+        let session = target.begin(&plan, None).unwrap();
+        let sent = send_whole(&target, &session, &data);
+        target.finish(&session, &[sent], None).unwrap()
+    });
+    for remote in &finished {
+        let place = folder.join(&remote.object);
+        let time = fs::metadata(&place).unwrap().modified().unwrap();
+        fs::write(&place, &bytes(901)[1..]).unwrap();
+        fs::File::options().write(true).open(&place).unwrap().set_modified(time).unwrap();
+        assert_eq!(target.stat(remote).unwrap().crc64nvme, sum, "{}", remote.object);
+    }
+}
+
 #[test]
 fn a_folder_is_a_unc_path_with_a_share_or_a_drives_folder() {
     let folder = folder_of;

@@ -31,7 +31,8 @@
 //!    decoded, mixed, limited and encoded as one AAC track; or nothing, when the tracks are copied as
 //!    they are.
 //! 4. **Write** the new file with `bsp_media::SourcedClip`: the encoded video and the sound.
-//!    The file appears under its name only when it is complete.
+//!    The file appears under its name only when it is complete (a `.part` file, then a
+//!    rename).
 //!
 //! # Where it runs
 //! In a worker process: the recorder's binary started with `--worker` (`bsp-recorder`), never
@@ -42,8 +43,8 @@
 //!
 //! # Ending early, and waiting
 //! [`run`] looks at its [`Control`] before every frame, every block of sound and every sample
-//! it writes. Cancelled or failed, it leaves nothing behind, and neither does a worker that dies: the
-//! spool and the half file go with whoever has them open (`bsp_model::unfinished`). Paused, it gives the graphics card back at once and
+//! it writes. Cancelled or failed, it leaves nothing behind: the temp file goes with the spool
+//! and the writer removes its `.part` file. Paused, it gives the graphics card back at once and
 //! begins the unfinished pass again afterwards (`control`); the sound waits where it is, and the
 //! file's writing is not paused, it takes seconds without the card. Exports of all processes take
 //! turns on a card (`pass::card`).

@@ -28,8 +28,9 @@ bsp-gpu.workspace = true
 bsp-sdk.workspace = true
 tracing.workspace = true
 # The DXGI adapter's raw interface for `cuD3D11GetDevice` (src/platform/nvdec/context.rs); its
-# PCI device id and enumeration index for oneVPL's runtime and session (src/platform/vpl/).
-windows = { workspace = true, features = ["Win32_Graphics_Dxgi"] }
+# PCI device id and enumeration index for oneVPL's runtime and session (src/platform/vpl/);
+# Windows' decoder interface (src/platform/d3d11/).
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 # NVDEC and CUDA load from the driver's DLLs at run time (src/platform/nvdec/library.rs).
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
 

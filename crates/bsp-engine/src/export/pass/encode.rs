@@ -1,8 +1,8 @@
-//! The export's encoder: finished frames in, the target's codec out, into the spool.
+//! The export's encoder: pictures made on the card in, the target's codec out, into the spool.
 //!
 //! - **The stream.** The hardware encoder through `bsp-encode`, on the adapter vendor's native
-//!   SDK (`bsp_encode::encode_support`): NVENC, AMF or oneVPL. The codec, the size, the
-//!   frame rate and the bitrate are the export's target (`super::fit::Target`): the clip's own
+//!   SDK (`bsp_encode::backend_of`): NVENC, AMF or oneVPL. The codec, the size, the
+//!   frame rate and the bitrate are the export's target (`crate::export::fit::Target`): the clip's own
 //!   for "Save with overlay", so the new file is about as large as its source, a preset's
 //!   otherwise. The rate control is constant bitrate, or constant quality for a re-encode whose
 //!   recording settings name it; every backend has both. The
@@ -10,31 +10,31 @@
 //!   in frame order and the n-th packet is the n-th frame.
 //! - **The codec is the preset's promise.** A graphics card that does not encode it fails the
 //!   export with that reason ([`ExportError::NoCodec`]); nothing falls back to another codec.
-//! - **The GPU.** The adapter the settings name, else the high-performance one; `bsp-gpu` puts
-//!   the process into the below-normal GPU class, so a game's frames go first.
+//! - **The device** is the one the pictures are made on (`super::card`): each is drawn straight into
+//!   the texture the encoder reads.
 //! - **No frame is dropped.** The recorder drops a frame when the encoder is busy (PL-02); an
 //!   export waits instead: for a free output slot, and for a texture the encoder no longer
 //!   reads. The wait is the encoder's own, bounded per round ([`ROUND`]) and in all
-//!   ([`STALL`]). A paused export waits between two frames, outside these bounds.
+//!   ([`STALL`]); a try that is over ends it after the round. This is what keeps the decoder from
+//!   running ahead.
 //! - **Textures.** A pool of NV12 textures, each registered with the encoder once; a texture
 //!   goes back to the pool when the encoder is done with its frame (`Encoder::input_busy`).
 
-mod platform;
+use std::sync::Arc;
 
 use bsp_encode::{
     DrainWait, EncodeError, Encoder, EncoderConfig, InputFormat, InputId, KeyframeRequest,
     MAX_QUEUE_DEPTH, SubmitOutcome,
 };
-use bsp_gpu::{AdapterChoice, GpuDevice, Lease, OutputFormat, OutputPool, OutputTexture};
+use bsp_gpu::{GpuDevice, GpuError, Lease, OutputFormat, OutputPool, OutputTexture};
 use bsp_model::clip::VideoCodec;
-use bsp_model::settings::{GpuChoice, RateControl, SharpRegions};
+use bsp_model::settings::{RateControl, SharpRegions};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::{FrameRate, FrameSize};
 
-use super::ExportError;
-use super::picture::blend::Nv12;
-use super::spool::Spool;
-use platform::Upload;
+use crate::export::ExportError;
+use crate::export::control::Turn;
+use crate::export::spool::Spool;
 
 /// The textures beyond the ones the encoder holds: the one being written and one spare.
 const SPARE_TEXTURES: usize = 2;
@@ -54,12 +54,14 @@ pub(crate) struct Stream {
     pub rate: RateControl,
 }
 
-/// The encoder of one export (module doc).
+/// Who keeps the time of a try and ends it early.
+pub(crate) type Watch<'a> = (&'a dyn Clock, &'a Turn<'a>);
+
+/// The encoder of one pass (module doc).
 pub(crate) struct Stage {
-    device: GpuDevice,
+    device: Arc<GpuDevice>,
     encoder: Encoder,
     pool: OutputPool,
-    upload: Upload,
     /// Each pool texture's encoder input, registered on first use.
     inputs: Vec<Option<InputId>>,
     /// The textures the encoder may still read.
@@ -76,14 +78,9 @@ fn encoder_failed(error: &EncodeError) -> ExportError {
 }
 
 impl Stage {
-    /// Opens the GPU and the encoder for `stream`; `adapter` is the settings' adapter, if the
-    /// user chose one.
-    pub(crate) fn open(stream: Stream, adapter: Option<&GpuChoice>) -> Result<Self, ExportError> {
-        let choice = AdapterChoice::of_setting(adapter);
-        let gpu = |error: bsp_gpu::GpuError| ExportError::Gpu(error.to_string());
-        let device = GpuDevice::new(choice).map_err(gpu)?;
-        let support =
-            bsp_encode::encode_support(device.device()).map_err(|e| encoder_failed(&e))?;
+    /// Opens the encoder for `stream` on `device`.
+    pub(crate) fn open(stream: Stream, device: &Arc<GpuDevice>) -> Result<Self, ExportError> {
+        let backend = bsp_encode::backend_of(device.device()).map_err(|e| encoder_failed(&e))?;
         let (width, height) = (stream.width, stream.height);
         let config = EncoderConfig {
             codec: stream.codec,
@@ -95,19 +92,16 @@ impl Stage {
             queue_depth: MAX_QUEUE_DEPTH,
             regions: SharpRegions::NONE,
             level: None,
-            backend: support.backend,
+            backend,
         };
         let encoder = Encoder::open(device.device(), config).map_err(|e| encoder_failed(&e))?;
         let textures = MAX_QUEUE_DEPTH + SPARE_TEXTURES;
-        let size = FrameSize::new(width, height);
-        let pool = OutputPool::new(&device, size, OutputFormat::Nv12, textures).map_err(gpu)?;
-        let target = pool.textures().first().ok_or(ExportError::Picture("a pool slot"))?;
-        let upload = Upload::new(&device, size, target.texture())?;
+        let pool =
+            OutputPool::new(device, FrameSize::new(width, height), OutputFormat::Nv12, textures)?;
         Ok(Self {
-            device,
+            device: Arc::clone(device),
             encoder,
             pool,
-            upload,
             inputs: vec![None; textures],
             held: Vec::with_capacity(textures),
             submitted: 0,
@@ -119,15 +113,16 @@ impl Stage {
         self.encoder.sequence_header().map_err(|e| encoder_failed(&e))
     }
 
-    /// Encodes `picture` as the next frame; finished packets go into `spool`.
+    /// Encodes the picture `draw` makes in the texture it gets as the next frame; finished packets go
+    /// into `spool`.
     pub(crate) fn encode(
         &mut self,
-        picture: &Nv12,
+        draw: impl FnOnce(&GpuDevice, &OutputTexture) -> Result<(), GpuError>,
         spool: &mut Spool,
-        clock: &dyn Clock,
+        (clock, turn): Watch<'_>,
     ) -> Result<(), ExportError> {
-        let lease = self.free_texture(spool, clock)?;
-        self.upload.send(&self.device, picture, lease.texture().texture())?;
+        let lease = self.free_texture(spool, (clock, turn))?;
+        draw(&self.device, lease.texture())?;
         let slot = self.inputs.get_mut(lease.index()).ok_or(ExportError::Picture("a pool slot"))?;
         let input = if let Some(input) = *slot {
             input
@@ -143,6 +138,7 @@ impl Stage {
                 SubmitOutcome::Submitted => break,
                 SubmitOutcome::Busy => self.drain(DrainWait::Oldest(ROUND), spool)?,
             }
+            turn.check()?;
             if clock.now().since(started) > STALL {
                 return Err(ExportError::Encoder("the encoder took no frame".to_owned()));
             }
@@ -170,7 +166,7 @@ impl Stage {
     fn free_texture(
         &mut self,
         spool: &mut Spool,
-        clock: &dyn Clock,
+        (clock, turn): Watch<'_>,
     ) -> Result<Lease<OutputTexture>, ExportError> {
         let started = clock.now();
         loop {
@@ -180,6 +176,7 @@ impl Stage {
                 return Ok(lease);
             }
             self.drain(DrainWait::Oldest(ROUND), spool)?;
+            turn.check()?;
             if clock.now().since(started) > STALL {
                 return Err(ExportError::Encoder("the encoder kept every texture".to_owned()));
             }

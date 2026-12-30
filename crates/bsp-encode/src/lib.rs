@@ -48,6 +48,6 @@ mod shape;
 pub use config::{DEFAULT_QUEUE_DEPTH, EncoderConfig, InputFormat, MAX_QUEUE_DEPTH, StreamLevel};
 pub use error::{BackendStatus, EncodeError};
 pub use packet::{DrainWait, EncodedPacket, InputId, KeyframeRequest, SubmitOutcome};
-pub use platform::{CompletionMode, Encoder, RateChange, encode_support, width_step};
+pub use platform::{CompletionMode, Encoder, RateChange, backend_of, encode_support, width_step};
 #[cfg(feature = "test-support")]
 pub use platform::{NvencChoice, nvenc_qp_delta};

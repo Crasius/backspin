@@ -327,6 +327,8 @@ impl VideoPart {
         let picture = match frame {
             Decoded::Video { frame, .. } => Picture::video(frame, self.colour, index),
             Decoded::Host(frame) => Picture::host(frame, self.colour, index),
+            // The player opens its decoders with `Decoder::open`, which hands out none.
+            Decoded::Texture { .. } => return,
         };
         sink.outbox.push(Output::Frame(Delivered { generation, index, role, picture }));
         if role == Role::Play && std::mem::take(&mut self.starting) {

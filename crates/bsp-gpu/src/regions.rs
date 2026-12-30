@@ -401,7 +401,7 @@ impl RegionStats {
                 shader: &self.shader,
                 constants: &self.constants,
                 sampler: None,
-                source: source.srv_slot(),
+                sources: source.srv_slot(),
                 targets: self.buffers.uav_slot(),
             };
             dispatch(device, &pass, groups);

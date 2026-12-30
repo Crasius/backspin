@@ -36,7 +36,7 @@ Backspin runs on Windows x64 only (Windows.Graphics.Capture, D3D11, WASAPI, the 
 | `BackspinPortable` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
 | `BackspinSetupWithCloud`, `BackspinPortableWithCloud` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
 
-There is no Windows arm64 build. The recorder encodes only through NVENC, AMF and oneVPL and decodes only through NVDEC, AMF and oneVPL, whose x64 runtimes (`nvEncodeAPI64.dll`, `nvcuvid.dll`, `amfrt64.dll`, Intel's VPL runtime) an Arm machine does not have.
+There is no Windows arm64 build. The recorder encodes only through NVENC, AMF and oneVPL and plays only through NVDEC, AMF and oneVPL, whose x64 runtimes (`nvEncodeAPI64.dll`, `nvcuvid.dll`, `amfrt64.dll`, Intel's VPL runtime) an Arm machine does not have.
 
 - MSVC, not GNU: the target of the MSVC CRT and the Windows SDK that `xwin` downloads (above).
 - `+crt-static`: a fresh Windows need not have the Visual C++ redistributable.

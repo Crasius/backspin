@@ -14,7 +14,6 @@
 //!   (`super::picture`) as it is taken, and its surface goes back to the decoder at once.
 
 use bsp_gpu::{Adapter, AdapterChoice, GpuDevice};
-use bsp_media::codec::av1::Chroma;
 use bsp_media::{Frame, VideoConfig};
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma};
@@ -162,18 +161,6 @@ fn runtime_error(error: &RuntimeError) -> DecodeError {
     })
 }
 
-/// The stream of `config` as the open asks for it.
-pub(super) fn stream_of(config: &VideoConfig) -> Stream {
-    let info = config.info();
-    Stream {
-        codec: config.codec(),
-        width: info.width,
-        height: info.height,
-        bit_depth: info.bit_depth,
-        full_chroma: matches!(info.chroma, Chroma::Yuv444),
-    }
-}
-
 /// The runtime, a device on the adapter and a context on it: what every component needs.
 struct Base {
     context: DecodeContext,
@@ -279,7 +266,7 @@ fn hint(set: Result<(), AmfResult>, call: &'static str) -> Result<(), Stop> {
 
 /// The open of `config`'s stream on `gpu` (module doc).
 pub(super) fn open(gpu: &Gpu, config: &VideoConfig) -> Result<(Runtime, VideoCodec), DecodeError> {
-    let stream = stream_of(config);
+    let stream = Stream::of(config);
     let runtime = choose(&mut Real { gpu, made: None }, &stream)?;
     Ok((runtime, stream.codec))
 }

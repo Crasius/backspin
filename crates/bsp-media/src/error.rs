@@ -36,11 +36,6 @@ pub enum MediaError {
     /// The file has no video track, but the operation needs one.
     #[error("the file has no video track")]
     NoVideo,
-    /// The caller's video decoder ([`crate::StillDecoder`]) failed, or its output did not hold
-    /// the frame asked for; `code` is the decoder's own status, 0 where it has none. The GPU's
-    /// decoder keeps its own error beside this one (`bsp_decode::stills`).
-    #[error("video decoder: {stage} failed ({code})")]
-    VideoDecoder { stage: &'static str, code: i32 },
     /// symphonia's AAC decoder rejected a packet or the configuration.
     #[error("AAC decoder: {0}")]
     AudioDecoder(String),

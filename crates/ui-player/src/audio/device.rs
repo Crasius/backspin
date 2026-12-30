@@ -15,6 +15,10 @@
 //!   drops the closure, and the lease sends the feed home, so the next stream goes on with the same
 //!   rings, frame counts and fade.
 //!
+//! - **Rest.** A stream that runs asks for a buffer about a hundred times a second, also of silence,
+//!   and keeps the PC awake. While the clip is paused it is stopped ([`OutputStream::rest`]); a play
+//!   starts it again ([`OutputStream::wake`]) with what it had.
+//!
 //! Opening asks the system's audio service and may take tens of milliseconds: it runs on the decode
 //! thread, never on the UI thread (RS-DONT-06).
 //!
@@ -41,11 +45,35 @@ use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, StreamConfig};
 use crate::audio::mixer::MixFeed;
 
 /// What plays the mix: the device's stream, or the tests' null output (module doc).
-#[expect(dead_code, reason = "held for its drop, which stops the output")]
 pub(crate) enum OutputStream {
     Device(cpal::Stream),
+    /// The clock drives it, so it has nothing to rest from.
     #[cfg(feature = "test-support")]
-    Null(NullOutput),
+    Null(#[expect(dead_code, reason = "held for its drop, which stops the output")] NullOutput),
+}
+
+impl OutputStream {
+    /// Stops the stream until [`Self::wake`] (module doc, Rest).
+    pub(crate) fn rest(&self) {
+        self.set("rest", StreamTrait::pause);
+    }
+
+    pub(crate) fn wake(&self) {
+        self.set("wake", StreamTrait::play);
+    }
+
+    /// A stream that does not take the word is lost, and its error handler has it reopened.
+    fn set(&self, word: &str, set: impl FnOnce(&cpal::Stream) -> Result<(), cpal::Error>) {
+        match self {
+            Self::Device(stream) => {
+                if let Err(error) = set(stream) {
+                    tracing::warn!(%error, word, "player: the audio output does not hear");
+                }
+            }
+            #[cfg(feature = "test-support")]
+            Self::Null(_) => {}
+        }
+    }
 }
 
 /// The feed lent to one stream; dropping it sends the feed home.

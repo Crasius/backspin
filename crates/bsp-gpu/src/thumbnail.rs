@@ -148,7 +148,7 @@ impl Thumbnails {
             shader: &self.shader,
             constants: &self.constants,
             sampler: None,
-            source: source.srv_slot(),
+            sources: source.srv_slot(),
             targets: target.uav_slot(),
         };
         self.timer.poll(device)?;

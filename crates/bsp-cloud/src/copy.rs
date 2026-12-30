@@ -45,6 +45,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use serde::{Deserialize, Serialize};
 
+use crate::beside::SIDECAR;
 use crate::settings::TargetId;
 use crate::target::{Recorded, RemoteStat};
 use crate::verify::{bare_etag, md5_kind};
@@ -169,6 +170,13 @@ impl CloudCopy {
             let object = self.beside.get(extension)?.clone();
             Some(Recorded { object, stat: RemoteStat::default() })
         })
+    }
+
+    /// Whether the copy has no file with `extension` for certain: one that records its sidecar, which
+    /// goes last, records all of them.
+    pub fn has_none(&self, extension: &str) -> bool {
+        let beside = &self.objects.beside;
+        beside.contains_key(SIDECAR) && !beside.contains_key(extension)
     }
 
     /// The object beside the video with `extension` (`jpg` for the picture, `json` for the

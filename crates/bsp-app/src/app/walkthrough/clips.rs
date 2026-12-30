@@ -221,6 +221,7 @@ impl Clip {
             game_name: self.game_name.clone(),
             kind: self.kind,
             created: WallTime::from_unix_millis(NEWEST_MS - self.minutes_ago * 60_000),
+            began: None,
             duration,
             video,
             audio: Vec::new(),

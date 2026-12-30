@@ -4,9 +4,14 @@
 //!
 //! | Class | Next |
 //! |---|---|
-//! | try again later | wait [`FIRST_WAIT`], doubling with every failure in a row up to [`LONGEST_WAIT`], less a random part of up to a quarter; at least as long as the target asked (`Retry-After`), at most [`LONGEST_WAIT`]; after [`TRIES`] failures in a row, give up |
+//! | try again later | wait [`FIRST_WAIT`], doubling with every failure in a row up to [`LONGEST_WAIT`], less a random part of up to a quarter; at least as long as the target asked (`Retry-After`), at most [`LONGEST_WAIT`]; after [`TRIES`] failures in a row, or [`LONGEST`] of waiting, give up |
 //! | the target refuses this setup, the target lacks the call | stop the target until the user tests the connection again |
 //! | this clip cannot go | skip the clip for [`CLIP_SKIP`] |
+//!
+//! # The first wait
+//! Most failures that may pass are over at once: a connection the target closed while it was not used,
+//! a store that sent the part to another place. So the first wait is short. A clip whose other parts are
+//! up stands still for it.
 //!
 //! # Giving up
 //! A call that keeps failing in a way that may pass is not tried forever: after [`TRIES`] in a row
@@ -18,8 +23,8 @@
 //! moved, not even one that had only its sidecar left (parts that failed with "connection aborted"
 //! on every try for hours grew their waits to 22 to 30 minutes, and no upload moved until a
 //! restart). With [`TRIES`] and the waits below, a call gives up after at most
-//! 5 + 10 + 20 + 40 + 80 s = 155 s of waiting, or 5 x [`LONGEST_WAIT`] when the target asks for
-//! longer waits.
+//! 0.3 + 0.6 + .. + 76.8 s = 153 s of waiting, or after [`LONGEST`] when the target asks for longer
+//! waits.
 //!
 //! The random part keeps the retries of two machines of one user from meeting at the target.
 //! It comes from a xorshift generator seeded by the caller (the clock), so a test names its
@@ -30,12 +35,14 @@ use bsp_model::time::TimeSpan;
 use crate::target::{ErrorClass, TargetError};
 
 /// The wait after the first failure that may pass.
-pub const FIRST_WAIT: TimeSpan = TimeSpan::from_secs(5);
+pub const FIRST_WAIT: TimeSpan = TimeSpan::from_millis(300);
 /// The longest wait between two tries, also when the target asks for more.
 pub const LONGEST_WAIT: TimeSpan = TimeSpan::from_secs(5 * 60);
 /// Tries of one call in a row that fail in a way that may pass, before the caller gives up
 /// (module doc, Giving up).
-pub const TRIES: u32 = 6;
+pub const TRIES: u32 = 10;
+/// How long a call is waited for in a row before the caller gives up, however few its tries were.
+pub const LONGEST: TimeSpan = TimeSpan::from_secs(25 * 60);
 /// How long a clip the target will not take is left alone.
 pub const CLIP_SKIP: TimeSpan = TimeSpan::from_secs(24 * 3600);
 
@@ -48,8 +55,8 @@ pub enum Next {
     StopTarget,
     /// Leave this clip alone for this long and show it as failed.
     SkipClip(TimeSpan),
-    /// The call failed [`TRIES`] times in a row in a way that may pass: end the transfer
-    /// with the failure; the clip is tried again later (module doc, Giving up).
+    /// The call failed too often in a row in a way that may pass: end the transfer with the failure;
+    /// the clip is tried again later (module doc, Giving up).
     GiveUp,
 }
 
@@ -57,6 +64,7 @@ pub enum Next {
 #[derive(Clone, Debug)]
 pub struct Backoff {
     failures: u32,
+    waited: TimeSpan,
     random: u64,
 }
 
@@ -64,18 +72,20 @@ impl Backoff {
     /// A back-off whose random parts follow from `seed`.
     pub fn new(seed: u64) -> Self {
         // xorshift never leaves zero, so a zero seed gets a fixed odd one.
-        Self { failures: 0, random: if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed } }
+        let random = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed };
+        Self { failures: 0, waited: TimeSpan::ZERO, random }
     }
 
     /// The call went through: the next failure starts at [`FIRST_WAIT`] again.
     pub fn succeeded(&mut self) {
-        self.failures = 0;
+        (self.failures, self.waited) = (0, TimeSpan::ZERO);
     }
 
     /// What follows `error`.
     pub fn after(&mut self, error: &TargetError) -> Next {
+        let is_enough = self.failures + 1 >= TRIES || self.waited >= LONGEST;
         match error.class() {
-            ErrorClass::Later if self.failures + 1 >= TRIES => Next::GiveUp,
+            ErrorClass::Later if is_enough => Next::GiveUp,
             ErrorClass::Later => Next::RetryIn(self.next_wait(error.retry_after)),
             ErrorClass::Refused | ErrorClass::Unsupported => Next::StopTarget,
             ErrorClass::Clip => Next::SkipClip(CLIP_SKIP),
@@ -89,7 +99,9 @@ impl Backoff {
         let quarter = u64::try_from(full.as_hns() / 4).unwrap_or(0).max(1);
         let less = i64::try_from(self.roll() % quarter).unwrap_or(0);
         let wait = TimeSpan::from_hns(full.as_hns() - less);
-        wait.max(asked.unwrap_or(TimeSpan::ZERO).min(LONGEST_WAIT))
+        let wait = wait.max(asked.unwrap_or(TimeSpan::ZERO).min(LONGEST_WAIT));
+        self.waited = self.waited + wait;
+        wait
     }
 
     fn roll(&mut self) -> u64 {
@@ -116,13 +128,17 @@ mod tests {
         }
     }
 
+    /// Regression: the first wait was 5 s, and a clip whose other parts were up in two stood still
+    /// for it.
     #[test]
-    fn a_failure_that_may_pass_waits_5_s_doubling_with_jitter_and_gives_up_after_its_tries() {
+    fn a_failure_that_may_pass_waits_a_moment_doubling_with_jitter_and_gives_up_after_its_tries() {
+        assert!(FIRST_WAIT < TimeSpan::from_millis(500));
         for problem in [Problem::Unreachable, Problem::Busy, Problem::Damaged, Problem::Stopped] {
             let mut backoff = Backoff::new(7);
-            let mut full = FIRST_WAIT;
+            let (mut full, mut waited) = (FIRST_WAIT, TimeSpan::ZERO);
             for failure in 1..TRIES {
                 let wait = wait_of(backoff.after(&error(problem)));
+                waited = waited + wait;
                 let least = TimeSpan::from_hns(full.as_hns() - full.as_hns() / 4);
                 assert!(
                     wait > least && wait <= full,
@@ -131,6 +147,10 @@ mod tests {
                 full = full.mul(2).min(LONGEST_WAIT);
             }
             assert_eq!(backoff.after(&error(problem)), Next::GiveUp, "{problem:?}: try {TRIES}");
+            assert!(
+                waited > TimeSpan::from_secs(110),
+                "a line that is down for a while: {waited:?}"
+            );
             backoff.succeeded();
             assert!(wait_of(backoff.after(&error(problem))) <= FIRST_WAIT, "starts over");
         }
@@ -153,5 +173,10 @@ mod tests {
         assert_eq!(wait_of(backoff.after(&slow_down)), TimeSpan::from_secs(120));
         slow_down.retry_after = Some(TimeSpan::from_secs(86_400));
         assert_eq!(wait_of(backoff.after(&slow_down)), LONGEST_WAIT);
+        for _ in 0..4 {
+            assert_eq!(wait_of(backoff.after(&slow_down)), LONGEST_WAIT);
+        }
+        // It holds its lane no longer, though it has tries left.
+        assert_eq!(backoff.after(&slow_down), Next::GiveUp);
     }
 }

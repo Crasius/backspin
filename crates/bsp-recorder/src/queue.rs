@@ -20,7 +20,7 @@
 //!   lost one would leave the pipeline running behind the lock screen.
 //! - What a thread of the control loop's own answers always has a place, beside all others: the loop
 //!   starts none of its kind before it has the answer, so a lost one would leave the listing or the
-//!   codec test running for ever. [`ANSWERS`] is the most of them at once.
+//!   codec test running for ever. `ANSWERS` is the most of them at once.
 //! - A `StatusChanged` coalesces with one already queued: the control thread reads the status
 //!   fresh when it handles it, so one refresh covers every change before it.
 //! - When a message finds the queue at its limit, the queued `StatusChanged` is evicted first;

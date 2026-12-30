@@ -1,7 +1,7 @@
 //! What a job of the storage's own works with ([`Hands`]): the files of a public link are made on a
 //! thread of their own (`crate::storage`), from the clip and its copy at the place.
 //!
-//! - **The clip's upload** ([`Hands::send_clip`]) is the control thread's, not the job's: the clip
+//! - **The clip's upload** (`Hands::send_clip`) is the control thread's, not the job's: the clip
 //!   goes as one the user asked for, one at a time with every other, under the gates such a clip
 //!   passes (`super::control`), and its card shows it. The job waits for the word how it came out
 //!   (`super::sends`). Stopping the job stops the upload.

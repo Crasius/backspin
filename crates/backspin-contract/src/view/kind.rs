@@ -212,16 +212,18 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         is_shown: bool,
     },
-    /// Looks like a search field and opens something when it is clicked ([`On::Click`]). Its key
-    /// does the same while its place is on the screen and nobody types.
+    /// Looks like a search field and opens something when it is clicked
+    /// ([`On::Click`](super::On::Click)). Its key does the same while its place is on the screen
+    /// and nobody types.
     Opener {
         label: String,
         #[serde(default, skip_serializing_if = "is_default")]
         key: String,
     },
-    /// Small words in one box with a field behind them: `×` takes one out ([`On::Remove`]), Enter
-    /// adds what was typed ([`On::Submit`]) and empties the field.
-    /// [`On::Leave`] is when the keyboard goes elsewhere.
+    /// Small words in one box with a field behind them: `×` takes one out
+    /// ([`On::Remove`](super::On::Remove)), Enter adds what was typed
+    /// ([`On::Submit`](super::On::Submit)) and empties the field. [`On::Leave`](super::On::Leave)
+    /// is when the keyboard goes elsewhere.
     Tokens {
         tokens: Vec<String>,
         placeholder: String,
@@ -230,10 +232,11 @@ pub enum Kind {
         takes_focus: bool,
     },
     /// A field over what it finds, with the keyboard in it from the start. Its children are the
-    /// lines it found, the first one marked; its [`Node::tools`] stand between the two. The arrows
-    /// walk the lines while the field keeps the keyboard. Enter changes the line the user walked
-    /// to; without a walk it is [`On::Submit`] with the words. Every letter is [`On::Change`].
-    /// Escape empties the field, then it is [`On::Leave`], which also comes when the place closes.
+    /// lines it found, the first one marked; its [`Node::tools`](super::Node::tools) stand between
+    /// the two. The arrows walk the lines while the field keeps the keyboard. Enter changes the
+    /// line the user walked to; without a walk it is [`On::Submit`](super::On::Submit) with the
+    /// words. Every letter is [`On::Change`](super::On::Change). Escape empties the field, then it
+    /// is [`On::Leave`](super::On::Leave), which also comes when the place closes.
     Finder {
         /// As [`Kind::Field`]'s.
         text: String,
@@ -286,7 +289,7 @@ pub enum Kind {
 
     // Many of something.
     /// A line of a list or a tree. Its children are the lines below it, which the app folds; its
-    /// [`Node::tools`] show under the pointer.
+    /// [`Node::tools`](super::Node::tools) show under the pointer.
     Item {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,9 +302,10 @@ pub enum Kind {
         starts_closed: bool,
     },
     /// The lines a user sorts by, whose names stand in other places of the app too: the root of a
-    /// [`crate::place::Place::Rail`]. Its lines are its children, its [`Node::tools`] stand at the
-    /// end of its title. Those that show clips ([`super::Shows`]) are also the choices of a field
-    /// in the wall's filter. The keys of its [`super::Look::menu`] work on the whole page.
+    /// [`crate::place::Place::Rail`]. Its lines are its children, its
+    /// [`Node::tools`](super::Node::tools) stand at the end of its title. Those that show clips
+    /// ([`super::Shows`]) are also the choices of a field in the wall's filter. The keys of its
+    /// [`super::Look::menu`] work on the whole page.
     Shelf {
         /// What one of them is, `Collection`: the name of the field.
         one: String,
@@ -328,8 +332,8 @@ pub enum Kind {
         by_itself: String,
     },
     /// A line in a frame that reads as one sentence. Each value is a button that opens its choice
-    /// ([`On::Pick`] with the phrase's key). The children stand at its end. What does not fit is
-    /// cut and said under the pointer.
+    /// ([`On::Pick`](super::On::Pick) with the phrase's key). The children stand at its end. What
+    /// does not fit is cut and said under the pointer.
     Sentence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         icon: Option<Icon>,
@@ -358,7 +362,7 @@ pub enum Kind {
         is_one: bool,
     },
     /// Rows drawn as far as they are in view. The children are the rows from `first`; the app asks
-    /// for others with [`Value::Range`].
+    /// for others with [`Value::Range`](super::Value::Range).
     List {
         count: u32,
         row_height: f32,
@@ -394,7 +398,7 @@ pub enum Kind {
     /// What stood in the region before the add-on whose view this is stood around or instead of it.
     Original,
     /// In what stands instead of an area: what other add-ons have there, beside what is in it or by
-    /// an older place that lies in it ([`crate::area::AppArea::holds`]). Its own children stand
+    /// an older place that lies in it (`crate::area::AppArea::holds`). Its own children stand
     /// before them, each a [`Kind::Titled`] where the user has a word for it.
     Added,
     /// How those who stand in the [`Kind::Region`] or the [`Kind::Added`] it is a child of stand to
@@ -410,7 +414,8 @@ pub enum Kind {
     },
 
     /// Parts the user moves and sizes: the app does the dragging, the lines they land on and the
-    /// keys, and says where a part ends ([`On::Change`] with [`Value::Placed`]).
+    /// keys, and says where a part ends ([`On::Change`](super::On::Change) with
+    /// [`Value::Placed`](super::Value::Placed)).
     Board {
         /// In units of the add-on's own; the app fits the board into its room.
         size: [f32; 2],
@@ -420,7 +425,7 @@ pub enum Kind {
         /// At most [`BoardPart::MOST`]; the app draws no more.
         parts: Vec<BoardPart>,
         /// The key of the part that has its handles; empty for none. A click on another one is
-        /// [`On::Pick`] with [`Value::Picked`].
+        /// [`On::Pick`](super::On::Pick) with [`Value::Picked`](super::Value::Picked).
         #[serde(default, skip_serializing_if = "is_default")]
         picked: String,
         /// Else a part goes back when it is dropped on another one.
@@ -596,11 +601,11 @@ pub struct PickRow {
     /// line when the next ones have none. While the user types there are neither.
     #[serde(skip_serializing_if = "is_default")]
     pub group: String,
-    /// A number that belongs to it, at its end between `−` and `+` ([`On::Set`]).
+    /// A number that belongs to it, at its end between `−` and `+` ([`On::Set`](super::On::Set)).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<Count>,
     /// In place of a row that is picked: its label and these side by side, one of them chosen
-    /// ([`On::Set`] with its place).
+    /// ([`On::Set`](super::On::Set) with its place).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
     #[serde(skip_serializing_if = "is_default")]

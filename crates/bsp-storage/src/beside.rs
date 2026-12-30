@@ -271,7 +271,9 @@ pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(
     let input = (!entry.sidecar.input_removed).then_some(INPUT);
     for extension in [Some(PICTURE), input].into_iter().flatten() {
         let path = entry.video_path.with_extension(extension);
-        let Some(object) = copy.sibling(extension).filter(|_| !path.exists()) else { continue };
+        let object =
+            copy.sibling(extension).filter(|_| !path.exists() && !copy.has_none(extension));
+        let Some(object) = object else { continue };
         let bytes = match read_whole(line, &object, LARGEST) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,

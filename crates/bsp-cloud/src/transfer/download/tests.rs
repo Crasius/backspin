@@ -2,12 +2,12 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::{Barrier, Condvar, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock};
 
 use bsp_model::time::Clock as _;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{TransferError, file_stamp};
+use super::super::{FileUpload, TransferError, file_stamp};
 use super::*;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
@@ -53,6 +53,56 @@ fn a_download_is_the_file_that_was_uploaded_with_its_time() {
         assert_eq!(beside(&back), ["clip.mp4"], "no temp file stays");
         assert_eq!(bench.progress.bytes(), (size.as_bytes(), size.as_bytes()));
     }
+}
+
+/// Another build may have cut the clip smaller, and its `ETag` proves it all the same. Regression: such a
+/// copy was refused as another one than was recorded.
+#[test]
+fn a_copy_that_went_up_in_smaller_parts_comes_back_proven() {
+    const MIB: u64 = 1 << 20;
+    let len = 11 * usize::try_from(MIB).unwrap() + 5;
+    let bench = Bench::new("smaller-parts");
+    let target = FakeTarget::new();
+    let video = bench.file(VIDEO, len);
+    let cut = |mib: u64, transfer: &Transfer<'_>, work: &dyn Fn(&Transfer<'_>)| {
+        let (part_size, lanes) = (ByteSize::from_bytes(mib * MIB), Arc::clone(&transfer.lanes));
+        work(&Transfer { part_size, lanes, ..*transfer });
+    };
+    let (sent, back) = (OnceLock::new(), bench.path(BACK));
+    bench.with(&target, |transfer| {
+        cut(5, transfer, &|transfer| {
+            let (id, journal) = (Bench::target_id(), bench.journal());
+            let (path, name, checksum) = (video.as_path(), VIDEO, false);
+            let own = FileUpload {
+                clip: Bench::CLIP,
+                target: &id,
+                path,
+                name,
+                journal: &journal,
+                checksum,
+            };
+            sent.set(transfer.upload_file(&own).unwrap()).unwrap();
+        });
+    });
+    let sent = sent.into_inner().unwrap();
+    assert_eq!(sent.parts_sent, 3);
+    let small = Bench::new("smaller-parts-record");
+    let copy = small.upload_to(&FakeTarget::new(), &small.file(VIDEO, 1));
+    let copy = CloudCopy {
+        object: sent.remote.object,
+        etag: sent.remote.etag.unwrap(),
+        size: sent.file.size,
+        file_modified: sent.file.modified,
+        verified: true,
+        ..copy
+    };
+    bench.with(&target, |transfer| {
+        cut(16, transfer, &|transfer| {
+            let bringing = Bringing { copy: &copy, dest: &back, map: None, held: None };
+            assert!(transfer.download(bringing, &|_, _| {}).unwrap().proven);
+        });
+    });
+    assert!(fs::read(&back).unwrap() == bytes(len), "the file that went up");
 }
 
 /// A target whose reads a test looks at before they are answered.

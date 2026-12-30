@@ -588,7 +588,9 @@ impl Crew {
         let way = Arc::clone(way);
         let started =
             std::thread::Builder::new().name("bsp-carry-clip".to_owned()).spawn(move || {
-                if let Err(error) = crate::threads::begin_background_mode() {
+                // Not Windows' background mode: beside another program that writes, it holds back the
+                // few small files of a clip for half a second each.
+                if let Err(error) = crate::threads::lower_thread_priority() {
                     tracing::debug!("A clip's thread keeps normal priority: {error}");
                 }
                 last.say(way.go(clip, &seat));

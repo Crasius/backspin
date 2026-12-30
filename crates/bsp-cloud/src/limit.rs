@@ -13,7 +13,7 @@
 //! most, a hundredth of a second of the rate: a small change of the queue, and a line that a call
 //! beside it can use in between.
 //!
-//! The moment may lie [`BEHIND`] in the past: a thread that Windows wakes late, by up to a sixteenth
+//! The moment may lie `BEHIND` in the past: a thread that Windows wakes late, by up to a sixteenth
 //! of a second, catches up with the next payments. That is also the most that goes at once after a
 //! rest.
 //!

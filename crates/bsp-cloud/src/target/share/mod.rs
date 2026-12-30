@@ -15,15 +15,22 @@
 //! of it on its disk, once, and gives it its name (`publish`). So a stopped or crashed copy leaves
 //! only a temp file, which its journal picks up again ([`Target::begin`] with the journal's id: the
 //! parts the temp file holds, each read back and named by its checksum) or the sweep removes
-//! ([`Target::unfinished`], [`Target::abort`]). A piece is held by its offset, which the part size of
-//! the upload's cut gives; the target keeps the cut of each upload it began or resumed.
+//! ([`Target::unfinished`], [`Target::abort`]). Which names are a temp file's `unfinished` says, once
+//! for all. A piece is held by its offset, which the part size of the upload's cut gives; the target
+//! keeps the cut of each upload it began or resumed.
 //!
 //! # A name that is taken
 //! The folder is the user's, and more than this add-on writes there: the app's move of clips, another
 //! PC, the user. A new file gets a name no file there has with any extension, upper and lower case
 //! alike, and the rename at the end replaces nothing: whatever came meanwhile stays
 //! ([`Problem::Taken`]). A file that takes the place of another one does so only while that one is the
-//! very file that is meant (Deleting, below).
+//! very file that is meant (Deleting, below). Two names that differ in upper and lower case alone are
+//! one file ([`Target::is_one_name`]).
+//!
+//! # Another folder
+//! The user may pick another one, and it may be a copy of the one before: a backup, a new NAS. The
+//! records of the copies do not say in which of the two they lie, so the storage says since when the
+//! folder is this one ([`ShareTarget::there_since`]), and what is only due to go stays where it is.
 //!
 //! # Deleting
 //! From the look at a file to its end nobody can write to it or put another one in its place: it is
@@ -81,6 +88,7 @@ mod errors;
 mod files;
 mod login;
 mod publish;
+mod unfinished;
 
 pub use login::ShareLogin;
 
@@ -94,6 +102,7 @@ use std::time::SystemTime;
 
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use bsp_store::library::HeldFile;
 use serde::Deserialize;
@@ -140,6 +149,8 @@ pub struct ShareTarget {
     made: Mutex<Option<Made>>,
     /// The user's; none of its own holds a folder on this PC.
     limits: Limits,
+    /// Module doc, Another folder.
+    since: Option<WallTime>,
 }
 
 impl std::fmt::Debug for ShareTarget {
@@ -168,7 +179,15 @@ impl ShareTarget {
             cuts: Mutex::new(HashMap::new()),
             made: Mutex::default(),
             limits: Limits::default(),
+            since: None,
         })
+    }
+
+    /// The same target, the user's folder only `since` then (module doc, Another folder).
+    #[must_use]
+    pub fn there_since(mut self, since: Option<WallTime>) -> Self {
+        self.since = since;
+        self
     }
 
     /// The same target under the user's `limits`, when it is on another computer (module doc, The
@@ -325,7 +344,7 @@ impl ShareTarget {
     fn temp_of<'s>(&self, session: &'s Session) -> Result<(PathBuf, &'s str), TargetError> {
         let id = session.upload_id.as_deref();
         let id = id.ok_or_else(|| TargetError::new(Problem::Missing, text!("share.not_begun")))?;
-        Ok((files::temp_of(&self.path_of(&session.object)?, id), id))
+        Ok((unfinished::temp_of(&self.path_of(&session.object)?, id), id))
     }
 
     /// The parts the temp file of upload `id` holds, read back (module doc).
@@ -458,7 +477,7 @@ impl Target for ShareTarget {
             over: object.over.clone(),
         };
         if let Some(resume) = resume {
-            let temp = files::temp_of(&place, &resume.upload_id);
+            let temp = unfinished::temp_of(&place, &resume.upload_id);
             if !temp.is_file() {
                 return Err(TargetError::new(Problem::Missing, text!("share.unfinished_gone")));
             }
@@ -471,7 +490,7 @@ impl Target for ShareTarget {
                 .map_err(|error| self.failed(&error, text!("share.make_folder")))?;
         }
         let id = names::new_id();
-        files::open_for_piece(&files::temp_of(&place, &id), true, false)
+        files::open_for_piece(&unfinished::temp_of(&place, &id), true, false)
             .map_err(|error| self.failed(&error, text!("share.start")))?;
         self.cuts().insert(id.clone(), object.part_size.as_bytes());
         Ok(session(Some(id), Vec::new()))
@@ -539,45 +558,7 @@ impl Target for ShareTarget {
 
     fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.connect()?;
-        let folders: Vec<PathBuf> = if let Some(name) = object {
-            self.path_of(name)?.parent().map(Path::to_path_buf).into_iter().collect()
-        } else {
-            let listed = std::fs::read_dir(&self.root)
-                .map_err(|error| self.failed(&error, text!("share.list_folder")))?;
-            let mut folders = vec![self.root.clone()];
-            for entry in listed.flatten() {
-                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    folders.push(entry.path());
-                }
-            }
-            folders
-        };
-        let wanted = object.map(|name| self.path_of(name)).transpose()?;
-        let mut sessions = Vec::new();
-        for folder in folders {
-            let found = match files::unfinished_in(&folder) {
-                Ok(found) => found,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(self.failed(&error, text!("share.list_unfinished"))),
-            };
-            for (place, id, since) in found {
-                if wanted.as_ref().is_some_and(|wanted| *wanted != place) {
-                    continue;
-                }
-                let Ok(relative) = place.strip_prefix(&self.root) else { continue };
-                let parts: Vec<String> =
-                    relative.iter().map(|part| part.to_string_lossy().into_owned()).collect();
-                let session = Session {
-                    object: parts.join("/"),
-                    upload_id: Some(id),
-                    held: Vec::new(),
-                    checksum: false,
-                    over: None,
-                };
-                sessions.push(Unfinished { session, since });
-            }
-        }
-        Ok(sessions)
+        unfinished::all(self, object)
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
@@ -671,6 +652,26 @@ impl Target for ShareTarget {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(error)),
             _ => Ok(!video.try_exists().map_err(failed)?),
         }
+    }
+
+    fn is_one_name(&self, one: &str, other: &str) -> bool {
+        one.to_lowercase() == other.to_lowercase() || one.to_uppercase() == other.to_uppercase()
+    }
+
+    /// As for a delete (module doc, Deleting): the file that was recorded is not read again.
+    fn holds(&self, own: &Recorded) -> Result<bool, TargetError> {
+        self.connect()?;
+        match self.held_as(own, text!("share.read")) {
+            Ok(_held) => Ok(true),
+            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn since(&self) -> Option<WallTime> {
+        self.since
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {

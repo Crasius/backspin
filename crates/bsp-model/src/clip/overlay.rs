@@ -18,7 +18,7 @@
 //!   gave it a place and size of its own ([`LayerLook::places`]).
 //! - **Whose value.** A sidecar's `overlay` is the clip's own; a clip without one follows its
 //!   game's, else the all-games one (`crate::settings::OverlaySettings::of_clip`).
-//! - **The file has another shape** ([`file`]), the one it had when the app drew the mouse and the
+//! - **The file has another shape** (`file`), the one it had when the app drew the mouse and the
 //!   keyboard itself; it is read and written there and nowhere else is it known.
 //! - **A file this build cannot read.** An `overlay` in a shape this build does not know loads as
 //!   none (`read`): the clip still opens and shows the defaults. That holds for a newer

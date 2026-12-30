@@ -242,6 +242,7 @@ mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::sync::mpsc;
+    use std::time::Duration;
 
     use super::*;
     use crate::wait::StepClock;
@@ -252,6 +253,45 @@ mod tests {
         while stream.read(&mut into).unwrap() > 0 {
             stream.write_all(b"HTTP/1.1 204 No\r\ncontent-length: 0\r\n\r\n").unwrap();
         }
+    }
+
+    /// Regression: a call that waited for a silent server already ran on for up to 30 s after it was
+    /// hung up. Here nothing has a time limit: with the fault this test does not end.
+    #[test]
+    fn calls_that_wait_for_a_silent_server_end_when_they_are_hung_up() {
+        const CALLS: usize = 8;
+        let day = Duration::from_hours(24);
+        let unbound =
+            Timeouts { resolve: day, connect: day, send_head: day, answer: day, per_io: day };
+        let lines = Lines::made(move || agent(false, unbound, &Limits::default()), CALLS);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}/", listener.local_addr().unwrap());
+        // More than the two sockets hold, so half of the calls wait to send and half for an answer.
+        let body = vec![0_u8; 32 << 20];
+        let calls = lines.calls();
+        std::thread::scope(|scope| {
+            let sent: Vec<_> = (0..CALLS)
+                .map(|number| {
+                    let (line, at, body) = (calls.line("here"), &at, &body);
+                    scope.spawn(move || {
+                        let agent = line.agent();
+                        let sends = number % 2 == 0;
+                        if sends { agent.put(at).send(body) } else { agent.get(at).call() }
+                    })
+                })
+                .collect();
+            // Each is on its way once its first byte is here.
+            let open: Vec<TcpStream> = (0..CALLS).map(|_| listener.accept().unwrap().0).collect();
+            for mut stream in &open {
+                stream.read_exact(&mut [0]).unwrap();
+            }
+            calls.hang_up();
+            for call in sent {
+                call.join().unwrap().unwrap_err();
+            }
+            // Until here: a server that closes would end them too.
+            drop(open);
+        });
     }
 
     /// Regression: a resting place held its sockets, and the server's, until the program ended.

@@ -1,6 +1,6 @@
 //! The rows of a list one picks from: a menu item's look with a three-state check or an icon before
 //! its words, muted words before the strong ones ("For video / Raw") and a small text at its end
-//! ("1 of 3"), under a [`heading`] or a [`line`]. The list walks its rows with Up and Down
+//! ("1 of 3"), under a [`heading`] or a `line`. The list walks its rows with Up and Down
 //! ([`arrows`]).
 
 use egui::accesskit::Role;

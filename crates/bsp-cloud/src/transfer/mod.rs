@@ -77,9 +77,7 @@ pub struct Transfer<'a> {
     pub target: &'a dyn Target,
     pub pace: &'a Pace<'a>,
     pub progress: &'a Progress,
-    /// The size of every part but a file's last: [`PART_SIZE`] in the product. A download
-    /// checks a multipart `ETag` with the same cut, so both sides of a clip use one value;
-    /// tests cut smaller.
+    /// The size of every part but a file's last: [`PART_SIZE`] in the product; tests cut smaller.
     pub part_size: ByteSize,
     /// The lanes an upload's calls take ([`lanes`]): those of this transfer alone, unless
     /// [`Transfer::sharing`] put the process's in their place.

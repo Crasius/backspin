@@ -1,5 +1,8 @@
 //! What an upload does with the journal of an earlier one (`super`, One file, step 1; A stuck
 //! upload): it goes on with it, finds its object made, or takes back what it left and starts over.
+//!
+//! The journal names the unfinished upload and the objects it made (`crate::journal`, What it made),
+//! and only these go. Its parts say what the object would hold, not who made one that does.
 
 use bsp_i18n::text;
 use bsp_model::units::ByteSize;
@@ -7,7 +10,7 @@ use bsp_model::units::ByteSize;
 use super::super::{Backoff, PartPlan, TransferError};
 use super::{FileUpload, Run, Uploaded, Uploading, object_plan};
 use crate::journal::{Journal, MAX_STALLED};
-use crate::target::{Problem, Proof, Recorded, RemoteRef, RemoteStat, Resume, Session, there};
+use crate::target::{Problem, Proof, RemoteRef, Resume, Session, there};
 use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// What the look at the journal led to.
@@ -61,16 +64,7 @@ impl Resuming<'_, '_, '_> {
             let begin = || self.target.begin(&object, None);
             let session = self.attempt_on_lane(backoff, text!("call.begin"), begin)?;
             let (parts, proof) = (Vec::new(), journal.proof);
-            let run = Run {
-                plan,
-                session,
-                journal,
-                parts,
-                kept: 0,
-                proof,
-                is_resumed: true,
-                before: None,
-            };
+            let run = Run { plan, session, journal, parts, kept: 0, proof, is_resumed: true };
             return Ok(Some(Start::Run(Box::new(run))));
         };
         if let Some(why) = stuck(&journal) {
@@ -117,8 +111,7 @@ impl Resuming<'_, '_, '_> {
             plan.count()
         );
         let parts = journal.parts.clone();
-        let run =
-            Run { plan, session, journal, parts, kept, proof, is_resumed: true, before: None };
+        let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true };
         Ok(Some(Start::Run(Box::new(run))))
     }
 
@@ -142,7 +135,6 @@ impl Resuming<'_, '_, '_> {
         if judge(&sent, &stat) != Verdict::Verified {
             return Ok(None);
         }
-        let before = Recorded { object: journal.object.clone(), stat: stat.clone() };
         tracing::info!(
             "The upload of clip {} was finished before; its object is on the target.",
             upload.clip
@@ -157,35 +149,23 @@ impl Resuming<'_, '_, '_> {
         };
         let session = session_of(&journal);
         let (parts, proof) = (journal.parts.clone(), journal.proof);
-        let (kept, before) = (plan.count(), Some(before));
-        let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true, before };
+        let kept = plan.count();
+        let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true };
         Ok(Some(Start::Finished(Box::new(run), uploaded)))
     }
 
     /// Takes back what the upload of a journal that is not gone on with left at the target: the
-    /// unfinished upload, or the object it became and what went beside it, as far as it is known for
-    /// its own. The caller recorded none of it, or the journal would be gone.
+    /// unfinished upload, or what it made (module doc). The caller recorded none of it, or the journal
+    /// would be gone.
     fn abandon(
         &self,
         (upload, journal): (&FileUpload<'_>, &Journal),
         backoff: &mut Backoff,
     ) -> Result<(), TransferError> {
         self.abort(&session_of(journal), backoff)?;
-        // At another target the name says nothing.
-        let sent = whole(journal).filter(|_| journal.target == *upload.target);
-        let Some(sent) = sent else { return Ok(()) };
-        let look = || there(self.target, &journal.object);
-        let found = self.attempt_on_lane(backoff, text!("call.ask"), look)?;
-        let Some(stat) = found.filter(|stat| judge(&sent, stat) == Verdict::Verified) else {
-            return Ok(());
-        };
-        self.take_back(&Recorded { object: journal.object.clone(), stat });
-        let by_id = journal
-            .beside
-            .values()
-            .map(|object| Recorded { object: object.clone(), stat: RemoteStat::default() });
-        for own in by_id.chain(journal.objects.values().cloned()) {
-            self.take_back(&own);
+        // At another target its names say nothing.
+        if journal.target == *upload.target {
+            self.take_all_back(journal);
         }
         Ok(())
     }

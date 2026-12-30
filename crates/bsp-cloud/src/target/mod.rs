@@ -46,6 +46,9 @@
 //! the target keeps versions the recorded one goes, by its id. Elsewhere the object is looked at
 //! right before and has to be the recorded one in everything the target says of it. One that is not
 //! is [`Problem::Replaced`], and one that is gone [`Problem::Missing`]: nothing is asked for then.
+//!
+//! What another object came in the place of goes only while that one is there ([`Target::holds`]), and
+//! only at the place it was recorded at ([`Target::since`]).
 
 mod blocks;
 #[cfg(any(test, feature = "test-support"))]
@@ -151,6 +154,26 @@ pub trait Target: Send + Sync {
     fn names(&self, _video: &str, _clip: ClipId) -> Result<bool, TargetError> {
         Ok(true)
     }
+    /// Whether two full names are one object's.
+    fn is_one_name(&self, one: &str, other: &str) -> bool {
+        one == other
+    }
+    /// Whether the object that was recorded is there now, asked at this moment. One that is gone and
+    /// another one in its place are a definite no; every other failure is no answer.
+    fn holds(&self, own: &Recorded) -> Result<bool, TargetError> {
+        match self.stat(&RemoteRef::of(own)) {
+            Ok(now) => Ok(own.stat.matches(&now)),
+            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+    /// Since when its objects lie where they do: a copy that was recorded before lies at another place,
+    /// and what has its names here is none of it. `None` where a copy names its place itself.
+    fn since(&self) -> Option<WallTime> {
+        None
+    }
     /// Deletes the object that was recorded and no other one (module doc, Deleting).
     fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
     /// Closes every connection to the target now; a call in flight on another thread fails at
@@ -225,7 +248,8 @@ pub enum Guard {
     #[default]
     OwnName,
     /// Nothing either, but it keeps every object of a name as a version: one that comes after another
-    /// hides it and destroys nothing. The name is looked at right before the object is made.
+    /// hides it and destroys nothing at that moment ([`s3`] says for how long). The name is looked at
+    /// right before the object is made.
     Versions,
     /// It makes an object only where there is none, when that is asked for.
     Condition,
@@ -335,8 +359,13 @@ pub struct RemoteRef {
 impl RemoteRef {
     /// The video a sidecar's copy records.
     pub fn of_copy(copy: &CloudCopy) -> Self {
-        let version = copy.objects.version.clone();
-        Self { object: copy.object.clone(), etag: Some(copy.etag.clone()), version }
+        Self::of(&copy.video())
+    }
+
+    /// An object as it was recorded.
+    pub fn of(own: &Recorded) -> Self {
+        let RemoteStat { etag, version, .. } = own.stat.clone();
+        Self { object: own.object.clone(), etag: Some(etag), version }
     }
 
     /// An object by its name alone, whatever it holds now.

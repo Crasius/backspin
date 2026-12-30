@@ -49,7 +49,8 @@ impl Transfer<'_> {
             self.takes_back(&Recorded { object: object.clone(), stat })?;
         }
         let word = format!("{} {name}", self.pace.clock.wall_now().as_unix_millis());
-        Small(self).bytes(word.into_bytes(), Place::Name(&object, None), false).map(Some)
+        let sent = Small(self).bytes(word.into_bytes(), Place::Name(&object, None), false)?;
+        Ok(Some(sent.own))
     }
 
     /// Whether another PC than the one called `name` says that `copy` is about to go.

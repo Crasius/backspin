@@ -2,20 +2,20 @@
 //! share (`crate::AppPaths::catalogue_file`), so none of them reads the clips folder to know it.
 //!
 //! **The sidecars are the truth.** A row is what the disk said of one clip at one moment
-//! ([`disk`]), and nothing is only in the catalogue: losing it loses nothing, and the next look
+//! (`disk`), and nothing is only in the catalogue: losing it loses nothing, and the next look
 //! fills it again.
 //!
 //! # What a row holds
-//! The stamps of the clip's sidecar, video and picture ([`listing::FileStamp`]), the sidecar's own
+//! The stamps of the clip's sidecar, video and picture (`listing::FileStamp`), the sidecar's own
 //! words, and what is asked for without reading those: the id, when it was made, its kind and its
 //! game, and whether it needs a picture. The words are the file's, so a field a later Backspin
 //! adds to a sidecar is there without a new layout.
 //!
 //! # Steps
 //! A change of the library is a step: the writer writes the sidecar and then has the clip's files
-//! read into its row ([`step`]), in one short transaction with a number of its own. Whoever knows
+//! read into its row (`step`), in one short transaction with a number of its own. Whoever knows
 //! the library up to a step reads what came after it ([`Catalogue::read`]), and nothing else. The
-//! step rings the readers' bells ([`bell`]).
+//! step rings the readers' bells (`bell`).
 //!
 //! **Nobody's step hides another's.** A writer notes the catalogue's last step, reads the disk and
 //! writes the row; when somebody else wrote the row in between, it reads the disk again. So the
@@ -46,7 +46,7 @@
 //!
 //! # Bounds
 //! The file takes about 1.5 KB for a clip. In memory a process holds the connection and its page
-//! cache, 1 MB at most ([`database`]); clips are in memory only where a caller keeps them.
+//! cache, 1 MB at most (`database`); clips are in memory only where a caller keeps them.
 
 mod bell;
 mod database;

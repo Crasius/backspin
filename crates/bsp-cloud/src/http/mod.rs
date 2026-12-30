@@ -40,7 +40,7 @@
 //!
 //! # Where a request may end
 //! A name says nothing about where it leads, and add-ons name the hosts here. So every agent looks
-//! at the addresses a name has when it is dialled ([`may_be_dialled`]): never one that is valid on
+//! at the addresses a name has when it is dialled (`may_be_dialled`): never one that is valid on
 //! this cable alone (link-local, where a cloud keeps the keys of its machines), and over plain `http`
 //! only one at home ([`is_at_home`]).
 //!
@@ -67,6 +67,7 @@ use self::connection::{Dial, Trust};
 pub use self::lines::{Calls, Line, Lines};
 use crate::limit::Limits;
 use crate::pace::is_stopped;
+pub use crate::platform::hang_up;
 use crate::target::{ByteRange, Problem, Sink, TargetError};
 
 /// Resolving a name (module doc, Timeouts).
@@ -235,7 +236,7 @@ pub fn read_into(what: impl Into<Kept>, body: Body, into: &mut [u8]) -> Result<u
 }
 
 /// Fills `into` with the bytes from `start` on that an answer to a ranged request holds
-/// ([`held_from`]); how many came.
+/// (`held_from`); how many came.
 pub fn read_range(
     what: impl Into<Kept> + Clone,
     (status, headers): (StatusCode, &HeaderMap),
@@ -249,7 +250,7 @@ pub fn read_range(
     if said.is_some_and(|said| read < said) { Err(broke_off(what)) } else { Ok(read) }
 }
 
-/// Hands the bytes of `range` that an answer to a ranged request holds ([`held_from`]) to `into` as
+/// Hands the bytes of `range` that an answer to a ranged request holds (`held_from`) to `into` as
 /// they come; how many did.
 pub fn fetch_range(
     what: impl Into<Kept> + Clone,

@@ -22,7 +22,7 @@
 //! - **What is cut of a track goes with it** ([`Part`]). A part lies in its new clip's folder under
 //!   a hidden name (`.….cut`) until that clip stands there. The program that writes it has it open
 //!   all the time, so one that nobody has open was left by a program that died, and the next look at
-//!   the folders ends what it began ([`end_part`]). Where the new clip stands and only its track has
+//!   the folders ends what it began (`end_part`). Where the new clip stands and only its track has
 //!   not its name yet, it gets it: the clip was published with it. Any other part goes: the user may
 //!   have removed the track since, and would not know of it.
 //! - **No companion is a state**, not an error: clips from before the input layer, clips of a
@@ -256,8 +256,9 @@ fn complete(path: &Path, video: &Path) -> io::Result<bool> {
 
 /// [`super::write_new`] for a clip made of the clip of `source`, with `part` as its input track. The
 /// new clip is one nothing marks as without input, so it gets the part only while the other clip
-/// has the track ([`Source`]), and what was drawn of a track goes where there is none. No one can
-/// remove the track until the new clip stands with it.
+/// has the track ([`Source`]), and what was drawn of a track goes where there is none; an overlay that
+/// is off stays so, or the clip would follow its game's. No one can remove the track until the new
+/// clip stands with it.
 pub fn write_new_with(
     mut sidecar: Sidecar,
     video: &Path,
@@ -268,7 +269,7 @@ pub fn write_new_with(
     let Some(part) = part else {
         if !matches!(source.track, Track::None) {
             tracing::info!("{} gets no input track: its clip has none.", file_name(video));
-            sidecar.overlay = None;
+            sidecar.overlay = sidecar.overlay.filter(|own| !own.on);
         }
         return super::write_new(&sidecar, video);
     };

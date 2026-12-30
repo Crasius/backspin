@@ -151,7 +151,8 @@ impl ApiClient {
     }
 
     /// One [`ApiClient::fetch_with`] on a connection of its own. `connected` gets its socket before
-    /// anything is sent; whoever shuts that down ends the request, which is not sent again.
+    /// anything is sent; whoever ends what waits on that (`shutdown` and `CancelIoEx`) ends the request,
+    /// which is not sent again.
     pub(crate) fn fetch_once(
         mut self,
         path: &str,

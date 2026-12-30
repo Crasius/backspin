@@ -192,11 +192,9 @@ fn health_alert(issue: &HealthIssue, pushed: &[String]) -> Option<Alert> {
         HealthIssue::DiskLow { free } => {
             (t!("notice.disk_low", free = free.to_string()), Section::Storage, Tone::Warning)
         }
-        HealthIssue::BufferDriveBehind { lost } => (
-            t!("notice.buffer_drive", lost = lost.to_string()),
-            Section::Recording,
-            Tone::Warning,
-        ),
+        HealthIssue::BufferDriveBehind { lost } => {
+            (t!("notice.buffer_drive", lost = lost.to_string()), Section::Recording, Tone::Warning)
+        }
         HealthIssue::GsiPortInUse { port } => {
             (t!("notice.port", port = *port, games = joined(pushed)), Section::Games, Tone::Warning)
         }

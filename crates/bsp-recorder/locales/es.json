@@ -5,6 +5,7 @@
     "buffer": "Replay buffer",
     "recording": "Grabación",
     "quit": "Salir",
+    "more": "Más",
     "record_game": "Grabar {game}",
     "leave_game": "No grabar {game}",
     "not_recording": "No se graba: {reason}",

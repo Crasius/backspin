@@ -119,6 +119,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         "bsp-recorder",
         &[
             "backspin-contract",
+            "bsp-groups",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",

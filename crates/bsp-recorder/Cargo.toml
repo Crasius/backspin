@@ -27,6 +27,8 @@ backspin-contract.workspace = true
 bsp-integration.workspace = true
 # The catalog of every game, for the tray's game names.
 bsp-games.workspace = true
+# What several add-ons put into the tray's menu, merged by the groups they name.
+bsp-groups.workspace = true
 # The tray's and the answers' words in the language in use.
 bsp-i18n.workspace = true
 # Only `main.rs` starts the engine; the library drives it through `bsp_model::control::Pipeline`.

@@ -1093,6 +1093,7 @@ dependencies = [
  "bsp-cloud",
  "bsp-engine",
  "bsp-games",
+ "bsp-groups",
  "bsp-host",
  "bsp-i18n",
  "bsp-input",

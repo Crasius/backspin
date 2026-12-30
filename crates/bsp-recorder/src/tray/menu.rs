@@ -16,8 +16,12 @@
 //!
 //! The highlight is one row, as in Windows' own menus: the pointer sets it and the keys move it;
 //! it skips separators and dimmed rows, so a dimmed row can neither be highlighted nor chosen.
+//!
+//! What a line opens stands in the menu's place ([`super::added::Pages`]): a [`Menu`] is one such
+//! page, at least as large as the menu itself, so the way back lands on rows that never moved. The
+//! arrow keys go in and out as in Windows' menus, and Escape goes back one page before it closes.
 
-use super::{MenuCommand, MenuEntry, MenuItem};
+use super::{Does, MenuCommand, MenuEntry, MenuIcon, MenuItem};
 
 mod board;
 mod icons;
@@ -62,6 +66,12 @@ pub enum Row {
     Separator(Rect),
 }
 
+impl Row {
+    pub fn item(&self) -> Option<&ItemRow> {
+        if let Self::Item(row) = self { Some(row) } else { None }
+    }
+}
+
 /// A command line and where its parts sit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemRow {
@@ -75,6 +85,8 @@ pub struct ItemRow {
     pub text: Rect,
     pub key: Option<Rect>,
     pub switch: Option<Switch>,
+    /// The square of the arrow that says the line opens a page.
+    pub opens: Option<Rect>,
 }
 
 /// A mode's switch.
@@ -100,6 +112,12 @@ impl ItemRow {
 
     pub fn key_colour(&self) -> u32 {
         if self.item.enabled { colours::MUTED } else { colours::FAINT }
+    }
+
+    /// Every icon of the row, with its square and colour.
+    pub fn icons(&self) -> impl Iterator<Item = (MenuIcon, Rect, u32)> {
+        let opens = self.opens.map(|rect| (MenuIcon::Opens, rect, self.key_colour()));
+        [(self.item.icon, self.icon, self.icon_colour())].into_iter().chain(opens)
     }
 
     /// The switch's track colour and the opacity of track and knob.
@@ -144,7 +162,13 @@ pub enum MenuKey {
     End,
     /// Enter or Space.
     Choose,
-    /// Escape or Alt.
+    /// The right arrow: opens the page of the highlighted row.
+    Open,
+    /// The left arrow: back to the page before.
+    Back,
+    /// Escape: back too, and on the menu itself it closes.
+    Escape,
+    /// Alt.
     Close,
 }
 
@@ -156,6 +180,8 @@ pub enum MenuOutcome {
     Close,
     /// The user chose this command; the menu closes.
     Chosen(MenuCommand),
+    /// This page takes the menu's place.
+    Turn(usize),
 }
 
 /// The menu at one display scale.
@@ -169,11 +195,12 @@ pub struct Menu {
 }
 
 impl Menu {
-    /// Lays out `entries` at `scale` (the monitor's DPI / 96); `measure` gives a text's width in
-    /// physical pixels in its style at that scale.
+    /// Lays out `entries` at `scale` (the monitor's DPI / 96), at `least` as wide and high as this
+    /// many pixels; `measure` gives a text's width in physical pixels in its style at that scale.
     pub fn new<E>(
         entries: &[MenuEntry],
         scale: f32,
+        least: (i32, i32),
         mut measure: impl FnMut(&str, TextStyle) -> Result<f32, E>,
     ) -> Result<Self, E> {
         let px = |dip: f32| round(dip * scale);
@@ -194,12 +221,13 @@ impl Menu {
         let inset = metrics::LINE + metrics::PADDING;
         let content = entries.iter().zip(&widths).filter_map(|(entry, &(label, key))| {
             let MenuEntry::Item(item) = entry else { return None };
-            let trail = trail_width(key, item.switch.is_some(), scale);
+            let trail = trail_width(item, key, scale);
             let gap = if trail > 0 { px(metrics::COLUMN_GAP) } else { 0 };
             let fixed = px(2.0 * metrics::ROW_PADDING + metrics::ICON_COLUMN + metrics::COLUMN_GAP);
             Some(fixed + label + gap + trail)
         });
-        let width = content.map(|row| row + 2 * px(inset)).fold(px(metrics::MIN_WIDTH), i32::max);
+        let least_width = px(metrics::MIN_WIDTH).max(least.0);
+        let width = content.map(|row| row + 2 * px(inset)).fold(least_width, i32::max);
         let (left, right) = (px(inset), width - px(inset));
         let line = line_width(scale);
         let mut y = inset;
@@ -229,7 +257,7 @@ impl Menu {
                 }
             }
         }
-        let height = px(y + inset);
+        let height = px(y + inset).max(least.1);
         Ok(Self { rows, width, height, scale, highlight: None })
     }
 
@@ -256,6 +284,18 @@ impl Menu {
         self.highlight
     }
 
+    /// Highlights where the keys go on after page `from` stood here: the line that opens it, else
+    /// the first below the way back.
+    pub fn go_on(&mut self, from: usize) {
+        let find = |is_it: &dyn Fn(Does) -> bool| {
+            self.rows.iter().position(
+                |row| matches!(row, Row::Item(row) if row.item.enabled && is_it(row.item.does)),
+            )
+        };
+        self.highlight = find(&|does| does == Does::Opens(from))
+            .or_else(|| find(&|does| !matches!(does, Does::Back(_))));
+    }
+
     /// Applies one input of the window (module doc).
     pub fn handle(&mut self, input: MenuInput) -> MenuOutcome {
         let highlight = match input {
@@ -269,6 +309,15 @@ impl Menu {
             MenuInput::Key(MenuKey::Choose) => {
                 return self.highlight.map_or(MenuOutcome::Unchanged, |index| self.chosen(index));
             }
+            MenuInput::Key(MenuKey::Open) => {
+                let does = self.highlight.and_then(|index| self.does(index));
+                return match does {
+                    Some(Does::Opens(page)) => MenuOutcome::Turn(page),
+                    _ => MenuOutcome::Unchanged,
+                };
+            }
+            MenuInput::Key(MenuKey::Back) => return self.back().unwrap_or(MenuOutcome::Unchanged),
+            MenuInput::Key(MenuKey::Escape) => return self.back().unwrap_or(MenuOutcome::Close),
             MenuInput::Move { x, y } => self.enabled_at(x, y),
             MenuInput::Leave => None,
             MenuInput::Key(MenuKey::Down) => self.step(self.highlight, Direction::Forward),
@@ -284,9 +333,26 @@ impl Menu {
     }
 
     fn chosen(&self, index: usize) -> MenuOutcome {
-        match self.rows.get(index) {
-            Some(Row::Item(row)) if row.item.enabled => MenuOutcome::Chosen(row.item.command),
-            _ => MenuOutcome::Unchanged,
+        match self.does(index) {
+            Some(Does::Runs(command)) => MenuOutcome::Chosen(command),
+            Some(Does::Opens(page) | Does::Back(page)) => MenuOutcome::Turn(page),
+            None => MenuOutcome::Unchanged,
+        }
+    }
+
+    /// The way back from this page.
+    fn back(&self) -> Option<MenuOutcome> {
+        (0..self.rows.len()).find_map(|index| match self.does(index)? {
+            Does::Back(page) => Some(MenuOutcome::Turn(page)),
+            Does::Runs(_) | Does::Opens(_) => None,
+        })
+    }
+
+    /// What the enabled row at `index` does.
+    fn does(&self, index: usize) -> Option<Does> {
+        match self.rows.get(index)? {
+            Row::Item(row) if row.item.enabled => Some(row.item.does),
+            _ => None,
         }
     }
 
@@ -357,6 +423,12 @@ fn item_row(item: &MenuItem, rect: Rect, key: Option<i32>, scale: f32) -> ItemRo
         trail = track.left - px(metrics::TRAIL_GAP);
         Switch { track, knob: track.centred(knob_left, knob, knob), on }
     });
+    let opens = matches!(item.does, Does::Opens(_)).then(|| {
+        let side = px(metrics::OPENS);
+        let arrow = rect.centred(trail - side, side, side);
+        trail_left = Some(arrow.left);
+        arrow
+    });
     let key = key.map(|text| {
         let width = text + px(2.0 * (metrics::KEY_PADDING + metrics::LINE));
         let cap = rect.centred(trail - width, width, px(metrics::KEY_HEIGHT));
@@ -368,16 +440,21 @@ fn item_row(item: &MenuItem, rect: Rect, key: Option<i32>, scale: f32) -> ItemRo
     let text_left =
         rect.left + px(metrics::ROW_PADDING + metrics::ICON_COLUMN + metrics::COLUMN_GAP);
     let text = Rect { left: text_left, top: rect.top, right: text_right, bottom: rect.bottom };
-    ItemRow { item: item.clone(), rect, icon, text, key, switch }
+    ItemRow { item: item.clone(), rect, icon, text, key, switch, opens }
 }
 
-/// The width of a row's trailing parts: the key cap of a text `key` pixels wide and the switch.
-fn trail_width(key: Option<i32>, switch: bool, scale: f32) -> i32 {
+/// The width of the trailing parts of `item`: the key cap of a text `key` pixels wide, and its
+/// switch or the arrow of a line that opens a page.
+fn trail_width(item: &MenuItem, key: Option<i32>, scale: f32) -> i32 {
     let px = |dip: f32| round(dip * scale);
     let key = key.map_or(0, |text| text + px(2.0 * (metrics::KEY_PADDING + metrics::LINE)));
-    let switch = if switch { px(metrics::SWITCH_WIDTH) } else { 0 };
-    let gap = if key > 0 && switch > 0 { px(metrics::TRAIL_GAP) } else { 0 };
-    key + gap + switch
+    let end = match item.does {
+        Does::Opens(_) => px(metrics::OPENS),
+        _ if item.switch.is_some() => px(metrics::SWITCH_WIDTH),
+        _ => 0,
+    };
+    let gap = if key > 0 && end > 0 { px(metrics::TRAIL_GAP) } else { 0 };
+    key + gap + end
 }
 
 /// A line of 1 DIP in whole pixels: 1 up to 199 % scale, 2 from 200 %.

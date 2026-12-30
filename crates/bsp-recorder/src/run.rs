@@ -46,6 +46,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use bsp_groups::Row;
 use bsp_i18n::Language;
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_name};
@@ -217,7 +218,7 @@ fn start_host_link(programs: PathBuf, clock: &Arc<dyn Clock>) -> Option<HostLink
 
 /// What add-ons have in the tray menu goes there, and what they say about it to the icon.
 fn bring_to_the_tray(
-    added: Vec<Added>,
+    added: Vec<Row<Added>>,
     shell: Option<&Shell>,
     host: Option<&HostLink>,
     queue: &ControlQueue,
@@ -251,7 +252,7 @@ fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
 }
 
 /// Reads the games from the packages that are on (`bsp_games`); what these have in the tray menu.
-fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Vec<Added> {
+fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Vec<Row<Added>> {
     let (on, problems) = bsp_games::load_installed(paths, programs);
     for problem in problems {
         warn!("a game was not read: {problem}");

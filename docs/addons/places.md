@@ -257,7 +257,8 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 | `app.tray("Title", Self::run)` | An entry in the tray's menu | `fn run(&self)` |
 
 The tray's menu is there while no window of Backspin is open. What your method tells the user then,
-and what fails in it, comes up at the tray's icon.
+and what fails in it, comes up at the tray's icon. With a `.group(..)` it stands with those of other
+add-ons behind one line, which opens in the menu's place.
 
 ## A place of another add-on
 

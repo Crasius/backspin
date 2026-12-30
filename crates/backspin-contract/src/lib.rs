@@ -11,6 +11,7 @@
 //! - [`input`]: what the mouse and the keys did in a clip.
 //! - [`layer`]: a layer over the picture as the app's editor knows it.
 //! - [`place`]: where an add-on can add something, and what it answers there.
+//! - [`group`]: what belongs together, whichever add-on it is from.
 //! - [`area`]: the parts of the app an add-on can stand beside, around or instead of.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
@@ -46,6 +47,7 @@ pub mod area;
 mod bytes;
 pub mod clip;
 pub mod drawing;
+pub mod group;
 pub mod input;
 pub mod keys;
 pub mod layer;

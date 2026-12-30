@@ -959,6 +959,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-groups"
+version = "0.7.3"
+dependencies = [
+ "backspin-contract",
+ "bsp-i18n",
+]
+
+[[package]]
 name = "bsp-host"
 version = "0.7.3"
 dependencies = [

@@ -141,6 +141,15 @@ Drawing
   is_spread?: bool
   shapes?: Vec<Shape>
 
+== group
+Group
+  (Vec<Step>)
+Step
+  key?: String
+  is_own?: bool
+  word?: String
+  icon?: Option<Icon>
+
 == input
 Key
   (u16)

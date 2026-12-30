@@ -45,6 +45,10 @@
 //! share unreachable or the access refused. A mapped drive has no share name to connect: its
 //! login is Windows'.
 //!
+//! # The user's limits
+//! What goes to another computer and what comes from it is paid for step by step as on a connection
+//! (`crate::limit`, [`ShareTarget::held_to`]). A folder on this PC pays nothing.
+//!
 //! # Stopping
 //! [`Target::hang_up`] ends every call in flight within one step of `files::STEP`: each call
 //! notes the hang-ups when it starts and fails as [`Problem::Stopped`] when one came since.
@@ -78,9 +82,11 @@ use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
     Resume, Session, Target, TargetError, TargetTraits,
 };
+use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
 use crate::verify::{Md5, expected_etag};
 use errors::of_io;
+use files::Going;
 
 /// A folder on a share (module doc).
 pub struct ShareTarget {
@@ -97,6 +103,8 @@ pub struct ShareTarget {
     hang_ups: AtomicU64,
     /// The part size of each upload this target began or resumed, by its id.
     cuts: Mutex<HashMap<String, u64>>,
+    /// The user's; none of its own holds a folder on this PC.
+    limits: Limits,
 }
 
 impl std::fmt::Debug for ShareTarget {
@@ -123,7 +131,18 @@ impl ShareTarget {
             part_size: PART_SIZE,
             hang_ups: AtomicU64::new(0),
             cuts: Mutex::new(HashMap::new()),
+            limits: Limits::default(),
         })
+    }
+
+    /// The same target under the user's `limits`, when it is on another computer (module doc, The
+    /// user's limits).
+    #[must_use]
+    pub fn held_to(mut self, limits: &Limits) -> Self {
+        if crate::platform::is_remote(&self.root) {
+            self.limits = limits.clone();
+        }
+        self
     }
 
     /// The same target cutting proofs with `part_size`, which must be the transfer's (tests
@@ -208,15 +227,10 @@ impl ShareTarget {
         }
     }
 
-    /// What a call that started after `hung_ups` hang-ups checks before each step.
-    fn go_on(&self, hung_ups: u64) -> impl Fn() -> io::Result<()> + '_ {
-        move || {
-            if self.hang_ups.load(Ordering::Acquire) == hung_ups {
-                Ok(())
-            } else {
-                Err(io::Error::new(io::ErrorKind::Interrupted, "the target hung up"))
-            }
-        }
+    /// Whether the target hung up since now.
+    fn hung_up(&self) -> impl Fn() -> bool + '_ {
+        let before = self.hang_ups.load(Ordering::Acquire);
+        move || self.hang_ups.load(Ordering::Acquire) != before
     }
 
     /// `error` of a step; a hang-up is [`Problem::Stopped`].
@@ -250,15 +264,16 @@ impl ShareTarget {
     fn held(&self, temp: &Path, object: &ObjectPlan) -> Result<Vec<HeldPiece>, TargetError> {
         let plan = PartPlan::with_part_size(object.size, object.part_size.as_bytes())
             .ok_or_else(|| TargetError::new(Problem::Rejected, text!("share.no_cut")))?;
+        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
         let mut held = Vec::new();
         for number in 1..=plan.count() {
             let Some(range) = plan.part(number) else { break };
-            match files::md5_of_range(temp, range.start, range.len) {
+            match files::md5_of_range(temp, (range.start, range.len), &going) {
                 Ok(Some(md5)) => {
                     held.push(HeldPiece { number, len: range.len, etag: md5.to_string() });
                 }
                 Ok(None) => break,
-                Err(error) => return Err(self.failed(&error, text!("share.read_unfinished"))),
+                Err(error) => return Err(self.stepped(&error, text!("share.read_unfinished"))),
             }
         }
         Ok(held)
@@ -320,10 +335,17 @@ impl Target for ShareTarget {
         }
         let probe = self.root.join(format!(".backspin-test-{}.tmp", files::new_id()));
         let bytes: Vec<u8> = (0..=255_u8).cycle().take(64 << 10).collect();
-        let go_on = self.go_on(self.hang_ups.load(Ordering::Acquire));
+        let is_hung_up = &self.hung_up();
+        let (up, down) = (&*self.limits.up, &*self.limits.down);
         let written = files::open_for_piece(&probe, true).and_then(|mut file| {
             let len = bytes.len() as u64;
-            files::write_piece(&mut file, 0, len, &mut bytes.as_slice(), &go_on)
+            files::write_piece(
+                &mut file,
+                0,
+                len,
+                &mut bytes.as_slice(),
+                &Going { limit: up, is_hung_up },
+            )
         });
         if let Err(error) = written {
             let _left = std::fs::remove_file(&probe);
@@ -333,7 +355,8 @@ impl Target for ShareTarget {
             }
             return Err(failure);
         }
-        let read = files::read_back(&probe, bytes.len() as u64, &go_on);
+        let going = Going { limit: down, is_hung_up };
+        let read = files::read_back(&probe, bytes.len() as u64, &going);
         let can_delete = std::fs::remove_file(&probe).is_ok();
         match read {
             Ok(back) if back.parts == [Md5::of(&bytes)] => {
@@ -383,7 +406,7 @@ impl Target for ShareTarget {
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
-        let go_on = self.go_on(self.hang_ups.load(Ordering::Acquire));
+        let going = Going { limit: &self.limits.up, is_hung_up: &self.hung_up() };
         let (temp, offset) = self.piece_place(session, piece.number)?;
         if !temp.is_file() {
             return Err(TargetError::new(Problem::Missing, text!("share.unfinished_gone")));
@@ -391,7 +414,7 @@ impl Target for ShareTarget {
         let what = || kept!("share.writing_part", part = piece.number);
         let mut file =
             files::open_for_piece(&temp, false).map_err(|error| self.failed(&error, what()))?;
-        let (md5, crc) = files::write_piece(&mut file, offset, piece.len, piece.body, &go_on)
+        let (md5, crc) = files::write_piece(&mut file, offset, piece.len, piece.body, &going)
             .map_err(|error| self.stepped(&error, what()))?;
         let crc_differs = piece.crc64nvme.is_some_and(|sent| sent != crc);
         if md5 != piece.md5 || crc_differs {
@@ -490,12 +513,12 @@ impl Target for ShareTarget {
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
         self.connect()?;
         let path = self.path_of(&remote.object)?;
-        let go_on = self.go_on(self.hang_ups.load(Ordering::Acquire));
+        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
         let size = std::fs::metadata(&path)
             .map_err(|error| self.failed(&error, text!("share.read")))?
             .len();
         let plan = PartPlan::cut(ByteSize::from_bytes(size), self.part_size);
-        let back = files::read_back(&path, plan.part_size().as_bytes(), &go_on)
+        let back = files::read_back(&path, plan.part_size().as_bytes(), &going)
             .map_err(|error| self.stepped(&error, text!("share.read_back")))?;
         Ok(RemoteStat {
             size: ByteSize::from_bytes(back.size),
@@ -512,15 +535,16 @@ impl Target for ShareTarget {
     ) -> Result<usize, TargetError> {
         self.connect()?;
         let path = self.path_of(&remote.object)?;
+        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
         let file = File::open(&path).map_err(|error| self.failed(&error, text!("share.open")))?;
-        let failed = |error| self.failed(&error, text!("share.read"));
+        let failed = |error| self.stepped(&error, text!("share.read"));
         let len = file.metadata().map_err(failed)?.len();
         if range.start >= len {
             return Err(TargetError::new(Problem::PastEnd, text!("share.past_end")));
         }
         let want = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
         let into = into.get_mut(..want).unwrap_or_default();
-        files::read_at(&file, range.start, into).map_err(failed)
+        files::read_at(&file, range.start, into, &going).map_err(failed)
     }
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
@@ -531,6 +555,7 @@ impl Target for ShareTarget {
 
     fn hang_up(&self) {
         self.hang_ups.fetch_add(1, Ordering::AcqRel);
+        self.limits.wake();
     }
 }
 

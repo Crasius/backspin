@@ -230,20 +230,25 @@ fn up_and_down(what: &str, ways: &str, line: Option<Line>) {
     println!("{what}, {} MB, {} lanes", len / MB, lanes.cap());
     let bytes = u64::try_from(len).unwrap();
     let before = (store.counts(), mark().unwrap());
-    let copy = uploaded(&store, &bench, &video, &lanes);
+    let copy = uploaded(&store.job(), &bench, &video, &lanes);
     told("up", bytes, before, &store);
     let before = (store.counts(), mark().unwrap());
     let (stop, progress, target) = (StopSignal::new(), Progress::new(), store.job());
-    let pace = Pace::new(&QpcClock, &stop, None);
+    let pace = Pace::new(&QpcClock, &stop);
     let transfer = Transfer::new(&target, &pace, &progress).sharing(lanes, true);
     transfer.download(&copy, &back).unwrap();
     told("down", bytes, before, &store);
 }
 
-fn uploaded(store: &Other, bench: &Bench, video: &Path, lanes: &Arc<Lanes>) -> CloudCopy {
-    let (stop, progress, target) = (StopSignal::new(), Progress::new(), store.job());
-    let pace = Pace::new(&QpcClock, &stop, None);
-    let transfer = Transfer::new(&target, &pace, &progress).sharing(Arc::clone(lanes), true);
+pub(super) fn uploaded(
+    target: &S3Target,
+    bench: &Bench,
+    video: &Path,
+    lanes: &Arc<Lanes>,
+) -> CloudCopy {
+    let (stop, progress) = (StopSignal::new(), Progress::new());
+    let pace = Pace::new(&QpcClock, &stop);
+    let transfer = Transfer::new(target, &pace, &progress).sharing(Arc::clone(lanes), true);
     let copy = transfer.upload_clip(&ClipUpload {
         clip: Bench::CLIP,
         target: &Bench::target_id(),

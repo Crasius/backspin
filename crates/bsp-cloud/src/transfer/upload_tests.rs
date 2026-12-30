@@ -431,12 +431,12 @@ fn a_clip_goes_up_with_all_that_belongs_to_it_and_its_sidecar_last() {
                 if send == 9 { Err(error(Problem::Rejected)) } else { Ok(()) }
             },
         );
-    let failed = bench.with(&failing, None, |transfer| transfer.upload_clip(&clip));
+    let failed = bench.with(&failing, |transfer| transfer.upload_clip(&clip));
     assert!(matches!(failed, Err(TransferError::Target(_))), "{failed:?}");
     let others = ["bspinput", "jpg", "mp4"].map(|name| format!("{ROOT}/cs2/clip.{name}"));
     assert_eq!(target.objects(), others);
 
-    let copy = bench.with(&target, None, |transfer| transfer.upload_clip(&clip)).unwrap();
+    let copy = bench.with(&target, |transfer| transfer.upload_clip(&clip)).unwrap();
     let names = ["bspinput", "jpg", "json", "mp4"].map(|name| format!("{ROOT}/cs2/clip.{name}"));
     assert_eq!(target.objects(), names);
     assert_eq!(target.sent_parts().len(), 4 + 4 + 5, "the video's parts went up once");
@@ -477,7 +477,7 @@ fn a_recording_gets_its_layout_object_and_any_other_video_goes_without_one() {
         journal: &journal,
         checksum: false,
     };
-    let copy = bench.with(&target, None, |transfer| transfer.upload_clip(&clip)).unwrap();
+    let copy = bench.with(&target, |transfer| transfer.upload_clip(&clip)).unwrap();
     assert!(copy.verified);
     let named = crate::source::layout_object(&copy).unwrap();
     assert!(target.objects().contains(&named), "{named} is not in {:?}", target.objects());
@@ -488,7 +488,7 @@ fn a_recording_gets_its_layout_object_and_any_other_video_goes_without_one() {
     let plain = bench.file("cs2/plain.mp4", LEN);
     clip.video = &plain;
     fs::remove_file(&journal).unwrap();
-    let copy = bench.with(&target, None, |transfer| transfer.upload_clip(&clip)).unwrap();
+    let copy = bench.with(&target, |transfer| transfer.upload_clip(&clip)).unwrap();
     assert!(copy.verified);
     assert!(!target.objects().contains(&format!("{ROOT}/cs2/plain.bsplayout")));
     assert!(target.objects().contains(&format!("{ROOT}/cs2/clip.json")), "the sidecar went up");

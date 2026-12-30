@@ -10,8 +10,8 @@
 //!   before theirs (`bsp_cloud::transfer::lanes`, First).
 //!
 //! What bounds the connections and the memory is not the number of clips but the lanes all of
-//! them share ([`Seat::lanes`]); the user's rate limit is one budget for all of them
-//! ([`Seat::budget`]). A network share takes one job at a time ([`Places::One`]).
+//! them share ([`Seat::lanes`]); the user's rate limit is kept at their sockets
+//! (`bsp_cloud::limit`). A network share takes one job at a time ([`Places::One`]).
 //!
 //! The files beside a video that is up already (`crate::beside`) go in jobs of their own, up to
 //! [`BESIDE_AT_ONCE`] next to the clips and never in one of their places: they are small, so a
@@ -43,13 +43,13 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use bsp_cloud::measure::Steps;
-use bsp_cloud::pace::{Budget, Pace, Progress};
+use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{Lanes, Transfer};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::units::ByteSize;
 
 /// Clips in flight at once, and asked clips in flight at once (module doc, Side by side).
 pub const CLIPS_AT_ONCE: usize = 8;
@@ -88,8 +88,6 @@ pub struct Seat {
     pub by_hand: bool,
     /// The connections every job shares.
     pub lanes: Arc<Lanes>,
-    /// The user's rate limit, one for all connections.
-    pub budget: Budget,
     pub stop: Arc<StopSignal>,
     pub progress: Arc<Progress>,
     /// Where a measuring job stands (`super::measure`, The page).
@@ -97,9 +95,9 @@ pub struct Seat {
 }
 
 impl Seat {
-    /// The pace of the job's bytes: the shared budget, and the job's stop.
+    /// What the job's transfers wait with: `clock`, and the job's stop.
     pub fn pace<'a>(&'a self, clock: &'a dyn Clock) -> Pace<'a> {
-        Pace::sharing(clock, &*self.stop, &self.budget)
+        Pace::new(clock, &*self.stop)
     }
 
     /// The job's transfers to `target` on the shared lanes.
@@ -203,9 +201,6 @@ pub struct Row {
     places: Places,
     jobs: Vec<Running>,
     lanes: Arc<Lanes>,
-    rate: Option<Bitrate>,
-    /// Made anew when the limit changes.
-    budget: Budget,
     /// The id of the next job.
     next: u64,
     /// Bytes handed to the target by the jobs that ended.
@@ -219,15 +214,7 @@ impl Row {
                 tracing::debug!("A part's thread keeps normal priority: {error}");
             }
         });
-        Self {
-            places,
-            jobs: Vec::new(),
-            lanes: Arc::new(lanes),
-            rate: None,
-            budget: Budget::default(),
-            next: 0,
-            sent_before: 0,
-        }
+        Self { places, jobs: Vec::new(), lanes: Arc::new(lanes), next: 0, sent_before: 0 }
     }
 
     pub fn jobs(&self) -> &[Running] {
@@ -277,17 +264,6 @@ impl Row {
         self.sent_before + self.jobs.iter().map(|job| job.progress().sent()).sum::<u64>()
     }
 
-    /// The user's rate limit is `rate`: another one than before stops every job, and a budget of
-    /// its own holds for those that start from here on, each clip from its journal.
-    pub fn set_rate(&mut self, rate: Option<Bitrate>, now: Timestamp) {
-        if rate == self.rate {
-            return;
-        }
-        self.stop(Which::All);
-        self.rate = rate;
-        self.budget = Budget::new(rate, now);
-    }
-
     /// What the next job works with; its waits follow `timing`.
     pub fn seat(&mut self, timing: Timing, by_hand: bool) -> Seat {
         let job = self.next;
@@ -296,7 +272,6 @@ impl Row {
             job,
             by_hand,
             lanes: Arc::clone(&self.lanes),
-            budget: self.budget.clone(),
             stop: Arc::new(StopSignal::on(timing)),
             progress: Arc::new(Progress::new()),
             steps: Arc::new(Steps::new()),
@@ -450,18 +425,5 @@ mod tests {
         assert_eq!((shared.hang_ups(), own.hang_ups()), (1, 0));
         row.stop(Which::All);
         assert_eq!((shared.hang_ups(), own.hang_ups()), (1, 1), "each is told once");
-    }
-
-    /// The same limit again leaves the jobs alone; another one stops them.
-    #[test]
-    fn another_rate_limit_starts_the_jobs_anew() {
-        let target: Arc<dyn Target> = target();
-        let mut row = Row::new(Places::Several);
-        row.set_rate(Some(Bitrate::from_mbps(8)), NOW);
-        start(&mut row, 1, false, &target);
-        row.set_rate(Some(Bitrate::from_mbps(8)), NOW);
-        assert!(!row.jobs()[0].is_stopping());
-        row.set_rate(None, NOW);
-        assert!(row.jobs()[0].is_stopping());
     }
 }

@@ -5,13 +5,17 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use bsp_model::units::ByteSize;
+use bsp_model::time::Clock;
+use bsp_model::units::{Bitrate, ByteSize};
 
 use super::*;
+use crate::limit::Limit;
 use crate::transfer::TransferError;
 use crate::transfer::test_support::{Bench, PART, bytes};
 use crate::verify::{Crc64Nvme, Mismatch, Sent, Verdict, judge};
+use crate::wait::StepClock;
 
 /// The bench's share folder and a target on it that cuts as the bench does.
 fn share(bench: &Bench) -> (PathBuf, ShareTarget) {
@@ -328,6 +332,43 @@ impl Read for HangsUp<'_> {
         self.target.hang_up();
         self.bytes.read(buf)
     }
+}
+
+/// What goes to a share and what comes back is paid for as on a connection. The clock stands still,
+/// so there is what a rest leaves and not a byte more.
+#[test]
+fn a_copy_and_its_proof_use_up_the_users_limits() {
+    const LEN: u32 = 6 * 4096;
+    let bench = Bench::new("share-limit");
+    let (_, mut target) = share(&bench);
+    let clock = StepClock::new();
+    let limits = Limits::on(&(Arc::new(clock.clone()) as Arc<dyn Clock>), &clock.timing());
+    // Sixty milliseconds of it are the copy.
+    let rate = Bitrate::from_bps(LEN * 8 / 6 * 100);
+    limits.up.set(Some(rate));
+    limits.down.set(Some(rate));
+    target.limits = limits.clone();
+    let target = target.with_part_size(u64::from(LEN));
+    let plan = ObjectPlan {
+        name: "clip.mp4".to_owned(),
+        is_full_name: false,
+        size: ByteSize::from_bytes(LEN.into()),
+        part_size: ByteSize::from_bytes(LEN.into()),
+        checksum: false,
+        clip: None,
+    };
+    let session = target.begin(&plan, None).unwrap();
+    let data = bytes(usize::try_from(LEN).unwrap());
+    let mut body = data.as_slice();
+    let len = LEN.into();
+    let piece = Piece { number: 1, len, md5: Md5::of(&data), crc64nvme: None, body: &mut body };
+    let sent = target.send(&session, piece).unwrap();
+    let remote = target.finish(&session, &[sent], None).unwrap();
+    // The next byte goes, the one after it waits for its turn.
+    let used_up = |limit: &Limit| limit.pay(1, &|| true) && !limit.pay(1, &|| true);
+    assert!(used_up(&limits.up), "the copy");
+    assert_eq!(target.stat(&remote).unwrap().crc64nvme, Some(Crc64Nvme::of(&data)));
+    assert!(used_up(&limits.down), "what was read back");
 }
 
 #[test]

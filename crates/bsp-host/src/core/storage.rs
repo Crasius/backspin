@@ -370,6 +370,7 @@ impl Core {
         let in_sidecars = name_in_sidecars(id);
         let named = format!("{in_sidecars}{}", storages.named);
         let addon = id.to_owned();
+        let limits = self.parts.shared.world.limits.clone();
         let ground = || -> io::Result<Ground> {
             let none = || io::Error::new(io::ErrorKind::InvalidInput, "its id is none for clips");
             Ok(Ground {
@@ -390,6 +391,7 @@ impl Core {
                 signs: Arc::new(signer),
                 exporter: storages.exporter,
                 film_strip: storages.film_strip,
+                limits,
                 connection: storages.connection,
                 layers: draws,
                 tell: Arc::new(move |state| {

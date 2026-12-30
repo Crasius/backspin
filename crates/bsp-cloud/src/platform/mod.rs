@@ -8,7 +8,7 @@
     unsafe_code,
     reason = "CredWriteW, CredReadW, CredDeleteW and CredFree for a target's keys in Windows' \
               Credential Manager; GetBestInterfaceEx and GetIfEntry2 for the line's counters; \
-              WNetAddConnection2W and GetDiskFreeSpaceExW for a network share"
+              WNetAddConnection2W, GetDiskFreeSpaceExW and GetDriveTypeW for a network share"
 )]
 
 mod credentials;
@@ -19,4 +19,4 @@ mod share;
 pub use credentials::KeyStore;
 pub use net::LineCounters;
 pub use net_cost::connection;
-pub(crate) use share::{connect_share, free_space};
+pub(crate) use share::{connect_share, free_space, is_remote};

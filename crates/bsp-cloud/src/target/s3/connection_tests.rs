@@ -13,6 +13,7 @@ use super::store::{Act, Reply, Store, Ways};
 use super::*;
 use crate::http::connection::{Dial, Trust};
 use crate::http::{Timeouts, agent_over};
+use crate::limit::Limits;
 use crate::transfer::test_support::bytes;
 use crate::verify::Md5;
 
@@ -47,7 +48,12 @@ pub(super) fn trusting(certificate: CertificateDer<'static>) -> Arc<ClientConfig
 
 /// The lines to a store whose certificate `client` trusts.
 pub(super) fn lines_with(client: &Arc<ClientConfig>, most: usize) -> Lines {
-    let dial = Dial::new(Trust::Own(Arc::clone(client)));
+    lines_held_to(client, most, &Limits::default())
+}
+
+/// The same under the user's `limits`.
+pub(super) fn lines_held_to(client: &Arc<ClientConfig>, most: usize, limits: &Limits) -> Lines {
+    let dial = Dial::new(Trust::Own(Arc::clone(client)), limits);
     Lines::made(move || agent_over(dial.clone(), false, Timeouts::PRODUCT), most)
 }
 

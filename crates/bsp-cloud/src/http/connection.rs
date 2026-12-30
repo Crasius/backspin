@@ -16,13 +16,17 @@
 //! The buffer that goes out begins at a [`PAGE`], and a body is read right into it
 //! (`ureq`'s `send_body`), so a file can be read there without the system's cache.
 //!
+//! # The user's limits
+//! Every byte is paid for here (`crate::limit`): before it goes to the socket, and once it came.
+//!
 //! # Hanging up
 //! Each socket is left with its agent (`ConnectionDetails::register_shutdown`), whose `shutdown`
-//! ends a read or write that is blocked on it in another thread.
+//! ends a read or write that is blocked on it in another thread, and one that waits for the limit.
 
 use std::fmt;
 use std::io::{self, IoSlice, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -34,6 +38,8 @@ use ureq::unversioned::transport::{
     Buffers, ConnectionDetails, Connector, NextTimeout, ShutdownHandle, Transport,
 };
 use ureq::{Error, Timeout};
+
+use crate::limit::{Limit, Limits};
 
 /// What goes to the socket or comes from it at once, at most (our own; module doc).
 pub const ROOM: usize = 256 << 10;
@@ -82,11 +88,12 @@ impl Trust {
 #[derive(Clone, Default)]
 pub struct Dial {
     trust: Trust,
+    limits: Limits,
 }
 
 impl Dial {
-    pub fn new(trust: Trust) -> Self {
-        Self { trust }
+    pub fn new(trust: Trust, limits: &Limits) -> Self {
+        Self { trust, limits: limits.clone() }
     }
 }
 
@@ -104,11 +111,13 @@ impl Connector for Dial {
         details: &ConnectionDetails<'_>,
         _nothing_before: Option<()>,
     ) -> Result<Option<Connection>, Error> {
-        let socket = Arc::new(dialled(details)?);
-        socket.set_nodelay(true)?;
-        let handle = Arc::downgrade(&socket) as Weak<dyn ShutdownHandle>;
+        let stream = dialled(details)?;
+        stream.set_nodelay(true)?;
+        let limits = self.limits.clone();
+        let line = Arc::new(Line { stream, is_hung_up: AtomicBool::new(false), limits });
+        let handle = Arc::downgrade(&line) as Weak<dyn ShutdownHandle>;
         (details.register_shutdown)(handle)?;
-        let mut socket = Socket { stream: socket, read_wait: None, write_wait: None };
+        let mut socket = Socket { line, read_wait: None, write_wait: None };
         let tls = if details.needs_tls() {
             socket.may_wait(details.timeout)?;
             let host = details.uri.host().unwrap_or_default();
@@ -167,9 +176,31 @@ fn dialled(details: &ConnectionDetails<'_>) -> Result<TcpStream, Error> {
     }
 }
 
-/// A socket that knows the waits it was told last, so it is told only new ones.
+/// A socket with the user's limits on it (module doc).
+struct Line {
+    stream: TcpStream,
+    is_hung_up: AtomicBool,
+    limits: Limits,
+}
+
+impl Line {
+    fn pay(&self, limit: &Limit, bytes: usize) -> io::Result<()> {
+        let went = limit.pay(bytes, &|| self.is_hung_up.load(Ordering::Acquire));
+        if went { Ok(()) } else { Err(io::ErrorKind::ConnectionAborted.into()) }
+    }
+}
+
+impl ShutdownHandle for Line {
+    fn shutdown(&self) {
+        self.is_hung_up.store(true, Ordering::Release);
+        ShutdownHandle::shutdown(&self.stream);
+        self.limits.wake();
+    }
+}
+
+/// The same with the waits it was told last, so it is told only new ones.
 struct Socket {
-    stream: Arc<TcpStream>,
+    line: Arc<Line>,
     read_wait: Option<Duration>,
     write_wait: Option<Duration>,
 }
@@ -184,7 +215,7 @@ impl Socket {
     fn may_read(&mut self, timeout: NextTimeout) -> Result<(), Error> {
         let wait = timeout.for_read().not_zero().map(|wait| *wait);
         if wait != self.read_wait {
-            self.stream.set_read_timeout(wait)?;
+            self.line.stream.set_read_timeout(wait)?;
             self.read_wait = wait;
         }
         Ok(())
@@ -193,7 +224,7 @@ impl Socket {
     fn may_write(&mut self, timeout: NextTimeout) -> Result<(), Error> {
         let wait = timeout.for_write().not_zero().map(|wait| *wait);
         if wait != self.write_wait {
-            self.stream.set_write_timeout(wait)?;
+            self.line.stream.set_write_timeout(wait)?;
             self.write_wait = wait;
         }
         Ok(())
@@ -211,26 +242,47 @@ impl Socket {
     /// Whether the server neither closed it nor said something nobody asked for.
     fn is_quiet(&self) -> bool {
         let mut byte = [0];
-        let is_quiet = self.stream.set_nonblocking(true).is_ok()
-            && matches!((&*self.stream).read(&mut byte),
+        let mut stream = &self.line.stream;
+        let is_quiet = stream.set_nonblocking(true).is_ok()
+            && matches!(stream.read(&mut byte),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock);
-        is_quiet && self.stream.set_nonblocking(false).is_ok()
+        is_quiet && stream.set_nonblocking(false).is_ok()
     }
 }
 
 impl Read for Socket {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        (&*self.stream).read(into)
+        let limit = &self.line.limits.down;
+        let most = into.len().min(limit.at_once());
+        let count = (&self.line.stream).read(into.get_mut(..most).unwrap_or_default())?;
+        self.line.pay(limit, count)?;
+        Ok(count)
     }
 }
 
 impl Write for Socket {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        (&*self.stream).write(bytes)
+        let limit = &self.line.limits.up;
+        let bytes = bytes.get(..bytes.len().min(limit.at_once())).unwrap_or_default();
+        self.line.pay(limit, bytes.len())?;
+        (&self.line.stream).write(bytes)
     }
 
     fn write_vectored(&mut self, bytes: &[IoSlice<'_>]) -> io::Result<usize> {
-        (&*self.stream).write_vectored(bytes)
+        let (limit, mut sum) = (&self.line.limits.up, 0);
+        let most = limit.at_once();
+        let fits = bytes.iter().take_while(|own| {
+            sum += own.len();
+            sum <= most
+        });
+        let count = fits.count();
+        // One that is more than goes at once goes in pieces.
+        let whole = bytes.get(..count).filter(|whole| !whole.is_empty());
+        let Some(whole) = whole else {
+            return bytes.first().map_or(Ok(0), |first| self.write(first));
+        };
+        self.line.pay(limit, whole.iter().map(|own| own.len()).sum())?;
+        (&self.line.stream).write_vectored(whole)
     }
 
     fn flush(&mut self) -> io::Result<()> {

@@ -5,6 +5,7 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 
 use backspin_contract::clip::mins;
+use bsp_cloud::limit::Limits;
 use bsp_cloud::verify::Md5;
 use bsp_model::addon::AddonId;
 use bsp_model::time::ManualClock;
@@ -142,7 +143,7 @@ fn target_of(service: &Arc<SigningStore>, tag: &str) -> (SignedTarget, Arc<Manua
         SignedTarget::new(
             Shared::new(signs, time, notes, (known, Box::new(|| {}))),
             "Backspin Cloud".to_owned(),
-            &Lines::new(false, 4),
+            &Lines::new(false, 4, &Limits::default()),
         ),
         clock,
     )

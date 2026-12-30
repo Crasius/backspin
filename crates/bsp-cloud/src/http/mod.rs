@@ -14,7 +14,7 @@
 //! Resolving a name [`RESOLVE`], connecting with the TLS handshake [`CONNECT`], sending the
 //! request's head [`SEND_HEAD`], the wait for the answer's head [`ANSWER`], and every single
 //! socket read and write [`PER_IO`]. No bound on a whole body: a part sent at 1 Mbit/s takes
-//! over two minutes, and a paced body waits in its reader, not in a socket. [`PER_IO`] is the
+//! over two minutes, and one that waits for the user's limit does not wait in the socket. [`PER_IO`] is the
 //! stall guard of a body: a part whose bytes stop moving fails within it, whatever its size,
 //! and a part whose answer never comes fails after [`ANSWER`]. [`Timeouts::PRODUCT`] holds
 //! them.
@@ -63,8 +63,9 @@ use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver
 use ureq::unversioned::transport::{Connector, NextTimeout};
 use ureq::{Agent, Body};
 
-use self::connection::Dial;
+use self::connection::{Dial, Trust};
 pub use self::lines::{Calls, Line, Lines};
+use crate::limit::Limits;
 use crate::pace::is_stopped;
 use crate::target::{Problem, TargetError};
 
@@ -106,9 +107,10 @@ impl Timeouts {
     };
 }
 
-/// An agent as the module doc says, `https` only unless `https_only` is false, with one connection.
-pub fn agent(https_only: bool, timeouts: Timeouts) -> Agent {
-    agent_over(Dial::default(), https_only, timeouts)
+/// An agent as the module doc says, `https` only unless `https_only` is false, with one connection
+/// that is held to `limits`.
+pub fn agent(https_only: bool, timeouts: Timeouts, limits: &Limits) -> Agent {
+    agent_over(Dial::new(Trust::Windows, limits), https_only, timeouts)
 }
 
 /// The same over the connections `dial` opens.
@@ -401,7 +403,7 @@ mod tests {
     /// Every line looks where it dials. No computer has this address.
     #[test]
     fn a_line_is_guarded_from_its_first_call_on() {
-        let calls = Lines::new(false, 1).calls();
+        let calls = Lines::new(false, 1, &Limits::default()).calls();
         for _ in 0..2 {
             let line = calls.line("0.0.0.0:9");
             let error = line.agent().get("http://0.0.0.0:9/").call().unwrap_err();

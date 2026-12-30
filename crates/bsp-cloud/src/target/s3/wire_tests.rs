@@ -765,7 +765,7 @@ fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without
 fn upload_through(target: &S3Target, len: usize) -> (Result<Uploaded, TransferError>, usize) {
     let bench = Bench::new("s3-wire");
     let video = bench.file("cs2/a.mp4", len);
-    let pace = Pace::new(&bench.clock, &bench.wait, None);
+    let pace = Pace::new(&bench.clock, &bench.wait);
     let transfer = Transfer {
         target,
         pace: &pace,

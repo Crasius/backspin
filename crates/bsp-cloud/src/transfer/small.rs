@@ -2,8 +2,7 @@
 //! recording's layout ([`Small`]).
 //!
 //! They keep no journal: they are small, and a try that ends begins again. Each goes through the
-//! pace and the transfer's progress as a video's parts do, so the user's rate holds for them and
-//! the quiet line knows their bytes as our own. Only an input track may be larger than a part, that
+//! transfer's progress as a video's parts do, so the quiet line knows their bytes as our own. Only an input track may be larger than a part, that
 //! of a long recording: it goes up part by part, one in memory at a time. An upload the target
 //! began and that does not end well is aborted there.
 
@@ -19,7 +18,7 @@ use super::book::{Part, read_part};
 use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
 use crate::beside::{INPUT, SIDECAR, digest_of};
-use crate::pace::Paced;
+use crate::pace::Watched;
 use crate::target::{ObjectPlan, Piece, PieceDone, RemoteRef, Session};
 use crate::verify::{Crc64Nvme, Md5, crc64_of_parts};
 
@@ -137,7 +136,8 @@ impl Small<'_, '_> {
     ) -> Result<PieceDone, TransferError> {
         let len = u64::try_from(part.bytes.len()).unwrap_or(u64::MAX);
         self.attempt_on_lane(backoff, text!("call.file"), || {
-            let mut body = Paced::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
+            let mut body =
+                Watched::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
             let (number, md5, crc64nvme) = (part.number, part.md5, part.crc64nvme);
             let sent =
                 self.target.send(session, Piece { number, len, md5, crc64nvme, body: &mut body });

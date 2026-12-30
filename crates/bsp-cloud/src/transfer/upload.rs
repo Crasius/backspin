@@ -20,7 +20,7 @@
 //! The thread that uploads the file walks the missing parts in rising order. For each it takes
 //! a lane (`super::lanes`), then reads the part into a buffer of its own and hashes it (MD5,
 //! and CRC64NVME for a target that stores it), then hands the buffer and the lane to a thread
-//! (`bsp-upload-part`) that sends the part through the pace with its length and MD5, records it
+//! (`bsp-upload-part`) that sends the part with its length and MD5, records it
 //! and ends. So the file is read by one thread, front to back, and as many parts are on their
 //! way as there are free lanes; a file with one part left sends it itself. Each part waits out
 //! its own failures (`super::retry`), at most `TRIES` tries in a row, and keeps its lane and
@@ -86,7 +86,7 @@ use bsp_model::ids::ClipId;
 use super::book::{Book, Kept, Part, read_part};
 use super::{PartPlan, Transfer, TransferError, abort_leftovers, stamp_of};
 use crate::journal::{self, Journal, MAX_STALLED, Opening};
-use crate::pace::Paced;
+use crate::pace::Watched;
 use crate::target::{
     ErrorClass, ObjectPlan, Piece, PieceDone, Problem, RemoteRef, Resume, Session,
 };
@@ -441,7 +441,8 @@ impl Uploading<'_, '_> {
         let mut backoff = Backoff::new(seed);
         let len = u64::try_from(part.bytes.len()).unwrap_or(u64::MAX);
         let sent = self.attempt(&mut backoff, text!("call.part"), || {
-            let mut body = Paced::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
+            let mut body =
+                Watched::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
             let piece = Piece {
                 number: part.number,
                 len,

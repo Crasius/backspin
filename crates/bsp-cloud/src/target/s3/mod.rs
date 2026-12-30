@@ -80,6 +80,7 @@ use super::{
     Resume, Session, Target, TargetError, TargetTraits,
 };
 use crate::http::Lines;
+use crate::limit::Limits;
 use crate::secret::S3Keys;
 use crate::verify::{bare_etag, crc64_from_base64, crc64_to_base64};
 
@@ -125,7 +126,7 @@ impl S3Target {
         Ok(Self {
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
-            wire: Wire::new(keys, server, &Lines::new(https_only, LINES)),
+            wire: Wire::new(keys, server, &Lines::new(https_only, LINES, &Limits::default())),
             checksum: AtomicBool::new(stores_crc64nvme),
         })
     }
@@ -468,6 +469,8 @@ impl Target for S3Target {
 mod connection_measure;
 #[cfg(test)]
 mod connection_tests;
+#[cfg(test)]
+mod limit_measure;
 #[cfg(any(test, feature = "test-support"))]
 pub mod store;
 #[cfg(test)]

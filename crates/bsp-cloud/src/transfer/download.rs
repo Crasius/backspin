@@ -15,11 +15,6 @@
 //!
 //! The caller's `told` hears the bytes done of the copy's size after every read, on the
 //! downloading thread: the job's progress for the app (`Transfer::download_told`).
-//!
-//! # Pacing
-//! A read is one ranged request of at most `BLOCK`. With a rate the block shrinks to about
-//! a second of it, and the pace's tokens for the whole block are taken before the request, so
-//! the line sees the rate on average over a block.
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -31,14 +26,11 @@ use bsp_i18n::text;
 use bsp_model::units::ByteSize;
 
 use super::{PartPlan, Transfer, TransferError};
-use crate::pace::is_stopped;
 use crate::target::{ByteRange, RemoteRef};
 use crate::verify::{Crc64Nvme, Md5, Mismatch, PartHasher, bare_etag, expected_etag, is_of_parts};
 
 /// Bytes one ranged read asks for at most (our own).
 const BLOCK: u64 = 4 << 20;
-/// The smallest block of a paced download (our own).
-const SMALLEST_BLOCK: u64 = 256 << 10;
 
 /// A finished download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,8 +86,7 @@ impl Downloading<'_, '_> {
         let remote = RemoteRef::of_copy(copy);
         let plan = PartPlan::cut(copy.size, self.part_size.as_bytes());
         let mut file = File::create_new(temp).map_err(TransferError::file(text!("file.create")))?;
-        let block = self.pace.rate().map_or(BLOCK, |rate| rate.clamp(SMALLEST_BLOCK, BLOCK));
-        let mut buffer = vec![0_u8; usize::try_from(block).unwrap_or(usize::MAX)];
+        let mut buffer = vec![0_u8; usize::try_from(BLOCK).unwrap_or(usize::MAX)];
         let mut backoff = self.backoff();
         let mut md5s = Vec::new();
         let mut crc = Crc64Nvme::new();
@@ -108,8 +99,7 @@ impl Downloading<'_, '_> {
             let mut at = part.start;
             let end = part.start + part.len;
             while at < end {
-                let want = (end - at).min(block);
-                self.take_tokens(want)?;
+                let want = (end - at).min(BLOCK);
                 let into = buffer.get_mut(..usize::try_from(want).unwrap_or(0)).unwrap_or_default();
                 let range = ByteRange { start: at, len: want };
                 let read = self.attempt(&mut backoff, text!("call.read"), || {
@@ -135,22 +125,6 @@ impl Downloading<'_, '_> {
             .and_then(|()| file.set_modified(modified))
             .map_err(TransferError::file(text!("file.finish")))?;
         Ok(proven)
-    }
-
-    /// Waits until the pace lets `bytes` move.
-    fn take_tokens(&self, bytes: u64) -> Result<(), TransferError> {
-        let mut missing = bytes;
-        while missing > 0 {
-            let granted = self.pace.take(missing).map_err(|error| {
-                if is_stopped(&error) {
-                    TransferError::Stopped
-                } else {
-                    TransferError::file(text!("file.pace"))(error)
-                }
-            })?;
-            missing = missing.saturating_sub(granted.max(1));
-        }
-        Ok(())
     }
 }
 

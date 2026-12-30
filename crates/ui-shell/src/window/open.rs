@@ -44,6 +44,7 @@ use super::make::Ahead;
 use super::pace::Pace;
 use super::page::{Drawn, Facts, Page, Unseen};
 use super::screen::{LARGEST, Screen, Turn};
+use crate::ledger::{self, Step, Story};
 use crate::platform::bell::{Bell, Rang, Woke};
 use crate::platform::chain::{Shown, When};
 use crate::platform::edge::{self, Edge};
@@ -109,6 +110,8 @@ pub(crate) struct Open {
     /// What the window had shown when nobody needed its device any more (`Screen::counts`).
     counts: Option<Vec<u32>>,
     cover: Cover<Box<Kept>>,
+    /// How the time of the frame drawn last went.
+    story: Story,
 }
 
 /// Whether anybody can see the window.
@@ -137,6 +140,7 @@ impl Open {
     pub(crate) fn new(parts: Parts) -> Result<Self, Problem> {
         let Parts { window, page, edge, ahead, due, bell, clock, tell } = parts;
         let handle = handle_of(&window).ok_or(Problem::Handle)?;
+        let story = Story::begin(&clock, None, None);
         let mut open = Self {
             page,
             screen: None,
@@ -162,6 +166,7 @@ impl Open {
             moving: None,
             counts: None,
             cover: Cover::default(),
+            story,
         };
         open.stand();
         let first = open.life.open();
@@ -233,7 +238,7 @@ impl Open {
             Woke::Rang(Rang::Late) if next == Next::Again => self.owes_frame = true,
             Woke::Rang(Rang::Late) if next == Next::Frame => {
                 self.owes_frame = true;
-                self.due.begin();
+                let _nobody_takes_one = self.due.begin();
                 self.page.tick(&self.window, Unseen::Late);
             }
             Woke::Rang(_) | Woke::Message => {}
@@ -286,7 +291,7 @@ impl Open {
         match self.due.next(self.ticked_at.map(|at| at + TICK)) {
             Next::Frame => {
                 self.ticked_at = Some(now);
-                self.due.begin();
+                let _nobody_sees_it = self.due.begin();
                 if self.page.is_wanted() {
                     self.pass_unseen(events)?;
                 } else {
@@ -484,14 +489,16 @@ impl Open {
         if std::mem::take(&mut self.is_missing_pictures) {
             self.page.start_over();
         }
-        self.due.begin();
+        let asked = self.due.begin();
         self.owes_frame = false;
         self.life.needed();
         self.calm.drew();
         self.cover.lift();
         let began = self.clock.now();
+        self.story = Story::begin(&self.clock, asked, self.pace.floor());
         let mut drawn = self.page.draw(&self.window, events, facts(size, self.cpu, Some(screen)));
-        let result = screen.draw(&drawn, size, Turn::New);
+        self.story.end(Step::Page);
+        let result = screen.draw(&drawn, size, (Turn::New, &mut self.story));
         self.brought_pictures = !drawn.pictures.set.is_empty();
         drawn.pictures.clear();
         self.moving = drawn.moves().then_some(drawn);
@@ -515,7 +522,8 @@ impl Open {
             self.due.ask(Duration::ZERO);
             return Ok(());
         }
-        match screen.draw(last, size, Turn::Again) {
+        self.story = Story::begin(&self.clock, None, None);
+        match screen.draw(last, size, (Turn::Again, &mut self.story)) {
             Ok(()) => self.show(When::NextRefresh),
             Err(why) => device::lose(self, &why),
         }
@@ -526,7 +534,7 @@ impl Open {
         let Some(screen) = &mut self.screen else { return Ok(()) };
         // Only a frame at once reaches a window that shows nothing yet.
         let when = if self.sight == Sight::NotYet { When::AtOnce } else { when };
-        match screen.show(when) {
+        match screen.show(when, &mut self.story) {
             Ok(Shown::Yes) => {
                 let is_loading = self.brought_pictures || screen.lacks_film();
                 let is_whole = !is_loading && self.page.is_whole();
@@ -545,8 +553,19 @@ impl Open {
         if self.sight == Sight::NotYet {
             self.sight = Sight::There;
             self.window.set_visible(true);
+        } else {
+            // The first frame waited for nothing anybody saw.
+            ledger::with(|ledger| ledger.frame(&self.story, self.pace.period()));
         }
+        self.tell_log();
         Ok(())
+    }
+
+    /// The line that is due, if one is (`crate::ledger`).
+    fn tell_log(&self) {
+        if let Some(line) = ledger::with(|ledger| ledger.line(self.clock.now())) {
+            tracing::info!("{line}");
+        }
     }
 
     /// [`Screen::shown`].

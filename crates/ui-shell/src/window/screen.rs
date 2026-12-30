@@ -28,6 +28,7 @@ use crate::canvas::Canvas;
 use crate::error::DrawError;
 use crate::film;
 use crate::films::Films;
+use crate::ledger::{Step, Story};
 use crate::painter::Painter;
 use crate::platform::Card;
 use crate::platform::chain::{Alpha, BUFFERS, Chain, Shown, When};
@@ -208,7 +209,7 @@ impl Screen {
         &mut self,
         drawn: &Drawn,
         size: [u32; 2],
-        turn: Turn,
+        (turn, story): (Turn, &mut Story),
     ) -> Result<(), DrawError> {
         let canvas = Canvas { size, pixels_per_point: drawn.pixels_per_point };
         // It asks others what they show, so nobody waits for the device meanwhile.
@@ -220,8 +221,10 @@ impl Screen {
         };
         self.has_rested = false;
         let is_new_chain = alpha != self.alpha || self.is_new_chain();
+        story.end(Step::Drawing);
         // Whoever else draws with the device waits until the pass is whole.
         let _held = self.drawer.gpu.hold();
+        story.end(Step::Device);
         let painter = &mut self.drawer.painter;
         painter.take(&drawn.pictures)?;
         if alpha != self.alpha {
@@ -239,6 +242,7 @@ impl Screen {
         painter.free(&drawn.pictures);
         self.films = std::mem::take(&mut films.below);
         self.lacks_film = films.lacks_one;
+        story.end(Step::Drawing);
         Ok(())
     }
 
@@ -256,14 +260,16 @@ impl Screen {
     }
 
     /// Shows the frame drawn last, and the films below it where it left them room (module doc).
-    pub(crate) fn show(&mut self, when: When) -> Result<Shown, DrawError> {
+    pub(crate) fn show(&mut self, when: When, story: &mut Story) -> Result<Shown, DrawError> {
         let is_new_chain = self.is_new_chain();
         let is_rebuilt = is_new_chain || !self.tree.standing().eq(&self.films);
         let is_at_once = is_rebuilt || self.refused == Some(When::AtOnce);
         let when = if is_at_once { When::AtOnce } else { when };
         // A chain that is new has the slot nobody waited for yet.
         self.chain.has_slot_within(Duration::ZERO);
+        story.end(Step::Desktop);
         let held = self.drawer.gpu.hold();
+        story.end(Step::Device);
         let shown = self.chain.show(when, self.area)?;
         drop(held);
         if shown == Shown::NotYet {
@@ -281,6 +287,7 @@ impl Screen {
         if when == When::AtOnce {
             self.tree.commit()?;
         }
+        story.end(Step::Showing);
         Ok(shown)
     }
 

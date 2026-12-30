@@ -23,13 +23,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use bsp_gpu::{Fence, GpuDevice, PictureLease};
-use bsp_model::time::TimeSpan;
+use bsp_model::time::{Clock as _, QpcClock, TimeSpan, Timestamp};
 use egui::epaint::RectShape;
 use egui::{Color32, CornerRadius, PaintCallback, Painter, Rect, TextureId, pos2};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11ShaderResourceView};
 use windows::core::Interface as _;
 
 use crate::error::DrawError;
+use crate::ledger;
 use crate::platform::Card;
 use crate::platform::bell::Bell;
 use crate::platform::chain::{Alpha, Chain, Content, Seen, Shown, When};
@@ -150,7 +151,9 @@ impl Film {
         let mut state = self.0.lock();
         state.bell = Some(Arc::clone(&bell));
         let (film, displayed) = (Arc::clone(&self.0), Displayed::default());
-        Ok(Projector { film, reel: state.reel, bell, screen: None, displayed })
+        ledger::with(|ledger| ledger.opened(self.0.place));
+        let opened_at = Some(QpcClock.now());
+        Ok(Projector { film, reel: state.reel, bell, screen: None, displayed, opened_at })
     }
 
     /// Ends the projector's sleep.
@@ -182,6 +185,13 @@ pub struct Projector {
     bell: Arc<Bell>,
     screen: Option<Screen>,
     displayed: Displayed,
+    /// Until its first picture showed.
+    opened_at: Option<Timestamp>,
+}
+
+/// The log hears of a clip at `place` that closed: `shown` of its pictures came, `passed` were left out.
+pub fn closed(place: Place, shown: u64, passed: u64) {
+    ledger::with(|ledger| ledger.closed(place, shown, passed));
 }
 
 /// How many pictures were on a display.
@@ -303,6 +313,9 @@ impl Projector {
         let mut state = self.film.lock();
         if state.reel != self.reel {
             return Ok(Projected::Gone);
+        }
+        if let Some(at) = self.opened_at.take() {
+            ledger::with(|ledger| ledger.first(self.film.place, QpcClock.now() - at));
         }
         let is_new = !std::mem::replace(&mut screen.is_known, true) || state.showing.is_none();
         if is_new {

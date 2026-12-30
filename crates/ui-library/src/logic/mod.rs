@@ -425,6 +425,7 @@ pub(crate) mod tests {
             game_name: name.to_owned(),
             kind,
             created,
+            began: None,
             duration: TimeSpan::from_secs(45),
             video: VideoInfo {
                 codec: VideoCodec::Av1,

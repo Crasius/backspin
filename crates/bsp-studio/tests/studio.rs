@@ -82,7 +82,7 @@ fn clip(dir: &Path, id: u128, facets: &str) -> ClipEntry {
         |at: i64| format!(r#"{{"kind":"kill","at":{at},"source":"game_api","confidence":100}}"#);
     let text = format!(
         r#"{{"version":7,"id":"{id:032x}","game":"cs2","game_name":"Counter-Strike 2",
-        "kind":"auto","created":1,"duration":30000000,"title":"Its own","favourite":true,
+        "kind":"auto","created":1,"began":5,"duration":30000000,"title":"Its own","favourite":true,
         "tags":["best"],"facets":[{facets}],
         "video":{{"codec":"av1","width":320,"height":180,"frame_rate":{{"num":30,"den":1}},
         "bitrate":1000000}},"markers":[{},{}]}}"#,
@@ -233,7 +233,7 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     assert_eq!((sidecar.kind, sidecar.duration), (ClipKind::Export, hns(4_500)));
     assert_eq!(sidecar.title.as_deref(), Some("Highlights"));
     assert_eq!((sidecar.favourite, sidecar.tags.len(), sidecar.audio.len()), (false, 0, 1));
-    assert_eq!(sidecar.source_clip, Some(clips[0].id));
+    assert_eq!((sidecar.source_clip, sidecar.began), (Some(clips[0].id), None), "at no one time");
     let moments: Vec<_> =
         sidecar.markers.iter().map(|marker| (marker.kind.as_str(), marker.at)).collect();
     assert_eq!(moments, [("kill", hns(2_500)), ("kill", hns(3_500))]);
@@ -349,6 +349,7 @@ fn a_copy_gets_the_sound_an_addon_wrote_and_keeps_its_own_where_it_wrote_none() 
     let entry = read_entry(&dir.join("Clean.mp4")).unwrap();
     assert_eq!(ClipId(entry.id.as_u128()), made);
     assert_eq!(entry.sidecar.markers, clips[0].sidecar.markers);
+    assert_eq!(entry.sidecar.began, clips[0].sidecar.began);
     assert_eq!((entry.sidecar.tags.len(), entry.sidecar.favourite), (1, false));
     assert_eq!(files(&dir.join("on its way").join(ADDON)), NOTHING);
 }

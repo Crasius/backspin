@@ -31,6 +31,9 @@ use crate::write::{SampleMeta, SampleSource, TrackInput, Window, write_mp4};
 pub struct TrimReport {
     /// Whether presentation starts exactly at the in frame; always, through the edit list.
     pub exact_start: bool,
+    /// How much of the source's start is gone: when the in frame shows there. The in point lies
+    /// anywhere inside that frame.
+    pub from: TimeSpan,
     /// The decoded but hidden frames from the keyframe to the in frame.
     pub hidden_lead_in: TimeSpan,
     /// The presented duration, in frame to the end of the out frame.
@@ -174,6 +177,7 @@ fn cut(
         |slot: Option<usize>| slot.and_then(|s| summary.tracks.get(s)).map_or(0, |t| t.samples);
     Ok(TrimReport {
         exact_start: true,
+        from: video.presentation_time(in_start),
         hidden_lead_in: video.spec.span(in_start - samples.first().map_or(in_start, |s| s.pts)),
         duration: summary.duration,
         frames: span.out - span.input + 1,

@@ -178,7 +178,8 @@ fn the_export_shows_its_progress_and_the_new_clip_joins_the_library() {
     assert!(rig.took(|action| matches!(action, EditorAction::Saved(entry) if entry.id == new.id)));
     assert_eq!(new.sidecar.kind, ClipKind::Export);
     assert_eq!(new.sidecar.source_clip, Some(rig.entry.id));
-    assert_eq!(new.sidecar.overlay, None, "burnt in: no layer to switch");
+    let layers = new.sidecar.overlay.as_ref().map(|own| own.on);
+    assert_eq!(layers, Some(false), "burnt in: they are off, whatever the game's are");
     assert_eq!(new.sidecar.duration, LENGTH);
     assert_eq!(read_entry(&new.video_path).unwrap().sidecar, new.sidecar, "its sidecar on disk");
     assert!(!input_path(&new.video_path).exists(), "no companion");

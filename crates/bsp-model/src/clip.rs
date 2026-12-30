@@ -46,6 +46,10 @@
 //! version: a file without them loads as a recording whose game reported none, and a clip
 //! without them is written as before.
 //!
+//! When the clip's first picture was taken ([`Sidecar::began`]) came later without a new version
+//! too: a file without it loads as a clip nobody knows it of, and stays one. A reader of 0.7.3
+//! drops it when it rewrites the file, so what it cuts from the clip's start leaves no wrong time.
+//!
 //! - [`marker`]: an event inside a clip and the shapes it is stored in.
 //! - [`kinds`]: the kinds of a clip's markers as its file describes them.
 //! - [`tally`]: what a clip's markers count, for titles and the day's ranking.
@@ -238,7 +242,13 @@ pub struct Sidecar {
     /// knows still shows a real name.
     pub game_name: String,
     pub kind: ClipKind,
+    /// When the clip was made: saved, asked for, cut out of another one or exported.
     pub created: WallTime,
+    /// When its first picture was taken. The recorder writes it; whoever cuts from the clip's start
+    /// moves it along ([`Sidecar::cut_front`]). `None` where nobody knows it: a clip from before
+    /// it was kept, a video put together from parts. Nothing reckons it from `created`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<WallTime>,
     pub duration: TimeSpan,
     pub video: VideoInfo,
     #[serde(default)]
@@ -348,6 +358,12 @@ impl<'de> Deserialize<'de> for Sidecar {
 }
 
 impl Sidecar {
+    /// Says that `cut` is gone from the clip's start, as the trimmer reports it: the clip begins
+    /// with a later picture.
+    pub fn cut_front(&mut self, cut: TimeSpan) {
+        self.began = self.began.map(|began| began + cut);
+    }
+
     /// Keeps the course of the part `start` to `end` of the file, moved to the part's first
     /// frame (`course::within`).
     pub fn keep_course(&mut self, start: TimeSpan, end: TimeSpan) {

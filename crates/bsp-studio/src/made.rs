@@ -4,8 +4,8 @@
 //! part's. Its title is the add-on's. The moments inside the parts come with them, each at its
 //! place in the new video, with the words their own clips have for them. What the clips say about
 //! one match (its facts, its rounds) and what add-ons know about them stay behind, but for the
-//! facets all of them share: the new video is of no single match. Tags, collections and a
-//! favourite's star are the user's and are not copied.
+//! facets all of them share: the new video is of no single match, and it began at no one time. Tags,
+//! collections and a favourite's star are the user's and are not copied.
 //!
 //! **The cover** is the first part and, when the add-on says so, the picture the library shows.
 //! That picture carries the stamp of the new clip as the app would write it
@@ -109,6 +109,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
     };
     let id = ids::ClipId::new(&*studio.clock);
     let mut sidecar = Sidecar {
+        began: None,
         tags: Vec::new(),
         overlay: None,
         input_removed: false,

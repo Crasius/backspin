@@ -182,6 +182,13 @@ impl Core {
         self.drop_open(id, up.run);
     }
 
+    /// Nobody needs the list of all clips while no add-on is awake.
+    pub(super) fn let_clips_rest(&self) {
+        if self.leaving.is_empty() && self.addons.values().all(|own| own.up.is_none()) {
+            self.parts.librarian.rest();
+        }
+    }
+
     /// Cancels what a start had open.
     fn drop_open(&mut self, id: &str, run: u64) {
         let is_its = |key: &Key| key.addon == id && key.run == run;

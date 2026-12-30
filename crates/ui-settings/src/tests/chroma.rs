@@ -5,7 +5,9 @@
 
 use bsp_ipc::Notice;
 use bsp_model::clip::VideoCodec;
-use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma, GpuInfo, PlaybackSupport};
+use bsp_model::control::{
+    AskedDecoder, CodecSupport, EncodeSupport, FullChroma, GpuInfo, PlaybackSupport,
+};
 use bsp_model::settings::{GameField, Settings};
 use bsp_model::units::ByteSize;
 use egui::accesskit::{Role, Toggled};
@@ -55,7 +57,8 @@ fn gpu() -> Notice {
 
 /// The answer of a decoder that plays HEVC 4:4:4, as the settings keep it.
 fn plays_hevc() -> PlaybackSupport {
-    PlaybackSupport { gpu: GPU.to_owned(), driver: DRIVER, full_chroma: HEVC_ONLY }
+    let asked = AskedDecoder::Windows;
+    PlaybackSupport { gpu: GPU.to_owned(), driver: DRIVER, asked, full_chroma: HEVC_ONLY }
 }
 
 /// The page with a decoder that answers `probe` when it is asked.
@@ -155,7 +158,7 @@ fn the_row_is_not_there_where_the_decoder_does_not_play_it() {
     let mut harness = page_with(&scratch, settings, || Ok((GPU.to_owned(), FullChroma::default())));
     name_gpu(&mut harness);
     settle(&mut harness);
-    let kept = PlaybackSupport { gpu: GPU.to_owned(), driver: DRIVER, full_chroma: none };
+    let kept = PlaybackSupport { full_chroma: none, ..plays_hevc() };
     assert_eq!(saved(&scratch).playback, [kept], "the no is kept too: asked once");
     assert!(!has_row(&harness), "not offered: not there, not greyed");
     assert!(harness.query_by_label(ROW).is_none());
@@ -170,7 +173,7 @@ fn a_decoder_that_cannot_be_asked_and_a_stored_answer_need_no_question() {
     // No driver: nothing is kept and nothing is offered.
     let scratch = Scratch::new("chroma-no-decoder");
     let mut harness =
-        page_with(&scratch, Settings::default(), || Err("nvcuvid.dll is missing".to_owned()));
+        page_with(&scratch, Settings::default(), || Err("no graphics card".to_owned()));
     name_gpu(&mut harness);
     assert!(!has_row(&harness));
     assert_eq!(harness.state().page().settings().playback, []);

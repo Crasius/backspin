@@ -4,8 +4,8 @@
 //! **Who writes a sidecar.** The recorder writes one only through [`write_new`], for a file it
 //! has just finished (a clip, a recording at its end, a recording a crash left without one), and
 //! [`write_new`] refuses a sidecar that exists. Every later change (title, tags, favourite,
-//! labels) is the app's, through [`update_sidecar`], and a trim of the clip's own video through
-//! [`super::replace_video`]; an add-on changes only its own copies, through
+//! labels) is the app's, through [`update_sidecar`], and a change of the clip's own video through
+//! [`super::cut_video`] and [`super::replace_video`]; an add-on changes only its own copies, through
 //! [`super::patch_copy`]. So the recorder never rewrites a sidecar the app edited, also not one
 //! it wrote itself a moment before. Every writer of an existing sidecar takes the clip's lock and
 //! changes the file as it is now (`library::lock`), never the copy its caller holds.
@@ -13,6 +13,7 @@
 //! **Who takes a name** for a new clip holds it until the clip stands there: [`name`].
 
 mod name;
+mod remote;
 
 use std::fs;
 use std::io;
@@ -25,6 +26,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 pub use name::ClipName;
+pub use remote::{Beside, add_remote};
 
 use super::lock::{self, ClipLock};
 use super::scan::wall_time;

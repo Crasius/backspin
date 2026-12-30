@@ -1,222 +1,59 @@
 //! The clips as add-ons see them ([`Library`]), in memory, and the thread that keeps them true and
 //! writes what add-ons change ([`Librarian`]).
 //!
-//! - **Cold until somebody asks.** Many hosts never need a clip (one beside a game reads what the
-//!   game says), so nothing is read at the start: the first call of [`Library::clips`] has them
-//!   read and waits for it. Until then a change is only told, never read: whoever asks later reads
-//!   the files as they are then. A clip that was saved is told by its id at any time
-//!   ([`ClipsChanged::saved`]).
+//! - **Held while somebody needs lists.** Many hosts never need a clip (one beside a game reads
+//!   what the game says), so nothing is read at the start: the first call of [`Library::clips`] has
+//!   them read and waits for it. Once no add-on is awake the list goes again
+//!   ([`Librarian::rest`]), and the few clips somebody still asks for are read each by itself
+//!   ([`Library::some`]).
 //! - **Reading** is a look into a list that never changes ([`Clips`]): a change makes a new list
 //!   that shares every clip with the old one. An add-on's question is answered on its own thread.
 //! - **Writing** goes through the clip's own lock (`bsp_store::library`), one change after the
 //!   other, so two changes of an add-on never pass each other.
-//! - **Who tells of a change**: the app names the clips it changed, the recorder names the clip
-//!   it saved, and what an add-on changed the librarian knows itself. A clip whose file is no
-//!   longer where it was (renamed, deleted) is looked for by a new scan, which reads only what
-//!   changed; one that was just saved by its id in the catalogue, for the word of it may come long
-//!   after the user gave it another name.
+//! - **What changed says the catalogue** (`bsp_store::library::catalogue`), whoever changed it: a
+//!   thread waits at the host's bell, and the librarian reads on from its last reading. It does so
+//!   while the list rests too, so an open view of a resting add-on still hears of its clips. Until
+//!   somebody asked for a clip, nobody has seen one and nothing is followed.
+//! - **A clip that was saved** is told by its id at any time ([`ClipsChanged::saved`]); it is
+//!   looked for by its id, for the word of it may come long after the user gave it another name.
 //!
-//! **A clip has a version** ([`Held::version`]), a new one whenever something the contract says of
-//! it is different: whoever knows a clip knows by a number whether it is still the same. An
-//! operation on many clips makes one new list.
+//! **A clip has a version** ([`Held::version`]). An operation on many clips makes one new list.
 //!
 //! It holds what the contract says of a clip and where its video lies, nothing else of the
 //! sidecar.
 //!
 //! **What a moment is called** and a title the app made are in the user's language, as everywhere
-//! in the app; the file keeps them in English. So another language reads all clips again. The
+//! in the app; the file keeps them in English. So another language reads the list again. The
 //! words of the games are read from their packages for the first language that is not English.
 
+mod clips;
 pub(crate) mod pictures;
 mod said;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 use std::thread;
 
 use backspin_contract::Blob;
-use backspin_contract::clip::{Clip, ClipId, Described};
-use backspin_contract::op::{ClipOp, Fault, FaultKind, Query};
+use backspin_contract::clip::{ClipId, Described};
+use backspin_contract::op::{ClipOp, Fault, FaultKind};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::t;
 use bsp_i18n::{Language, set_language};
 use bsp_model::clip::Sidecar;
-use bsp_store::library::catalogue::Catalogue;
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::{Bell, Catalogue, Listed, Mark, Reader, Reading};
 use bsp_store::library::{self, ClipEntry};
-use bsp_store::{AppPaths, settings_file};
 
+pub use self::clips::{Clips, Held, Library};
 pub(crate) use self::said::clip_of;
 use self::said::{described, held};
-use crate::collections;
 use crate::core::Telling;
-
-/// A clip and where its video lies.
-#[derive(Debug, PartialEq)]
-pub struct Held {
-    pub clip: Clip,
-    pub video: PathBuf,
-    /// Whether what was recorded of the mouse and the keys may be shown: not once the user took it
-    /// out of the clip, even while the file still lies there.
-    pub has_input: bool,
-    /// What its own file describes its moments and its session by; clips that say the same share it.
-    pub described: Arc<Described>,
-    /// Another one each time any of this changed (module doc).
-    pub version: u64,
-}
-
-/// The clips at one time, the newest first.
-#[derive(Default)]
-pub struct Clips {
-    list: Vec<Arc<Held>>,
-    at: HashMap<ClipId, usize>,
-    /// What they are described by together, put together when somebody asks first.
-    described: OnceLock<Described>,
-}
-
-impl Clips {
-    pub(crate) fn new(mut list: Vec<Arc<Held>>) -> Self {
-        list.sort_by_key(|held| std::cmp::Reverse((held.clip.created, held.clip.id)));
-        let at = list.iter().enumerate().map(|(at, held)| (held.clip.id, at)).collect();
-        Self { list, at, described: OnceLock::new() }
-    }
-
-    pub fn described(&self) -> &Described {
-        self.described.get_or_init(|| {
-            let mut all = Described::default();
-            let mut seen: HashSet<*const Described> = HashSet::new();
-            for own in self.list.iter().map(|held| &held.described) {
-                if !seen.insert(Arc::as_ptr(own)) {
-                    continue;
-                }
-                for kind in &own.kinds {
-                    if all.kinds.iter().all(|known| known.id != kind.id) {
-                        all.kinds.push(kind.clone());
-                    }
-                }
-                for words in &own.session {
-                    if !all.session.contains(words) {
-                        all.session.push(words.clone());
-                    }
-                }
-            }
-            all
-        })
-    }
-
-    pub fn get(&self, id: ClipId) -> Option<&Arc<Held>> {
-        self.at.get(&id).and_then(|&at| self.list.get(at))
-    }
-
-    pub fn of_game(&self, game: &str) -> impl Iterator<Item = &Arc<Held>> {
-        self.list.iter().filter(move |held| held.clip.game == game)
-    }
-
-    /// The clips a query names, for the add-on `addon`: a fact without an add-on before it is
-    /// its own.
-    pub fn find(&self, query: &Query, addon: &str) -> Vec<Clip> {
-        let fact = query
-            .fact
-            .as_ref()
-            .map(|name| if name.contains('/') { name.clone() } else { format!("{addon}/{name}") });
-        let fits = |clip: &Clip| {
-            query.game.as_ref().is_none_or(|game| clip.game == *game)
-                && query.from.is_none_or(|from| clip.created >= from)
-                && query.to.is_none_or(|to| clip.created <= to)
-                && query
-                    .tag
-                    .as_ref()
-                    .is_none_or(|tag| clip.tags.iter().any(|own| own.eq_ignore_ascii_case(tag)))
-                && (!query.only_favourites || clip.favourite)
-                && fact.as_ref().is_none_or(|fact| clip.facts.contains_key(fact))
-        };
-        let most = query.limit.map_or(usize::MAX, |limit| limit as usize);
-        let own = self.list.iter().filter(|held| fits(&held.clip)).take(most);
-        own.map(|held| held.clip.clone()).collect()
-    }
-}
-
-/// The clips as they are now, shared by every thread of the host.
-#[derive(Clone, Default)]
-pub struct Library(Arc<Shared>);
-
-#[derive(Default)]
-struct Shared {
-    now: Mutex<Now>,
-    loaded: Condvar,
-    /// Who reads them.
-    desk: OnceLock<Weak<Sender<Work>>>,
-}
-
-#[derive(Default)]
-enum Now {
-    /// Nobody asked for a clip yet.
-    #[default]
-    Cold,
-    /// Somebody waits for them.
-    Asked,
-    Known(Arc<Clips>),
-}
-
-impl Library {
-    /// The clips now; the first call has them read and waits for it (module doc). There are none
-    /// without a librarian, as while the host ends.
-    pub fn clips(&self) -> Arc<Clips> {
-        let mut now = self.now();
-        loop {
-            match &*now {
-                Now::Known(clips) => return Arc::clone(clips),
-                Now::Asked => {}
-                Now::Cold => {
-                    let desk = self.0.desk.get().and_then(Weak::upgrade);
-                    if desk.is_none_or(|desk| desk.send(Work::Load).is_err()) {
-                        return Arc::default();
-                    }
-                    *now = Now::Asked;
-                }
-            }
-            now = self.0.loaded.wait(now).unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    pub fn get(&self, id: ClipId) -> Option<Arc<Held>> {
-        self.clips().get(id).cloned()
-    }
-
-    /// A library of one clip with this video.
-    #[cfg(test)]
-    pub(crate) fn with(id: ClipId, video: PathBuf) -> Self {
-        let own = Self::default();
-        own.set(Clips::new(vec![Arc::new(Held {
-            clip: Clip { id, ..Clip::default() },
-            video,
-            has_input: true,
-            described: Arc::default(),
-            version: 0,
-        })]));
-        own
-    }
-
-    fn set(&self, clips: Clips) {
-        *self.now() = Now::Known(Arc::new(clips));
-        self.0.loaded.notify_all();
-    }
-
-    /// The clips, if somebody asked for them before; never waits.
-    pub(crate) fn known(&self) -> Option<Arc<Clips>> {
-        match &*self.now() {
-            Now::Known(clips) => Some(Arc::clone(clips)),
-            Now::Cold | Now::Asked => None,
-        }
-    }
-
-    fn now(&self) -> MutexGuard<'_, Now> {
-        self.0.now.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
+use crate::{Alive, collections};
 
 /// What the librarian says about the library.
 pub(crate) struct ClipsChanged {
@@ -231,9 +68,13 @@ pub(crate) struct ClipsChanged {
 }
 
 enum Work {
-    /// Somebody asks for the clips for the first time.
+    /// Somebody asks for the list.
     Load,
-    /// Reads these clips again; an empty list means all.
+    /// Nobody needs it any more.
+    Rest,
+    /// Somebody rang: there may be a step in the catalogue.
+    News,
+    /// Another program says that it changed these clips; an empty list means all.
     Look(Vec<ClipId>),
     /// The recorder wrote this new clip to that file.
     Saved(Telling, PathBuf),
@@ -260,18 +101,22 @@ enum Work {
 pub struct Librarian(Arc<Sender<Work>>);
 
 impl Librarian {
-    /// Starts the thread, which reads nothing yet. `heard` runs on it after every change.
+    /// Starts the thread, which reads nothing yet and has the catalogue open later. `heard` runs on
+    /// it after every change.
     pub(crate) fn start(
-        paths: AppPaths,
-        programs: PathBuf,
+        (paths, programs): (AppPaths, PathBuf),
         library: Library,
+        alive: Alive,
         heard: impl Fn(ClipsChanged) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (send, work) = channel();
         let send = Arc::new(send);
-        let _first = library.0.desk.set(Arc::downgrade(&send));
-        let desk = Desk::new(paths, programs, library, Box::new(heard));
+        library.is_read_by(Arc::downgrade(&send), paths.clone());
+        let mut desk = Desk::new(paths, Some(programs), library, Box::new(heard));
+        desk.rings = Some(Arc::downgrade(&send));
         thread::Builder::new().name("bsp-host-library".into()).spawn(move || {
+            // Dropped after the desk, which has the catalogue open.
+            let _last = alive;
             let mut desk = desk;
             desk.run(&work);
         })?;
@@ -280,6 +125,11 @@ impl Librarian {
 
     pub(crate) fn look(&self, clips: Vec<ClipId>) {
         self.send(Work::Look(clips));
+    }
+
+    /// Nobody needs the list of all clips now (module doc).
+    pub(crate) fn rest(&self) {
+        self.send(Work::Rest);
     }
 
     pub(crate) fn speak(&self, language: String) {
@@ -331,32 +181,64 @@ impl Librarian {
 
 pub(crate) struct Desk {
     paths: AppPaths,
-    /// Where the shipped packages lie.
-    programs: PathBuf,
+    /// Where the shipped packages lie; `None` in a process that knows its games by
+    /// itself (`crate::testing::Clips`).
+    programs: Option<PathBuf>,
     library: Library,
     heard: Box<dyn Fn(ClipsChanged) + Send>,
-    /// The last one given.
-    version: u64,
-    /// What the clips of the last scan and those since say of their moments, each once.
+    /// What the clips of the list say of their moments, each once.
     described: HashSet<Arc<Described>>,
+    /// Whom the bell of the catalogue wakes; a desk that is only asked needs none.
+    rings: Option<Weak<Sender<Work>>>,
+    /// The folders were looked at once: what somebody did to them while no program of ours ran.
+    has_looked: bool,
+    followed: Option<Followed>,
+}
+
+/// The catalogue the desk follows, since somebody asked for a clip first.
+struct Followed {
+    library: Arc<Catalogue>,
+    /// Where the last reading ended.
+    mark: Option<Mark>,
+    bell: Option<Arc<Bell>>,
+}
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        if let Some(bell) = &self.bell {
+            bell.silence();
+        }
+    }
 }
 
 impl Desk {
     pub(crate) fn new(
         paths: AppPaths,
-        programs: PathBuf,
+        programs: Option<PathBuf>,
         library: Library,
         heard: Box<dyn Fn(ClipsChanged) + Send>,
     ) -> Self {
-        Self { paths, programs, library, heard, version: 0, described: HashSet::new() }
+        Self {
+            paths,
+            programs,
+            library,
+            heard,
+            described: HashSet::new(),
+            rings: None,
+            has_looked: false,
+            followed: None,
+        }
     }
 
     fn run(&mut self, work: &Receiver<Work>) {
         for work in work {
             match work {
                 Work::Load => self.load(),
+                Work::Rest => self.rest(),
+                Work::News => self.tell_news(&[]),
                 Work::Look(clips) => {
                     self.look(&clips);
+                    self.tell_news(&clips);
                     self.tell(clips, false);
                 }
                 Work::Saved(telling, video) => {
@@ -377,25 +259,25 @@ impl Desk {
                     let _nobody_waits = done.send(());
                 }
                 Work::Touched(clip) => {
-                    self.look(&[clip]);
+                    self.tell_news(&[clip]);
                     self.tell(vec![clip], true);
                 }
                 Work::Speak(tag) => {
                     let own = Language::of_tag(&tag).unwrap_or(&bsp_i18n::LANGUAGES[0]);
-                    if self.speak(own) && !self.is_cold() {
-                        self.scan();
+                    if self.speak(own) && self.followed.is_some() {
+                        self.read_anew();
                         self.tell(Vec::new(), false);
                     }
                 }
                 Work::LearnGames => {
-                    if !self.is_cold() && self.learn_games() {
-                        self.scan();
+                    if self.followed.is_some() && self.learn_games() {
+                        self.read_anew();
                         self.tell(Vec::new(), false);
                     }
                 }
                 Work::Change { addon, op, done } => {
-                    self.load();
                     let (changed, result) = self.change(&addon, &op);
+                    self.tell_news(&changed);
                     if !changed.is_empty() {
                         self.tell(changed, true);
                     }
@@ -405,18 +287,146 @@ impl Desk {
         }
     }
 
-    /// Whether nobody asked for a clip yet (module doc).
-    fn is_cold(&self) -> bool {
+    /// Whether the list is not held (module doc).
+    fn is_let_go(&self) -> bool {
         self.library.known().is_none()
     }
 
-    /// Reads the clips for the first time. Nobody has to hear of it: who has seen a clip has asked
-    /// for them before.
-    fn load(&mut self) {
-        if self.is_cold() {
-            self.learn_games();
-            self.scan();
+    /// Reads the list when it is not held. Nobody has to hear of it: who has seen a clip was told of
+    /// every change since.
+    pub(crate) fn load(&mut self) {
+        if !self.is_let_go() {
+            return;
         }
+        if self.followed.is_none() {
+            self.learn_games();
+            let library = self.looked_at();
+            self.follow(library);
+        }
+        let reading = self.read(true);
+        self.put(&Clips::default(), &reading);
+    }
+
+    /// The catalogue as it is now, after the first look.
+    fn looked_at(&mut self) -> Arc<Catalogue> {
+        let library = Catalogue::now(&self.paths);
+        if !std::mem::replace(&mut self.has_looked, true) {
+            library.look();
+        }
+        library
+    }
+
+    fn rest(&mut self) {
+        self.library.rest();
+        self.described = HashSet::new();
+        if let Some(followed) = &self.followed {
+            followed.library.rest();
+        }
+    }
+
+    /// Follows `library` from its next reading on.
+    fn follow(&mut self, library: Arc<Catalogue>) {
+        // Before that reading, so no step falls between the two.
+        let bell = self.rings.clone().and_then(|desk| {
+            hear(&library, desk)
+                .inspect_err(|error| {
+                    tracing::warn!("The library's news come with the next question: {error}");
+                })
+                .ok()
+        });
+        self.followed = Some(Followed { library, mark: None, bell });
+    }
+
+    /// What the followed catalogue says since the last reading, or anew; none before somebody asked
+    /// for a clip. The user may have put the clips into another folder since.
+    fn read(&mut self, is_anew: bool) -> Reading {
+        let library = Catalogue::now(&self.paths);
+        match &self.followed {
+            None => return Reading::default(),
+            Some(own) if Arc::ptr_eq(&own.library, &library) => {}
+            Some(_) => self.follow(library),
+        }
+        let Some(own) = &mut self.followed else { return Reading::default() };
+        let reading = own.library.read(own.mark.filter(|_| !is_anew));
+        own.mark = reading.mark;
+        reading
+    }
+
+    /// Another program changed these clips and may not have said so in the catalogue: their files are
+    /// read again. For one that is not where it was, or none named, the folders are looked at.
+    pub(crate) fn look(&self, clips: &[ClipId]) {
+        let Some(own) = &self.followed else { return };
+        let video = |id: &ClipId| {
+            let clip = own.library.clip(bsp_model::ids::ClipId::from_u128(id.0))?;
+            Some(clip.entry.video_path)
+        };
+        let videos: Option<Vec<PathBuf>> = clips.iter().map(video).collect();
+        let videos = videos.filter(|videos| !videos.is_empty());
+        if !videos.is_some_and(|videos| own.library.written(&videos)) {
+            own.library.look();
+        }
+    }
+
+    /// Reads the list again where it is held: everything in it may be said otherwise now.
+    fn read_anew(&mut self) {
+        if !self.is_let_go() {
+            self.described.clear();
+            let reading = self.read(true);
+            self.take(&reading);
+        }
+    }
+
+    /// Takes what changed since the last reading and tells of it, without the clips `but`, of which
+    /// the caller tells.
+    pub(crate) fn tell_news(&mut self, but: &[ClipId]) {
+        let reading = self.read(false);
+        if reading.is_empty() {
+            return;
+        }
+        let mut changed = self.take(&reading);
+        if reading.is_whole && !changed.is_empty() {
+            return self.tell(Vec::new(), false);
+        }
+        changed.retain(|clip| !but.contains(clip));
+        if !changed.is_empty() {
+            self.tell(changed, false);
+        }
+    }
+
+    /// Takes a reading into the list, where it is held; the clips that are others now, or gone.
+    fn take(&mut self, reading: &Reading) -> Vec<ClipId> {
+        let own = |id: &bsp_model::ids::ClipId| ClipId(id.as_u128());
+        if let Some(known) = self.library.known() {
+            return self.put(&known, reading);
+        }
+        let named = reading.clips.iter().map(|clip| &clip.entry.id).chain(&reading.gone);
+        named.map(own).collect()
+    }
+
+    /// Makes the list of `known` and a reading; the clips that are others now, or gone.
+    fn put(&mut self, known: &Clips, reading: &Reading) -> Vec<ClipId> {
+        let new: Vec<Arc<Held>> = reading.clips.iter().map(|clip| self.held(known, clip)).collect();
+        let is_known =
+            |own: &Arc<Held>| known.get(own.clip.id).is_some_and(|before| Arc::ptr_eq(before, own));
+        let mut changed: Vec<ClipId> =
+            new.iter().filter(|own| !is_known(own)).map(|own| own.clip.id).collect();
+        let mut named: HashSet<ClipId> = new.iter().map(|own| own.clip.id).collect();
+        let gone = reading.gone.iter().map(|id| ClipId(id.as_u128()));
+        let gone: Vec<ClipId> = gone.filter(|id| known.get(*id).is_some()).collect();
+        named.extend(&gone);
+        changed.extend(gone);
+        let others = known.list.iter().filter(|own| !named.contains(&own.clip.id));
+        let list = if reading.is_whole {
+            changed.extend(others.map(|own| own.clip.id));
+            new
+        } else {
+            others.cloned().chain(new).collect()
+        };
+        if self.is_let_go() || !changed.is_empty() {
+            tracing::debug!("The library has {} clips.", list.len());
+            self.library.set(Clips::new(list));
+        }
+        changed
     }
 
     /// Says everything in `language` from now on; whether that is another one than before.
@@ -431,11 +441,12 @@ impl Desk {
     /// Reads the words of the games that are there now; whether there are other ones. In English
     /// a clip has them itself.
     fn learn_games(&self) -> bool {
+        let Some(programs) = &self.programs else { return false };
         if bsp_i18n::language().tag == bsp_i18n::LANGUAGES[0].tag {
             return false;
         }
         let before = bsp_games::generation();
-        let (_, problems) = bsp_games::load_installed(&self.paths, &self.programs);
+        let (_, problems) = bsp_games::load_installed(&self.paths, programs);
         for problem in problems {
             tracing::warn!("A game does not read: {problem}");
         }
@@ -446,36 +457,14 @@ impl Desk {
         (self.heard)(ClipsChanged { clips, is_ours, saved: None, telling: None });
     }
 
-    /// The folders as the settings have them now.
-    fn paths(&self) -> AppPaths {
-        self.paths.clone().with_storage(&settings_file::load(&self.paths).settings.storage)
-    }
-
-    pub(crate) fn scan(&mut self) {
-        let found = library::scan(&self.paths());
-        let known = self.library.known().unwrap_or_default();
-        self.described.clear();
-        let here = found.entries.iter().map(|entry| (entry, true));
-        let there = found.remote_only.iter().map(|entry| (entry, false));
-        let list: Vec<_> =
-            here.chain(there).map(|(entry, is_here)| self.held(&known, entry, is_here)).collect();
-        tracing::debug!("The library has {} clips.", list.len());
-        self.library.set(Clips::new(list));
-    }
-
     /// The clip as it is now; the very same one when nothing of it changed.
-    fn held(&mut self, known: &Clips, entry: &ClipEntry, is_here: bool) -> Arc<Held> {
-        let described = self.described(&entry.sidecar);
-        let mut new = held(entry, is_here, described);
-        if let Some(own) = known.get(new.clip.id) {
-            new.version = own.version;
-            if **own == new {
-                return Arc::clone(own);
-            }
+    fn held(&mut self, known: &Clips, clip: &Listed) -> Arc<Held> {
+        let described = self.described(&clip.entry.sidecar);
+        let new = held(&clip.entry, clip.is_here, described);
+        match known.get(new.clip.id) {
+            Some(own) if own.version == new.version => Arc::clone(own),
+            _ => Arc::new(new),
         }
-        self.version += 1;
-        new.version = self.version;
-        Arc::new(new)
     }
 
     /// What the clip's file describes it by, the one everybody has who says the same.
@@ -489,40 +478,14 @@ impl Desk {
         own
     }
 
-    /// Reads the clips again where they were; one that is not there any more, or was never known,
-    /// needs a scan.
-    pub(crate) fn look(&mut self, clips: &[ClipId]) {
-        let Some(known) = self.library.known() else { return };
-        let read = |id: &ClipId| {
-            let video = &known.get(*id)?.video;
-            library::read_listed(video).ok().filter(|entry| entry.id.as_u128() == id.0)
-        };
-        let read: Option<Vec<ClipEntry>> = clips.iter().map(read).collect();
-        match read {
-            Some(entries) if !entries.is_empty() => self.put(&entries),
-            _ => self.scan(),
-        }
-    }
-
-    /// Puts these entries in the place of the ones the library has of them.
-    fn put(&mut self, entries: &[ClipEntry]) {
-        let known = self.library.known().unwrap_or_default();
-        let new: Vec<_> = entries
-            .iter()
-            .map(|entry| self.held(&known, entry, entry.video_path.exists()))
-            .collect();
-        let ids: HashSet<ClipId> = new.iter().map(|held| held.clip.id).collect();
-        let kept = known.list.iter().filter(|held| !ids.contains(&held.clip.id)).cloned();
-        let list = kept.chain(new).collect();
-        self.library.set(Clips::new(list));
-    }
-
-    /// Takes a new clip in: one the recorder waits for the word of, or one the host made.
+    /// Tells of a new clip: one the recorder waits for the word of, or one the host made.
     fn add(&mut self, entry: &ClipEntry, telling: Option<Telling>) {
-        if !self.is_cold() {
-            self.put(std::slice::from_ref(entry));
+        let (id, library) = (ClipId(entry.id.as_u128()), Catalogue::now(&self.paths));
+        if library.clip(entry.id).is_none() {
+            // Its writer could not say so in the catalogue.
+            library.written(std::slice::from_ref(&entry.video_path));
         }
-        let id = ClipId(entry.id.as_u128());
+        self.tell_news(&[id]);
         let (is_ours, telling) = (telling.is_none(), telling.map(Arc::new));
         (self.heard)(ClipsChanged { clips: vec![id], is_ours, saved: Some(id), telling });
     }
@@ -540,13 +503,13 @@ impl Desk {
                 return (Vec::new(), Err(fault(FaultKind::Failed, text)));
             }
         };
-        let known = self.library.known().unwrap_or_default();
+        let library = self.looked_at();
         let mut changed = Vec::new();
         let mut result = Ok(());
         let mut left = 0;
         for id in &clips {
-            match change_one(&known, addon, op, *id) {
-                Ok(entry) => changed.extend(entry),
+            match change_one(&library, addon, op, *id) {
+                Ok(is_changed) => changed.extend(is_changed.then_some(*id)),
                 Err(fault) => {
                     left += 1;
                     result = result.and(Err(fault));
@@ -557,30 +520,36 @@ impl Desk {
             let (total, why) = (clips.len(), fault.text.as_str());
             fault.text = t!("clip.partly", done = total - left, total, why);
         }
-        if !changed.is_empty() {
-            self.put(&changed);
-        }
-        (changed.iter().map(|entry| ClipId(entry.id.as_u128())).collect(), result)
+        (changed, result)
     }
 }
 
-/// Changes one clip; `None` when it was so already.
-fn change_one(
-    known: &Clips,
-    addon: &str,
-    op: &ClipOp,
-    id: ClipId,
-) -> Result<Option<ClipEntry>, Fault> {
+/// Sends the desk news each time the host's bell of `library` rings, until the bell is silenced.
+fn hear(library: &Catalogue, desk: Weak<Sender<Work>>) -> io::Result<Arc<Bell>> {
+    let bell = Arc::new(library.bell(Reader::Host)?);
+    let own = Arc::clone(&bell);
+    thread::Builder::new().name("bsp-host-bell".into()).spawn(move || {
+        while own.wait().is_ok_and(|has_rung| has_rung) {
+            if desk.upgrade().is_none_or(|desk| desk.send(Work::News).is_err()) {
+                return;
+            }
+        }
+    })?;
+    Ok(bell)
+}
+
+/// Changes one clip; whether it was not so already.
+fn change_one(library: &Catalogue, addon: &str, op: &ClipOp, id: ClipId) -> Result<bool, Fault> {
     let gone = || fault(FaultKind::Missing, t!("why.gone"));
-    let video = &known.get(id).ok_or_else(gone)?.video;
-    let entry = library::read_listed(video).map_err(|_| gone())?;
+    let known = library.clip(bsp_model::ids::ClipId::from_u128(id.0)).ok_or_else(gone)?;
+    let entry = library::read_listed(&known.entry.video_path).map_err(|_| gone())?;
     let before = entry.sidecar.clone();
     let entry = match op {
         ClipOp::SetTitle { title, .. } => library::rename(&entry, title),
         _ => library::update_sidecar(&entry, |sidecar| apply(sidecar, addon, op, id)),
     };
     let entry = entry.map_err(|error| not_written(&error))?;
-    Ok((entry.sidecar != before).then_some(entry))
+    Ok(entry.sidecar != before)
 }
 
 /// Why a clip's files did not take a change, in the library's own words.
@@ -634,6 +603,8 @@ pub(crate) fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
 }
 
 #[cfg(test)]
+mod measure_tests;
+#[cfg(test)]
 mod tests {
     use bsp_model::clip::{ClipMarker, kinds};
     use bsp_model::collection::CollectionId;
@@ -644,7 +615,7 @@ mod tests {
     use crate::scratch::Scratch;
 
     /// A library of these clips.
-    fn desk(scratch: &Scratch, clips: &[u128]) -> Desk {
+    pub(super) fn desk(scratch: &Scratch, clips: &[u128]) -> Desk {
         let folder = scratch.paths.clips_dir().join("cs2");
         std::fs::create_dir_all(&folder).unwrap();
         for id in clips {
@@ -654,10 +625,21 @@ mod tests {
             std::fs::write(folder.join(format!("{id}.mp4")), [7]).unwrap();
         }
         let (paths, library) = (scratch.paths.clone(), Library::default());
-        let programs = PathBuf::new();
-        let mut desk = Desk::new(paths, programs, library, Box::new(|_| {}));
-        desk.scan();
+        let mut desk = Desk::new(paths, None, library, Box::new(|_| {}));
+        desk.load();
         desk
+    }
+
+    /// Reads what somebody wrote into the folders by hand.
+    fn look(desk: &mut Desk) {
+        Catalogue::now(&desk.paths).look();
+        desk.tell_news(&[]);
+    }
+
+    fn change(desk: &mut Desk, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
+        let done = desk.change(addon, op);
+        desk.tell_news(&[]);
+        done
     }
 
     fn tag(clips: &[u128]) -> ClipOp {
@@ -679,7 +661,7 @@ mod tests {
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/2.json")).unwrap();
         std::fs::remove_file(scratch.paths.clips_dir().join("cs2/2.mp4")).unwrap();
 
-        let (changed, result) = desk.change("tags", &tag(&[1, 2, 3]));
+        let (changed, result) = change(&mut desk, "tags", &tag(&[1, 2, 3]));
 
         assert_eq!(changed, [ClipId(1), ClipId(3)]);
         let gone = "Its files were moved or deleted outside Backspin.";
@@ -687,7 +669,7 @@ mod tests {
         assert_eq!(fault.kind, FaultKind::Missing);
         assert_eq!(fault.text, format!("2 of 3 clips are done. {gone}"));
         assert_eq!(desk.library.get(ClipId(3)).unwrap().clip.tags, ["best"]);
-        let alone = desk.change("tags", &tag(&[2])).1.unwrap_err();
+        let alone = change(&mut desk, "tags", &tag(&[2])).1.unwrap_err();
         assert_eq!(alone.text, gone, "one clip needs no count");
     }
 
@@ -702,7 +684,7 @@ mod tests {
             let fact = collections::filed(ids).map_or_else(Blob::default, |(_, fact)| fact);
             let values = vec![(ClipId(1), fact)];
             let op = ClipOp::SetFacts { name: "filed".to_owned(), values };
-            desk.change("organise", &op).1.unwrap();
+            change(&mut desk, "organise", &op).1.unwrap();
             let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
             clip.facts.get(collections::FILED).map(|fact| collections::of_fact(fact).ok().unwrap())
         };
@@ -731,7 +713,7 @@ mod tests {
         own.markers = vec![marker("headshot", 900), marker("unheard_of", 1_200)];
         own.kinds = kinds::describe(&own.markers[..1], &[]);
         std::fs::write(&file, serde_json::to_vec(&own).unwrap()).unwrap();
-        desk.scan();
+        look(&mut desk);
         let clip = desk.library.get(ClipId(1)).unwrap().clip.clone();
         let signs = clip.moments.iter().map(|own| Mark::of_icon(&own.icon.as_ref().unwrap().0));
         let expected = [Mark::RingWithDot, Mark::Plain].map(Some);
@@ -755,7 +737,7 @@ mod tests {
         }];
         own.kinds = kinds::describe(&own.markers, &[]);
         std::fs::write(&file, serde_json::to_vec(&own).unwrap()).unwrap();
-        desk.scan();
+        look(&mut desk);
         let clips = desk.library.clips();
         let kinds = &clips.described().kinds;
         let read = |id: &str| {
@@ -767,12 +749,21 @@ mod tests {
     }
 
     /// The library's thread over these clips, and what it says.
-    fn librarian(scratch: &Scratch) -> (Librarian, Library, Receiver<ClipsChanged>) {
+    pub(super) fn librarian(scratch: &Scratch) -> (Librarian, Library, Receiver<ClipsChanged>) {
         let (library, (says, said)) = (Library::default(), channel());
         let heard = move |changed| says.send(changed).unwrap();
-        let (paths, programs) = (scratch.paths.clone(), PathBuf::new());
-        let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
-        (librarian, library, said)
+        (starts(scratch, &library, heard), library, said)
+    }
+
+    fn starts(
+        scratch: &Scratch,
+        library: &Library,
+        heard: impl Fn(ClipsChanged) + Send + 'static,
+    ) -> Librarian {
+        let (alive, gone) = channel();
+        scratch.goes_after(gone);
+        let folders = (scratch.paths.clone(), PathBuf::new());
+        Librarian::start(folders, library.clone(), alive, heard).unwrap()
     }
 
     /// The recorder's word of a clip, whose answer nobody waits for.
@@ -781,7 +772,7 @@ mod tests {
     }
 
     /// Everything given to the librarian before is done.
-    fn all_is_done(librarian: &Librarian) {
+    pub(super) fn all_is_done(librarian: &Librarian) {
         let (done, is_done) = channel();
         librarian.after(move || done.send(()).unwrap());
         is_done.recv().unwrap();
@@ -826,8 +817,7 @@ mod tests {
             let is_there = |id| own.known().is_some_and(|clips| clips.get(id).is_some());
             says.send(changed.saved.map(|id| (id, is_there(id)))).unwrap();
         };
-        let (paths, programs) = (scratch.paths.clone(), PathBuf::new());
-        let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
+        let librarian = starts(&scratch, &library, heard);
         // The reading finds the clip, and only then the recorder's word of it is read.
         librarian.send(Work::Load);
         librarian.saved(word_of(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
@@ -859,8 +849,47 @@ mod tests {
         assert_eq!(told, [Some(ClipId(1))], "and nobody hears of one that is gone");
     }
 
+    /// Regression: from the first question on a host held every clip until its end, some 20 MB for
+    /// 5,000 of them, also with no add-on awake.
     #[test]
-    fn a_change_of_an_add_on_reads_the_clips_first() {
+    fn the_list_goes_when_nobody_needs_it_and_its_clips_are_told_and_read_all_the_same() {
+        let scratch = Scratch::new("rest");
+        drop(desk(&scratch, &[1, 2]));
+        let (librarian, library, said) = librarian(&scratch);
+        assert_eq!(library.clips().list.len(), 2);
+        let before = library.get(ClipId(1)).unwrap();
+
+        librarian.rest();
+        all_is_done(&librarian);
+        assert!(library.known().is_none(), "it went");
+        assert_eq!(library.get(ClipId(1)), Some(before.clone()), "and the clip is the same one");
+        assert!(library.known().is_none(), "one clip needs no list");
+
+        let entry = library::read_entry(&before.video).unwrap();
+        library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
+        assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
+        assert!(library.known().is_none(), "nor does the word of a change");
+        assert_ne!(library.get(ClipId(1)).unwrap().version, before.version);
+        assert_eq!(library.clips().list.len(), 2, "who needs the list has it again");
+    }
+
+    #[test]
+    fn what_another_program_does_to_a_clip_is_told_by_itself_and_in_the_list_by_then() {
+        let scratch = Scratch::new("elsewhere");
+        drop(desk(&scratch, &[1, 2]));
+        let (_librarian, library, said) = librarian(&scratch);
+        let video = library.get(ClipId(1)).unwrap().video.clone();
+        let renamed = library::rename(&library::read_entry(&video).unwrap(), "ace").unwrap();
+        assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
+        assert_eq!(library.get(ClipId(1)).unwrap().video, renamed.video_path);
+        let gone = library::delete_clips(std::slice::from_ref(&renamed), library::Trigger::Owner);
+        assert_eq!(gone.deleted, [renamed.id]);
+        assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
+        assert_eq!(library.get(ClipId(1)), None);
+    }
+
+    #[test]
+    fn a_change_of_an_add_on_is_there_for_whoever_asks_next() {
         let scratch = Scratch::new("cold-change");
         drop(desk(&scratch, &[1]));
         let (librarian, library, _said) = librarian(&scratch);
@@ -884,11 +913,11 @@ mod tests {
         let scratch = Scratch::new("versions");
         let mut desk = desk(&scratch, &[1, 2, 3]);
         let before = versions(&desk);
-        desk.scan();
-        desk.look(&[ClipId(1)]);
+        look(&mut desk);
+        desk.read_anew();
         assert_eq!(versions(&desk), before);
 
-        desk.change("tags", &tag(&[2])).1.unwrap();
+        change(&mut desk, "tags", &tag(&[2])).1.unwrap();
 
         let after = versions(&desk);
         let is_same: Vec<bool> = before.iter().zip(&after).map(|(a, b)| a == b).collect();

@@ -8,9 +8,9 @@
 //!
 //! - **The uploader's half:** [`layout_to_store`] walks the local file and binds the layout to
 //!   the copy's identity ([`identity_of`]: the `ETag` without its quotes), which is the
-//!   identity [`RemoteSource`](super::RemoteSource) has. It runs after the copy is verified,
-//!   since the binding says "the object holds these bytes", and the bytes go up as the object
-//!   [`layout_object`] names.
+//!   identity a reader of its [`Stream`](super::Stream) gives the source. It runs after the copy is
+//!   verified, since the binding says "the object holds these bytes", and the bytes go up as the
+//!   object [`layout_object`] names.
 //! - **The app's half:** [`fetch_layout`] reads that object, whole, with ranged requests under
 //!   the `ETag` its own `stat` returned. No layout object, or one that is not of this copy (an
 //!   older upload's), is `None`: the recording then opens by its walk, slower and still right.
@@ -35,7 +35,7 @@ pub fn layout_object(copy: &CloudCopy) -> Option<String> {
     copy.sibling(LAYOUT_EXTENSION)
 }
 
-/// The identity of the object `copy` records, as its remote source has it.
+/// The identity of the object `copy` records, as the source of its stream has it.
 pub fn identity_of(copy: &CloudCopy) -> Option<SourceIdentity> {
     SourceIdentity::new(bare_etag(&copy.etag).as_bytes())
 }

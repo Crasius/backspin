@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use bsp_gpu::{GpuDevice, GpuError};
+use bsp_gpu::{Fence, GpuDevice, GpuError};
 use bsp_model::time::TimeSpan;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Texture2D};
@@ -89,7 +89,7 @@ impl Kept {
         let page = copy(interface)?;
         let pictures =
             films.iter().map(|film| copy(&film.content)).collect::<Result<Vec<_>, _>>()?;
-        gpu.catch_up(PATIENCE)?;
+        Fence::new(gpu)?.catch_up(gpu, PATIENCE)?;
         let software = Card::of(&*bsp_gpu::software_device()?);
         let mut tree = Tree::new(&software, HWND(*window as *mut _), Layer::Upper)?;
         let surface = |copy: &Readback, alpha| surface(tree.device(), &software, copy, alpha);

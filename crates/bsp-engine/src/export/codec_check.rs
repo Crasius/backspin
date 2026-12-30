@@ -8,9 +8,9 @@
 
 use std::path::Path;
 
-use bsp_decode::{DecodeError, Decoder, EVERY, Gpu, Output};
-use bsp_gpu::{AdapterChoice, ColourRange, Composer, Composition, GpuDevice, Layer};
-use bsp_media::{Frame, Plane, VideoConfig};
+use bsp_decode::{DecodeError, Decoded, Decoder, Gpu, Room};
+use bsp_gpu::{AdapterChoice, Colour, Composer, Composition, GpuDevice, Layer};
+use bsp_media::{Frame, FrameData, Plane, VideoConfig};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{GpuChoice, RateControl};
 use bsp_model::time::Clock;
@@ -26,8 +26,6 @@ const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
 /// A quarter of a second: past every encoder's and decoder's queue.
 const FRAMES: usize = 15;
-/// How many frames the decoder holds at once (as `super::pass`).
-const IN_FLIGHT: usize = 4;
 /// How far a flat quarter's brightness may come back off, in code values of 255. Ours: at this
 /// bitrate an encoder leaves flat areas within one or two; the frames differ by [`STEP`].
 const TOLERANCE: u8 = 5;
@@ -81,7 +79,7 @@ fn record(
         let file = folder.join(format!("codec-check-{}", std::process::id()));
         let packets = Packets::into_spool((file, codec, FRAMES), files, turn)?;
         let size = FrameSize::new(WIDTH, HEIGHT);
-        let whole = Composition::whole(size, size, ColourRange::Limited);
+        let whole = Composition::whole(size, size, Colour::RECORDED);
         let mut composer = Composer::new(card.device(), whole)?;
         for frame in 0..FRAMES {
             paint(card.device(), &mut composer, frame)?;
@@ -91,7 +89,7 @@ fn record(
                 (clock, turn),
             )?;
         }
-        stage.finish(&packets, turn)?;
+        stage.finish(&packets, (clock, turn))?;
         Ok((config, packets.finish()?))
     })
 }
@@ -103,32 +101,23 @@ fn play(
 ) -> Result<(), CheckError> {
     let failed = |error: DecodeError| CheckError::Playback(error.into());
     let gpu = Gpu::of(AdapterChoice::of_setting(adapter)).map_err(failed)?;
-    let mut decoder = Decoder::textures(&gpu, config, IN_FLIGHT).map_err(failed)?;
+    // Each picture is read back before the next one is decoded.
+    let room = Room { held: 1, is_reordered: false };
+    let mut decoder = Decoder::open(&gpu, config, room).map_err(failed)?;
     decoder.prime().map_err(failed)?;
-    let mut next = 0;
-    let mut check = |output: Output| {
-        let Some(frame) = output.into_host().map_err(failed)? else { return Ok(()) };
-        let is_good = usize::try_from(frame.pts()) == Ok(next) && is_same(&frame, next);
-        if !is_good {
-            return Err(CheckError::Picture(next));
+    for index in 0..FRAMES {
+        if index >= recorded.samples().len() {
+            return Err(CheckError::Picture(index));
         }
-        next += 1;
-        Ok(())
-    };
-    for index in 0..recorded.samples().len() {
         let sample = recorded.read(index).map_err(ExportError::Write);
-        let mut sample = sample.map_err(CheckError::Playback)?.to_vec();
-        decoder
-            .send(&mut sample, i64::try_from(index).unwrap_or(i64::MAX), EVERY)
-            .map_err(failed)?;
-        while let Some(output) = decoder.receive(EVERY).map_err(failed)? {
-            check(output)?;
+        let sample = sample.map_err(CheckError::Playback)?.to_vec();
+        let frame = decoder.send(&FrameData::of(index, sample), true).map_err(failed)?;
+        let frame = frame.map(Decoded::into_host).transpose().map_err(failed)?;
+        if !frame.is_some_and(|frame| is_same(&frame, index)) {
+            return Err(CheckError::Picture(index));
         }
     }
-    while let Some(output) = decoder.drain(EVERY).map_err(failed)? {
-        check(output)?;
-    }
-    if next == FRAMES { Ok(()) } else { Err(CheckError::Picture(next)) }
+    Ok(())
 }
 
 /// The brightness of `quarter` (top left, top right, bottom left, bottom right) in `frame`,

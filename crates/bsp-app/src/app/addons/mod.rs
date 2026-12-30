@@ -17,7 +17,7 @@
 //!   stopped from the clip's menu ([`Addons::stop_job`]); a storage's own uploads are no jobs
 //!   of the app's and pause only as a whole.
 //! - **Streams** (`stream`): [`Streamer::open`] on a worker turns a clip's copy into the
-//!   player's byte source over the storage's data pipes.
+//!   player's byte source over the files the storage writes.
 //! - **A trim of a clip only on its copy** (`trim`): the app's own job over a storage's fetch, the
 //!   editor's save on this PC, the storage's upload and its removal.
 //! - **Moving clips away** (`moving`): from a storage to another one, to this PC or into a folder:

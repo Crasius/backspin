@@ -43,7 +43,7 @@ use backspin_contract::view::Picture;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::Clock;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::{ClipEntry, ClipName, read_listed};
+use bsp_store::library::{ClipEntry, ClipName, is_anothers};
 
 pub use cancel::Cancel;
 
@@ -114,9 +114,7 @@ fn failed(text: &str, error: &dyn std::fmt::Display) -> Fault {
 /// Whether what a worker made is of `clips`: it is not known once another clip has the name of one
 /// of them (module doc).
 fn is_of(clips: &[ClipEntry]) -> Result {
-    let is_another =
-        |clip: &ClipEntry| read_listed(&clip.video_path).is_ok_and(|now| now.id != clip.id);
-    if clips.iter().any(is_another) {
+    if clips.iter().any(|clip| is_anothers(&clip.video_path, clip.id)) {
         let text = "A clip got another name while its video was read. Try it again";
         return Err(fault(FaultKind::Failed, text));
     }

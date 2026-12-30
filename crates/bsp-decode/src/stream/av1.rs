@@ -1,11 +1,12 @@
 //! The AV1 side of `super`: frames, tiles and the eight reference slots of the stream.
 
-use bsp_media::MediaError;
 use bsp_media::codec::av1::frame::{FilmGrain, FrameHeader, FrameHeaders, Header, SLOTS, Tiles};
 use bsp_media::codec::av1::{
-    Chroma, OBU_FRAME, OBU_FRAME_HEADER, OBU_SEQUENCE_HEADER, OBU_TILE_GROUP, Obu, Sequence, obus,
+    Chroma, OBU_FRAME, OBU_FRAME_HEADER, OBU_SEQUENCE_HEADER, OBU_TILE_GROUP, Obu, Sequence,
+    SequenceInfo, obus,
 };
 use bsp_media::codec::bits::Bits;
+use bsp_media::{MediaError, still};
 
 use super::{
     Parameters, Picture, Slice, Step, StreamError, byte, flags, free_slot, range_in, represented,
@@ -77,15 +78,14 @@ impl Av1Stream {
             }
             match obu.kind {
                 OBU_SEQUENCE_HEADER => self.change_sequence(obu.payload)?,
-                // Between a header and its last tile it is a copy of that header.
-                OBU_FRAME_HEADER if self.open.is_none() => {
-                    steps.extend(self.header(&obu)?.0.map(Step::Show));
+                OBU_FRAME_HEADER | OBU_FRAME if self.open.is_some() => {
+                    return Err(MediaError::Malformed("AV1 frame inside another").into());
                 }
-                OBU_FRAME if self.open.is_none() => {
+                OBU_FRAME_HEADER => steps.extend(self.header(&obu)?.0.map(Step::Show)),
+                OBU_FRAME => {
                     let (_, rest) = self.header(&obu)?;
                     self.tiles(sample, rest)?;
                 }
-                OBU_FRAME => return Err(MediaError::Malformed("AV1 frame inside another").into()),
                 OBU_TILE_GROUP => self.tiles(sample, obu.payload)?,
                 _ => {}
             }
@@ -115,13 +115,15 @@ impl Av1Stream {
             || point.is_none_or(|point| point.holds(obu.layer()))
     }
 
-    /// A sequence header inside the stream, of the same pictures.
+    /// A sequence header inside the stream, of the same pictures in the same colours.
     fn change_sequence(&mut self, payload: &[u8]) -> Result<(), StreamError> {
         let sequence = Sequence::read(payload)?;
         let (new, old) = (&sequence.info, &self.headers.sequence().info);
-        let is_same = (new.max_width, new.max_height, new.bit_depth, new.chroma)
-            == (old.max_width, old.max_height, old.bit_depth, old.chroma);
-        if !is_same {
+        let shape = |info: &SequenceInfo| {
+            let colour = (still::matrix(info.color), info.full_range);
+            (info.max_width, info.max_height, info.bit_depth, info.chroma, colour)
+        };
+        if shape(new) != shape(old) {
             return Err(Refusal::Changes.into());
         }
         self.headers.set_sequence(sequence);

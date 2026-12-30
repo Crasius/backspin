@@ -17,4 +17,4 @@ mod session;
 mod submit;
 
 pub use frame::download;
-pub(crate) use session::D3d11Session;
+pub(crate) use session::{D3d11Session, full_chroma};

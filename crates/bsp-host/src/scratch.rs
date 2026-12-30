@@ -1,12 +1,16 @@
 //! Folders of a user for one test, removed when it ends.
 
+use std::cell::RefCell;
+use std::convert::Infallible;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 
 use bsp_store::AppPaths;
 
 pub(crate) struct Scratch {
     pub(crate) paths: AppPaths,
     root: PathBuf,
+    after: RefCell<Vec<Receiver<Infallible>>>,
 }
 
 impl Scratch {
@@ -17,12 +21,26 @@ impl Scratch {
         for folder in [&config, &local, &clips] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        Self { paths: AppPaths::new(config, local, clips), root }
+        Self { paths: AppPaths::new(config, local, clips), root, after: RefCell::default() }
+    }
+
+    /// The folders stay until the last [`crate::Alive`] of `gone` is.
+    pub(crate) fn goes_after(&self, gone: Receiver<Infallible>) {
+        self.after.borrow_mut().push(gone);
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _left = std::fs::remove_dir_all(&self.root);
+        // A test that fails says that, and not what it left.
+        if std::thread::panicking() {
+            let _left = std::fs::remove_dir_all(&self.root);
+            return;
+        }
+        for gone in self.after.take() {
+            let _nobody = gone.recv();
+        }
+        let gone = std::fs::remove_dir_all(&self.root);
+        gone.expect("the test ended everything that has a file of its folder open");
     }
 }

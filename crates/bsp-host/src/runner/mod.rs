@@ -34,7 +34,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::thread;
+use std::{slice, thread};
 
 use backspin_contract::area::is_inside;
 use backspin_contract::clip::{Clip, ClipId};
@@ -52,6 +52,7 @@ use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::{Limits, thread_time};
 
+use crate::Alive;
 use crate::core::{Event, Guests, STORAGE, Stored, is_for_a_point};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
@@ -90,6 +91,8 @@ pub(crate) struct Shared {
     pub(crate) world: World,
     #[cfg(feature = "test-support")]
     pub(crate) native: Option<crate::testing::Natives>,
+    /// The code of an add-on is a file, which its thread has open.
+    pub(crate) alive: Alive,
 }
 
 impl Shared {
@@ -213,15 +216,18 @@ impl Run {
                 Answer::Offset(utc_offset_minutes_at(WallTime::from_unix_millis(at.0)))
             }
             Question::Clip(id) => {
-                Answer::Clip(clips().get(id).map(|held| Box::new(held.clip.clone())))
+                let clip = self.shared.library.get(id);
+                Answer::Clip(clip.map(|held| Box::new(held.clip.clone())))
             }
             Question::Clips(query) => Answer::Clips(clips().find(&query, &self.package.id)),
             Question::Described => Answer::Described(Box::new(clips().described().clone())),
             Question::OnWall { wall, first, count } => {
                 let wall = self.walls.wall(wall);
-                Answer::OnWall(
-                    wall.map(|wall| wall.clips(&clips(), first, count)).unwrap_or_default(),
-                )
+                let clips = wall.map(|wall| {
+                    let clips = self.shared.library.some(wall.part(first, count));
+                    wall.clips(&clips, first, count)
+                });
+                Answer::OnWall(clips.unwrap_or_default())
             }
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(&name)),
@@ -237,7 +243,8 @@ impl Run {
             }
             Question::Plays { clip, account } => {
                 let own = (self.package.id.as_str(), account.as_str());
-                Answer::Plays(plays(&self.shared.paths, clips().get(clip).map(|held| &**held), own))
+                let clip = self.shared.library.get(clip);
+                Answer::Plays(plays(&self.shared.paths, clip.as_deref(), own))
             }
             Question::Guests(region) => Answer::Guests(self.guests(&region)),
             Question::AboutInput(clip) => {
@@ -583,9 +590,9 @@ fn clips_for(about: &About, library: &Library) -> Arc<Clips> {
         | About::Shown(_)
         | About::Wall
         | About::Own(_) => Arc::default(),
-        About::Clip(_) | About::Clips(_) | About::Library(_) | About::Frames { .. } => {
-            library.clips()
-        }
+        About::Clip(id) | About::Frames { clip: id, .. } => library.some(slice::from_ref(id)),
+        About::Clips(ids) => library.some(ids),
+        About::Library(_) => library.clips(),
     }
 }
 

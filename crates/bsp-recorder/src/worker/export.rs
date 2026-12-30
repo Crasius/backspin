@@ -99,8 +99,7 @@ pub(crate) fn failure(error: &ExportError) -> ExportFailure {
 const fn undecodable(error: DecodeError) -> Undecodable {
     match error {
         DecodeError::NoAdapter => Undecodable::NoAdapter,
-        DecodeError::NoBackend { vendor } => Undecodable::NoBackend { vendor },
-        DecodeError::Runtime(_) => Undecodable::Driver,
+        DecodeError::Driver { version } => Undecodable::Driver { version },
         DecodeError::Refused { codec, full_chroma, bit_depth, why } => {
             let lacks = match why {
                 Refusal::Codec => DecodeLack::Codec,
@@ -109,14 +108,13 @@ const fn undecodable(error: DecodeError) -> Undecodable {
                 Refusal::Size => DecodeLack::Size,
                 Refusal::Chroma => DecodeLack::Chroma,
                 Refusal::Order => DecodeLack::Order,
-                Refusal::Grain => DecodeLack::Grain,
                 Refusal::Crop => DecodeLack::Crop,
                 Refusal::Changes => DecodeLack::Changes,
                 Refusal::Kind => DecodeLack::Kind,
             };
             Undecodable::Refused { codec, full_chroma, bit_depth, lacks }
         }
-        DecodeError::Failed { .. } => Undecodable::Failed,
+        DecodeError::Damaged | DecodeError::Failed { .. } => Undecodable::Failed,
     }
 }
 

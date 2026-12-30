@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::Scope;
 
+use bsp_media::FrameData;
 use bsp_model::clip::VideoCodec;
 
 use crate::export::ExportError;
@@ -184,7 +185,7 @@ fn ended_early() -> ExportError {
 
 /// The samples of a clip's part, from its keyframe on, read ahead of the decoder.
 pub(crate) struct Samples {
-    read: Taker<Vec<u8>>,
+    read: Taker<FrameData>,
     reading: Beside<()>,
 }
 
@@ -194,16 +195,16 @@ impl Samples {
         files: &'scope Scope<'scope, '_>,
         turn: &Turn<'_>,
     ) -> Result<Self, ExportError> {
-        let (samples, read) = lane::<Vec<u8>>(ROOM, turn);
+        let (samples, read) = lane::<FrameData>(ROOM, turn);
         let work = move || {
             for index in clip.key..=clip.last {
-                let mut sample = samples.spare().unwrap_or_default();
+                let mut data = samples.spare().unwrap_or_default();
                 if index == clip.key {
-                    clip.file.read_start(clip.video, index, &mut sample)?;
+                    clip.file.read_start(clip.video, index, &mut data)?;
                 } else {
-                    clip.file.read_sample(clip.video, index, &mut sample)?;
+                    clip.file.read_frame(clip.video, index, &mut data)?;
                 }
-                if !samples.put(sample) {
+                if !samples.put(data) {
                     break;
                 }
             }
@@ -212,13 +213,13 @@ impl Samples {
         Ok(Self { read, reading: Beside::start(files, "read", turn, work)? })
     }
 
-    /// The next one.
-    pub(crate) fn next(&self) -> Result<Vec<u8>, ExportError> {
+    /// What the next frame needs.
+    pub(crate) fn next(&self) -> Result<FrameData, ExportError> {
         self.read.take().ok_or_else(|| self.reading.failure())
     }
 
-    pub(crate) fn give_back(&self, sample: Vec<u8>) {
-        self.read.give_back(sample);
+    pub(crate) fn give_back(&self, data: FrameData) {
+        self.read.give_back(data);
     }
 }
 

@@ -1,14 +1,10 @@
-//! A storage's pipes, between the app and the engine the add-on host runs for an add-on that keeps
-//! clips elsewhere (`bsp_storage`): the control pipe with the messages of both sides, and per
-//! stream a data pipe with the clip's bytes. Both sides are ours and ship together, so this is no
-//! contract with anybody: an add-on says where its clips go in the contract's own words
-//! (`backspin_contract::storage`) and never hears of these.
-//!
-//! - [`message`]: the control pipe's JSON messages: status, slots, actions on a clip, streams. The
-//!   engine serves the pipe with [`StorageServer`] on [`storage_pipe_name`]; the app connects with
-//!   [`StorageClient`].
-//! - [`block`]: a data pipe: a request names a block of a track, the answer is a status and the
-//!   block's bytes ([`storage_data_pipe_name`], framed by [`crate::data`]).
+//! A storage's pipe, between the app and the engine the add-on host runs for an add-on that keeps
+//! clips elsewhere (`bsp_storage`), with the messages of both sides ([`message`]) as JSON: status,
+//! slots, actions on a clip, streams. The engine serves it with [`StorageServer`] on
+//! [`storage_pipe_name`]; the app connects with [`StorageClient`]. A clip's bytes never cross it:
+//! they lie in files both programs open (`message::stream`). Both sides are ours and ship together,
+//! so this is no contract with anybody: an add-on says where its clips go in the contract's own
+//! words (`backspin_contract::storage`) and never hears of these.
 //!
 //! **One number versions it** ([`VERSION`]), said by both in their first message: a window of the
 //! version before an update meets a host of the one after it, and says so instead of guessing.
@@ -24,9 +20,7 @@
 //! **Ids and kinds cross as text and numbers** and become the app's own types at the border: a
 //! clip's id is its 32 hex digits, a time is milliseconds since the Unix epoch, a size is bytes.
 
-pub mod block;
 pub mod message;
-mod wire;
 
 use std::io;
 
@@ -41,7 +35,7 @@ use crate::server::PipeServer;
 
 /// The number of these messages. It rises when one changes incompatibly; the programs of version
 /// 0.7 spoke 2.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// A storage's server of its control pipe.
 pub type StorageServer = PipeServer<StoragePipe>;
@@ -57,6 +51,8 @@ pub enum StoragePipe {}
 impl Protocol for StoragePipe {
     type Command = ToStorage;
     type Notice = FromStorage;
+    /// Our own limit: while a clip comes, its reader says a few dozen times a second where it is.
+    const COMMANDS: usize = 256;
 
     fn undecodable(reason: String) -> FromStorage {
         FromStorage::undecodable(reason)
@@ -68,15 +64,6 @@ impl Protocol for StoragePipe {
 pub fn storage_pipe_name(id: &str) -> io::Result<String> {
     checked(id)?;
     Ok(format!(r"\\.\pipe\{}-Addon.{id}.{}", named(), platform::current_user_name()?))
-}
-
-/// `\\.\pipe\Backspin-AddonData.<id>.<stream>.<track>.<user name>`: the data pipe of one track
-/// of open stream `stream` of the storage `id`. Each track has its own, so a late block of sound
-/// never holds back a block of picture.
-pub fn storage_data_pipe_name(id: &str, stream: u32, track: u32) -> io::Result<String> {
-    checked(id)?;
-    let user = platform::current_user_name()?;
-    Ok(format!(r"\\.\pipe\{}-AddonData.{id}.{stream}.{track}.{user}", named()))
 }
 
 /// The marker of whoever looks after the storage `id` (`crate::SingleInstance::acquire`): one per

@@ -137,10 +137,8 @@ pub enum ExportFailure {
 pub enum Undecodable {
     /// The adapter to decode on is not there.
     NoAdapter,
-    /// A GPU of a vendor without a decoder of ours (its PCI vendor id).
-    NoBackend { vendor: u32 },
-    /// The vendor's decoder runtime is missing or too old: the driver.
-    Driver,
+    /// The card's driver, by its version, is known to decode wrong.
+    Driver { version: u64 },
     /// The decoder does not take the stream: `lacks` names the part.
     Refused { codec: VideoCodec, full_chroma: bool, bit_depth: u8, lacks: DecodeLack },
     /// The decoder failed on the way.
@@ -158,7 +156,6 @@ pub enum DecodeLack {
     Size,
     Chroma,
     Order,
-    Grain,
     Crop,
     Changes,
     Kind,

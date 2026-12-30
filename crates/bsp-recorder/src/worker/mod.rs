@@ -10,11 +10,12 @@
 //! - **Beside a game.** The process tunes itself as the recorder does ([`bsp_process::tune`]):
 //!   below-normal priority and the CPU sets of the cache domain without V-Cache; `bsp-gpu` puts its device
 //!   into the below-normal GPU class. So the game's frames go first, and the recorder's (PL-07).
-//! - **The words** are read on a thread of its own (`bsp-worker-stdin`), which hands the jobs on and gives
-//!   the others to the [`Control`] of the job they name. It is not joined: it sleeps in a read that only
-//!   the other side ends.
+//! - **The words** are read on a thread of its own (`bsp-worker-stdin`), which hands the jobs on, each with
+//!   its [`Control`] as things stand for it, and gives the others to the control of the job they name. It
+//!   is not joined: it sleeps in a read that only the other side ends.
 //! - **The graphics card** is the one the settings name when a job begins; its vendor's native SDK
-//!   encodes. Between two exports its empty device alone stays open ([`IdleCard`]).
+//!   encodes. Between two exports its empty device alone stays open ([`IdleCard`]); a job of another kind
+//!   does not take it and leaves none.
 
 pub mod export;
 pub mod media;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
 use bsp_engine::export::{Control, IdleCard};
-use bsp_ipc::{JobNotice, Line, ToWorker, WORKER_ARG};
+use bsp_ipc::{Asked, JobNotice, Line, Standing, ToWorker, WORKER_ARG};
 use bsp_store::{AppPaths, settings_file};
 
 /// Whether `args`, those of a start, ask for a worker.
@@ -56,19 +57,18 @@ pub fn run() -> ExitCode {
     for Job { number, asks, control } in jobs {
         let mut notices = Notices { job: number, out: &mut out };
         match asks {
-            ToWorker::Export(job) => {
+            Asked::Export(job) => {
                 let on = (card(), &mut idle);
                 let last = export::make(job, on, &control, &mut |notice| notices.tell(&notice));
                 notices.tell(&last);
             }
-            ToWorker::Media(job) => {
+            Asked::Media(job) => {
+                idle = IdleCard::default();
                 let card = card();
                 let watch = (card.as_ref(), &*control);
                 let last = media::make(&job, watch, &mut |notice| notices.tell(&notice));
                 notices.tell(&last);
             }
-            // Words to a job, which the thread at the input keeps.
-            ToWorker::Cancel | ToWorker::Pause | ToWorker::Resume => {}
         }
     }
     ExitCode::SUCCESS
@@ -77,7 +77,7 @@ pub fn run() -> ExitCode {
 /// A job, as the thread that hears it hands it on.
 struct Job {
     number: u64,
-    asks: ToWorker,
+    asks: Asked,
     control: Arc<Control>,
 }
 
@@ -95,8 +95,13 @@ fn listen(input: impl BufRead, give: &Sender<Job>) {
             (ToWorker::Pause, Some(control)) => control.pause(),
             (ToWorker::Resume, Some(control)) => control.resume(),
             (ToWorker::Cancel | ToWorker::Pause | ToWorker::Resume, None) => {}
-            (asks, _) => {
+            (ToWorker::Job { asks, stands }, _) => {
                 let control = Arc::new(Control::new());
+                match stands {
+                    Standing::Running => {}
+                    Standing::Paused => control.pause(),
+                    Standing::Cancelled => control.cancel(),
+                }
                 last = Some((number, Arc::clone(&control)));
                 if give.send(Job { number, asks, control }).is_err() {
                     break;
@@ -135,8 +140,8 @@ mod tests {
         said.iter().map(|said| text(said) + "\r\n").collect()
     }
 
-    fn export() -> ToWorker {
-        ToWorker::Export(ExportJob {
+    fn export() -> Asked {
+        Asked::Export(ExportJob {
             source: r"C:\Clips\clip.mp4".into(),
             destination: r"C:\Clips\new.mp4".into(),
             range: None,
@@ -146,16 +151,20 @@ mod tests {
         })
     }
 
+    fn job(stands: Standing) -> ToWorker {
+        ToWorker::Job { asks: export(), stands }
+    }
+
     #[test]
     fn a_word_reaches_the_job_it_names_and_no_other_and_the_inputs_end_reaches_the_last() {
         let said = [
-            (1, export()),
+            (1, job(Standing::Running)),
             (1, ToWorker::Pause),
-            (2, export()),
+            (2, job(Standing::Running)),
             // Both crossed the result of the first job.
             (1, ToWorker::Resume),
             (1, ToWorker::Cancel),
-            (3, export()),
+            (3, job(Standing::Running)),
             (3, ToWorker::Pause),
             (3, ToWorker::Resume),
         ];
@@ -172,11 +181,27 @@ mod tests {
         assert_eq!(heard, [(1, true, false), (2, false, false), (3, false, true)]);
     }
 
+    /// Whoever takes the job sees it as it stands: nothing of it begins before a word said earlier.
+    #[test]
+    fn a_job_that_was_paused_or_cancelled_before_it_came_comes_so() {
+        let (give, jobs) = channel();
+        let said = [(1, Standing::Paused), (2, Standing::Cancelled), (3, Standing::Running)];
+        let said = said.map(|(number, stands)| (number, job(stands)));
+        listen(lines(&said).as_bytes(), &give);
+        drop(give);
+        let heard: Vec<_> = jobs
+            .iter()
+            .map(|job| (job.number, job.control.is_paused(), job.control.is_cancelled()))
+            .collect();
+        // The input's end cancels the last.
+        assert_eq!(heard, [(1, true, false), (2, false, true), (3, false, true)]);
+    }
+
     #[test]
     fn a_line_that_is_none_ends_the_worker_so_nobody_waits_for_its_answer() {
         let (give, jobs) = channel();
-        let said =
-            lines(&[(1, export())]) + "a job of another version\n" + &lines(&[(2, export())]);
+        let one = |number| lines(&[(number, job(Standing::Running))]);
+        let said = one(1) + "a job of another version\n" + &one(2);
         listen(said.as_bytes(), &give);
         drop(give);
         let heard: Vec<_> =

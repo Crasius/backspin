@@ -117,33 +117,35 @@ pub struct KeyStore {
 impl KeyStore {
     /// The store of the user's targets, of this profile (`bsp_model::profile`).
     pub fn owner() -> Self {
-        Self {
-            root: format!("{}/cloud", bsp_model::profile::named()),
-            #[cfg(any(test, feature = "test-support"))]
-            memory: None,
-        }
+        Self::at(format!("{}/cloud", bsp_model::profile::named()))
     }
 
     /// The store of the secrets of the platform's add-on `id`, of this profile.
     pub fn of_addon(id: &str) -> Self {
-        Self { root: format!("{}/addon/{id}", bsp_model::profile::named()), ..Self::owner() }
+        Self::at(format!("{}/addon/{id}", bsp_model::profile::named()))
+    }
+
+    fn at(root: String) -> Self {
+        Self {
+            root,
+            #[cfg(any(test, feature = "test-support"))]
+            memory: None,
+        }
     }
 
     /// The store the storages kept their secrets in before they were add-ons: the user's
     /// ([`Self::owner`]), or in memory beside this one.
     #[must_use]
     pub fn before(&self) -> Self {
-        Self {
-            #[cfg(any(test, feature = "test-support"))]
-            memory: self.memory.clone(),
-            ..Self::owner()
-        }
+        let mut before = self.clone();
+        before.root = Self::owner().root;
+        before
     }
 
     /// A store under a root of a test's own.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests(root: &str) -> Self {
-        Self { root: root.to_owned(), memory: None }
+        Self::at(root.to_owned())
     }
 
     /// An empty store in this process's memory, shared by its clones (module doc).

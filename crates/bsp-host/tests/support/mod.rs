@@ -139,7 +139,11 @@ pub fn write_package(folder: &Path, id: &str, wasm: &[u8], setup: Setup) -> Pack
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let _left = fs::remove_dir_all(&self.root);
+        let gone = fs::remove_dir_all(&self.root);
+        // A test that fails says that, and not what it left.
+        if !std::thread::panicking() {
+            gone.expect("the test ended everything that has a file of its folder open");
+        }
     }
 }
 
@@ -245,6 +249,13 @@ impl App {
             }
             _ => None,
         })
+    }
+
+    /// The same for one that may be so already: what this app heard of it so far counts too.
+    pub fn stands(&self, addon: &str, is_it: impl Fn(&AddonState) -> bool) -> AddonState {
+        let is_so = |own: &&AddonState| own.package.id == addon && is_it(own);
+        let known = self.addons.borrow().iter().find(is_so).cloned();
+        known.unwrap_or_else(|| self.state(addon, is_it))
     }
 
     pub fn show(&self, view: u64, addon: &str, contribution: &str, about: About) {

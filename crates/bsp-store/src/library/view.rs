@@ -2,20 +2,27 @@
 //! the copies use per add-on target ([`storage_by_target`]). The caller computes them once per
 //! scan, not per frame (RS-PERF-01).
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipKind;
 use bsp_model::game::GameId;
+use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::ClipEntry;
 
-/// Newest first by creation time; the id breaks ties, so the order is stable across scans.
+/// What clips are sorted by to stand newest first by creation time; the id breaks ties, so the
+/// order is stable across readings.
+pub fn newest_first(entry: &ClipEntry) -> Reverse<(WallTime, ClipId)> {
+    Reverse((entry.sidecar.created, entry.id))
+}
+
 pub fn sort_newest_first(entries: &mut [ClipEntry]) {
-    entries.sort_by_key(|e| Reverse((e.sidecar.created, e.id)));
+    entries.sort_by_key(newest_first);
 }
 
 /// Count and bytes of one kind.
@@ -63,9 +70,9 @@ impl GameUsage {
 }
 
 /// Storage per game and kind, the largest game first.
-pub fn storage_by_game(entries: &[ClipEntry]) -> Vec<GameUsage> {
+pub fn storage_by_game<E: Borrow<ClipEntry>>(entries: &[E]) -> Vec<GameUsage> {
     let mut usage: HashMap<&GameId, GameUsage> = HashMap::new();
-    for entry in entries {
+    for entry in entries.iter().map(Borrow::borrow) {
         let game = &entry.sidecar.game;
         usage
             .entry(game)
@@ -102,12 +109,12 @@ pub struct TargetUsage {
 
 /// What the copies of `entries` use per add-on and target, the largest first; `is_here` says
 /// whether a clip's video is on this PC (a clip of `LibraryScan::remote_only` is not).
-pub fn storage_by_target(
-    entries: &[ClipEntry],
+pub fn storage_by_target<E: Borrow<ClipEntry>>(
+    entries: &[E],
     is_here: impl Fn(&ClipEntry) -> bool,
 ) -> Vec<TargetUsage> {
     let mut usage: HashMap<(&AddonId, &str), (TargetUsage, WallTime)> = HashMap::new();
-    for entry in entries {
+    for entry in entries.iter().map(Borrow::borrow) {
         let here = is_here(entry);
         for copy in &entry.sidecar.copies {
             let slot = usage.entry((&copy.addon, copy.target.as_str()));

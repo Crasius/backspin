@@ -198,6 +198,22 @@ fn garbage_is_answered_and_an_oversize_frame_ends_the_connection() {
     assert!(matches!(events.recv().unwrap(), ClientEvent::Disconnected(DisconnectReason::Closed)));
 }
 
+/// A status goes out once a second; without an app nobody writes it. A notice that cannot be
+/// encoded tells whether somebody tried.
+#[test]
+fn a_notice_nobody_hears_is_not_encoded() {
+    let name = unique_name("unheard");
+    let (server, arrived) = server(&name);
+    let reason = "x".repeat(MAX_FRAME + 1);
+    let too_long = Notice::CommandFailed { what: String::new(), reason };
+    assert!(!server.notices().is_heard());
+    server.broadcast(&too_long).unwrap();
+    let (client, _events) = client(&name);
+    registered(&client, &arrived);
+    assert!(server.notices().is_heard());
+    assert!(matches!(server.broadcast(&too_long), Err(IpcError::Frame(_))));
+}
+
 #[test]
 fn a_second_server_on_a_taken_name_is_refused() {
     let name = unique_name("taken");

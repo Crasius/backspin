@@ -3,14 +3,11 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_cloud::journal::Journal;
-use bsp_ipc::data;
-use bsp_ipc::storage::block::{ANSWER_HEAD, BLOCK_LEN, BlockRequest, BlockStatus};
 use bsp_ipc::storage::message::action::{STOP_UPLOAD, UPLOAD_NOW};
 use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_model::stats::RecorderState;
@@ -19,7 +16,7 @@ use bsp_model::time::TimeSpan;
 use super::page::Stand;
 use super::rig::{OWN, Rig, Running, addon_id, clip_id, in_game};
 use super::sharing::{ORIGINAL, SHARE, share, stop_sharing};
-use bsp_storage::testing::await_files;
+use bsp_storage::testing::{await_files, read_start};
 
 const GB: u64 = 1_000_000_000;
 /// The parts the transfers cut (`bsp_cloud::transfer`).
@@ -32,34 +29,31 @@ pub fn ready(running: &Running<'_>) {
     running.quiet_the_line();
 }
 
-/// Reads the first block of stream `stream` of `clip` as the app's player does.
+/// Reads the start of `clip`, 2 MiB or all there is, on stream `stream` as the app's player does.
 pub fn first_block(running: &Running<'_>, stream: u32, clip: u128) -> Vec<u8> {
     blocks(running, stream, clip, 1)
 }
 
-/// Reads the first `count` blocks of stream `stream` of `clip` as the app's player does.
+/// The same for the first `count` times 2 MiB.
 pub fn blocks(running: &Running<'_>, stream: u32, clip: u128, count: u64) -> Vec<u8> {
     let clip = clip_id(clip).to_string();
     running.send(&ToStorage::OpenStream { stream, clip, near: false });
-    let pipe = running.message("the clip opens", |message| match message {
+    let track = running.message("the clip opens", |message| match message {
         FromStorage::Opened { stream: opened, tracks } if *opened == stream => {
-            Some(tracks[0].pipes[0].clone())
+            Some(tracks[0].clone())
         }
         FromStorage::StreamFailed { sentence, .. } => panic!("{sentence}"),
         _ => None,
     });
-    let file = OpenOptions::new().read(true).write(true).open(pipe).expect(OWN);
-    let mut pipe = &file;
-    let mut read = Vec::new();
-    for block in 0..count {
-        data::write_request(&mut pipe, BlockRequest { stream, track: 0, block }).expect(OWN);
-        let mut into = vec![0; BLOCK_LEN + ANSWER_HEAD];
-        let answer = data::read_answer_into(&mut pipe, &mut into).expect(OWN);
-        assert_eq!(answer.status, BlockStatus::Ok);
-        let len = usize::try_from(answer.len).expect(OWN);
-        read.extend_from_slice(&into[ANSWER_HEAD..ANSWER_HEAD + len]);
-    }
-    read
+    let next = || {
+        running.message("a part came", |message| match message {
+            FromStorage::Held { stream: held, map, .. } if *held == stream => Some(map.clone()),
+            FromStorage::StreamState { state, .. } => panic!("{state:?}"),
+            _ => None,
+        })
+    };
+    let len = track.len.min(count * (2 << 20));
+    read_start((stream, &track), len, |message| running.send(message), next)
 }
 
 /// Everything the test's log held, whatever the level.

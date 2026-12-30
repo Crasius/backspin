@@ -109,7 +109,7 @@ pub(super) fn halt(core: &mut Core, state: PlayerState) {
     core.cursor = core.frames.chosen().unwrap_or(core.cursor);
     core.asked = None;
     core.generation += 1;
-    core.send(Command::Pause { generation: core.generation });
+    core.send(Command::Pause);
     core.state = state;
 }
 

@@ -57,13 +57,12 @@ tracing.workspace = true
 # The window's HWND for Copy file: the clipboard needs its owner window (src/platform/).
 raw-window-handle.workspace = true
 # The recorder starts without a console window; a second start brings the running window to
-# the front (src/platform/). A view's section and events, the section's random token and the
-# cancel of a data pipe read that hangs (src/app/addons/view/platform.rs, src/platform/io.rs).
+# the front (src/platform/). A view's section and events and the section's random token
+# (src/app/addons/view/platform.rs).
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Security_Cryptography",
-    "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
@@ -78,6 +77,8 @@ mouse-overlay.workspace = true
 organise.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
+# A thread in place of the export worker.
+bsp-ipc = { workspace = true, features = ["test-support"] }
 # A made-up companion file of recorded input (`host_circle`, `overlay_circle`).
 bsp-input = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }

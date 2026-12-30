@@ -103,8 +103,8 @@ pub(crate) enum Command {
     /// Play the video from sample `from`, as fast as the UI takes it; at normal play the sound
     /// too.
     Play { generation: u64, from: usize, sound: Option<SoundFrom> },
-    /// Stop decoding ahead; the frames in flight come back as neighbours.
-    Pause { generation: u64 },
+    /// Stop decoding ahead.
+    Pause,
     /// Let go of the decoder and its graphics device until the next show or play.
     Rest,
 }

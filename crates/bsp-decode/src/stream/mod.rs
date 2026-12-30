@@ -9,10 +9,13 @@
 //! - **One sample, one shown picture.** AV1 may put hidden frames into a sample and show one of them
 //!   later without decoding (`show_existing_frame`); then the sample has other steps before its
 //!   picture, or none. A sample whose picture is not whole, or that shows none or two, is an error.
-//! - **Pictures that are shown later than others behind them** (HEVC, H.264). A sample is then what
-//!   `bsp_media::Mp4File::read_sample` gives for a frame: all the pictures it needs, several or none. They
-//!   are decoded, and of those that wait ([`Waiting`]) the first in the order shown goes out. More than
-//!   the stream says may wait are an error: pictures would come out late and nobody would know.
+//! - **Pictures that are shown later than others behind them** (HEVC, H.264). For a frame come all the
+//!   samples it needs (`bsp_media::FrameData`), several or none, each one picture. They are decoded, and
+//!   of those that wait ([`Waiting`]) the first in the order shown goes out.
+//! - **The picture is the frame's own.** The stream says the order of its pictures and the file which
+//!   sample each frame is; where the two differ, the picture is another frame's, and that is an error. In a
+//!   file that stores the frames as they are shown each sample gives its own picture at once, and what the
+//!   stream says of the order is not asked.
 //! - **A keyframe that others lead** starts a stream as any other. The container leaves those that lead it
 //!   out then (`bsp_media::Mp4File::read_start`); one that comes all the same is an error.
 //! - **After an error** the stream waits for a keyframe: what the sample would have left behind is
@@ -35,7 +38,7 @@ mod tests;
 use std::ops::Range;
 
 use bsp_media::codec::av1::Chroma;
-use bsp_media::{MediaError, VideoConfig};
+use bsp_media::{FrameData, MediaError, VideoConfig};
 use bsp_model::clip::VideoCodec;
 
 use crate::error::Refusal;
@@ -109,14 +112,6 @@ pub(crate) enum Step {
     Show(u8),
 }
 
-impl Step {
-    /// Whether the card adds film grain to the picture (AV1).
-    pub(crate) fn has_grain(&self) -> bool {
-        let Self::Decode(picture) = self else { return false };
-        matches!(&picture.parameters, Parameters::Av1(p) if { p.film_grain.flags } & 1 == 1)
-    }
-}
-
 /// The headers and references of one stream (module doc).
 pub(crate) enum Stream {
     Av1(Box<av1::Av1Stream>),
@@ -125,17 +120,22 @@ pub(crate) enum Stream {
 }
 
 impl Stream {
-    /// The stream `config` describes, as after its decoder header.
-    pub(crate) fn of(config: &VideoConfig) -> Result<Self, StreamError> {
-        Self::new(config.codec(), config.decoder_header())
+    /// The stream `config` describes, as after its decoder header; `is_reordered` as in
+    /// [`crate::Room`].
+    pub(crate) fn of(config: &VideoConfig, is_reordered: bool) -> Result<Self, StreamError> {
+        Self::new(config.codec(), config.decoder_header(), is_reordered)
     }
 
     /// The stream that starts with the decoder header `header`.
-    pub(crate) fn new(codec: VideoCodec, header: &[u8]) -> Result<Self, StreamError> {
+    pub(crate) fn new(
+        codec: VideoCodec,
+        header: &[u8],
+        is_reordered: bool,
+    ) -> Result<Self, StreamError> {
         Ok(match codec {
             VideoCodec::Av1 => Self::Av1(Box::new(av1::Av1Stream::new(header)?)),
-            VideoCodec::Hevc => Self::Hevc(Box::new(hevc::HevcStream::new(header)?)),
-            VideoCodec::H264 => Self::H264(Box::new(h264::H264Stream::new(header)?)),
+            VideoCodec::Hevc => Self::Hevc(Box::new(hevc::HevcStream::new(header, is_reordered)?)),
+            VideoCodec::H264 => Self::H264(Box::new(h264::H264Stream::new(header, is_reordered)?)),
         })
     }
 
@@ -167,13 +167,13 @@ impl Stream {
         }
     }
 
-    /// Reads one MP4 sample and says what the card has to do for it. After an error the next one is a
+    /// Reads what a frame needs and says what the card has to do for it. After an error the next one is a
     /// keyframe (module doc).
-    pub(crate) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
+    pub(crate) fn read(&mut self, data: &FrameData) -> Result<Vec<Step>, StreamError> {
         let steps = match self {
-            Self::Av1(stream) => stream.read(sample),
-            Self::Hevc(stream) => stream.read(sample),
-            Self::H264(stream) => stream.read(sample),
+            Self::Av1(stream) => stream.read(data.bytes()),
+            Self::Hevc(stream) => stream.read(data),
+            Self::H264(stream) => stream.read(data),
         };
         steps.inspect_err(|_| self.flush())
     }
@@ -188,38 +188,59 @@ impl Stream {
     }
 }
 
-/// The pictures that were decoded and not shown yet, each with its place in the order shown: how often the
-/// count of the order began anew before it, and its picture order.
-#[derive(Debug, Default)]
+/// A picture that was decoded and not shown yet.
+#[derive(Clone, Copy, Debug)]
+struct Waits {
+    /// Its place in the order shown: how often the count of the order began anew before it, and its
+    /// picture order.
+    order: (u64, i32),
+    /// Which frame its sample is in the file.
+    frame: usize,
+    slot: u8,
+}
+
+/// The pictures that wait to be shown.
+#[derive(Debug)]
 struct Waiting {
+    /// As in [`crate::Room`].
+    is_reordered: bool,
     round: u64,
-    pictures: Vec<((u64, i32), u8)>,
+    /// The place of the last picture that was shown.
+    shown: Option<(u64, i32)>,
+    pictures: Vec<Waits>,
 }
 
 impl Waiting {
+    const fn of(is_reordered: bool) -> Self {
+        Self { is_reordered, round: 0, shown: None, pictures: Vec::new() }
+    }
+
     /// The count begins anew: whatever comes now is shown after all that waits.
     fn restart(&mut self) {
         self.round += 1;
     }
 
-    fn put(&mut self, order: i32, slot: u8) {
-        self.pictures.push(((self.round, order), slot));
+    fn put(&mut self, frame: usize, order: i32, slot: u8) {
+        self.pictures.push(Waits { order: (self.round, order), frame, slot });
     }
 
     fn slots(&self) -> impl Iterator<Item = u8> {
-        self.pictures.iter().map(|(_, slot)| *slot)
+        self.pictures.iter().map(|picture| picture.slot)
     }
 
-    /// The picture that is shown first, once all that a sample holds were decoded; `most` may wait
-    /// behind it.
-    fn show(&mut self, most: u8) -> Result<Step, MediaError> {
-        let first = (0..self.pictures.len()).min_by_key(|at| self.pictures.get(*at).map(|p| p.0));
-        let first = first.ok_or(MediaError::Malformed("a sample without a picture"))?;
-        let (_, slot) = self.pictures.swap_remove(first);
-        if self.pictures.len() > usize::from(most) {
-            return Err(MediaError::Malformed("more pictures than are shown"));
+    /// Shows `frame`, for which all that it needs was decoded: the first picture in the order shown has to be
+    /// its own (module doc).
+    fn show(&mut self, frame: usize) -> Result<Step, MediaError> {
+        let first = self.pictures.iter().enumerate().min_by_key(|(_, picture)| picture.order);
+        let (at, picture) = first.ok_or(MediaError::Malformed("a frame without its picture"))?;
+        let picture = *picture;
+        let is_late = self.is_reordered && self.shown.is_some_and(|shown| picture.order <= shown);
+        if picture.frame != frame || is_late {
+            return Err(MediaError::Malformed("a picture at another one's time"));
         }
-        Ok(Step::Show(slot))
+        self.shown = Some(picture.order);
+        self.pictures.swap_remove(at);
+        Ok(Step::Show(picture.slot))
     }
 }
 

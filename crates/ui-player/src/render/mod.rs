@@ -64,6 +64,10 @@ impl Picture {
     }
 
     /// The picture as a film shows it; none for one in system memory.
+    #[cfg_attr(
+        not(any(test, feature = "test-support")),
+        expect(clippy::unnecessary_wraps, reason = "only a test's picture lies in system memory")
+    )]
     pub(crate) fn on_the_card(&self) -> Option<(&PictureLease, Colours)> {
         match &*self.content {
             Content::Card(lease) => Some((lease, self.colour.of_format(lease.format()))),

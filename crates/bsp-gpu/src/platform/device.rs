@@ -35,7 +35,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_model::settings::GpuChoice;
-use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use windows::Win32::Foundation::{HMODULE, LUID};
 use windows::Win32::Graphics::Direct3D::{
@@ -64,7 +63,6 @@ use windows::core::{HRESULT, Interface};
 
 use super::adapter_type::is_display_only;
 use super::byte_size_of;
-use super::fence::Fence;
 use super::priority::{GpuClass, set_gpu_class};
 use crate::error::{CallContext, GpuError, created};
 
@@ -140,9 +138,7 @@ impl Drop for Hold<'_> {
 }
 
 /// A hardware adapter picked by an [`AdapterChoice`], without a device: its facts and its DXGI
-/// interface. The video decoders follow the adapter that records with it: NVDEC names
-/// the adapter's CUDA device from the interface, AMF and oneVPL decode on a device made with
-/// [`GpuDevice::on`].
+/// interface.
 pub struct Adapter {
     dxgi: IDXGIAdapter1,
     info: AdapterInfo,
@@ -271,14 +267,6 @@ impl GpuDevice {
         // SAFETY: a valid interface; `Hold` leaves the section once, on this thread.
         unsafe { self.multithread.Enter() };
         Hold(&self.multithread, PhantomData)
-    }
-
-    /// Waits until the card is past all that is queued so far, for `patience` at most, and holds nothing
-    /// meanwhile (`super::fence`): for a caller the driver has no room for yet.
-    pub fn catch_up(&self, patience: TimeSpan) -> Result<(), GpuError> {
-        let mut fence = Fence::new(self)?;
-        let mark = fence.mark(self)?;
-        fence.wait(mark, patience)
     }
 
     pub(crate) fn device3(&self) -> &ID3D11Device3 {

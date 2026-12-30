@@ -1,14 +1,14 @@
 //! Every codec the recorder writes in the player, on bsp-decode's pattern backend: AV1, HEVC and
 //! H.264 in 4:2:0 and HEVC in 4:4:4 open, seek, step and play, each frame the pattern of its own
-//! sample; a clip the GPU refuses fails once with that refusal and stays failed, and
-//! nothing decodes it in its place.
+//! sample, and so do clips in shapes that other programs write; a clip the GPU refuses fails once with
+//! that refusal and stays failed, and nothing decodes it in its place.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bsp_decode::test_support::{gone_for, refusing};
-use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
+use bsp_decode::{DecodeError, Refusal};
 use bsp_media::test_support::{
     NAL_FRAMES, TempDir, frames, write_clip, write_full_chroma_clip, write_nal_clip,
 };
@@ -33,6 +33,38 @@ pub fn write_each(dir: &TempDir) -> Vec<(String, std::path::PathBuf, bool)> {
     write_full_chroma_clip(&full);
     clips.push(("HEVC 4:4:4".to_owned(), full, true));
     clips
+}
+
+/// Clips in shapes that other programs write (`bsp-decode/tests/fixtures/README.md`, The foreign clips):
+/// pictures stored in another order than they are shown in, also across a keyframe, cropped on all four
+/// sides, and with film grain.
+pub const FOREIGN: [&str; 4] = ["h264-b", "hevc-open", "h264-crop", "av1-grain"];
+
+pub fn foreign(name: &str) -> PathBuf {
+    let tested = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
+    let folder = Path::new(&tested).join("../bsp-decode/tests/fixtures/foreign");
+    folder.join(name).with_extension("mp4")
+}
+
+/// The walk of a foreign clip, which has 24 frames and its second keyframe at 12.
+pub fn walk_foreign(rig: &mut Rig, shows: &dyn Fn(&Rig, usize)) {
+    shows(rig, 0);
+    assert_eq!(rig.player().state(), PlayerState::Ready);
+    rig.player().seek(frames(15) + TimeSpan::from_millis(10));
+    rig.settle_on(15);
+    shows(rig, 15);
+    for target in (8..15).rev() {
+        rig.player().step(-1);
+        rig.settle_on(target);
+        shows(rig, target);
+    }
+    rig.play();
+    for n in 9..24 {
+        rig.clock.advance(frames(n) - frames(n - 1));
+        let index = usize::try_from(n).unwrap();
+        rig.settle_on(index);
+        shows(rig, index);
+    }
 }
 
 /// Seeks into the second GOP, steps back across its keyframe and plays across it, each frame
@@ -68,7 +100,6 @@ fn every_codec_seeks_steps_and_plays_with_each_frame_its_own_sample() {
     let dir = TempDir::new("codecs-pattern");
     for (name, path, full) in write_each(&dir) {
         let mut rig = Rig::open(&path);
-        assert_eq!(rig.player().clip().unwrap().backend, Backend::Pattern, "{name}");
         let shows = |rig: &Rig, index: usize| {
             let expected = pattern_samples(320, 180, 8, full, index).hash();
             assert_eq!(rig.last_upload(), (index, expected), "{name} frame {index}");
@@ -76,6 +107,20 @@ fn every_codec_seeks_steps_and_plays_with_each_frame_its_own_sample() {
         walk(&mut rig, &shows);
         assert!(!rig.painted.lock().unwrap().in_video_memory, "{name}");
         assert!(rig.player().duration() >= frames(i64::try_from(NAL_FRAMES).unwrap()));
+    }
+}
+
+#[test]
+fn a_clip_of_another_program_seeks_steps_and_plays_in_the_order_it_shows() {
+    for name in FOREIGN {
+        let mut rig = Rig::open(&foreign(name));
+        let clip = rig.player().clip().unwrap();
+        let size = [clip.width, clip.height].map(|side| usize::try_from(side).unwrap());
+        let shows = |rig: &Rig, index: usize| {
+            let expected = pattern_samples(size[0], size[1], 8, false, index).hash();
+            assert_eq!(rig.last_upload(), (index, expected), "{name} frame {index}");
+        };
+        walk_foreign(&mut rig, &shows);
     }
 }
 
@@ -126,9 +171,8 @@ fn a_clip_the_gpu_refuses_fails_once_with_the_refusal() {
     };
     let refusals = [
         full_chroma,
-        DecodeError::NoBackend { vendor: 0x1414 },
-        DecodeError::Runtime(RuntimeState::Missing),
-        DecodeError::Failed { backend: Backend::Nvdec, call: "cuvidCreateDecoder", code: 999 },
+        DecodeError::Driver { version: 1 },
+        DecodeError::Failed { call: "CreateVideoDecoder", code: 999 },
     ];
     for error in refusals {
         fails_once(&path, error);

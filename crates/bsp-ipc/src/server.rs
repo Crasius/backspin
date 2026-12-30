@@ -188,8 +188,12 @@ impl<P> Clone for PipeSender<P> {
 }
 
 impl<P: Protocol> PipeSender<P> {
-    /// Queues `notice` for every connected client. Fails only when it cannot be encoded.
+    /// Queues `notice` for every connected client. Fails only when it cannot be encoded, which
+    /// nobody tries without a client.
     pub fn broadcast(&self, notice: &P::Notice) -> Result<(), IpcError> {
+        if !self.is_heard() {
+            return Ok(());
+        }
         let frame = Arc::new(encode_as(P::BODY, notice)?);
         for slot in &self.shared.slots {
             let client = slot.client.load(Ordering::Acquire);
@@ -227,6 +231,11 @@ impl<P: Protocol> PipeSender<P> {
     pub fn has_room(&self, client: ClientId) -> bool {
         let own = |slot: &&Slot| slot.client.load(Ordering::Acquire) == client.0;
         self.shared.slots.iter().find(own).is_none_or(|slot| slot.outbox().bytes <= ROOMY)
+    }
+
+    /// Whether a client is connected now, so that a [`Self::broadcast`] reaches somebody.
+    pub fn is_heard(&self) -> bool {
+        self.shared.slots.iter().any(|slot| slot.client.load(Ordering::Acquire) != NO_CLIENT)
     }
 
     /// The clients connected now.

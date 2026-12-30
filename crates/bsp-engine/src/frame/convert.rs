@@ -149,8 +149,8 @@ pub(crate) struct ConvertParts {
 pub(crate) type SessionDetector = LiveDetector<GpuRegions>;
 
 /// Starts the conversion thread with the session's detector, if any; the converter and the
-/// black-capture check are created first, so their shaders compile here, on the control thread,
-/// and a GPU without the shader support fails here.
+/// black-capture check are created first, here on the control thread, so a GPU without the shader
+/// support fails here.
 pub(crate) fn spawn(
     parts: ConvertParts,
     detector: Option<SessionDetector>,

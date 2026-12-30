@@ -12,7 +12,6 @@
 //! - **Calls:** one dispatch that writes the thumbnail-sized target, a copy of it into a staging
 //!   texture, and later a `Map` with `DO_NOT_WAIT`. The dispatch binds compute state, so the pass
 //!   runs on the thread that owns the compute binds, the conversion thread (crate doc, Threads).
-//!   The shader is compiled in [`Thumbnails::new`].
 //! - **Ring:** the staging textures are a ring of [`READBACK_SLOTS`] with the region pass's
 //!   bookkeeping (`PendingRing`): a result is read about two submissions
 //!   later, a fourth submission before any read overwrites the oldest and counts it, and a frame
@@ -44,14 +43,13 @@ use bsp_model::units::{CaptureFormat, FrameSize};
 
 use crate::error::GpuError;
 use crate::pending::PendingRing;
-use crate::platform::compute::{ComputeShader, ConstantBuffer, FloatRules, Pass, dispatch};
+use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
 use crate::platform::{CaptureTexture, GpuDevice};
 use crate::regions::READBACK_SLOTS;
+use crate::shaders;
 use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
 use platform::Target;
-
-const SHADER: &str = include_str!("shaders/thumbnail.hlsl");
 
 /// The side of a thread group in texels (`numthreads(8, 8, 1)` in `thumbnail.hlsl`).
 const GROUP_SIDE: u32 = 8;
@@ -100,12 +98,7 @@ pub struct Thumbnails {
 impl Thumbnails {
     pub fn new(device: &GpuDevice) -> Result<Self, GpuError> {
         Ok(Self {
-            shader: ComputeShader::compile(
-                device,
-                "thumbnail",
-                &[tone::SOURCE, SHADER].concat(),
-                FloatRules::Fast,
-            )?,
+            shader: ComputeShader::new(device, shaders::THUMBNAIL)?,
             constants: ConstantBuffer::new(device)?,
             target: None,
             tone: ToneState::SDR,

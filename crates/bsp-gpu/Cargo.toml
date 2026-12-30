@@ -14,15 +14,14 @@ workspace = true
 bsp-model.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-# DXGI for the adapter by LUID or monitor, D3D11 for the device and the compute passes, Fxc for
-# D3DCompile from d3dcompiler_47.dll (ships with Windows), Gdi only for HMONITOR in the output desc.
+# DXGI for the adapter by LUID or monitor, D3D11 for the device and the compute passes, Gdi only for
+# HMONITOR in the output desc.
 # Wdk_Graphics_Direct3D for an adapter's type (src/platform/adapter_type.rs) and, with Threading, the
 # process's GPU class (D3DKMT thunks on the pseudo handle of this process, src/platform/priority.rs).
 windows = { workspace = true, features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D_Fxc",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -33,5 +32,5 @@ windows = { workspace = true, features = [
 [dev-dependencies]
 bsp-testkit.workspace = true
 # The SECURITY_ATTRIBUTES parameter of CreateEventW, the tests' wait for the GPU
-# (src/platform/finish.rs).
-windows = { workspace = true, features = ["Win32_Security"] }
+# (src/platform/finish.rs), and the compiler that writes the shaders' bytecode (src/shaders.rs).
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc", "Win32_Security"] }

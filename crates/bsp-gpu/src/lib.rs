@@ -71,6 +71,7 @@ mod pending;
 mod platform;
 mod pool;
 mod regions;
+mod shaders;
 mod size;
 mod thumbnail;
 mod timer;

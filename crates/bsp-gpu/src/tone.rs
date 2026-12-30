@@ -57,9 +57,6 @@
 
 use bsp_model::units::{CaptureFormat, HdrLevels};
 
-/// The shared HLSL source (module doc).
-pub(crate) const SOURCE: &str = include_str!("shaders/tone_map.hlsl");
-
 /// The 32-bit words of the `tone` vector in each pass's constant buffer.
 pub(crate) const WORDS: usize = 4;
 

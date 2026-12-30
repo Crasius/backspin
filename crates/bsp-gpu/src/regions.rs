@@ -61,14 +61,13 @@ use bsp_model::units::{CaptureFormat, FrameSize};
 use crate::error::GpuError;
 use crate::pending::PendingRing;
 use crate::platform::compute::{
-    ComputeShader, ConstantBuffer, FloatRules, MAX_GROUPS_PER_DIMENSION, Pass, dispatch,
+    ComputeShader, ConstantBuffer, MAX_GROUPS_PER_DIMENSION, Pass, dispatch,
 };
 use crate::platform::masks::{MAX_WORDS, MaskBuffers};
 use crate::platform::{CaptureTexture, GpuDevice};
+use crate::shaders;
 use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
-
-const SHADER: &str = include_str!("shaders/regions.hlsl");
 
 /// Regions per pass at most (`MAX_REGIONS` in `regions.hlsl`).
 pub const MAX_REGIONS: usize = 8;
@@ -336,12 +335,7 @@ impl RegionStats {
     ) -> Result<Self, GpuError> {
         let layout = RegionLayout::new(regions, classes)?;
         Ok(Self {
-            shader: ComputeShader::compile(
-                device,
-                "regions",
-                &[tone::SOURCE, SHADER].concat(),
-                FloatRules::Ieee,
-            )?,
+            shader: ComputeShader::new(device, shaders::REGIONS)?,
             constants: ConstantBuffer::new(device)?,
             buffers: MaskBuffers::new(device, layout.words, READBACK_SLOTS)?,
             pending: PendingRing::new(),

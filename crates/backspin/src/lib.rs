@@ -76,7 +76,7 @@
 //! | open a place to other add-ons | [`mod@region`] |
 //! | take values from other add-ons | [`mod@point`] |
 //! | work with another add-on | [`mod@interface`] |
-//! | test it | [`test`]: `cargo test`, without the app |
+//! | test it | [`mod@test`]: `cargo test`, without the app |
 //!
 //! # Three rules
 //!

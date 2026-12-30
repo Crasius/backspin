@@ -40,14 +40,16 @@
     "deleted": "The clip was deleted {at}.",
     "deleted_still_named": "The clip was deleted {at}, but its sidecar still names the copy: {error}.",
     "other_there": "What lies {at} now is not the copy that was sent there. It stays.",
-    "rest_unknown": "A file beside it is not the one that was sent there. It stays {at}.",
+    "rest_unknown": "A file beside it may belong to something else, so it stays {at}.",
     "rest_left": "Files beside it are still {at}: {error}.",
     "rest_again": "Files beside it are still {at}: {error}. Delete the copy once more to remove them.",
     "back_here": "The clip is on this PC again.",
     "and_rest": "{done} {rest}"
   },
   "deletes": {
-    "not_named": "no sidecar beside the video there names this clip"
+    "not_named": "no sidecar beside the video there names this clip",
+    "left_stays": "of an earlier version of this clip nobody can tell whose the files there are, so they stay",
+    "new_one_gone": "the newer version of this clip was not found there, so the earlier one stays"
   },
   "library": {
     "gone": "The clip is no longer in the library.",

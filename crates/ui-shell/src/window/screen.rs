@@ -11,6 +11,10 @@
 //! the holes that frame has for them. The frame goes out at once then, and frame and tree reach the
 //! desktop together (`crate::platform::edge`). One it refuses changes nothing, and is shown again in the
 //! same way.
+//!
+//! **Opaque again only after a rest** ([`Screen::settle`]). A chain keeps its alpha for life, so a film that
+//! comes needs another one, and so did one that went: whoever goes from clip to clip had the window make two
+//! chains of its size for each, 3 ms and more of its thread \[measured\].
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,7 +26,9 @@ use windows::Win32::Foundation::{HWND, RECT};
 use super::page::Drawn;
 use crate::canvas::Canvas;
 use crate::error::DrawError;
+use crate::film;
 use crate::films::Films;
+use crate::ledger::{Step, Story};
 use crate::painter::Painter;
 use crate::platform::Card;
 use crate::platform::chain::{Alpha, BUFFERS, Chain, Shown, When};
@@ -78,6 +84,8 @@ pub(crate) struct Screen {
     card: Card,
     chain: Chain,
     alpha: Alpha,
+    /// Nothing was drawn for a while since a film was below it.
+    has_rested: bool,
     /// The films below the frame drawn last.
     films: Vec<Standing>,
     /// That frame has a film without a picture.
@@ -108,6 +116,7 @@ impl Screen {
             card,
             chain,
             alpha,
+            has_rested: false,
             films: Vec::new(),
             lacks_film: false,
             copies: 0,
@@ -130,9 +139,31 @@ impl Screen {
         self.chain.size()
     }
 
-    /// Whether the driver took the device away.
+    /// Whether the driver took the device away, or the desktop the tree on it.
     pub(crate) fn is_lost(&self) -> bool {
-        self.drawer.gpu.removal().is_some()
+        self.drawer.gpu.removal().is_some() || self.tree.is_lost()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gpu(&self) -> &Arc<GpuDevice> {
+        &self.drawer.gpu
+    }
+
+    /// Takes the tree away, as the desktop does.
+    #[cfg(test)]
+    pub(crate) fn take_tree(&mut self) {
+        self.tree.take();
+    }
+
+    /// The window has drawn nothing for a while: gives back what is kept of videos that are gone. Whether
+    /// it wants a frame, which makes the interface opaque again (module doc).
+    pub(crate) fn settle(&mut self) -> bool {
+        film::spare::forget();
+        if let Err(why) = self.drawer.gpu.tidy() {
+            tracing::debug!("the driver keeps its memory: {why}");
+        }
+        self.has_rested = self.films.is_empty() && self.alpha != Alpha::Opaque;
+        self.has_rested
     }
 
     pub(crate) fn lacks_film(&self) -> bool {
@@ -178,15 +209,22 @@ impl Screen {
         &mut self,
         drawn: &Drawn,
         size: [u32; 2],
-        turn: Turn,
+        (turn, story): (Turn, &mut Story),
     ) -> Result<(), DrawError> {
         let canvas = Canvas { size, pixels_per_point: drawn.pixels_per_point };
         // It asks others what they show, so nobody waits for the device meanwhile.
         let mut films = Films::of(&self.card, canvas, &drawn.jobs);
-        let alpha = if films.below.is_empty() { Alpha::Opaque } else { Alpha::Premultiplied };
+        let alpha = match (films.below.is_empty(), self.has_rested) {
+            (false, _) => Alpha::Premultiplied,
+            (true, true) => Alpha::Opaque,
+            (true, false) => self.alpha,
+        };
+        self.has_rested = false;
         let is_new_chain = alpha != self.alpha || self.is_new_chain();
+        story.end(Step::Drawing);
         // Whoever else draws with the device waits until the pass is whole.
         let _held = self.drawer.gpu.hold();
+        story.end(Step::Device);
         let painter = &mut self.drawer.painter;
         painter.take(&drawn.pictures)?;
         if alpha != self.alpha {
@@ -204,6 +242,7 @@ impl Screen {
         painter.free(&drawn.pictures);
         self.films = std::mem::take(&mut films.below);
         self.lacks_film = films.lacks_one;
+        story.end(Step::Drawing);
         Ok(())
     }
 
@@ -221,14 +260,16 @@ impl Screen {
     }
 
     /// Shows the frame drawn last, and the films below it where it left them room (module doc).
-    pub(crate) fn show(&mut self, when: When) -> Result<Shown, DrawError> {
+    pub(crate) fn show(&mut self, when: When, story: &mut Story) -> Result<Shown, DrawError> {
         let is_new_chain = self.is_new_chain();
         let is_rebuilt = is_new_chain || !self.tree.standing().eq(&self.films);
         let is_at_once = is_rebuilt || self.refused == Some(When::AtOnce);
         let when = if is_at_once { When::AtOnce } else { when };
         // A chain that is new has the slot nobody waited for yet.
         self.chain.has_slot_within(Duration::ZERO);
+        story.end(Step::Desktop);
         let held = self.drawer.gpu.hold();
+        story.end(Step::Device);
         let shown = self.chain.show(when, self.area)?;
         drop(held);
         if shown == Shown::NotYet {
@@ -246,6 +287,7 @@ impl Screen {
         if when == When::AtOnce {
             self.tree.commit()?;
         }
+        story.end(Step::Showing);
         Ok(shown)
     }
 

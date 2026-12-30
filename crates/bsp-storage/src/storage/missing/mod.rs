@@ -285,6 +285,7 @@ impl Look {
             crc64nvme: None,
             uploaded: clip.video.at.unwrap_or(self.now),
             verified: true,
+            left: Vec::new(),
         }
     }
 }

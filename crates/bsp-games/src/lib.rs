@@ -21,14 +21,14 @@
 //! - **Whose game it is.** An id that Backspin ships or lists is its own, whatever is switched on. Of
 //!   two strangers with one id the package that is on counts, so one that is off takes nothing.
 //! - **Adding a game.** A game with an integration: a crate `crates/game-<id>` exporting a
-//!   `GAME` (`bsp_integration::Game`), a package `addons/<id>`, one line in [`ORDER`] and one in
+//!   `GAME` (`bsp_integration::Game`), a package `addons/<id>`, one line in `ORDER` and one in
 //!   module `crates`. Its `GAME` says what each source delivers and which HUD elements its screen
 //!   rules read (`bsp_integration::SourceAbout`, `HudElement`). A game known by name only: one
-//!   line in [`LISTED`]. The engine, the settings and the status pages follow from the `Game`
+//!   line in `LISTED`. The engine, the settings and the status pages follow from the `Game`
 //!   alone; the tests below hold every game to the contract, those of `events_tests.rs` its event
 //!   declarations to their rules and those of `about_tests.rs` what it says of its sources to its
 //!   data.
-//! - **The order** ([`ORDER`]) is the catalog's: the settings list the games in it, and an
+//! - **The order** (`ORDER`) is the catalog's: the settings list the games in it, and an
 //!   executable of two games resolves to the first. A game from elsewhere comes after ours.
 //! - **Executable names and Steam app ids** of the games known by name: `docs/games.md`, with
 //!   their sources; a game Steam does not sell (League of Legends, Fortnite, Escape from

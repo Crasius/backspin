@@ -40,14 +40,16 @@
     "deleted": "Die Kopie {at} wurde gelöscht.",
     "deleted_still_named": "Die Kopie {at} wurde gelöscht, aber die Begleitdatei des Clips nennt sie noch: {error}.",
     "other_there": "Was jetzt {at} liegt, ist nicht die Kopie, die dorthin kam. Es bleibt.",
-    "rest_unknown": "Eine Datei daneben ist nicht die, die dorthin kam. Sie bleibt {at}.",
+    "rest_unknown": "Eine Datei daneben gehört vielleicht nicht dazu, deshalb bleibt sie {at}.",
     "rest_left": "Dateien daneben sind noch {at}: {error}.",
     "rest_again": "Dateien daneben sind noch {at}: {error}. Lösche die Kopie noch einmal, um sie zu entfernen.",
     "back_here": "Der Clip ist wieder auf diesem PC.",
     "and_rest": "{done} {rest}"
   },
   "deletes": {
-    "not_named": "neben dem Video dort liegt keine Begleitdatei, die diesen Clip nennt"
+    "not_named": "neben dem Video dort liegt keine Begleitdatei, die diesen Clip nennt",
+    "left_stays": "von einer früheren Fassung dieses Clips ist nicht zu erkennen, wem die Dateien dort gehören, deshalb bleiben sie",
+    "new_one_gone": "die neuere Fassung dieses Clips war dort nicht zu finden, deshalb bleibt die frühere"
   },
   "library": {
     "gone": "Der Clip ist nicht mehr in der Bibliothek.",

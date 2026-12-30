@@ -2,7 +2,7 @@
 //! (`process.rs`): it holds a listing of unfinished uploads until the test lets it answer, then
 //! answers it with none, so the storage's sweep ends when the test says; and it holds every
 //! `PUT`: it reads what it is sent and answers nothing, so each upload stays in flight until the
-//! storage hangs up. It counts the listings it was asked for, the `PUT`s it took and the held
+//! storage hangs up. It holds no object, and says so at once. It counts the listings it was asked for, the `PUT`s it took and the held
 //! ones whose connection the storage closed, and a test waits on each count.
 
 use std::io::{Read as _, Write as _};
@@ -10,6 +10,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use crate::rig::Tally;
+use crate::taking::NO_OBJECTS;
 
 const OWN: &str = "the test's own loopback listener works";
 /// A `ListMultipartUploads` answer without an upload.
@@ -109,7 +110,13 @@ fn serve(mut stream: TcpStream, counts: &Counts) {
                     .unwrap_or_else(PoisonError::into_inner),
             );
         }
-        let (status, body) = if listing { ("200 OK", NO_UPLOADS) } else { ("404 Not Found", "") };
+        let (status, body) = if listing {
+            ("200 OK", NO_UPLOADS)
+        } else if request.starts_with("GET ") && request.contains("list-type=2") {
+            ("200 OK", NO_OBJECTS)
+        } else {
+            ("404 Not Found", "")
+        };
         let answer = format!(
             "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()

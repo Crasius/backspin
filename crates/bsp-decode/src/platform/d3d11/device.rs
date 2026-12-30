@@ -8,14 +8,18 @@
 //!   driver takes them. Windows gives a shader no view of it, so a frame that is used is copied on
 //!   the card.
 //! - **One picture** ([`VideoDecoder::decode`]) is `super::submit`'s; the calls it makes stand here.
+//! - **The end.** A decoder that never failed is left to the next clip of its shape
+//!   (`bsp_gpu::SpareDecoder`).
 #![expect(unsafe_code, reason = "Windows' decoder interface")]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use bsp_gpu::{Fence, GpuDevice, Hold, PictureArray, PictureFormat, PictureLayout};
+use bsp_gpu::{
+    DecoderShape, Fence, GpuDevice, Hold, PictureArray, PictureFormat, PictureLayout, SpareDecoder,
+};
 use bsp_model::clip::VideoCodec;
-use bsp_model::time::{QpcClock, TimeSpan};
+use bsp_model::time::{Clock as _, QpcClock, TimeSpan};
 use bsp_model::units::FrameSize;
 use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Graphics::Direct3D11::{
@@ -23,7 +27,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_DECODER_PROFILE_HEVC_VLD_MAIN, D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10, D3D11_TEX2D_VDOV,
     D3D11_VDOV_DIMENSION_TEXTURE2D, D3D11_VIDEO_DECODER_BUFFER_DESC,
     D3D11_VIDEO_DECODER_BUFFER_TYPE, D3D11_VIDEO_DECODER_CONFIG, D3D11_VIDEO_DECODER_DESC,
-    D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC, D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC_0,
+    D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC, D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC_0, ID3D11Texture2D,
     ID3D11VideoContext, ID3D11VideoDecoder, ID3D11VideoDecoderOutputView, ID3D11VideoDevice,
 };
 use windows::core::{GUID, Interface};
@@ -168,19 +172,22 @@ impl<'a> VideoDevice<'a> {
         leases: usize,
     ) -> Result<VideoDecoder, DecodeError> {
         let Offer { desc, config, format, stored } = *offer;
-        // SAFETY: the desc and the configuration are the device's own answers.
-        let decoder = unsafe { self.video.CreateVideoDecoder(&raw const desc, &raw const config) }
-            .map_err(|e| failed("CreateVideoDecoder", &e))?;
         let least = u8::try_from(config.ConfigMinRenderTargetBuffCount).unwrap_or(u8::MAX);
         let slots = slots.max(least);
+        let coded = (desc.SampleWidth, desc.SampleHeight);
+        let shape = DecoderShape { profile: desc.Guid, coded, format, stored, slots };
+        let spare = self.gpu.decoders().take(&shape);
         let layout = PictureLayout { format, stored, shown, origin: [left, top], slots, leases };
-        let pictures = PictureArray::new(Arc::clone(self.gpu), layout).map_err(|error| {
-            tracing::warn!(%error, "decode: no textures for the pictures");
-            empty("the pictures' textures")
-        })?;
-        let views = (0..slots)
-            .map(|slot| self.view(&pictures, desc.Guid, slot))
-            .collect::<Result<_, _>>()?;
+        let texture = spare.as_ref().map(|spare| spare.pictures.clone());
+        let pictures =
+            PictureArray::with(Arc::clone(self.gpu), layout, texture).map_err(|error| {
+                tracing::warn!(%error, "decode: no textures for the pictures");
+                empty("the pictures' textures")
+            })?;
+        let parts = match spare {
+            Some(spare) => spare,
+            None => self.make((&desc, &config), pictures.texture(), slots)?,
+        };
         let context =
             self.gpu.context().cast().map_err(|e| failed("QueryInterface(VideoContext)", &e))?;
         let fence = Fence::new(self.gpu).map_err(|error| {
@@ -188,12 +195,29 @@ impl<'a> VideoDevice<'a> {
             empty("CreateFence")
         })?;
         let (gpu, fence) = (Arc::clone(self.gpu), RefCell::new(fence));
-        Ok(VideoDecoder { gpu, context, decoder, pictures, views, fence })
+        let has_failed = Cell::new(false);
+        Ok(VideoDecoder { gpu, context, shape, parts, has_failed, fence, pictures })
+    }
+
+    /// A decoder that writes into the `slots` of `pictures`.
+    fn make(
+        &self,
+        (desc, config): (&D3D11_VIDEO_DECODER_DESC, &D3D11_VIDEO_DECODER_CONFIG),
+        pictures: &ID3D11Texture2D,
+        slots: u8,
+    ) -> Result<SpareDecoder, DecodeError> {
+        // SAFETY: the desc and the configuration are the device's own answers.
+        let decoder = unsafe { self.video.CreateVideoDecoder(desc, config) }
+            .map_err(|e| failed("CreateVideoDecoder", &e))?;
+        let views = (0..slots)
+            .map(|slot| self.view(pictures, desc.Guid, slot))
+            .collect::<Result<_, _>>()?;
+        Ok(SpareDecoder { decoder, pictures: pictures.clone(), views })
     }
 
     fn view(
         &self,
-        pictures: &PictureArray,
+        pictures: &ID3D11Texture2D,
         profile: GUID,
         slot: u8,
     ) -> Result<ID3D11VideoDecoderOutputView, DecodeError> {
@@ -208,11 +232,7 @@ impl<'a> VideoDevice<'a> {
         // SAFETY: a texture of this device with the decoder's binding; the desc names one of its
         // slices; the out pointer is a valid local.
         unsafe {
-            self.video.CreateVideoDecoderOutputView(
-                pictures.texture(),
-                &raw const desc,
-                Some(&raw mut view),
-            )
+            self.video.CreateVideoDecoderOutputView(pictures, &raw const desc, Some(&raw mut view))
         }
         .map_err(|e| failed("CreateVideoDecoderOutputView", &e))?;
         view.ok_or_else(|| empty("CreateVideoDecoderOutputView"))
@@ -228,16 +248,32 @@ pub(super) fn empty(call: &'static str) -> DecodeError {
 pub(super) struct VideoDecoder {
     gpu: Arc<GpuDevice>,
     context: ID3D11VideoContext,
-    decoder: ID3D11VideoDecoder,
-    pictures: PictureArray,
-    views: Vec<ID3D11VideoDecoderOutputView>,
+    shape: DecoderShape,
+    parts: SpareDecoder,
+    /// The driver refused a picture: no other clip gets it.
+    has_failed: Cell<bool>,
     /// For the waits for room (`super::submit`).
     fence: RefCell<Fence>,
+    /// Dropped last: with it the device counts the decoder no more (`GpuDevice::tidy`).
+    pictures: PictureArray,
+}
+
+impl Drop for VideoDecoder {
+    fn drop(&mut self) {
+        if !self.has_failed.get() && self.gpu.removal().is_none() {
+            self.gpu.decoders().keep(self.shape, self.parts.clone(), QpcClock.now());
+        }
+    }
 }
 
 impl VideoDecoder {
     pub(super) fn gpu(&self) -> &GpuDevice {
         &self.gpu
+    }
+
+    /// What a call for one picture needs.
+    fn calls(&self) -> (&ID3D11VideoContext, &ID3D11VideoDecoder) {
+        (&self.context, &self.parts.decoder)
     }
 
     /// The array the pictures lie in, a slot per slice.
@@ -248,8 +284,12 @@ impl VideoDecoder {
     /// Hands `picture`, whose slices lie in `sample`, to the card (`super::submit`). The context stays
     /// held until the answer drops, so a copy of the picture can go right behind it.
     pub(super) fn decode(&self, picture: &Picture, sample: &[u8]) -> Result<Hold<'_>, DecodeError> {
-        let view = self.views.get(usize::from(picture.slot)).ok_or_else(|| empty("slot"))?;
-        submit::decode(&Card { decoder: self, view }, &QpcClock, picture, sample)
+        let view = self.parts.views.get(usize::from(picture.slot)).ok_or_else(|| empty("slot"))?;
+        // While this one plays the window never rests, which lets go of the others.
+        self.gpu.decoders().let_go(QpcClock.now());
+        let held = submit::decode(&Card { decoder: self, view }, &QpcClock, picture, sample);
+        self.has_failed.set(self.has_failed.get() || held.is_err());
+        held
     }
 }
 
@@ -267,7 +307,7 @@ impl<'a> submit::Driver for Card<'a> {
     }
 
     fn begin(&self) -> windows::core::Result<()> {
-        let VideoDecoder { context, decoder, .. } = self.decoder;
+        let (context, decoder) = self.decoder.calls();
         // SAFETY: the decoder of this context and a view of its pictures; no content key.
         unsafe { context.DecoderBeginFrame(decoder, self.view, 0, None) }
     }
@@ -285,7 +325,7 @@ impl<'a> submit::Driver for Card<'a> {
     }
 
     fn map(&self, kind: D3D11_VIDEO_DECODER_BUFFER_TYPE) -> windows::core::Result<*mut [u8]> {
-        let VideoDecoder { context, decoder, .. } = self.decoder;
+        let (context, decoder) = self.decoder.calls();
         let (mut size, mut data) = (0, std::ptr::null_mut());
         // SAFETY: the decoder of this context; both out pointers are valid locals.
         unsafe { context.GetDecoderBuffer(decoder, kind, &raw mut size, &raw mut data) }?;
@@ -297,19 +337,19 @@ impl<'a> submit::Driver for Card<'a> {
     }
 
     fn release(&self, kind: D3D11_VIDEO_DECODER_BUFFER_TYPE) -> windows::core::Result<()> {
-        let VideoDecoder { context, decoder, .. } = self.decoder;
+        let (context, decoder) = self.decoder.calls();
         // SAFETY: the buffer was mapped by `map` and is released once (`submit::Mapped`).
         unsafe { context.ReleaseDecoderBuffer(decoder, kind) }
     }
 
     fn submit(&self, buffers: &[D3D11_VIDEO_DECODER_BUFFER_DESC]) -> windows::core::Result<()> {
-        let VideoDecoder { context, decoder, .. } = self.decoder;
+        let (context, decoder) = self.decoder.calls();
         // SAFETY: the buffers were released and hold as many bytes as the descs name.
         unsafe { context.SubmitDecoderBuffers(decoder, buffers) }
     }
 
     fn end(&self) -> windows::core::Result<()> {
-        let VideoDecoder { context, decoder, .. } = self.decoder;
+        let (context, decoder) = self.decoder.calls();
         // SAFETY: the decoder of this context, between its begin and end.
         unsafe { context.DecoderEndFrame(decoder) }
     }

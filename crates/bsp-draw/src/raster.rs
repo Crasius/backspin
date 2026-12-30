@@ -11,7 +11,7 @@
 //! A large triangle of one colour, a plate's, is filled row by row in whole numbers. The result is
 //! the same: what a pixel takes is a whole number of 255ths, so it never lies on a half, and the
 //! way over fractions misses it by far less than its distance from the next half
-//! ([`FLAT_AREA`]).
+//! (`FLAT_AREA`).
 //!
 //! The canvas holds premultiplied RGBA: what "over" blending onto video needs. A part is at
 //! most a few hundred pixels a side and is drawn once per exported frame; nothing here runs

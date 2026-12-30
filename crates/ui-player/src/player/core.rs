@@ -1,5 +1,5 @@
 //! [`Core`]: the player without its picture's way to the screen: what it plays, where it stands and
-//! what shows next. Its owner moves it on with [`Core::turn`] (`super::pump`, or the interface under
+//! what shows next. Its owner moves it on with `super::turn` (`super::pump`, or the interface under
 //! a test's clock); no method waits for anything.
 //!
 //! - **State.** [`PlayerState`]: empty, loading (until the clip is described and its first frame
@@ -74,7 +74,7 @@ pub(super) struct Core {
     /// Playing backwards: the sample asked of the decode thread and not yet on screen.
     pub(super) asked: Option<usize>,
     pub(super) held: Option<Held>,
-    /// Too little of the clip lies ahead at its source ([`Player::set_starved`]).
+    /// Too little of the clip lies ahead at its source (`Player::set_starved`).
     pub(super) starved: bool,
     /// A seek asked for before the clip was described.
     pub(super) start_at: Option<TimeSpan>,

@@ -103,6 +103,7 @@ pub(crate) mod tests {
             game_name: "Counter-Strike 2".to_owned(),
             kind: ClipKind::Recording,
             created: WallTime::from_unix_millis(1_750_000_000_000),
+            began: None,
             duration: TimeSpan::ZERO,
             video: VideoInfo {
                 codec: VideoCodec::Av1,
@@ -191,9 +192,12 @@ pub(crate) mod tests {
             }
         }
         drop(writer);
-        save(&paths, &RecordingState { video_path: video.clone(), sidecar: sidecar() }).unwrap();
+        let began = Some(WallTime::from_unix_millis(1_750_000_000_250));
+        let state =
+            RecordingState { video_path: video.clone(), sidecar: Sidecar { began, ..sidecar() } };
+        save(&paths, &state).unwrap();
         let entry = recover(&paths).unwrap().unwrap();
-        assert_eq!(entry.video_path, video);
+        assert_eq!((entry.video_path, entry.sidecar.began), (video.clone(), began));
         assert_eq!(entry.sidecar.kind, ClipKind::Recording);
         assert_eq!(entry.sidecar.game, GameId::new("cs2"));
         assert_eq!(entry.sidecar.duration, TimeSpan::from_secs(2), "the two whole fragments");

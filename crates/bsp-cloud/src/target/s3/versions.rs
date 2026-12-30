@@ -1,8 +1,8 @@
 //! Deleting an object that was recorded, and no other one (`super::super`, Deleting).
 //!
 //! # A bucket that keeps versions
-//! Backblaze B2 keeps every version of an object, always; Amazon S3 and `MinIO` do on a bucket with
-//! versioning switched on. A `DeleteObject` by name frees nothing there: it puts a delete marker in
+//! Backblaze B2 keeps every version of an object, in a bucket without lifecycle rules for good; Amazon
+//! S3 and `MinIO` do on a bucket with versioning switched on. A `DeleteObject` by name frees nothing there: it puts a delete marker in
 //! front of the versions, which stay and are paid for. Only one with a `versionId` removes bytes, and
 //! it removes that version alone \[docs: <https://www.backblaze.com/apidocs/s3-delete-object>;
 //! <https://www.backblaze.com/apidocs/introduction-to-the-s3-compatible-api>, Differences from
@@ -26,11 +26,8 @@ use bsp_i18n::text;
 use rusty_s3::S3Action as _;
 
 use super::wire::Payload;
-use super::{S3Target, replaced};
+use super::{S3Target, guard, replaced};
 use crate::target::{Recorded, TargetError};
-
-/// Where Amazon S3 answers.
-const AMAZON: &str = ".amazonaws.com";
 
 /// Deletes the object `own` recorded (module doc).
 pub(super) fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetError> {
@@ -41,10 +38,9 @@ pub(super) fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetErro
     if !own.stat.matches(&now) {
         return Err(replaced(text!("call.delete")));
     }
-    let host = target.bucket.base_url().host_str().unwrap_or_default();
     let by = match &now.version {
         Some(version) => By::Version(version),
-        None if host.ends_with(AMAZON) => By::Tag(&now.etag),
+        None if guard::is_amazon(&target.bucket) => By::Tag(&now.etag),
         None => By::Name,
     };
     delete_one(target, &own.object, &by)

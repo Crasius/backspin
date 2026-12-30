@@ -16,7 +16,7 @@ fn a_trim_starts_on_the_keyframe_before_the_in_point_with_an_exact_edit() {
     // In at frame 40 (keyframe 30), out at frame 70 (inclusive).
     let report = trim(&src, &dst, frames(40), frames(70), &[true]).unwrap();
     assert!(report.exact_start);
-    assert_eq!(report.hidden_lead_in, frames(10));
+    assert_eq!((report.from, report.hidden_lead_in), (frames(40), frames(10)));
     assert_eq!((report.frames, report.video_samples), (31, 41));
     assert_eq!(report.duration, frames(31));
 
@@ -51,8 +51,11 @@ fn a_trim_of_a_trim_stays_frame_exact() {
     let (src, mid, dst) = (dir.join("clip.mp4"), dir.join("mid.mp4"), dir.join("dst.mp4"));
     write_clip(&src, &[AudioTrackKind::Game], None);
     trim(&src, &mid, frames(40), frames(70), &[true]).unwrap();
-    // Frames 5..=10 of the trim are source frames 45..=50; their keyframe is source frame 30.
-    let report = trim(&mid, &dst, frames(5), frames(10), &[true]).unwrap();
+    // Frames 5..=10 of the trim are source frames 45..=50; their keyframe is source frame 30. The in
+    // point lies inside frame 5, which stays whole.
+    let within = frames(5) + TimeSpan::from_millis(20);
+    let report = trim(&mid, &dst, within, frames(10), &[true]).unwrap();
+    assert_eq!(report.from, frames(5), "what is really gone");
     assert_eq!((report.frames, report.video_samples, report.hidden_lead_in), (6, 21, frames(15)));
     let file = Mp4File::open(&dst).unwrap();
     let mut buf = Vec::new();
@@ -89,7 +92,7 @@ fn a_cut_from_within_a_frame_starts_with_the_rest_of_it() {
     write_clip(&src, &[AudioTrackKind::Game], Some(window));
     assert_eq!(probe(&src).unwrap().frames, 20, "the one at its start is one of them");
     let report = trim(&src, &dst, TimeSpan::ZERO, frames(4), &[true]).unwrap();
-    assert_eq!((report.frames, report.video_samples), (5, 15));
+    assert_eq!((report.frames, report.video_samples, report.from), (5, 15, TimeSpan::ZERO));
     let file = Mp4File::open(&dst).unwrap();
     let duration = u64::try_from(9 * FRAME / 2).unwrap();
     let video = file.track(0).unwrap();

@@ -30,6 +30,7 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Di
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }
+bsp-gpu = { workspace = true, features = ["test-support"] }
 # The fixture clips: AV1, HEVC, H.264 and HEVC 4:4:4.
 bsp-media = { workspace = true, features = ["test-support"] }
 # The frames' MD5, as `ffmpeg -f framemd5` lists them (tests/fixtures/README.md).

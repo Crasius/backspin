@@ -25,7 +25,6 @@
 
 ## Payloads
 - Large payloads travel as files. A JSON body goes as `curl --data-binary @<file>` with `-H 'Content-Type: application/json'`, also through `glab api`. Why: GitLab answers a body without it with HTTP 415.
-- Inline shell writes stay below about 26,000 characters after expansion; longer texts and multi-line scripts go into a file first.
 - An output directory exists before the command that writes into it.
 
 ## Web fetching

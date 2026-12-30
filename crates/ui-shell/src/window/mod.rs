@@ -13,6 +13,7 @@
 //! takes as they are, a frame of a new size is there before the window has it
 //! (`crate::platform::edge`), and a window nobody uses gives the device back.
 
+mod calm;
 mod cover;
 mod due;
 mod icon;
@@ -231,7 +232,7 @@ impl ApplicationHandler<Event> for Shell<'_> {
             Event::Wake => open.wake(),
             Event::Made(number, outcome) => done = device::take(open, number, outcome),
             Event::Kept(number, kept) => device::keep(open, number, kept),
-            Event::News(News::Displays) => open.displays_changed(),
+            Event::News(News::Displays) => done = open.displays_changed(),
             Event::News(News::Returns) => device::come_back(open),
             Event::Access(event) => open.page().access(event.window_event),
             #[cfg(test)]

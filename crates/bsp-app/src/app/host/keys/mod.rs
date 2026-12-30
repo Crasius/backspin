@@ -1,6 +1,6 @@
 //! The keys of what add-ons add: their actions, their pages and their menu entries that have one.
 //! This is the one place that says who has a key; every surface reads it from the contribution
-//! ([`Places::set_keys`]), and the settings' page Keys shows and changes it
+//! (`Places::set_keys`), and the settings' page Keys shows and changes it
 //! ([`ui_settings::AddonKey`]). What came with Backspin has fixed keys like the library's own, and
 //! no row there.
 //!

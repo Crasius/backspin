@@ -1,21 +1,21 @@
 //! The file work of a share target (`super`, module doc): pieces written at their place, a file
-//! read back past Windows' cache, the temp names of unfinished copies.
+//! read back past Windows' cache.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
-use bsp_model::time::{Clock as _, QpcClock, WallTime};
-use bsp_store::library::FileIdentity;
+use bsp_store::library::{FileIdentity, HeldFile};
 
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAG_WRITE_THROUGH,
 };
 
+use super::unfinished;
 use crate::limit::Limit;
 use crate::pages::{PAGE, Pages};
+use crate::target::Recorded;
 use crate::verify::{Crc64Nvme, Md5, PartHasher};
 
 /// Bytes moved per call (our own): small enough that a hang-up ends a call within one such
@@ -24,9 +24,6 @@ pub(super) const STEP: usize = 1 << 20;
 /// The same when a file is read back (our own): Windows asks a share for the pieces of it side by
 /// side, so the round trip of a step counts for little.
 const FAR_STEP: usize = 4 << 20;
-/// What an unfinished copy's temp name ends in, before its upload id (module doc of `super`).
-pub(super) const PART_MARK: &str = ".bsppart";
-
 /// How the bytes of a call go: in steps, each paid for (`crate::limit`), what
 /// is written before and what is read after it, until the target hangs up.
 pub(super) struct Going<'a> {
@@ -59,24 +56,25 @@ pub(super) fn version_of(file: &File) -> Option<String> {
     (changed != 0).then(|| format!("{volume:x}-{number:x}-{written:x}-{changed:x}"))
 }
 
-/// The temp file of the upload `id` of `path`; `None` is a copy in one piece.
-pub(super) fn temp_of(path: &Path, id: Option<&str>) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(PART_MARK);
-    if let Some(id) = id {
-        name.push("-");
-        name.push(id);
-    }
-    PathBuf::from(name)
+/// Whether the open `file` is the one that was recorded as `own`, changed since or not. A record without
+/// a version names no file.
+pub(super) fn is_of(file: &File, own: &Recorded) -> bool {
+    let which = |version: &String| version.rsplitn(3, '-').nth(2).map(str::to_owned);
+    let (own, now) = (own.stat.version.as_ref(), version_of(file));
+    let own = own.and_then(which);
+    own.is_some() && own == now.as_ref().and_then(which)
 }
 
-/// A new upload id: the time, the process and a count, so two programs and two calls never
-/// meet (our own).
-pub(super) fn new_id() -> String {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let millis = QpcClock.wall_now().as_unix_millis();
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    format!("{:x}{:x}{count:x}", millis & 0xff_ffff_ffff, std::process::id())
+/// The names in `folder` in small letters, without the temp files of unfinished copies.
+pub(super) fn names_in(folder: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if unfinished::of(&name).is_none() {
+            names.push(name.to_lowercase());
+        }
+    }
+    Ok(names)
 }
 
 /// Opens a temp file for a piece's write: past this PC's cache when it `is_direct`, else written
@@ -127,18 +125,19 @@ pub(super) fn write_piece(
 }
 
 /// Makes the temp file at `path` the `len` bytes that were written, without the rest of the last
-/// page, and has the share put them on its disk; the bytes it holds.
-pub(super) fn finish(path: &Path, len: u64) -> io::Result<u64> {
-    let file = OpenOptions::new().write(true).open(path)?;
-    let held = file.metadata()?.len();
-    if held < len || held > len.next_multiple_of(PAGE as u64) {
-        return Ok(held);
+/// page, has the share put them on its disk and goes on holding it. One of another length stays as it
+/// is: its length.
+pub(super) fn finish(path: &Path, len: u64) -> io::Result<Result<HeldFile, u64>> {
+    let own = HeldFile::open_to_write(path, &mut OpenOptions::new())?;
+    let there = own.file().metadata()?.len();
+    if there < len || there > len.next_multiple_of(PAGE as u64) {
+        return Ok(Err(there));
     }
-    if held > len {
-        file.set_len(len)?;
+    if there > len {
+        own.file().set_len(len)?;
     }
-    file.sync_all()?;
-    Ok(len)
+    own.file().sync_all()?;
+    Ok(Ok(own))
 }
 
 /// What a file holds, read back.
@@ -241,23 +240,4 @@ pub(super) fn read_at(
         filled += read;
     }
     Ok(filled)
-}
-
-/// The temp files of unfinished copies with an upload id in `folder`: each one's place (the
-/// name without its temp end), id and last write.
-pub(super) fn unfinished_in(folder: &Path) -> io::Result<Vec<(PathBuf, String, Option<WallTime>)>> {
-    let mut found = Vec::new();
-    let mark = format!("{PART_MARK}-");
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else { continue };
-        let Some((place, id)) = name.rsplit_once(&mark) else { continue };
-        if !place.is_empty() && !id.is_empty() && entry.file_type()?.is_file() {
-            let written = entry.metadata().and_then(|meta| meta.modified()).ok();
-            let written = written.map(bsp_store::library::wall_time);
-            found.push((folder.join(place), id.to_owned(), written));
-        }
-    }
-    Ok(found)
 }

@@ -13,6 +13,8 @@
 //! - **Facets.** The draft's, which the control thread reads from its log when it cuts the clip
 //!   or starts the recording (`crate::clips::facets`).
 //! - **What add-ons know.** The draft's, as facets (`crate::clips::known`).
+//! - **When it began.** The wall time of the file's first picture, whose own time is the engine's:
+//!   the draft holds one moment on both clocks ([`Draft::moment`]).
 
 use bsp_media::TrackSpec;
 use bsp_model::clip::{
@@ -21,7 +23,7 @@ use bsp_model::clip::{
 use bsp_model::event::{BOOKMARK, Event, EventDef, EventKind};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{HNS_PER_SEC, TimeSpan, WallTime};
+use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use crate::clips::known::Ext;
@@ -36,6 +38,8 @@ pub(crate) struct Draft {
     pub(crate) game_name: String,
     pub(crate) kind: ClipKind,
     pub(crate) created: WallTime,
+    /// One moment by the engine's clock and by the wall clock, taken together.
+    pub(crate) moment: (Timestamp, WallTime),
     /// `Some` for a constant bitrate.
     pub(crate) bitrate: Option<Bitrate>,
     /// The title a source gave the clip (`crate::clips::window`, Titles); it names the file.
@@ -58,14 +62,16 @@ pub(crate) struct Written<'a> {
     pub(crate) samples: &'a [u64],
 }
 
-/// The sidecar before the write: names the file, holds no duration yet.
-pub(crate) fn draft(draft: &Draft, tracks: &Tracks) -> Sidecar {
+/// The sidecar before the write of a file whose first picture was taken at `first`: names the
+/// file, holds no duration yet.
+pub(crate) fn draft(draft: &Draft, tracks: &Tracks, first: Timestamp) -> Sidecar {
     let video = tracks.video.as_video();
     let (width, height, frame_rate) = video
         .map_or((0, 0, bsp_model::units::FrameRate::default()), |v| {
             (v.width, v.height, v.frame_rate)
         });
     let codec = video.map_or(VideoCodec::default(), |v| v.config.codec());
+    let (at, wall) = draft.moment;
     Sidecar {
         overlay: None,
         version: SIDECAR_VERSION,
@@ -74,6 +80,7 @@ pub(crate) fn draft(draft: &Draft, tracks: &Tracks) -> Sidecar {
         game_name: draft.game_name.clone(),
         kind: draft.kind,
         created: draft.created,
+        began: Some(wall + first.since(at)),
         duration: TimeSpan::ZERO,
         video: VideoInfo {
             codec,
@@ -166,7 +173,7 @@ mod tests {
     use bsp_model::clip::{AudioTrackKind, ClipMarker};
     use bsp_model::event::{Confidence, EventSource};
     use bsp_model::time::Clock;
-    use bsp_model::time::{ManualClock, Timestamp};
+    use bsp_model::time::ManualClock;
 
     use super::*;
     use crate::clips::timeline::tests::{audio_spec, video_spec};
@@ -186,13 +193,14 @@ mod tests {
             game_name: "Counter-Strike 2".to_owned(),
             kind: ClipKind::Auto,
             created: clock.wall_now(),
+            moment: (clock.now(), clock.wall_now()),
             bitrate: None,
             title: None,
             facets: Vec::new(),
             known: Ext::new(),
             events: cs2_events(),
         };
-        let mut sidecar = draft(&info, &tracks);
+        let mut sidecar = draft(&info, &tracks, clock.now());
         assert_eq!((sidecar.video.width, sidecar.video.height), (2560, 1440));
         // 10 s, 12.5 MB: 10 Mbit/s; the microphone track came out empty.
         let written = Written {
@@ -247,13 +255,14 @@ mod tests {
             game_name: "Counter-Strike 2".to_owned(),
             kind: ClipKind::Auto,
             created: clock.wall_now(),
+            moment: (clock.now(), clock.wall_now()),
             bitrate: None,
             title: None,
             facets: Vec::new(),
             known: Ext::new(),
             events: cs2_events(),
         };
-        let mut sidecar = draft(&info, &tracks);
+        let mut sidecar = draft(&info, &tracks, clock.now());
         let finals = bsp_games::by_id(&GameId::new("the-finals")).expect("a registered game");
         let revive = finals.event("revive").expect("a declared kind");
         let marked = [

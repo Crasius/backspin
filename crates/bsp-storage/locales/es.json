@@ -40,14 +40,16 @@
     "deleted": "El clip se eliminó {at}.",
     "deleted_still_named": "El clip se eliminó {at}, pero su archivo de datos aún menciona la copia: {error}.",
     "other_there": "Lo que hay ahora {at} no es la copia que se envió. Se queda ahí.",
-    "rest_unknown": "Un archivo que la acompaña no es el que se envió. Se queda {at}.",
+    "rest_unknown": "Un archivo que la acompaña quizá no sea suyo, así que se queda {at}.",
     "rest_left": "Los archivos que la acompañan siguen {at}: {error}.",
     "rest_again": "Los archivos que la acompañan siguen {at}: {error}. Elimina la copia otra vez para quitarlos.",
     "back_here": "El clip está de nuevo en esta PC.",
     "and_rest": "{done} {rest}"
   },
   "deletes": {
-    "not_named": "junto al video de ahí ningún archivo de datos menciona este clip"
+    "not_named": "junto al video de ahí ningún archivo de datos menciona este clip",
+    "left_stays": "de una versión anterior de este clip no se puede saber de quién son los archivos de ahí, así que se quedan",
+    "new_one_gone": "la versión más nueva de este clip no se encontró ahí, así que se queda la anterior"
   },
   "library": {
     "gone": "El clip ya no está en la biblioteca.",

@@ -98,6 +98,9 @@ pub(crate) struct Chain {
     size: [u32; 2],
     /// The view of the buffer the next frame is drawn into, made once for a size.
     target: Option<ID3D11RenderTargetView>,
+    /// A test has the slots ([`Self::stall`]).
+    #[cfg(test)]
+    is_stalled: bool,
 }
 
 // SAFETY: one thread at a time has the chain, and calls it while it holds the device
@@ -144,7 +147,15 @@ impl Chain {
         // SAFETY: the call gives the caller a handle of its own to close.
         let slot = unsafe { Owned::new(slot) };
         #[cfg_attr(not(test), expect(unused_mut, reason = "a test takes its slot"))]
-        let mut chain = Self { buffers: chain, slot, has_slot: false, size, target: None };
+        let mut chain = Self {
+            buffers: chain,
+            slot,
+            has_slot: false,
+            size,
+            target: None,
+            #[cfg(test)]
+            is_stalled: false,
+        };
         #[cfg(test)]
         if stuck::is(Stuck::Slotless) {
             chain.stall();
@@ -220,7 +231,12 @@ impl Chain {
         let never = unsafe { CreateEventW(None, false, false, None) }.expect("an event");
         // SAFETY: as above.
         self.slot = unsafe { Owned::new(never) };
-        self.has_slot = false;
+        (self.has_slot, self.is_stalled) = (false, true);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_stalled(&self) -> bool {
+        self.is_stalled
     }
 
     /// One more slot for a chain that is stalled; any other gets its own from the desktop.

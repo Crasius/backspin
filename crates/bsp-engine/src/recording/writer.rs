@@ -251,7 +251,7 @@ fn open_file(
     origin: bsp_model::time::Timestamp,
 ) -> Result<Open, String> {
     let tracks = specs.tracks().ok_or_else(|| t!("recording.no_header"))?;
-    let sidecar = sidecar::draft(draft, &tracks);
+    let sidecar = sidecar::draft(draft, &tracks, origin);
     let local = draft.created.with_offset_minutes(utc_offset_minutes);
     // The clips folder only (module doc).
     let name = library::new_clip_path(paths, &sidecar, local).map_err(|error| {

@@ -28,7 +28,7 @@ pub(super) struct Book<'r> {
 
 struct Kept<'r> {
     parts: &'r mut Vec<PieceDone>,
-    journal: &'r mut Option<Journal>,
+    journal: &'r mut Journal,
     /// The part that began to go last.
     sending: u32,
     sums: BTreeMap<u32, Sum>,
@@ -39,7 +39,7 @@ impl<'r> Book<'r> {
     pub(super) fn new(
         journal_file: &'r Path,
         parts: &'r mut Vec<PieceDone>,
-        journal: &'r mut Option<Journal>,
+        journal: &'r mut Journal,
         ahead: usize,
     ) -> Self {
         let kept = Kept { parts, journal, sending: 0, sums: BTreeMap::new(), failure: None };
@@ -57,13 +57,11 @@ impl<'r> Book<'r> {
     pub(super) fn record(&self, done: PieceDone) {
         let mut kept = self.kept();
         journal::place(kept.parts, done.clone());
-        if let Some(journal) = kept.journal.as_mut() {
-            journal.record(done);
-            if let Err(error) = journal.save(self.journal_file) {
-                let error = TransferError::file(text!("file.write_journal"))(error);
-                kept.failure.get_or_insert(error);
-                self.changed.notify_all();
-            }
+        kept.journal.record(done);
+        if let Err(error) = kept.journal.save(self.journal_file) {
+            let error = TransferError::file(text!("file.write_journal"))(error);
+            kept.failure.get_or_insert(error);
+            self.changed.notify_all();
         }
     }
 

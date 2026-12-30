@@ -72,7 +72,7 @@ pub(crate) enum Gives {
     AsItIs,
 }
 
-/// Whether it can stand in a card of a settings page ([`column`]).
+/// Whether it can stand in a card of a settings page (`column`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum InCard {
     /// It is a row of one wherever it stands.
@@ -148,7 +148,7 @@ pub(crate) trait Widget {
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>);
 
-    /// What stands for it in a picture without hands, `None` for nothing ([`crate::plain`]). `look`
+    /// What stands for it in a picture without hands, `None` for nothing (`crate::plain`). `look`
     /// is its own, and may be changed.
     fn plain(&self, look: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)>;
 }

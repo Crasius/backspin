@@ -44,7 +44,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 use serde::{Deserialize, Serialize};
 
-use crate::target::Proof;
+use crate::target::{Guard, Proof};
 
 /// Characters a [`TargetId`] keeps at most (our own bound: it is part of a credential's name,
 /// `Backspin/cloud/<target id>`).
@@ -343,6 +343,10 @@ pub struct TargetCheck {
     /// What proves an upload in parts; the test of an earlier build did not look.
     #[serde(default)]
     pub proof: Proof,
+    /// What keeps an upload from the place of another object; the test of an earlier build did not
+    /// look.
+    #[serde(default)]
+    pub guard: Guard,
 }
 
 /// When the uploads may use the line.

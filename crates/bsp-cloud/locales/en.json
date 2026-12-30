@@ -20,6 +20,7 @@
   },
   "why": {
     "stopped": "stopped",
+    "taken": "another file has the name",
     "timeout": "timed out ({phase})",
     "no_name": "the endpoint's name does not resolve",
     "no_connection": "no connection to the endpoint",
@@ -101,7 +102,6 @@
     "no_cut": "the upload's cut is no cut",
     "unfinished_gone": "the unfinished copy is gone",
     "damaged": "it arrived damaged",
-    "other_clip": "another clip is already there as {name}",
     "other_size": "the share holds {held} bytes, the parts {sent}",
     "past_end": "the read starts past the copy's end",
     "writing_part": "Writing part {part}",

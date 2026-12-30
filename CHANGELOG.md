@@ -7,12 +7,15 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Playing a clip takes far less of your PC.** A clip in 1440p at 144 fps needs about a fifth of the processor time it needed in 0.7.3, and a quarter of the memory.
 - **Exports and re-encodes are about three to five times as fast.** On a PC with an RTX 5090, 24 seconds in 1440p for YouTube are ready in 8 seconds. In 0.7.3 it took 26. With several clips in a row, the next one starts right away.
 - **A big library feels like a small one.** With 20,000 clips the wall scrolls as smoothly as with 100, and Backspin comes to rest much sooner after its start.
-- **Uploads and downloads use your whole line,** also for a single clip. Your speed limit in the settings still counts.
+- **Big clips use your whole line** when they upload or download. Your speed limit in the settings still counts.
+- **An upload no longer replaces another clip.** When a name is taken on your own S3 storage or your network share, the new clip gets a number, for example `clip (2).mp4`.
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
-- Do several PCs use the same network share for their clips? Update Backspin on all of them. 0.7.3 plays clips that 0.8.0 put on a share, but it cannot bring them back to the PC.
+- A clip whose name starts with a dot no longer disappears from your library.
+- Backspin closes right away, also when a storage does not answer.
+- Do several PCs keep their clips in the same storage? Update Backspin on all of them. 0.7.3 can delete the wrong clip there when a name was used before, and it cannot bring back clips that 0.8.0 put on a network share.
 
 ## v0.7.3
 

@@ -4,11 +4,11 @@
 //! - **A picture that stands** asks for the one moment it shows, to the millisecond: a seek, a scrub
 //!   and a frame step show the layer of the frame the user sees.
 //! - **One that runs** asks for stretches of half a second or so ([`Steps::stretch`]), the one it is
-//!   in and the next [`AHEAD`] in its direction ([`Moment::stretches`]). They are counted from the
+//!   in and the next `AHEAD` in its direction ([`Moment::stretches`]). They are counted from the
 //!   clip's start ([`Steps`]) and begin at a multiple of their length, so each is asked for once.
 //! - **One that begins again** ([`Moment::looping`], the sample the settings play) has its first
 //!   stretch after its last.
-//! - **At most [`MOST_FRAMES`] a second** on the screen: of a faster clip each stands for two of its
+//! - **At most `MOST_FRAMES` a second** on the screen: of a faster clip each stands for two of its
 //!   own or more. An export has every one ([`Steps::every`]).
 
 use backspin_contract::clip::Span;
@@ -56,7 +56,7 @@ impl Steps {
         u32::try_from(us).unwrap_or(u32::MAX)
     }
 
-    /// The frames of a stretch: from [`STRETCH`] on the first count that ends on a millisecond, so
+    /// The frames of a stretch: from `STRETCH` on the first count that ends on a millisecond, so
     /// that the times of its frames are those of the clip's.
     pub fn stretch(self) -> u32 {
         let is_whole =

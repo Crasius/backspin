@@ -54,7 +54,7 @@ pub struct View<'d, S> {
     /// ([`crate::state`]).
     pub answers: u64,
     /// How much of what the user did it is done with, whether it showed something then or not: what
-    /// goes on is told no faster ([`crate::hands::acts`]).
+    /// goes on is told no faster (`crate::hands::acts`).
     pub heard: u64,
     /// Whether the texts being drawn stand in the middle.
     pub is_centred: bool,

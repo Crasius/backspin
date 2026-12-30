@@ -256,3 +256,146 @@ fn a_copy_takes_what_it_came_in_the_place_of_along() {
     assert_eq!(delete_copy(&place, CLIP, &now), Ok(Deleted::Whole));
     assert_eq!(place.objects(), [""; 0]);
 }
+
+/// The copy `before` and the one that came in its place under a name of its own.
+fn sent_again(place: &FakeTarget) -> CloudCopy {
+    let before = send(place, (7, b"one"), &BESIDE);
+    let video = place.put_object("clips/Test/clip (2).mp4", b"two");
+    let mut now =
+        CloudCopy { object: video.object.clone(), etag: video.stat.etag, ..before.clone() };
+    (now.objects.beside, now.crc64nvme) = (BTreeMap::new(), video.stat.crc64nvme);
+    now.objects.version = video.stat.version;
+    now.in_place_of(Some(before))
+}
+
+/// Regression: the storage was set back to a day when the new copy was not there yet, or lost it
+/// otherwise. The old one was deleted all the same, on the word of the record alone, and nothing of the
+/// clip was left. Whatever the place says but that the new one is there, the old one stays, and so does
+/// its record.
+#[test]
+fn the_copy_before_stays_until_the_place_says_that_the_new_one_is_there() {
+    for keeps_versions in [false, true] {
+        let place = FakeTarget::new();
+        if keeps_versions {
+            place.keep_versions();
+        }
+        let mut now = sent_again(&place);
+        let (whole, own) = (now.clone(), now.video());
+        let all = place.objects();
+
+        let away = TargetError::new(Problem::Unreachable, "no answer");
+        place.fail_next(Call::Stat, 1, &away);
+        assert_eq!(delete_left(&place, CLIP, &mut now), Err(away));
+        assert_eq!((&now, place.objects()), (&whole, all.clone()), "no answer");
+
+        place.delete(&own).unwrap();
+        let said = delete_left(&place, CLIP, &mut now).unwrap_err();
+        assert_eq!((said.problem, &now), (Problem::Rejected, &whole), "it is gone");
+        assert_eq!(place.objects().len(), all.len() - 1);
+
+        place.put_object(&now.object, b"another clip");
+        assert!(delete_left(&place, CLIP, &mut now).is_err());
+        assert_eq!((&now, place.objects()), (&whole, all), "another one has its name");
+        assert_eq!(place.object(VIDEO).unwrap(), b"one");
+
+        // The user deletes the clip there: that is another word.
+        assert_eq!(
+            delete_copy(&place, CLIP, &now),
+            Ok(if keeps_versions { Deleted::Whole } else { Deleted::Replaced })
+        );
+        assert_eq!(place.objects(), [now.object.clone()]);
+    }
+}
+
+/// Regression: somebody put a picture of their own in the place of the clip's, and the sidecar beside
+/// it still named the clip: it went as the clip's with the copy that was replaced. The same for the
+/// input track and the layout, and for a clip the user deletes there.
+#[test]
+fn a_file_that_is_not_the_recorded_one_stays_though_the_sidecar_names_the_clip() {
+    for theirs in [PICTURE, INPUT, LAYOUT_EXTENSION] {
+        for is_by_hand in [false, true] {
+            let place = FakeTarget::new();
+            let mut now = sent_again(&place);
+            place.put_object(&beside(theirs), b"another program's");
+            if is_by_hand {
+                assert_eq!(delete_copy(&place, CLIP, &now), Ok(Deleted::Video(None)));
+            } else {
+                let said = delete_left(&place, CLIP, &mut now).unwrap_err();
+                assert_eq!((said.problem, now.left.len()), (Problem::Rejected, 0), "said once");
+            }
+            assert_eq!(place.object(&beside(theirs)).unwrap(), b"another program's", "{theirs}");
+            let left = if is_by_hand { 1 } else { 2 };
+            assert_eq!(place.objects().len(), left, "{theirs}: the rest went");
+        }
+    }
+}
+
+/// A clip's files in a folder on a share, sent by one PC, and what its copy records.
+fn send_to(share: &ShareTarget, name: &str, video: &[u8]) -> CloudCopy {
+    let file = share.root().join("clips").join("Test").join(name);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let write = |extension: &str, bytes: &[u8]| {
+        std::fs::write(file.with_extension(extension), bytes).unwrap();
+        let object = format!("clips/Test/{name}").replace("mp4", extension);
+        let stat = share.stat(&RemoteRef::named(object.clone())).unwrap();
+        Recorded { object, stat }
+    };
+    let own = write("mp4", video);
+    let beside = BTreeMap::from([(SIDECAR.to_owned(), write(SIDECAR, &sidecar(7, "sent")))]);
+    let objects = Objects { version: own.stat.version, beside };
+    let copy = of_before(&send(&FakeTarget::new(), (7, video), &[]));
+    let (etag, crc64nvme) = (own.stat.etag, own.stat.crc64nvme);
+    CloudCopy { object: own.object, objects, etag, crc64nvme, ..copy }
+}
+
+fn names_in(share: &ShareTarget) -> Vec<String> {
+    let read = std::fs::read_dir(share.root().join("clips").join("Test")).unwrap();
+    let mut names: Vec<String> =
+        read.map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+/// Regression: the files of `Ace.mp4` went from the share by another hand, the user named the clip
+/// `ace` and it was sent again, the same bytes. In a folder both names are one file: the record of the
+/// old one read as another copy, its bytes and its clip were right, and the new copy was deleted.
+#[test]
+fn a_name_in_other_letters_is_the_same_file_on_a_share() {
+    let dir = bsp_media::test_support::TempDir::new("deletes-letters");
+    let share = ShareTarget::new(&dir.path().to_string_lossy(), None).unwrap();
+    let before = send_to(&share, "Ace.mp4", b"one");
+    std::fs::remove_dir_all(dir.join("clips")).unwrap();
+    let mut now = send_to(&share, "ace.mp4", b"one").in_place_of(Some(before));
+    assert_eq!(delete_left(&share, CLIP, &mut now), Ok(()));
+    assert_eq!((now.left.len(), names_in(&share)), (0, vec!["ace.json".into(), "ace.mp4".into()]));
+}
+
+/// Regression: every folder on a share has one id, so with another folder, a backup of the one before for
+/// one, what was only due to go went from there. What was recorded before the folder was this one stays,
+/// with what a clip that is sent there again comes in the place of; what was recorded since goes.
+#[test]
+fn nothing_that_is_due_goes_from_a_folder_the_user_picked_since() {
+    let dir = bsp_media::test_support::TempDir::new("deletes-moved");
+    let share = ShareTarget::new(&dir.path().to_string_lossy(), None).unwrap();
+    let at = |millis| Some(WallTime::from_unix_millis(millis));
+    let before = send_to(&share, "clip.mp4", b"one");
+    let there = ["clip (2).json", "clip (2).mp4", "clip.json", "clip.mp4"].map(String::from);
+    let share = share.there_since(at(2));
+    // Both were sent before; and only the old one was.
+    for uploaded in [1, 3] {
+        let mut now = send_to(&share, "clip (2).mp4", b"two").in_place_of(Some(before.clone()));
+        now.uploaded = WallTime::from_unix_millis(uploaded);
+        let said = delete_left(&share, CLIP, &mut now).unwrap_err();
+        assert_eq!((said.problem, now.left.len()), (Problem::Rejected, 0), "said once");
+        assert_eq!(names_in(&share), there);
+    }
+    let mut now = send_to(&share, "clip (2).mp4", b"two");
+    now.left = vec![before.clone()];
+    assert_eq!(delete_copy(&share, CLIP, &now), Ok(Deleted::Video(None)), "by hand");
+    assert_eq!(names_in(&share), there[2..]);
+
+    let share = share.there_since(at(1));
+    let mut now = send_to(&share, "clip (2).mp4", b"two").in_place_of(Some(before));
+    assert_eq!(delete_left(&share, CLIP, &mut now), Ok(()));
+    assert_eq!(names_in(&share), there[..2]);
+}

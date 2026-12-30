@@ -4,12 +4,16 @@
 //! - **The video decides, and it goes first.** One that is not the one that was sent is somebody
 //!   else's, and then so is what lies beside it: all of it stays ([`Deleted::Replaced`]). One that is
 //!   gone is no reason to leave the rest.
-//! - **Each file beside it goes by its own record** ([`delete_beside`]). One without a record, from
-//!   before records were kept, or one another PC with the same clip replaced since, goes only where
-//!   the place itself says whose it is: the sidecar there names this clip, and no other video has the
-//!   name. It goes as the very object that was looked at. So the sidecar goes last.
+//! - **Each file beside it goes by its own record** ([`delete_beside`]), and another one in the place of
+//!   the recorded one stays. One without a record, from before records were kept, goes only where the
+//!   place itself says whose it is: the sidecar there names this clip, and no other video has the name.
+//!   So does a sidecar that another PC with the same clip replaced since: it says itself whose it is.
+//!   It goes as the very object that was looked at. So the sidecar goes last.
 //! - **A copy that another one came in the place of** goes the same way, once the new one is recorded
-//!   and verified ([`delete_left`]), or together with it.
+//!   and verified ([`delete_left`]), or together with it. By itself it goes only while the place says
+//!   that the new one is there: the old one may be the last that is left.
+//! - **At another place nothing of it goes**: a share's folder may be a copy of the one before
+//!   ([`Target::since`]).
 //! - **What nobody can tell stays**, and the user hears it ([`Deleted::Video`]). So does what the place
 //!   did not delete once the video was gone, after a second try.
 
@@ -40,7 +44,8 @@ pub fn delete_copy(
     copy: &CloudCopy,
 ) -> Result<Deleted, TargetError> {
     let mut all_of_it = copy.clone();
-    let is_whole = match delete_left(line, clip, &mut all_of_it) {
+    // The new one goes too, so nobody has to ask for it.
+    let is_whole = match delete_before(line, clip, &mut all_of_it, &|| Ok(())) {
         Err(error) if !all_of_it.left.is_empty() => return Err(error),
         left => left.is_ok(),
     };
@@ -50,20 +55,42 @@ pub fn delete_copy(
     }
 }
 
-/// Deletes the copies of `clip` that `copy` came in the place of, and takes them off it (module doc).
-/// What the place did not delete now stays on it for the next time. An error says why, or that
-/// something stays for good because nobody can tell whose it is.
+/// Deletes the copies of `clip` that `copy` came in the place of, each while the place says that `copy`
+/// is there, and takes them off it (module doc). What the place did not delete now stays on it for the
+/// next time. An error says why, or that something stays for good because nobody can tell whose it is.
 pub fn delete_left(
     line: &dyn Target,
     clip: ClipId,
     copy: &mut CloudCopy,
 ) -> Result<(), TargetError> {
+    let own = copy.video();
+    delete_before(line, clip, copy, &|| {
+        let gone = || TargetError::new(Problem::Rejected, text!("deletes.new_one_gone"));
+        if line.holds(&own)? { Ok(()) } else { Err(gone()) }
+    })
+}
+
+/// [`delete_left`], each as far as `may_go` says so right before.
+fn delete_before(
+    line: &dyn Target,
+    clip: ClipId,
+    copy: &mut CloudCopy,
+    may_go: &dyn Fn() -> Result<(), TargetError>,
+) -> Result<(), TargetError> {
     let mut came_to = Ok(());
     let now = copy.object.clone();
     copy.left.retain(|before| {
-        // Nothing of it was there any more when the new one got its name.
-        if before.object == now {
+        if line.since().is_some_and(|since| before.uploaded < since) {
+            came_to = Err(TargetError::new(Problem::Rejected, text!("deletes.left_elsewhere")));
             return false;
+        }
+        // Nothing of it was there any more when the new one got its name.
+        if line.is_one_name(&before.object, &now) {
+            return false;
+        }
+        if let Err(error) = may_go() {
+            came_to = Err(error);
+            return true;
         }
         let error = match delete_one(line, clip, before) {
             Ok(Deleted::Whole) => return false,
@@ -121,7 +148,8 @@ pub fn delete_beside(
     if let Some(own) = copy.stored(extension) {
         match line.delete(&own) {
             Err(error) if error.is(Problem::Missing) => return Ok(true),
-            Err(error) if error.is(Problem::Replaced) => {}
+            Err(error) if error.is(Problem::Replaced) && extension == SIDECAR => {}
+            Err(error) if error.is(Problem::Replaced) => return Ok(false),
             deleted => return deleted.map(|()| true),
         }
     } else if !copy.beside.is_empty() {

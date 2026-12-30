@@ -20,7 +20,7 @@ use super::clip::object_name;
 use super::small::{Place, Sent, Small};
 use super::{Transfer, TransferError};
 use crate::CloudCopy;
-use crate::beside::label;
+use crate::beside::{SIDECAR, label};
 use crate::target::{Problem, RemoteStat, TargetError, Whose, whose};
 
 /// The changed files of a clip whose video is on a target (module doc).
@@ -95,9 +95,9 @@ pub(super) struct Beside<'t, 'a> {
 
 impl Beside<'_, '_> {
     /// Sends the file at `path` under the name of the video of `copy`: one that `is_new` where nothing
-    /// is, another in the place of the clip's own. What the copy says of that one holds first; else
-    /// what lies there tells whose it is ([`whose`]), and anybody else's stays
-    /// ([`Problem::Taken`]).
+    /// is, another in the place of the clip's own. What the copy says of that one holds: another file in
+    /// its place is not the clip's, and stays ([`Problem::Taken`]). Only a sidecar says itself whose it
+    /// is. That is asked too where the copy says nothing ([`whose`]).
     pub(super) fn send(
         &self,
         copy: &CloudCopy,
@@ -115,10 +115,12 @@ impl Beside<'_, '_> {
         let own = copy.stored(extension);
         if is_new || own.is_some() {
             let sent = put(own.as_ref().map(|own| &own.stat));
-            let is_other =
-                |error: &TargetError| matches!(error.problem, Problem::Taken | Problem::Missing);
+            let is_told = own.is_none() || extension == SIDECAR;
+            let goes_on = |error: &TargetError| {
+                error.is(Problem::Missing) || error.is(Problem::Taken) && is_told
+            };
             match sent {
-                Err(TransferError::Target(error)) if is_other(&error) => {}
+                Err(TransferError::Target(error)) if goes_on(&error) => {}
                 sent => return sent,
             }
         }

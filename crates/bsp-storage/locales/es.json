@@ -48,7 +48,9 @@
   },
   "deletes": {
     "not_named": "junto al video de ahí ningún archivo de datos menciona este clip",
-    "left_stays": "de una versión anterior de este clip no se puede saber de quién son los archivos de ahí, así que se quedan"
+    "left_stays": "de una versión anterior de este clip no se puede saber de quién son los archivos de ahí, así que se quedan",
+    "left_elsewhere": "una versión anterior de este clip se queda en la carpeta que usabas antes",
+    "new_one_gone": "la versión más nueva de este clip no se encontró ahí, así que se queda la anterior"
   },
   "library": {
     "gone": "El clip ya no está en la biblioteca.",

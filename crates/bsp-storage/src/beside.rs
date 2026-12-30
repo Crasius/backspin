@@ -11,7 +11,7 @@
 //! - **Sending them** ([`send`]) is a job of the storage's own (`crate::uploads::jobs`): the video
 //!   never goes again. The new copy is recorded before what it replaced is deleted, and only while
 //!   the clip still has the copy the job began with ([`CopyPatch::Renew`]). When it is not recorded, what
-//!   was sent goes only where the video is gone too ([`delete_unowned`]): a clip that only got another name
+//!   was sent goes only where the video is gone too (`delete_unowned`): a clip that only got another name
 //!   still has its copy. So nobody else may record what a job sends: a storage that looks
 //!   at the place for the files of other PCs leaves those of its own jobs alone.
 //! - **An input track that was removed** (`Sidecar::input_removed`) goes from the place in the same

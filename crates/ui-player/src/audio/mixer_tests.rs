@@ -161,24 +161,26 @@ fn the_decode_thread_is_wanted_for_a_segment_for_each_20_ms_and_for_a_short_ring
 }
 
 /// A paused clip's stream stops: the callback says once that the pause has faded out, not before.
+/// A play that waits for its picture is silent too, and no pause.
 #[test]
-fn a_pause_is_told_once_when_its_fade_has_sounded() {
+fn a_pause_is_told_once_when_its_fade_has_sounded_and_a_held_play_never() {
     let mut rig = rig(1);
     let wants =
         |rig: &mut Rig, frames: usize| rig.feed.fill(&mut vec![0.0; frames * 2], TimeSpan::ZERO);
     rig.shared.begin_segment(1, TimeSpan::ZERO, &[0], &[false]);
     push(&mut rig.rings[0], 4000, (0.5, 0.5));
-    rig.shared.expect_sound();
-    rig.shared.play(1);
+    rig.shared.hold();
     assert!(wants(&mut rig, 0), "the segment");
-    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.is_silent());
-    rig.shared.pause();
-    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.is_silent(), "it fades out");
-    assert!(wants(&mut rig, 480) && rig.shared.is_silent());
-    assert!(!wants(&mut rig, 480), "told already");
-    rig.shared.expect_sound();
+    assert!(!wants(&mut rig, 480) && !rig.shared.may_rest(), "held, not paused");
     rig.shared.play(1);
-    assert!(!wants(&mut rig, 480) && !rig.shared.is_silent(), "it sounds again");
+    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.may_rest());
+    rig.shared.pause();
+    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.may_rest(), "it fades out");
+    assert!(wants(&mut rig, 480) && rig.shared.may_rest());
+    assert!(!wants(&mut rig, 480), "told already");
+    rig.shared.play(1);
+    assert!(!rig.shared.may_rest(), "asked for again, also before a buffer goes out");
+    assert!(!wants(&mut rig, 480));
 }
 
 #[test]

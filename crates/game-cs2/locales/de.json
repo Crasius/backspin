@@ -12,7 +12,7 @@
       "many": "Clutches",
       "title": "Clutch",
       "against": "Clutch 1v{n}",
-      "hint": "Du hast eine Runde als letzter Überlebender deines Teams gewonnen"
+      "hint": "Runde als Letzter im Team gewonnen"
     },
     "headshot": {
       "one": "Kopfschuss",
@@ -47,7 +47,7 @@
   },
   "sources": {
     "game": "Deine Kills, Tode, Runden und Siege",
-    "hud": "Wie viele noch leben"
+    "hud": "Wie viele in jedem Team noch leben"
   },
   "hud": {
     "alive": {

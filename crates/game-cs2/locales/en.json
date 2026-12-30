@@ -12,7 +12,7 @@
       "many": "Clutches",
       "title": "clutch",
       "against": "Clutch 1v{n}",
-      "hint": "You won a round as your team's last player alive"
+      "hint": "Round won as the last one alive"
     },
     "headshot": {
       "one": "Headshot",
@@ -47,7 +47,7 @@
   },
   "sources": {
     "game": "Your kills, deaths, rounds and wins",
-    "hud": "How many are alive"
+    "hud": "How many each team has left"
   },
   "hud": {
     "alive": {

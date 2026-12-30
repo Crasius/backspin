@@ -246,7 +246,11 @@ impl ApplicationHandler<Event> for Shell<'_> {
             return;
         }
         let Some(open) = &mut self.open else { return };
-        open.event(&event);
+        // A wish to paint is no news for the page. egui takes it for some, and in a loop of Windows' own
+        // each frame wishes for the next look.
+        if event != WindowEvent::RedrawRequested {
+            open.event(&event);
+        }
         let mut done = Ok(());
         match event {
             WindowEvent::RedrawRequested => done = open.paint(),

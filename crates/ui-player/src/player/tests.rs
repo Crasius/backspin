@@ -2,6 +2,7 @@
 //! device. The callback's readings are published by hand, as `audio::mixer` does after a buffer.
 
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use bsp_media::SampleInfo;
@@ -9,12 +10,12 @@ use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::FrameRate;
 
-use super::core::Core;
+use super::core::{Core, REST};
 use super::turn::turn;
-use super::{Env, inbox, view};
+use super::{Env, Marks, inbox, rest, view};
 use crate::audio::gain;
 use crate::audio::shared::{Device, Shared};
-use crate::clock::AudioReading;
+use crate::clock::{AudioReading, span_to_duration};
 use crate::decode::{Command, DecodeThread, Delivered, Opened, Role, Sound};
 use crate::rate::{Rate, Speed};
 use crate::render::{Colour, Picture};
@@ -60,6 +61,13 @@ pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
     audio.set_device(Device::Live);
     inbox::opened(&mut player, Opened { clip, audio: Some(Arc::clone(audio)) });
     player
+}
+
+/// Moves `player` on, and the desktop takes its picture at once.
+fn show(player: &mut Core) {
+    if let Some(chosen) = turn(player).picture {
+        player.accept(chosen.picture.index());
+    }
 }
 
 /// When the interface of a player by hand draws next.
@@ -256,20 +264,29 @@ fn a_seek_before_the_start_while_playing_starts_the_sound_at_zero() {
 }
 
 /// Hands `player` the play frame of sample `index` as the decode thread would, under
-/// `generation` (`None`: the player's own), and lets it take it.
+/// `generation` (`None`: the player's own), and lets it show it.
 fn deliver_play(player: &mut Core, generation: Option<u64>, index: usize) {
     let generation = generation.unwrap_or(player.generation);
     let frame = bsp_media::Frame::full_chroma(2, 2, 8, 0, vec![0; 12]).unwrap();
     let picture = Picture::host(frame, Colour::of(None), index);
     inbox::deliver(player, Delivered { generation, index, role: Role::Play, picture });
-    turn(player);
+    show(player);
+}
+
+/// The pictures `commands` asked the decode thread to show since the last look.
+fn shows(commands: &Receiver<Command>) -> Vec<(usize, bool)> {
+    let show = |command| match command {
+        Command::Show { target, exact, .. } => Some((target, exact)),
+        Command::Play { .. } | Command::Pause { .. } | Command::Rest => None,
+    };
+    commands.try_iter().filter_map(show).collect()
 }
 
 /// Regression (a clip played from a bucket): after a seek the sound played before the picture had
 /// caught up. The clock and the sound started with the play command, while the picture's GOP was
 /// still read and decoded.
 #[test]
-fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_queued() {
+fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_shows() {
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
     let audio = Arc::new(Shared::new(OUTPUT_RATE));
     let mut player = player(&clock, &audio);
@@ -379,4 +396,120 @@ fn a_starved_source_holds_a_play_where_it_is_until_enough_lies_ahead() {
     assert!(player.waits_for_picture());
     player.pause();
     assert!(!player.waits_for_picture());
+}
+
+/// The one at the stop is the first that is no part of the play, also when the thread comes late.
+#[test]
+fn a_play_ends_on_the_last_picture_before_its_stop_at_every_speed() {
+    let last_of = |percent: u16, is_paused: bool| {
+        let clock =
+            Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+        let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+        let (decode, _commands) = DecodeThread::detached();
+        player.decode = Some(decode);
+        player.set_speed(Speed::from_percent(percent).unwrap());
+        player.set_stop(player.video().unwrap().time(10));
+        player.set_rate(Rate::Forward2);
+        for index in 0..=12 {
+            deliver_play(&mut player, None, index);
+        }
+        assert_eq!(player.shown().map(|shown| shown.index), Some(0));
+        clock.advance(ms(700));
+        if is_paused {
+            player.pause();
+        }
+        show(&mut player);
+        show(&mut player);
+        assert_eq!(player.state() == PlayerState::Ready, is_paused);
+        player.shown().map(|shown| shown.index)
+    };
+    let cases = [(100, false), (100, true), (150, false), (50, false)];
+    let seen = cases.map(|(percent, is_paused)| last_of(percent, is_paused));
+    assert_eq!(seen, [Some(9); 4], "{cases:?}");
+}
+
+/// Minimized, the player gave its decoder back, and a play backwards opened another one with its next
+/// step.
+#[test]
+fn a_player_nobody_sees_asks_for_no_picture_until_somebody_does() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let (decode, commands) = DecodeThread::detached();
+    player.decode = Some(decode);
+    player.seek(ms(2_500));
+    player.set_rate(Rate::Back1);
+    player.set_unseen(true);
+    rest::rest(&mut player);
+    assert_eq!(shows(&commands), [(75, true)], "the seek");
+    for _ in 0..3 {
+        clock.advance(ms(500));
+        let next = turn(&mut player).next;
+        assert_eq!(next, Some(span_to_duration(player.position())), "at the clip's start");
+    }
+    assert_eq!(shows(&commands), []);
+    player.set_unseen(false);
+    rest::show_up(&mut player);
+    turn(&mut player);
+    assert_eq!(shows(&commands), [(30, true)], "where it stands by now");
+
+    // A playhead that was let go just before.
+    player.pause();
+    player.scrub(ms(2_100));
+    assert_eq!(shows(&commands).last(), Some(&(60, false)));
+    rest::rest(&mut player);
+    clock.advance(REST);
+    turn(&mut player);
+    assert_eq!(shows(&commands), []);
+    rest::show_up(&mut player);
+    assert_eq!(shows(&commands), [(63, true)]);
+}
+
+/// A clip that was still loading when its window lost the card, or gave it back, opened on the old one
+/// and kept it.
+#[test]
+fn a_clip_that_is_still_loading_rests_too_and_shows_its_picture_once_somebody_sees_it() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let audio = Arc::new(Shared::new(OUTPUT_RATE));
+    for (asked, target) in [(None, 0), (Some(ms(1_000)), 30)] {
+        let mut player = player(&clock, &audio);
+        player.close();
+        let (decode, commands) = DecodeThread::detached();
+        player.decode = Some(decode);
+        player.state = PlayerState::Loading;
+        if let Some(at) = asked {
+            player.seek(at);
+        }
+        rest::rest(&mut player);
+        assert!(matches!(commands.try_recv(), Ok(Command::Rest)));
+        let player = &mut reopen(player, &audio);
+        assert!(turn(player).is_resting);
+        assert_eq!(shows(&commands), []);
+        rest::show_up(player);
+        assert_eq!(shows(&commands), [(target, true)]);
+        assert!(!turn(player).is_resting);
+    }
+}
+
+/// A clip that is read from far away says at its marks how far its bytes are, also after its last
+/// picture.
+#[test]
+fn a_play_comes_to_its_marks_when_no_picture_does() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let (decode, _commands) = DecodeThread::detached();
+    player.decode = Some(decode);
+    player.watch(Some(Marks { every: ms(100), at: vec![ms(1_010)], head: ms(40) }));
+    player.set_rate(Rate::Forward2);
+    deliver_play(&mut player, None, 0);
+    let next = |player: &mut Core| turn(player).next.unwrap();
+    assert_eq!(next(&mut player), Duration::from_millis(20), "the playhead's");
+    clock.advance(ms(504));
+    assert_eq!(next(&mut player), Duration::from_millis(1), "one of its own");
+    deliver_play(&mut player, None, 31);
+    assert_eq!(player.position(), ms(1_008));
+    let to_picture = player.video().unwrap().time(31).unwrap() - ms(1_008);
+    let to_picture = span_to_duration(TimeSpan::from_hns(to_picture.as_hns() / 2));
+    assert_eq!(next(&mut player), to_picture, "a picture brings the mark before it along");
+    player.set_unseen(true);
+    assert_eq!(next(&mut player), Duration::from_millis(996), "nobody looks: the clip's end");
 }

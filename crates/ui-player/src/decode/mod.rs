@@ -25,7 +25,8 @@
 //!   reopen, and the output unparks it when the sound has work for it: a segment taken on, rings to
 //!   top up (`audio::mixer`, The decode thread's wake). It wakes the UI (`Wake`) only for a result
 //!   the UI waits for: the clip opened or failed, the frame a seek asked for, the first frame of a
-//!   play, a full output channel. With the feature `test-support` it wakes for every output it
+//!   play, a full output channel, a sound that ended or whose device failed: from then on the
+//!   player's clock goes on without it. With the feature `test-support` it wakes for every output it
 //!   sends: a test that drives the clock has no timer that draws a played frame when it is due, so
 //!   a frame that comes after its time wakes the test instead (`worker::awaited`).
 //! - **Closing.** Dropping the handle drops the command channel and unparks the thread; it notices
@@ -118,6 +119,9 @@ pub(crate) struct SoundFrom {
 pub(crate) enum Output {
     Opened(Box<Opened>),
     Failed(FailReason),
+    /// The decoder's graphics device is gone, or none can be had at the moment. The decoder is too; the
+    /// clip is not, and the next show or play opens another one.
+    CardGone,
     Frame(Delivered),
 }
 

@@ -1,6 +1,7 @@
 //! Why a clip does not decode: every case once, with the sentence the user reads in the player
 //! and on the card. Nothing falls back, retries or spins.
 
+use bsp_gpu::DeviceRemoval;
 use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
 
@@ -86,6 +87,14 @@ impl DecodeError {
     /// after such a sample, a still fails.
     pub fn is_failure(&self) -> bool {
         matches!(self, Self::Failed { .. })
+    }
+
+    /// Whether the graphics card went away meanwhile, because its driver was updated or reset: nothing is
+    /// wrong with the clip, and another decoder may take it.
+    pub fn is_lost_card(&self) -> bool {
+        let Self::Failed { backend: Backend::D3d11, code, .. } = *self else { return false };
+        let removal = i32::try_from(code).ok().and_then(DeviceRemoval::from_code);
+        removal.is_some_and(|removal| !matches!(removal, DeviceRemoval::Other(_)))
     }
 }
 

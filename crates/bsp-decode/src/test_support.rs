@@ -40,6 +40,12 @@ pub fn refusing(error: DecodeError) -> Gpu {
     Gpu::pattern(Plan { refusal: Some(error), ..Plan::default() })
 }
 
+/// A GPU whose card is gone for the next `opens` opens, each of which counts it down, as while its driver
+/// is updated.
+pub fn gone_for(opens: &'static AtomicUsize) -> Gpu {
+    Gpu::pattern(Plan { gone: Some(opens), ..Plan::default() })
+}
+
 /// bsp-media's synthetic fixture streams whose frame hashes `FFmpeg` listed
 /// (`tests/fixtures/README.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

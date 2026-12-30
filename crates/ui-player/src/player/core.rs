@@ -14,8 +14,6 @@
 //! - **The listening level** ([`Listening`]) and **the speed** ([`Speed`]) belong to the player,
 //!   not the clip: they stay across [`Core::close`] and [`Core::open`]; the level goes to each
 //!   clip's mixer as it opens, the speed to each sound segment as it starts.
-//! - **Without a graphics device** ([`Core::rest`], [`Core::come_back`]): every decoded picture and the
-//!   decoder go, the clip, its position and its sound stay, and the pictures are decoded anew.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -25,7 +23,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::frames::Frames;
 use super::turn::{Glance, Marks, News};
-use super::{Env, transport};
+use super::{Env, transport, turn};
 use crate::audio::gain;
 use crate::audio::shared::Shared;
 use crate::clock::{AudioReading, Timeline};
@@ -38,6 +36,14 @@ use crate::step_ring::Step;
 /// How long the pointer rests on a scrub position before the exact frame is decoded. Our budget:
 /// above the 100 ms between two pointer moves of a slow drag.
 pub const REST: TimeSpan = TimeSpan::from_millis(120);
+
+/// A forward play that waits for its first picture (`transport`, The first picture).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Held {
+    pub(super) rate: Rate,
+    /// It is on its way to the screen.
+    pub(super) first: Option<usize>,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Scrub {
@@ -67,9 +73,7 @@ pub(super) struct Core {
     pub(super) scrub: Option<Scrub>,
     /// Playing backwards: the sample asked of the decode thread and not yet on screen.
     pub(super) asked: Option<usize>,
-    /// A forward play at this rate that waits for its first picture (`transport`, The first
-    /// picture).
-    pub(super) held: Option<Rate>,
+    pub(super) held: Option<Held>,
     /// Too little of the clip lies ahead at its source ([`Player::set_starved`]).
     pub(super) starved: bool,
     /// A seek asked for before the clip was described.
@@ -78,8 +82,12 @@ pub(super) struct Core {
     pub(super) stop_at: Option<TimeSpan>,
     /// Counts the clips opened and closed: whoever drove an older one hears that it is over.
     pub(super) clip_number: u64,
-    /// The pictures went with their device ([`Core::rest`]).
+    /// The pictures went with their device (`super::rest`).
     pub(super) is_resting: bool,
+    /// How often the device was lost since a picture showed.
+    pub(super) losses: u32,
+    /// When the player tries it with another one by itself.
+    pub(super) tries_at: Option<Timestamp>,
     /// Nobody sees the player.
     pub(super) is_unseen: bool,
     pub(super) news: News,
@@ -111,6 +119,8 @@ impl Core {
             stop_at: None,
             clip_number: 0,
             is_resting: false,
+            losses: 0,
+            tries_at: None,
             is_unseen: false,
             news: News::default(),
         }
@@ -158,6 +168,7 @@ impl Core {
         self.start_at = None;
         self.stop_at = None;
         self.is_resting = false;
+        (self.losses, self.tries_at) = (0, None);
         self.state = PlayerState::Empty;
     }
 
@@ -165,7 +176,7 @@ impl Core {
         self.state
     }
 
-    /// Whether a play holds the clock and the sound until its first picture is queued
+    /// Whether a play holds the clock and the sound until its first picture is on the screen
     /// (`transport`, The first picture).
     pub(super) fn waits_for_picture(&self) -> bool {
         self.held.is_some()
@@ -206,7 +217,7 @@ impl Core {
 
     /// The frame on screen.
     pub(super) fn shown(&self) -> Option<Shown> {
-        let index = self.frames.shown()?;
+        let index = self.frames.accepted()?;
         let at = self.video()?.time(index)?;
         Some(Shown { index, at })
     }
@@ -303,6 +314,9 @@ impl Core {
                 self.state = PlayerState::Ready;
                 self.set_position(at);
                 self.cursor = video.sample_at(at);
+                if self.frames.chosen() != Some(self.cursor) {
+                    self.frames.unchoose();
+                }
                 self.request(at, true, &video);
             }
             PlayerState::Empty | PlayerState::Loading | PlayerState::Failed(_) => {}
@@ -351,7 +365,7 @@ impl Core {
 
     /// A frame of the interface begins: it hears again of what changes from now on.
     pub(super) fn look(&mut self) {
-        self.news.look(Glance::of(self));
+        self.news.look(Glance::of(self), turn::head(self));
     }
 
     /// Has the interface hear of these `marks` while playing, or of every picture.
@@ -378,40 +392,35 @@ impl Core {
         self.is_unseen
     }
 
-    /// Whether the decoder and the pictures are gone until [`Self::come_back`].
+    /// Whether the decoder and the pictures are gone (`super::rest`).
     pub(super) fn is_resting(&self) -> bool {
         self.is_resting
     }
 
-    /// The clip does not play, and why.
-    pub(super) fn fail(&mut self, reason: FailReason) {
-        self.state = PlayerState::Failed(reason);
+    /// Whether the picture chosen with this `number` for the clip with that one is still to be shown.
+    pub(super) fn wants(&self, clip: u64, number: u64) -> bool {
+        self.holds(clip) && self.frames.wants(number)
     }
 
-    /// Lets go of the decoder and every picture (module doc): their device is gone or is given back.
-    pub(super) fn rest(&mut self) {
-        if self.clip.is_none() || std::mem::replace(&mut self.is_resting, true) {
-            return;
-        }
-        self.frames.clear();
-        self.asked = None;
-        self.generation += 1;
-        self.send(Command::Rest);
+    /// [`Self::accept`], if `clip` is still the open one.
+    pub(super) fn accepted(&mut self, clip: u64, index: usize) -> bool {
+        self.holds(clip) && self.accept(index)
     }
 
-    /// Decodes the pictures anew after a [`Self::rest`]. A play goes on meanwhile, with its sound.
-    pub(super) fn come_back(&mut self) {
-        if !std::mem::take(&mut self.is_resting) {
-            return;
-        }
-        let (at, Some(video)) = (self.position(), self.video()) else { return };
-        match self.state {
-            PlayerState::Playing => transport::show_again(self, &video),
-            PlayerState::Ready | PlayerState::Ended => {
-                self.request(video.time(self.cursor).unwrap_or(at), true, &video);
-            }
-            PlayerState::Empty | PlayerState::Loading | PlayerState::Failed(_) => {}
-        }
+    /// The desktop took frame `index`: the interface may name it from now on. Whether it has to hear of
+    /// it.
+    pub(super) fn accept(&mut self, index: usize) -> bool {
+        self.losses = 0;
+        self.frames.accept(index);
+        transport::release(self);
+        self.news.tell(Glance::of(self))
+    }
+
+    /// Up to where pictures show for a forward play at `position`: the one at the stop is no part of it
+    /// any more.
+    pub(super) fn due_by(&self, position: TimeSpan) -> TimeSpan {
+        const LEAST: TimeSpan = TimeSpan::from_hns(1);
+        self.stop_at.map_or(position, |stop| position.min(stop - LEAST))
     }
 
     pub(super) fn video(&self) -> Option<Arc<VideoIndex>> {
@@ -467,7 +476,7 @@ impl Core {
 
     /// Paused: shows sample `target`, from the ring or from the decode thread.
     pub(super) fn show_sample(&mut self, target: usize, exact: bool) {
-        if self.frames.shown() == Some(target) {
+        if self.is_resting || self.frames.chosen() == Some(target) {
             return;
         }
         if let Some(picture) = self.frames.held(target).cloned() {

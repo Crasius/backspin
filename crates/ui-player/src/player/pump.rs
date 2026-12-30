@@ -4,14 +4,17 @@
 //! - **It holds `core` for a turn only**, a few microseconds: never while it sleeps, waits for the
 //!   desktop or draws. So the interface never waits for a picture, and a picture never for the
 //!   interface.
-//! - **One picture waits at most.** A newer one that is due before the desktop took the last replaces it.
+//! - **One picture waits at most.** A newer one that is due before the desktop took the last replaces it,
+//!   and a jump of the position throws it away: after each wait the thread asks whether it is still
+//!   wanted (`super::frames`, Chosen and accepted).
+//! - **What the desktop took is what is shown.** The interface, and the clock of a play that waits for its
+//!   first picture, hear of it from here ([`Core::accept`]).
 //! - **What ends a sleep:** the time of the next picture, the decode thread with something to take
 //!   (`crate::decode`, Waking), a command of the user's.
-//! - **Closing** joins nothing. The clip's number changes and the film rings; the thread finds another
-//!   number and goes, with its share of the graphics device.
+//! - **Closing** joins nothing. The clip's number changes and the film rings, in this order; the thread
+//!   finds another number and goes, with its share of the graphics device.
 //! - **A device that is lost** fails the next picture. The decoder and every picture on it go and come
-//!   back on the device there is then (`Core::rest`), at the position the clip has. One that fails again
-//!   and again fails the clip.
+//!   back on the device there is after a pause (`super::rest`), at the position the clip has.
 //! - **What it came to** goes to the log when a clip in the large player closes ([`Tally`]): whoever says
 //!   that a clip stutters can send it.
 
@@ -22,11 +25,11 @@ use std::time::Duration;
 use ui_shell::film::{Film, Place, Projected, Projector, Rang};
 
 use super::core::Core;
-use super::lock;
+use super::frames::Chosen;
 use super::turn::turn;
+use super::{lock, rest};
 use crate::decode::{ClipSource, Wake};
 use crate::render::Picture;
-use crate::state::FailReason;
 
 /// Where the pictures go.
 trait Stage {
@@ -62,6 +65,8 @@ impl Stage for Projector {
 
 /// Opens `clip` in place of the one `core` has, with a thread that shows it on `film`.
 pub(super) fn start(core: &Arc<Mutex<Core>>, film: &Film, clip: ClipSource) -> io::Result<()> {
+    // The last clip's thread hears its bell for the last time when the film gets another one.
+    lock(core).close();
     let projector = film.projector().map_err(io::Error::other)?;
     let bell = projector.bell();
     let (number, tell) = {
@@ -104,8 +109,7 @@ impl Drop for Tally {
 }
 
 fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mut tally: Tally) {
-    let mut waiting: Option<Picture> = None;
-    let mut failures = 0;
+    let mut waiting: Option<Chosen> = None;
     loop {
         let turned = {
             let mut core = lock(core);
@@ -127,17 +131,19 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mu
             waiting = None;
             stage.let_go();
         }
-        let Some(picture) = &waiting else {
+        let Some(Chosen { picture, number }) = &waiting else {
             stage.rest(turned.next);
             continue;
         };
         if stage.wait(turned.next) != Rang::Slot {
             continue;
         }
-        match stage.show(picture) {
-            // The interface draws its place, or the picture itself.
-            Ok(Projected::New) => (tell.page)(),
-            Ok(Projected::Next) => {}
+        if !lock(core).wants(clip, *number) {
+            waiting = None;
+            continue;
+        }
+        let is_new = match stage.show(picture) {
+            Ok(shown @ (Projected::New | Projected::Next)) => shown == Projected::New,
             Ok(Projected::NotYet) => {
                 stage.rest(Some(AGAIN));
                 continue;
@@ -146,15 +152,21 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mu
             Err(why) => {
                 tracing::warn!("player: a picture is not shown: {why}");
                 stage.let_go();
-                failures += 1;
-                renew(core, clip, failures);
+                let mut core = lock(core);
+                if core.holds(clip) {
+                    rest::lose_card(&mut core);
+                }
                 waiting = None;
                 continue;
             }
+        };
+        let is_news = lock(core).accepted(clip, picture.index());
+        // It draws the film's place, or the picture itself.
+        if is_new || is_news {
+            (tell.page)();
         }
         tally.shown += 1;
         waiting = None;
-        failures = 0;
     }
 }
 
@@ -162,38 +174,23 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mu
 /// allows and no driver here does.
 const AGAIN: Duration = Duration::from_millis(1);
 
-/// How often in a row a clip's pictures fail before it does: a device that is lost is one, and the next
-/// one shows.
-const MOST_FAILURES: u32 = 3;
-
-/// Has the clip's pictures decoded anew, or gives it up.
-fn renew(core: &Mutex<Core>, clip: u64, failures: u32) {
-    let mut core = lock(core);
-    if !core.holds(clip) {
-        return;
-    }
-    core.rest();
-    if failures < MOST_FAILURES {
-        core.come_back();
-    } else {
-        core.fail(FailReason::Decoder);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::thread::JoinHandle;
 
-    use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+    use bsp_model::time::{Clock as _, ManualClock, TimeSpan, Timestamp, WallTime};
 
     use super::*;
     use crate::audio::shared::Shared;
+    use crate::clock::AudioReading;
     use crate::decode::{Command, DecodeThread, Delivered, Role};
+    use crate::player::rest::{MOST_TRIES, PAUSE};
     use crate::player::{Marks, inbox, tests};
-    use crate::rate::Rate;
+    use crate::rate::{Rate, Speed};
     use crate::render::Colour;
+    use crate::state::{FailReason, PlayerState};
 
     /// What the thread asks of its stage.
     #[derive(Debug, PartialEq)]
@@ -255,6 +252,7 @@ mod tests {
     /// A paused clip of 3 s at 30 fps whose show thread runs on a [`Held`].
     struct Rig {
         clock: Arc<ManualClock>,
+        audio: Arc<Shared>,
         core: Arc<Mutex<Core>>,
         commands: Receiver<Command>,
         asked: Receiver<Asked>,
@@ -268,7 +266,8 @@ mod tests {
         fn new() -> Self {
             let zero = (Timestamp::from_hns(0), WallTime::from_unix_millis(0));
             let clock = Arc::new(ManualClock::new(zero.0, zero.1));
-            let mut core = tests::player(&clock, &Arc::new(Shared::new(48_000)));
+            let audio = Arc::new(Shared::new(48_000));
+            let mut core = tests::player(&clock, &audio);
             let (decode, commands) = DecodeThread::detached();
             core.decode = Some(decode);
             core.look();
@@ -286,7 +285,7 @@ mod tests {
             let tell = Tell { page: counted(&wakes), head: counted(&moves) };
             let thread =
                 std::thread::spawn(move || run((&own, number), held, &tell, Tally::default()));
-            Self { clock, core, commands, asked, answers, wakes, moves, thread }
+            Self { clock, audio, core, commands, asked, answers, wakes, moves, thread }
         }
 
         /// Brings the picture of sample `index` in `role`, as the decode thread does.
@@ -302,12 +301,52 @@ mod tests {
             assert_eq!(self.asked.recv().expect("the thread runs"), *asked);
         }
 
+        /// The desktop refuses picture `index`, which waits, for want of a device.
+        fn lose(&self, index: usize) {
+            self.show(index, Err("the device is gone".to_owned()));
+            self.expect(&Asked::LetGo);
+            self.ring(Rang::Bell);
+            self.expect(&Asked::LetGo);
+            self.ring(Rang::Bell);
+        }
+
+        /// The thread tries again after `pause`, or looks at the clip's end before.
+        fn come_back(&self, pause: TimeSpan) {
+            let most = Duration::from_nanos(pause.as_hns().unsigned_abs() * 100);
+            assert!(self.rests().is_some_and(|next| next <= most));
+            self.clock.advance(pause);
+            self.ring(Rang::Late);
+            self.rests();
+        }
+
         fn ring(&self, rang: Rang) {
             self.answers.send(Answer::Rang(rang)).expect("the thread waits");
         }
 
-        fn shown(&self, shown: Result<Projected, String>) {
+        fn answer(&self, shown: Result<Projected, String>) {
             self.answers.send(Answer::Shown(shown)).expect("the thread waits");
+        }
+
+        /// The thread waits for the desktop, which is ready for picture `index` and says `shown` to it.
+        fn show(&self, index: usize, shown: Result<Projected, String>) {
+            self.expect(&Asked::Wait);
+            self.ring(Rang::Slot);
+            self.expect(&Asked::Show(index));
+            self.answer(shown);
+        }
+
+        /// The thread rests: for how long.
+        fn rests(&self) -> Option<Duration> {
+            match self.asked.recv().expect("the thread runs") {
+                Asked::Rest(most) => most,
+                other => unreachable!("it rests: {other:?}"),
+            }
+        }
+
+        /// The picture the interface names, and whether the clock still waits for one.
+        fn seen(&self) -> (Option<usize>, bool) {
+            let core = lock(&self.core);
+            (core.shown().map(|shown| shown.index), core.waits_for_picture())
         }
     }
 
@@ -316,21 +355,94 @@ mod tests {
         let rig = Rig::new();
         rig.expect(&Asked::Rest(None));
         lock(&rig.core).set_rate(Rate::Forward2);
-        rig.bring(0, Role::Play);
-        rig.bring(1, Role::Play);
+        for index in 0..3 {
+            rig.bring(index, Role::Play);
+        }
         rig.ring(Rang::Bell);
-        rig.expect(&Asked::Wait);
+        rig.show(0, Ok(Projected::New));
+        rig.rests();
         rig.clock.advance(TimeSpan::from_millis(17));
         rig.ring(Rang::Late);
         rig.expect(&Asked::Wait);
-        rig.ring(Rang::Slot);
-        rig.expect(&Asked::Show(1));
-        rig.shown(Ok(Projected::New));
+        rig.clock.advance(TimeSpan::from_millis(17));
+        rig.ring(Rang::Late);
+        rig.show(2, Ok(Projected::Next));
         // Nothing is queued: the decode thread rings with the next one, and the clip's end is the only
         // time that comes by itself.
-        let to_the_end = (TimeSpan::from_secs(3) - TimeSpan::from_millis(34)).as_hns() / 2;
+        let to_the_end = (TimeSpan::from_secs(3) - TimeSpan::from_millis(68)).as_hns() / 2;
         let to_the_end = Duration::from_nanos(to_the_end.unsigned_abs() * 100);
-        rig.expect(&Asked::Rest(Some(to_the_end)));
+        assert_eq!(rig.rests(), Some(to_the_end));
+    }
+
+    /// A cut lies at the picture the interface names. It named the one that was due, which waited for the
+    /// desktop and which the next one replaced before anybody saw it.
+    #[test]
+    fn the_interface_names_the_picture_the_desktop_took_and_the_clock_waits_for_the_first() {
+        let rig = Rig::new();
+        rig.expect(&Asked::Rest(None));
+        lock(&rig.core).set_rate(Rate::Forward2);
+        for index in 0..3 {
+            rig.bring(index, Role::Play);
+        }
+        rig.ring(Rang::Bell);
+        rig.expect(&Asked::Wait);
+        rig.clock.advance(TimeSpan::from_millis(500));
+        rig.ring(Rang::Late);
+        rig.show(0, Ok(Projected::NotYet));
+        assert_eq!(rig.rests(), Some(AGAIN));
+        assert_eq!(rig.seen(), (None, true), "the desktop did not take it");
+        rig.ring(Rang::Late);
+        rig.show(0, Ok(Projected::New));
+        rig.rests();
+        assert_eq!(rig.seen(), (Some(0), false));
+        assert_eq!(lock(&rig.core).position(), TimeSpan::ZERO, "the clock starts with the picture");
+        for _ in 0..2 {
+            rig.clock.advance(TimeSpan::from_millis(17));
+            rig.ring(Rang::Late);
+            rig.expect(&Asked::Wait);
+            assert_eq!(rig.seen(), (Some(0), false), "another one is due and waits");
+        }
+        rig.ring(Rang::Slot);
+        rig.expect(&Asked::Show(2));
+        rig.answer(Ok(Projected::Next));
+        rig.rests();
+        assert_eq!(rig.seen(), (Some(2), false));
+    }
+
+    #[test]
+    fn a_jump_throws_away_the_picture_that_waits_for_the_desktop() {
+        let rig = Rig::new();
+        rig.expect(&Asked::Rest(None));
+        lock(&rig.core).set_rate(Rate::Forward2);
+        rig.bring(0, Role::Play);
+        rig.bring(1, Role::Play);
+        rig.ring(Rang::Bell);
+        rig.show(0, Ok(Projected::New));
+        rig.rests();
+        rig.clock.advance(TimeSpan::from_millis(17));
+        rig.ring(Rang::Late);
+        rig.expect(&Asked::Wait);
+        lock(&rig.core).seek(TimeSpan::from_secs(2));
+        // The desktop is ready before the thread hears of the seek.
+        rig.ring(Rang::Slot);
+        assert_eq!(rig.rests(), None, "the next one is the seek's");
+        rig.bring(60, Role::Play);
+        rig.ring(Rang::Bell);
+        rig.show(60, Ok(Projected::Next));
+        rig.rests();
+
+        // Paused, two steps through pictures that are at hand.
+        lock(&rig.core).pause();
+        rig.bring(61, Role::Neighbour);
+        rig.bring(62, Role::Neighbour);
+        lock(&rig.core).step(1);
+        rig.ring(Rang::Bell);
+        rig.expect(&Asked::Wait);
+        lock(&rig.core).step(1);
+        rig.ring(Rang::Slot);
+        rig.show(62, Ok(Projected::Next));
+        assert_eq!(rig.rests(), None);
+        assert_eq!(rig.seen(), (Some(62), false));
     }
 
     #[test]
@@ -348,11 +460,8 @@ mod tests {
             .map(|index| {
                 rig.bring(index, Role::Play);
                 rig.ring(Rang::Bell);
-                rig.expect(&Asked::Wait);
-                rig.ring(Rang::Slot);
-                rig.expect(&Asked::Show(index));
-                rig.shown(Ok(if index == 0 { Projected::New } else { Projected::Next }));
-                let Ok(Asked::Rest(_)) = rig.asked.recv() else { unreachable!("it sleeps") };
+                rig.show(index, Ok(if index == 0 { Projected::New } else { Projected::Next }));
+                rig.rests();
                 let heard = rig.wakes.swap(0, Ordering::SeqCst);
                 lock(&rig.core).look();
                 rig.clock.advance(TimeSpan::from_hns(166_667));
@@ -383,18 +492,86 @@ mod tests {
         rig.expect(&Asked::Rest(None));
         rig.bring(0, Role::Shown);
         rig.ring(Rang::Bell);
-        rig.expect(&Asked::Wait);
-        rig.ring(Rang::Slot);
-        rig.expect(&Asked::Show(0));
-        rig.shown(Err("the device is gone".to_owned()));
-        rig.expect(&Asked::LetGo);
+        rig.lose(0);
+        assert!(matches!(rig.commands.try_recv(), Ok(Command::Rest)));
+        assert!(rig.commands.try_recv().is_err(), "the driver needs a moment");
+        rig.come_back(PAUSE);
+        let asked = rig.commands.try_recv();
+        assert!(matches!(asked, Ok(Command::Show { target: 0, exact: true, .. })));
+        rig.bring(0, Role::Shown);
         rig.ring(Rang::Bell);
+        rig.show(0, Ok(Projected::New));
+        assert_eq!(rig.rests(), None);
+        assert_eq!(rig.seen(), (Some(0), false));
+    }
+
+    /// The sound went on behind the error, and nothing could stop it.
+    #[test]
+    fn a_card_that_stays_away_ends_the_sound_and_the_clock_with_the_picture() {
+        let rig = Rig::new();
         rig.expect(&Asked::Rest(None));
-        let asked: Vec<Command> = rig.commands.try_iter().collect();
-        assert!(
-            matches!(asked[..], [Command::Rest, Command::Show { target: 0, exact: true, .. }]),
-            "{} commands",
-            asked.len()
-        );
+        lock(&rig.core).play();
+        rig.bring(0, Role::Play);
+        rig.ring(Rang::Bell);
+        rig.show(0, Ok(Projected::New));
+        rig.rests();
+        assert!(rig.audio.playing());
+        rig.audio.publish(&AudioReading {
+            epoch: lock(&rig.core).epoch,
+            base: TimeSpan::ZERO,
+            handed: 4_800,
+            buffer: 480,
+            rate: 48_000,
+            stamp: rig.clock.now(),
+            latency: TimeSpan::ZERO,
+            drained: false,
+            speed: Speed::NORMAL,
+        });
+        rig.bring(3, Role::Play);
+        rig.ring(Rang::Bell);
+        for tried in 0..MOST_TRIES {
+            rig.lose(3);
+            assert!(rig.audio.playing(), "the sound goes on while the card may come back");
+            rig.come_back(TimeSpan::from_hns(PAUSE.as_hns() << tried));
+            rig.bring(3, Role::Play);
+            rig.ring(Rang::Bell);
+        }
+        rig.lose(3);
+        assert_eq!(rig.rests(), None);
+        assert!(rig.audio.paused());
+        let core = lock(&rig.core);
+        assert_eq!(core.state(), PlayerState::Failed(FailReason::Decoder));
+        let at = core.position();
+        rig.clock.advance(TimeSpan::from_secs(1));
+        assert_eq!(core.position(), at);
+        assert!(core.decode.is_none(), "nobody decodes on");
+    }
+
+    /// The thread of a clip that failed heard that the next one opens before the player had closed it. It
+    /// slept again, on a bell that nobody rings any more, and stayed for good.
+    #[test]
+    fn a_clip_s_thread_hears_of_the_next_clip_when_its_own_is_closed() {
+        let zero = (Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+        let clock = Arc::new(ManualClock::new(zero.0, zero.1));
+        let core = tests::player(&clock, &Arc::new(Shared::new(48_000)));
+        let core = Arc::new(Mutex::new(core));
+        let film = Film::new(Place::Below);
+        for _ in 0..200 {
+            lock(&core).close();
+            let old = film.projector().expect("a bell");
+            let (number, seen) = (lock(&core).clip_number(), Arc::clone(&core));
+            let (sleeps, is_asleep) = channel();
+            let old = std::thread::spawn(move || {
+                sleeps.send(()).expect("the test waits");
+                old.rest(None);
+                lock(&seen).holds(number)
+            });
+            is_asleep.recv().expect("the thread runs");
+            let missing = ClipSource::File("no such clip.mp4".into());
+            start(&core, &film, missing).expect("a thread");
+            assert!(!old.join().expect("it ends"), "it would sleep again");
+        }
+        lock(&core).close();
+        film.clear();
     }
 }

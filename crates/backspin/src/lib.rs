@@ -72,6 +72,7 @@
 //! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip, [`layer`]: what the user changes of it |
 //! | hear what happens | [`event`] |
 //! | change a part of the app itself | [`area`]: beside it, around it or instead of it |
+//! | stand together with what is alike, of any add-on | [`mod@group`]: a submenu, tabs, one button |
 //! | open a place to other add-ons | [`mod@region`] |
 //! | work with another add-on | [`mod@interface`] |
 //! | test it | [`test`]: `cargo test`, without the app |
@@ -92,6 +93,7 @@
 pub mod action;
 pub mod area;
 mod error;
+pub mod group;
 pub mod interface;
 mod memo;
 #[doc(hidden)]
@@ -200,7 +202,7 @@ pub mod prelude {
     pub use crate::contract::message::GameRun;
     pub use crate::contract::op::{FaultKind, Media, Target, Track};
     pub use crate::contract::package::{Matter, Permission, Theme};
-    pub use crate::contract::place::{Badge, Topic};
+    pub use crate::contract::place::Badge;
     pub use crate::contract::view::{
         Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Shows, Sizing, Space, Spot, Tone,
     };
@@ -212,6 +214,7 @@ pub mod prelude {
         ClipSaved, Event, GameEnded, GameStarted, MenuAsked, SettingsChanged, Started, event,
         publish,
     };
+    pub use crate::group::{self, Group};
     pub use crate::interface::interface;
     pub use crate::region::{original, region};
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};

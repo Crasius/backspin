@@ -143,12 +143,12 @@ impl Backspin {
     }
 }
 
-/// Says what the package before had and this one has no more, and what of it Backspin shows only
-/// later.
+/// Says what the package before had and this one has no more, and what of it may not be what its
+/// author means.
 fn tell_changes(before: Option<&Setup>, made: &Made) {
     let now = &made.package.setup;
     let gone = before.into_iter().flat_map(|before| pack::gone(before, now));
-    gone.chain(pack::later(now)).for_each(say);
+    gone.chain(pack::hints(now)).for_each(say);
 }
 
 /// What the author sees of what the host says.

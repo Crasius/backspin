@@ -32,7 +32,7 @@ struct Prefs {
 impl Addon for S3Storage {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page(t!("page.title"), Self::page).icon(Icon::CLOUD);
+        app.settings_page(t!("page.title"), Self::page).icon(Icon::CLOUD).group(group::UPLOADS);
         app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
         app.may(Permission::Storage, t!("may.clips"));
         app.may(Permission::SendClips, t!("may.clips"));

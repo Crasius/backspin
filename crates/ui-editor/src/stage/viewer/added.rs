@@ -35,9 +35,6 @@ pub(in crate::stage) struct Parts {
     is_left: bool,
     /// A key opened a list this frame.
     has_opened: bool,
-    /// The details stood somewhere in the last frame of the Viewer; a player of an add-on can leave
-    /// them out, and their keys with them.
-    pub(super) has_room: bool,
 }
 
 impl Parts {
@@ -192,14 +189,14 @@ fn is_press(event: &Event, key: &str) -> bool {
     }
 }
 
-/// Takes the presses that are the parts' (module doc, Its keys).
+/// Takes the presses that are the parts' (module doc, Its keys), while the Viewer `has_details`.
 pub(in crate::stage) fn take_keys(
     editor: &mut Editor,
     ctx: &Context,
-    here: &Here,
+    (here, has_details): (&Here, bool),
     places: &Places,
 ) {
-    let is_there = editor.fullscreen.is_on || editor.adds.details.has_room;
+    let is_there = editor.fullscreen.is_on || has_details;
     let is_typing = act::focus(editor, ctx).is_none_or(|own| own == Focus::Text);
     if editor.mode != Mode::Viewer || !is_there || is_typing {
         return;

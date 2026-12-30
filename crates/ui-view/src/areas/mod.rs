@@ -10,19 +10,20 @@
 //!   the replacement the user picked, else the surface     | what stands beside it
 //! ```
 //!
-//! - **One answer in a frame.** Who stands there and what each shows is found out once a frame for
-//!   each place an area stands in ([`composed`]). A page that lays itself out by it asks before it
-//!   draws ([`resolve`]) and gets the same.
+//! - **A frame begins with who is there.** That and what each shows is found out once a frame for
+//!   each place an area stands in, at the width it has there ([`composed`]). A page that lays itself
+//!   out by it asks before it draws ([`resolve`]), then takes the keys of all that is there
+//!   ([`keys`], [`walk`]), and only then its own. Nobody asks who could be there, or who was.
 //! - **A step at a time.** The tree of an add-on is walked as every view is; when the walk reaches
 //!   its `original()`, the next step inward is drawn there. So what a tree draws after its original
 //!   lies over it, for the eye and for the pointer.
 //! - **There is always something.** A step whose add-on has not answered, stopped, or shows nothing
 //!   that can be drawn is not there in that frame ([`Places::stands_now`]). One that stands around
 //!   something in which that is not there would make it disappear, which only the user decides: it
-//!   is not there either.
+//!   is not there either. What counts is what is there in the end, with all its regions filled.
 //! - **Only painted** is a view about the clip before, for the moment until its add-on has answered
 //!   about this one, and everything in it, the app's own parts too: it takes no hand, no key and no
-//!   focus.
+//!   focus. What is behind its "More" rests with it.
 //! - **The areas inside** ([`area`](backspin_contract::area)): a view around or instead of an area
 //!   can put those that lie in it anywhere, once each. They are drawn by the same rules. A name the
 //!   app does not know draws nothing.
@@ -37,6 +38,7 @@ pub(crate) mod nest;
 pub(crate) mod region;
 #[cfg(test)]
 mod tests;
+mod walk;
 
 use std::ops::Deref;
 
@@ -44,15 +46,18 @@ use backspin_contract::area::{self, Side};
 use backspin_contract::link::About;
 use backspin_contract::view::Node;
 use bsp_view::{Id, Size};
-use egui::{Rect, Ui, UiBuilder, Vec2};
+use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, vec2};
 use ui_theme::theme::tokens;
 use ui_theme::theme::{self, Palette};
 
 pub(crate) use composed::{Composition, Level, is_for};
 pub use composed::{Held, SeenIn};
+pub(crate) use walk::Keys;
+pub use walk::Walk;
 
-use crate::painter::{Drawer, Hand, OneView, Painter, Room, seen};
+use crate::painter::{Drawer, Hand, OneView, Painter, Paints, Room, seen};
 use crate::places::Here;
+use crate::stage::{eid, scrolling};
 use nest::Nest;
 
 /// What the app draws in its areas itself.
@@ -63,6 +68,17 @@ pub trait Surface {
 
     /// Draws it into `rect`. Every part of it that is an area itself is drawn with [`show`].
     fn draw(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, area: &str, rect: Rect);
+
+    /// Goes with `walk` through the areas it draws in its own `area` now, which is so wide: each with
+    /// [`Walk::area`], at the width [`Self::draw`] gives it.
+    fn walk(
+        &mut self,
+        _ui: &Ui,
+        _painter: &mut Painter<'_>,
+        (_area, _width): (&str, f32),
+        _walk: &mut Walk<'_>,
+    ) {
+    }
 
     /// Whether it takes the room there is.
     fn fills(&mut self, _: &Ui, _: &mut Painter<'_>, area: &str) -> bool {
@@ -170,8 +186,8 @@ impl Stood {
     }
 }
 
-/// Who stands in an area in this frame, for a page that draws something else around it then. It is
-/// laid out as for a room of `width` when nobody asked before.
+/// Who stands in an area that is `width` wide in this frame, for a page that draws something else
+/// around it then.
 pub fn resolve(
     ui: &Ui,
     painter: &mut Painter<'_>,
@@ -189,12 +205,16 @@ pub fn resolve(
     }
 }
 
-/// The keys of the views that stood in an area and in what lies in it in the last frame, about what
-/// it is about now: they work in the whole area. Called before the app takes its own.
-pub fn keys(ui: &Ui, painter: &mut Painter<'_>, area: &str, about: &About) {
-    for own in painter.places.stood(area, about) {
-        painter.keys(ui, &own.added, &own.about);
-    }
+/// Does what the user pressed the keys for of the views in an area and in what lies in it: they work
+/// in the whole area. Called when the area is laid out, before the app takes its own.
+pub fn keys(
+    ui: &Ui,
+    painter: &mut Painter<'_>,
+    surface: &mut dyn Surface,
+    spot: Spot<'_>,
+    width: f32,
+) {
+    Walk { by: &mut Keys }.area(ui, painter, surface, spot, width);
 }
 
 /// How the app looks in this frame, and when it is, in seconds.
@@ -229,7 +249,7 @@ pub(crate) struct At<'a> {
 impl<'a> At<'a> {
     fn of_the_app(ui: &Ui, painter: &Painter<'_>, spot: Spot<'a>) -> Self {
         let nest = painter.nest.clone().unwrap_or_default();
-        Self::inside(Now::of(ui), spot, nest.rooted(spot))
+        Self::inside(Now::of(ui), spot, nest.rooted(spot.area))
     }
 
     /// The area at `spot` where a view that stands at `outer` puts it.
@@ -239,6 +259,14 @@ impl<'a> At<'a> {
         // stand on the page once for each match.
         let id = if area::is_the_apps(spot.area) { at.id } else { outer.id.with(spot.area) };
         Self { id, ..at }
+    }
+
+    /// An area that lies in this one and that the view here puts nowhere.
+    fn leaves_out<'s>(&self, area: &'s str, about: &'s About) -> At<'s>
+    where
+        'a: 's,
+    {
+        At::lies_in(self, Spot { area, about, ..self.spot })
     }
 
     /// An area of the app with `nest` around it.
@@ -254,8 +282,7 @@ impl<'a> At<'a> {
         Self { spot, id, nest, now, side, gap, fills: false }
     }
 
-    /// Does `then` at the outermost step of the area, which is laid out for `width` when nobody
-    /// asked before.
+    /// Does `then` at the outermost step of the area, which is `width` wide.
     fn stands<U: Deref<Target = Ui>, R>(
         &self,
         ui: U,
@@ -265,7 +292,7 @@ impl<'a> At<'a> {
         then: impl FnOnce(U, Stand<'_>, &mut Painter<'_>) -> R,
     ) -> R {
         let own = Composition::of(&ui, painter, surface, (self, here), width);
-        then(ui, Stand { surface, at: self, own: &own, next: Next::Around(0) }, painter)
+        then(ui, Stand::new(surface, self, &own), painter)
     }
 
     fn id_of(&self, level: &Level) -> Id {
@@ -280,6 +307,8 @@ pub(crate) struct Stand<'a> {
     at: &'a At<'a>,
     own: &'a Composition,
     next: Next,
+    /// The view it stands in, unless it is the outermost step.
+    of: Option<&'a Level>,
 }
 
 /// The steps of an area from the outside in.
@@ -291,14 +320,26 @@ enum Next {
     Surface,
 }
 
+impl<'a> Stand<'a> {
+    /// The outermost step.
+    fn new(surface: &'a mut dyn Surface, at: &'a At<'a>, own: &'a Composition) -> Self {
+        Self { surface, at, own, next: Next::Around(0), of: None }
+    }
+}
+
 impl Stand<'_> {
     /// The same for a shorter while.
     fn again(&mut self) -> Stand<'_> {
-        self.then(self.next)
+        Stand { of: self.of, ..self.then(self.next) }
     }
 
     fn then(&mut self, next: Next) -> Stand<'_> {
-        Stand { surface: &mut *self.surface, at: self.at, own: self.own, next }
+        Stand { surface: &mut *self.surface, at: self.at, own: self.own, next, of: None }
+    }
+
+    /// The same as what `level` stands around.
+    fn in_view<'s>(&'s mut self, level: &'s Level) -> Stand<'s> {
+        Stand { of: Some(level), ..self.again() }
     }
 
     pub fn draw(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, rect: Rect) {
@@ -317,12 +358,14 @@ impl Stand<'_> {
 
     pub fn high(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32) -> f32 {
         let own = self.own;
+        let is_known = painter.paints != Paints::Nothing;
         match self.next {
-            Next::Around(step) => own.height(step, width, || match own.around.get(step) {
-                Some(level) => {
+            Next::Around(step) => own.height((step, width), is_known, || {
+                if let Some(level) = own.around.get(step) {
                     self.then(Next::Around(step + 1)).view_high(ui, painter, level, width)
+                } else {
+                    self.middle_high(ui, painter, width)
                 }
-                None => self.middle_high(ui, painter, width),
             }),
             Next::Surface => {
                 let mut painter = painter.inside(&own.nest);
@@ -348,23 +391,94 @@ impl Stand<'_> {
         }
     }
 
-    /// What all that is around stands around: the replacement or the surface, and what stands
-    /// beside it.
+    /// Goes with `walk` through all that is drawn at this step, which is `width` wide.
+    pub fn walk(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32, walk: &mut Walk<'_>) {
+        let own = self.own;
+        match self.next {
+            Next::Around(step) => match own.around.get(step) {
+                Some(level) => {
+                    self.then(Next::Around(step + 1)).walk_view(ui, painter, (level, width), walk);
+                }
+                None => self.walk_middle(ui, painter, width, walk),
+            },
+            Next::Surface => {
+                let area = (self.at.spot.area, width);
+                self.surface.walk(ui, &mut painter.inside(&own.nest), area, walk);
+            }
+        }
+    }
+
+    fn walk_middle(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32, walk: &mut Walk<'_>) {
+        let (at, composed) = (self.at, self.own);
+        let (own, beside) = besides::widths(ui, painter, (at, composed), width);
+        match &composed.instead {
+            Some(level) => {
+                self.then(Next::Surface).walk_view(ui, painter, (level, own), walk);
+                if !level.is_resting() {
+                    more::go(ui, painter, self, walk);
+                }
+            }
+            None => self.then(Next::Surface).walk(ui, painter, own, walk),
+        }
+        for ((_, shown), width) in composed.beside.iter().zip(beside) {
+            let Ok(level) = shown else {
+                walk.by.reads();
+                continue;
+            };
+            let look = (at.now.palette, at.id_of(level));
+            ask_view(ui, &mut painter.borrowed(), (level, look), width, |d, node, id| {
+                walk.view(ui, d, (node, id), width);
+            });
+        }
+    }
+
+    /// Goes to the view of `level`, whose original this step is.
+    fn walk_view(
+        &mut self,
+        ui: &Ui,
+        painter: &mut Painter<'_>,
+        (level, width): (&Level, f32),
+        walk: &mut Walk<'_>,
+    ) {
+        self.ask(ui, painter, (level, width), |d, node, id| walk.view(ui, d, (node, id), width));
+    }
+
+    /// What all that is around stands around, and what stands beside it. Where they are higher than
+    /// their room and nothing of those beside it would be seen, all of it scrolls.
     fn middle(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, rect: Rect) {
+        let split = besides::split(ui, painter, self, rect);
+        if split.high <= rect.height() {
+            return self.halves(ui, painter, &split);
+        }
+        let id = eid(self.at.id);
+        ui_widgets::within(ui, rect, |ui| {
+            let area = ScrollArea::vertical().id_salt(id).auto_shrink(false);
+            let own = scrolling::known(ui, id);
+            scrolling::show_carried(area, ui, (own, false), |ui| {
+                let size = vec2(rect.width(), split.high);
+                let (room, _) = ui.allocate_exact_size(size, Sense::hover());
+                self.halves(ui, painter, &split.moved(room.min - rect.min));
+            });
+        });
+    }
+
+    /// The replacement or the surface, and what stands beside it.
+    fn halves(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, split: &besides::Split) {
         let composed = self.own;
-        let (own, beside) = besides::split(ui, painter, self, rect);
+        let own = split.own;
         match &composed.instead {
             Some(level) => {
                 let more = if composed.left_out.is_empty() { 0.0 } else { more::HEIGHT };
                 let top = own.with_max_y((own.bottom() - more).max(own.top()));
                 self.then(Next::Surface).view(ui, painter, level, top);
                 if more > 0.0 {
-                    more::show(ui, painter, self, own.with_min_y(top.bottom()));
+                    let is_resting = level.is_resting();
+                    more::show(ui, painter, self, (own.with_min_y(top.bottom()), is_resting));
                 }
             }
             None => self.then(Next::Surface).draw(ui, painter, own),
         }
-        besides::draw(ui, painter, (self.at, composed), &beside);
+        besides::draw(ui, painter, (self.at, composed), &split.beside);
     }
 
     fn middle_high(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32) -> f32 {
@@ -388,7 +502,7 @@ impl Stand<'_> {
     /// Draws the view of `level`, whose original this step is.
     fn view(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, level: &Level, rect: Rect) {
         let at = self.at;
-        draw_view(ui, &mut painter.standing(Some(self.again())), (level, at), rect);
+        draw_view(ui, &mut painter.standing(Some(self.in_view(level))), (level, at), rect);
     }
 
     fn view_high(&mut self, ui: &Ui, painter: &mut Painter<'_>, level: &Level, width: f32) -> f32 {
@@ -404,7 +518,7 @@ impl Stand<'_> {
         ask: impl for<'d, 'p> FnOnce(&mut Drawer<'d, 'p>, &'d Node, Id) -> R,
     ) -> R {
         let look = (self.at.now.palette, self.at.id_of(level));
-        ask_view(ui, &mut painter.standing(Some(self.again())), (level, look), width, ask)
+        ask_view(ui, &mut painter.standing(Some(self.in_view(level))), (level, look), width, ask)
     }
 }
 
@@ -412,9 +526,10 @@ impl Stand<'_> {
 fn draw_view(ui: &mut Ui, painter: &mut Painter<'_>, (level, at): (&Level, &At<'_>), rect: Rect) {
     let Some(node) = level.node() else { return };
     let (added, about, nest) = (&*level.added, level.about(), level.nest.clone());
-    let is_resting = level.is_resting() || painter.is_painted_only;
-    painter.places.was_drawn(at.id, level, is_resting);
-    if level.is_resting() {
+    let is_resting = level.is_resting();
+    painter.places.was_drawn(at.id, level);
+    level.put.borrow_mut().clear();
+    if is_resting {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::places::STANDS));
     }
     let id = at.id_of(level);
@@ -435,6 +550,7 @@ fn ask_view<R: Default>(
     let Some(node) = level.node() else { return R::default() };
     let own = (&*level.added, level.about(), node);
     let mut d = Hand::view(painter, own, look, level.nest.clone());
+    d.stage.rests(level.is_resting());
     d.stage.place = Size::new(width, seen(ui).y);
     d.begin(ui, node, look.1, width);
     ask(&mut d, node, look.1)

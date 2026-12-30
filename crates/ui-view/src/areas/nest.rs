@@ -1,43 +1,33 @@
 //! What lies around a view: which area of the app, how deep it stands, and how much more may be
 //! drawn in it.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use backspin_contract::link::About;
 use backspin_contract::place::Place;
+use bsp_view::Id;
 
-use super::Spot;
 use crate::limits;
 use crate::places::Added;
 
-/// The outermost area of the app around a view, and what that is about. The view's keys work while
-/// the area is there, and it is closed with it.
-pub(crate) struct Root {
-    pub area: String,
-    pub about: About,
-}
-
 /// The regions around a view.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct Nest {
     names: Vec<String>,
     /// How deep all views around it are together.
     levels: usize,
-    /// How many nodes the views in regions may still have in this frame. Each takes them where it
-    /// is composed, so once however often it is measured.
-    left: Rc<Cell<usize>>,
+    /// The nodes the views in regions have together in this frame.
+    taken: Rc<Taken>,
     /// Whether the outermost view's place never listens to keys: it is on every page.
     is_quiet: bool,
-    root: Option<Rc<Root>>,
+    /// The outermost area of the app around it, with which it is closed.
+    root: Option<Rc<str>>,
 }
 
-impl Default for Nest {
-    fn default() -> Self {
-        let left = Rc::new(Cell::new(limits::NESTED));
-        Self { names: Vec::new(), levels: 0, left, is_quiet: false, root: None }
-    }
-}
+/// How many nodes the views in regions have, by the place each region stands in: however often it is
+/// asked who is there, they count once.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Taken(RefCell<Vec<(Id, usize)>>);
 
 impl Nest {
     /// Around a view that stands in a place of the app by itself; `outer` lies around that place.
@@ -51,15 +41,14 @@ impl Nest {
         own
     }
 
-    /// The same where the app draws the area at `spot`; the outermost one stays the root.
-    pub fn rooted(mut self, spot: Spot<'_>) -> Self {
-        let root = || Rc::new(Root { area: spot.area.to_owned(), about: spot.about.clone() });
-        self.root.get_or_insert_with(root);
+    /// The same where the app draws `area`; the outermost one stays the root.
+    pub fn rooted(mut self, area: &str) -> Self {
+        self.root.get_or_insert_with(|| area.into());
         self
     }
 
-    pub const fn root(&self) -> Option<&Rc<Root>> {
-        self.root.as_ref()
+    pub fn root(&self) -> Option<&str> {
+        self.root.as_deref()
     }
 
     pub const fn is_quiet(&self) -> bool {
@@ -69,6 +58,11 @@ impl Nest {
     /// Around what stands in a view that is `levels` deep itself.
     pub fn deeper(&self, levels: usize) -> Self {
         Self { levels: self.levels + levels, ..self.clone() }
+    }
+
+    /// The same for what is not drawn among the others but over them, one at a time.
+    pub fn over(&self) -> Self {
+        Self { taken: Rc::default(), ..self.clone() }
     }
 
     /// Around what stands in the region `name`; `None` where it lies in itself, or in too many
@@ -83,12 +77,30 @@ impl Nest {
         Some(own)
     }
 
-    /// Whether a view of this size has room here; it has taken it then.
-    pub fn takes(&self, size: limits::Size) -> bool {
-        let has_room = self.levels + size.levels <= limits::LEVELS && size.nodes <= self.left.get();
+    /// It is found out who stands at the place `id`, for the first time in this frame or again.
+    pub fn starts(&self, id: Id) {
+        self.taken.0.borrow_mut().retain(|(own, _)| *own != id);
+    }
+
+    /// Whether a view of this size has room at the place `id`; it has taken it then.
+    pub fn takes(&self, id: Id, size: limits::Size) -> bool {
+        let mut taken = self.taken.0.borrow_mut();
+        let all: usize = taken.iter().map(|(_, nodes)| nodes).sum();
+        let has_room =
+            self.levels + size.levels <= limits::LEVELS && all + size.nodes <= limits::NESTED;
         if has_room {
-            self.left.set(self.left.get() - size.nodes);
+            taken.push((id, size.nodes));
         }
         has_room
+    }
+
+    /// What is taken so far.
+    pub fn taken(&self) -> Taken {
+        Taken::clone(&self.taken)
+    }
+
+    /// What was taken since then belongs to a view that is not there after all.
+    pub fn is_back_at(&self, before: Taken) {
+        self.taken.0.replace(before.0.into_inner());
     }
 }

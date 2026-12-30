@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Moment, Origin, Span, Time};
 use crate::drawing::{Anchor, Color, Drawing, Shape};
+use crate::group::{Group, Step};
 use crate::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use crate::op::{Fault, FaultKind, Track};
 use crate::package::{Package, Permission, Setting, SettingKind, Setup, Wish};
-use crate::place::{Content, Contribution, Does, Place, SelectionButton, Stands, Subject, Topic};
+use crate::place::{Content, Contribution, Does, Place, SelectionButton, Stands, Subject};
 use crate::view::{Above, Choice, Icon, Kind, Look, Node, On, Reaction, Tone, Value};
 use crate::{Blob, decode, encode};
 
@@ -85,8 +86,8 @@ fn package() -> Package {
         icon: None,
         game: None,
         title_of_many: "Send {count}".into(),
-        group: Some(Topic::Named("matches".into())),
-        submenu: None,
+        group: Some(Group(vec![Step { key: "matches".into(), ..Step::default() }])),
+        alone: String::new(),
         action: None,
         key: None,
         order: -40_000,

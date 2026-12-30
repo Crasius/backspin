@@ -92,10 +92,10 @@ fn every_shipped_add_on_starts_and_draws_its_pages() {
     stage.open(Page::Library);
     stage.settle();
     shoot(&mut stage, "all-library");
-    let tabs = pages::tabs(stage.harness.state_mut());
-    for tab in tabs {
-        stage.open(tab.page);
-        shoot(&mut stage, &format!("all-page-{}", tab.title.to_lowercase().replace(' ', "-")));
+    let tabs = pages::tabs(stage.harness.state_mut(), &Place::Page);
+    for (page, name) in tabs.into_iter().flat_map(|tab| tab.pages) {
+        stage.open(page);
+        shoot(&mut stage, &format!("all-page-{}", name.to_lowercase().replace(' ', "-")));
     }
     let app = stage.harness.state();
     for own in app.host.places.addons().iter() {

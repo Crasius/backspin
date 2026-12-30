@@ -3,13 +3,13 @@
 
 use backspin_contract::Blob;
 use backspin_contract::link::Condition;
-use backspin_contract::place::{Content, Contribution, Place, Stands};
-use backspin_contract::view::{Kind, Node, Space, TextStyle};
+use backspin_contract::place::{Content, Contribution, Mark, Place, Stands};
+use backspin_contract::view::{Kind, Node, On, Reaction, Space, TextStyle};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::{Key, Rect, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_editor::{EditorAction, Mode};
+use ui_editor::{EditorAction, Labels, Mode};
 use ui_player::PlayerState;
 use ui_theme::test_support::clip_audit::{self, MINIMUM_WINDOW, Window};
 use ui_theme::test_support::shots;
@@ -71,10 +71,14 @@ pub fn coach() -> Node {
 pub fn with(name: &str, shows: Vec<(Contribution, Content)>) -> (Rig, Host, impl Sized + use<>) {
     let host = Host::with(shows);
     let (mut rig, dir) = open(name, Mode::Viewer, &host);
+    switch_on(&mut rig);
+    (rig, host, dir)
+}
+
+fn switch_on(rig: &mut Rig) {
     let places = rig.shell().added.as_ref().expect("the add-on's places");
     places.switch("matches", true);
     rig.harness.run_steps(4);
-    (rig, host, dir)
 }
 
 fn says(rig: &Rig, words: &str) -> bool {
@@ -250,6 +254,22 @@ fn a_wrap_around_the_player_leaves_it_whole_and_stands_on_a_card() {
     assert_the_hands_work(&mut rig);
 }
 
+/// Takes the end of the cut and moves it to the left.
+fn hold_the_end(rig: &mut Rig) {
+    let handle = vec2(ui_theme::theme::tokens::HANDLE_WIDTH / 2.0 - 6.0, 0.0);
+    let from = rig.strip_at(1.0) + handle;
+    rig.harness.hover_at(from);
+    rig.harness.step();
+    rig.harness.drag_at(from);
+    rig.harness.step();
+    for at in [0.9, 0.8, 0.7] {
+        let at = rig.strip_at(at) + handle;
+        rig.harness.hover_at(at);
+        rig.harness.step();
+    }
+    rig.harness.step();
+}
+
 /// While the user drags an end of the cut, the coach's player arrives, which has no timeline. The
 /// strip never sees them let go: the drag is over as if Escape had ended it, and does not go on when
 /// the strip is back.
@@ -262,21 +282,7 @@ fn a_drag_ends_where_it_began_when_its_strip_goes_away() {
     rig.press(Key::I);
     rig.harness.run_steps(2);
     let before = trim(&rig);
-    let handle = vec2(ui_theme::theme::tokens::HANDLE_WIDTH / 2.0 - 6.0, 0.0);
-    let hold = |rig: &mut Rig| {
-        let from = rig.strip_at(1.0) + handle;
-        rig.harness.hover_at(from);
-        rig.harness.step();
-        rig.harness.drag_at(from);
-        rig.harness.step();
-        for at in [0.9, 0.8, 0.7] {
-            let at = rig.strip_at(at) + handle;
-            rig.harness.hover_at(at);
-            rig.harness.step();
-        }
-        rig.harness.step();
-    };
-    hold(&mut rig);
+    hold_the_end(&mut rig);
     assert_ne!(trim(&rig), before, "the end follows the hand");
 
     let blind = column(vec![line("No timeline"), grows(part("picture"))]);
@@ -295,13 +301,40 @@ fn a_drag_ends_where_it_began_when_its_strip_goes_away() {
     assert_eq!(trim(&rig), before, "nobody holds it any more");
 
     // A wrap that moves the strip under the hand ends it too: the hand is somewhere else on it.
-    hold(&mut rig);
+    hold_the_end(&mut rig);
     let moved = Node { children: vec![part("details"), grows(original())], ..Kind::Row.into() };
     let mut moved = column(vec![grows(moved)]);
     moved.children[0].children[0] = line("Beside it");
     host.now_shows("Coach", Content::View(moved));
     rig.harness.run_steps(2);
     assert_eq!(trim(&rig), before, "the strip is elsewhere");
+}
+
+/// The user presses Enter to save the cut in the frame in which a wrap moves the strip under their
+/// hand: what is saved is what they had before they took the handle, not where it was let go of.
+#[test]
+fn a_cut_that_is_saved_as_its_strip_goes_away_is_the_one_before_the_drag() {
+    let host = Host::with(vec![stands("Coach", Stands::Instead, "", Node::default())]);
+    let mut rig = Rig::open("areas-save", Labels::Off);
+    rig.settle("the clip's frames", |shell| shell.editor().frame_count().is_some());
+    rig.harness.state_mut().added = Some(host.places());
+    rig.harness.run_steps(4);
+    switch_on(&mut rig);
+    nothing(&mut rig, &host, "Coach");
+    // Without its first picture it is a part of the clip, which can be saved.
+    rig.press(Key::Period);
+    rig.settle_on(1);
+    rig.press(Key::I);
+    rig.harness.run_steps(2);
+    let before = rig.shell().editor().trim();
+    hold_the_end(&mut rig);
+    assert_ne!(rig.shell().editor().trim(), before);
+    let blind = column(vec![line("No timeline"), grows(part("picture"))]);
+    host.now_shows("Coach", Content::View(blind));
+    rig.press(Key::Enter);
+    rig.settle("the new clip", |shell| shell.library.len() == 2 && !shell.editor().is_busy());
+    let saved = bsp_media::probe(&rig.shell().library[1].video_path).unwrap();
+    assert_eq!(saved.frames, 89, "all but the first, as before the drag");
 }
 
 /// Who types a new name while a wrap of the details arrives or goes types on.
@@ -386,17 +419,73 @@ fn who_is_there_for_another_game_leaves_the_player_as_it_is() {
     assert_eq!(rig.places(), plain.places());
 }
 
-/// A banner that comes after an ace has nothing to say about this clip: the scrim beside the card
-/// closes the player as always.
+/// A banner that comes after an ace has nothing to say about this clip, or has not answered yet: both
+/// arrows are there, and the scrim beside the card closes the player as always.
 #[test]
-fn a_wrap_with_nothing_to_say_takes_no_click() {
+fn a_wrap_with_nothing_to_say_takes_no_click_and_no_arrow() {
     let shows = vec![stands("Banner", Stands::Around, "", Node::default())];
     let (mut rig, host, _dir) = with("areas-silent", shows);
-    nothing(&mut rig, &host, "Banner");
+    let arrows = |rig: &Rig| {
+        ["Previous clip", "Next clip"].map(|own| {
+            let is_it = |name: String| name.starts_with(own);
+            let all = rig.harness.query_all_by_role(Role::Button);
+            all.filter(|node| node.accesskit_node().label().is_some_and(is_it)).count()
+        })
+    };
+    let banner = column(vec![line("Ace"), grows(original())]);
+    for own in [Content::Nothing, Content::View(banner), Content::Nothing] {
+        host.now_shows("Banner", own);
+        rig.harness.run_steps(2);
+        assert_eq!(arrows(&rig), [1, 1]);
+    }
+    rig.click_at(button(&rig, &["Previous clip"]).center());
+    rig.harness.run_steps(2);
+    assert!(rig.took(|action| matches!(action, EditorAction::Open(_))));
     let (card, aside) = (rig.places().around.card, rig.places().aside);
     let gutter = pos2(f32::midpoint(card.right(), aside.left()), card.center().y);
     assert!(card.right() < aside.left(), "there is a gap");
     rig.click_at(gutter);
     rig.harness.run_steps(2);
     assert!(rig.took(|action| matches!(action, EditorAction::Close)));
+}
+
+/// The tags' key opens their list in the details. The coach's player, which arrives in the frame it
+/// is pressed in, has no details: there is no list to open.
+#[test]
+fn a_key_of_the_details_is_theirs_while_they_are_there() {
+    let tags = |id| {
+        let opener = Kind::Opener { label: "Add a tag".to_owned(), key: "F8".to_owned() };
+        let own = Node { on: vec![Reaction { on: On::Click, action: 3 }], ..opener.into() };
+        (contribution(id, &Place::PlayerDetails, id), Content::View(own))
+    };
+    let shows = vec![tags("Tags"), stands("Coach", Stands::Instead, "", Node::default())];
+    let (mut rig, host, _dir) = with("areas-details-key", shows);
+    nothing(&mut rig, &host, "Coach");
+    let presses = |rig: &mut Rig| {
+        let before = host.acts();
+        rig.press(Key::F8);
+        rig.harness.run_steps(2);
+        host.acts() - before
+    };
+    assert_eq!(presses(&mut rig), 1, "in the app's own player");
+    let blind = column(vec![line("No details"), grows(part("picture"))]);
+    host.now_shows("Coach", Content::View(blind));
+    assert_eq!(presses(&mut rig), 0, "they go in this frame");
+    host.now_shows("Coach", Content::View(coach()));
+    assert_eq!(presses(&mut rig), 1, "they come in this frame");
+}
+
+/// An add-on that could name moments has none for this clip: a strip in the place of the app's
+/// leaves nothing of it out.
+#[test]
+fn who_has_no_marks_on_the_timeline_is_not_left_out_of_another() {
+    let kills = (contribution("kills", &Place::Moments, "Kills"), Content::Marks(Vec::new()));
+    let strip = stands("Strip", Stands::Instead, "/timeline", line("Another strip"));
+    let host = Host::of(vec![("Notes", vec![kills]), ("Matches", vec![strip])]);
+    let (mut rig, _dir) = open("areas-no-marks", Mode::Viewer, &host);
+    switch_on(&mut rig);
+    assert!(says(&rig, "Another strip") && !says(&rig, "More"));
+    host.now_shows("kills", Content::Marks(vec![Mark::default()]));
+    rig.harness.run_steps(2);
+    assert!(says(&rig, "More"), "now it has one");
 }

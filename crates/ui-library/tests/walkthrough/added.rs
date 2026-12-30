@@ -2,6 +2,7 @@
 //! on cards, entries in the clip menu, keys, the choice of a grouping, and that nothing moves under
 //! the user's hand. The host is played (`crate::host`).
 
+mod groups;
 mod menu;
 
 use std::fs;

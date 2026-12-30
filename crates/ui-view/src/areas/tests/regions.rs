@@ -3,24 +3,24 @@
 use backspin_contract::Blob;
 use backspin_contract::link::{About, Condition};
 use backspin_contract::place::Stands;
-use backspin_contract::view::{Kind, Node};
+use backspin_contract::view::Kind;
 use egui_kittest::kittest::Queryable;
 
-use super::town::{Page, at, button, column, original, owner, page, region, says, who, words};
-use crate::tests::bench::node;
+use super::town::{
+    Page, Who, at, button, column, original, owner, page, region, says, who, with, words,
+};
+use crate::limits::{self, Refused};
 
 const MATCH: &str = "league/match";
 const BELOW: &str = "league/match/below";
 
-/// A region of the league with what stands there by itself.
-fn with(name: &str, inside: Vec<Node>) -> Node {
-    node(Kind::Region { name: name.to_owned(), subject: Blob::default() }, inside)
+/// The page of the league with a match on it, and `others` in its regions.
+fn league(others: Vec<Who>) -> Page {
+    league_of(owner("league", &[MATCH, BELOW]), others)
 }
 
-/// The page of the league with a match on it, and `others` in its regions.
-fn league(others: Vec<super::town::Who>) -> Page {
+fn league_of(league: Who, others: Vec<Who>) -> Page {
     let mut page = page();
-    let league = owner("league", &["league/match", "league/match/below"]);
     page.state_mut().page = Some(league.added());
     let ids: Vec<_> = others.iter().map(|own| own.id).collect();
     page.state().there_are(std::iter::once(league).chain(others).collect());
@@ -78,21 +78,23 @@ fn nobody_stands_in_themselves() {
     assert!(says(&page, "Loop") && !says(&page, "Scoreboard"));
 }
 
-/// Two that open a region of their own each stand in the other's: the circle ends where it closes.
+/// Two that open a region each stand in the other's: the cups in a match of the league, and the
+/// league in the table of the cups, with that match once more. The circle ends where it closes.
 #[test]
 fn two_that_open_regions_in_each_other_end_in_a_line_that_says_so() {
     const TABLE: &str = "cups/table";
-    let mut cups = who("cups", Stands::Beside, MATCH);
-    cups.opens = vec![TABLE];
-    let mut page = league(vec![cups, who("again", Stands::Beside, TABLE)]);
+    let own = owner("league", &[MATCH, BELOW]).also(Stands::Beside, TABLE);
+    let cups = who("cups", Stands::Beside, MATCH).opens(&[TABLE]);
+    let mut page = league_of(own, vec![cups]);
     page.state().shows("cups", column(vec![words("Cups"), with(TABLE, vec![words("Table")])]));
     page.step();
-    assert!(says(&page, "Table"));
-    // `again` opens the table of the cups once more, as only a broken module can.
-    let own = with(TABLE, vec![words("Again")]);
-    page.state().shows("again", column(vec![words("Round"), own]));
+    let again = with(MATCH, vec![words("Again")]);
+    page.state().shows("league/also", column(vec![words("Round"), again]));
     page.step();
-    assert!(says(&page, "Round") && !says(&page, "Again"), "a region is in no other add-on's view");
+    assert!(says(&page, "Table") && says(&page, "Round") && says(&page, "Again"));
+    assert_eq!(page.query_all_by_label("Cups").count(), 1, "not in the match that is in them");
+    let line = limits::words(&Refused::Large, "cups");
+    assert!(says(&page, &line), "it says who is not there");
 }
 
 /// A match in which somebody stands beside a part of it, shown by another one: they are there once,

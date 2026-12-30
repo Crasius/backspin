@@ -40,7 +40,9 @@ struct Prefs {
 impl Addon for NetworkShare {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.settings_page(t!("page.title"), Self::page).icon(Icon::HARD_DRIVES);
+        app.settings_page(t!("page.title"), Self::page)
+            .icon(Icon::HARD_DRIVES)
+            .group(group::UPLOADS);
         app.storage(t!("addon.name"), Self::storage).icon(Icon::HARD_DRIVES);
         app.may(Permission::Storage, t!("may.clips"));
         app.may(Permission::SendClips, t!("may.clips"));

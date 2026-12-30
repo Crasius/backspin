@@ -1,13 +1,14 @@
 //! The library's clip menu in the app: Trim opens the clip straight in Trim, not in the Viewer
 //! first, and Trim's back button returns to the library, which opened it. With the add-ons that
 //! ship all on, the menu has the rows it had when Backspin did all of this itself, in the same
-//! order, blocks and folds: the add-on for collections and tags is at work, the three storages and
+//! order and blocks, and one line for the uploads of all storages: the add-on for collections and tags is at work, the three storages and
 //! the entry about the link are in memory. The two overlays put nothing there.
 
 use std::sync::Arc;
 
+use backspin_contract::group::{Group, Known, Step};
 use backspin_contract::link::AddonState;
-use backspin_contract::place::{Content, Contribution, Does, Place, Topic};
+use backspin_contract::place::{Content, Contribution, Does, Place};
 use backspin_contract::view::MenuEntry;
 use bsp_ipc::storage::message::action::{DELETE_REMOTE, REMOVE_FROM_PC, UPLOAD_NOW};
 use bsp_ipc::storage::message::{Action, ToStorage};
@@ -111,7 +112,7 @@ fn shipped() -> FakeHost {
     };
     let mut cloud = fake::addon("backspin-cloud", "Backspin Cloud", ("Backspin Cloud", "cloud"));
     cloud.package.setup.contributions.push(Contribution {
-        group: Some(Topic::Share),
+        group: Some(Group(vec![Step { key: Known::Share.key().to_owned(), ..Step::default() }])),
         one_clip: true,
         does: Does::Asks,
         ..Contribution::new("link", Place::ClipMenu, "Share link")
@@ -180,7 +181,7 @@ fn rows(stage: &Stage) -> Vec<String> {
 }
 
 #[test]
-fn with_the_add_ons_that_ship_a_clips_menu_has_the_rows_it_always_had() {
+fn with_the_add_ons_that_ship_a_clips_menu_has_its_rows_and_one_for_all_uploads() {
     let mut stage = with_all("menu-shipped");
     open_menu(&mut stage);
     let wanted = [
@@ -200,9 +201,8 @@ fn with_the_add_ons_that_ship_a_clips_menu_has_the_rows_it_always_had() {
         "Export",
         "Re-encode",
         "-",
-        "Upload to Backspin Cloud",
+        "Uploads",
         "Remove from this PC",
-        "Upload to Network share (NAS)",
         "-",
         "Delete",
     ];
@@ -212,10 +212,18 @@ fn with_the_add_ons_that_ship_a_clips_menu_has_the_rows_it_always_had() {
     let beside = stage.harness.query_all_by_role(Role::MenuItemCheckBox);
     let beside: Vec<_> = beside.filter_map(|item| item.accesskit_node().label()).collect();
     assert_eq!(beside, ["Original quality", "Balanced"], "beside the entry itself, no fold");
+    // Two of the three storages can take the clip, each by its short name.
+    stage.harness.get_by_role_and_label(Role::MenuItem, "Uploads").hover();
+    stage.settle();
+    let names = ["Backspin Cloud", "Network (NAS)"];
+    for name in names {
+        assert!(stage.harness.query_by_role_and_label(Role::MenuItem, name).is_some(), "{name}");
+    }
+    assert!(stage.harness.query_by_role_and_label(Role::MenuItem, "Private Cloud").is_none());
 }
 
 #[test]
-fn with_the_add_ons_that_ship_the_menu_of_a_selection_has_the_rows_it_always_had() {
+fn with_the_add_ons_that_ship_the_menu_of_a_selection_has_the_same_rows() {
     let mut stage = with_all("menu-shipped-many");
     stage.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
     stage.settle();
@@ -237,9 +245,8 @@ fn with_the_add_ons_that_ship_the_menu_of_a_selection_has_the_rows_it_always_had
         "Export 2 clips",
         "Re-encode 2 clips",
         "-",
-        "Upload to Backspin Cloud",
+        "Uploads",
         "Remove from this PC",
-        "Upload to Network share (NAS)",
         "-",
         "Delete 2 clips",
     ];

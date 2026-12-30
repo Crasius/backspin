@@ -56,7 +56,7 @@ fn list(ui: &Ui, owner: &Response, choices: &Choices) -> Option<usize> {
             if mark.is_empty() { entry } else { entry.shortcut(mark) }
         })
         .collect();
-    menu::context_menu(ui, owner, &entries).filter(|index| choices.selected != Some(*index))
+    menu::context_menu(ui, owner, entries).filter(|index| choices.selected != Some(*index))
 }
 
 /// A target's seconds (module doc): a dropdown as wide as its table cell that opens the list of

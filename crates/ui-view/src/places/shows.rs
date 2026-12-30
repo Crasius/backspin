@@ -85,6 +85,9 @@ impl Places {
                 return false;
             }
         };
+        if open.revision == 0 {
+            open.first = revision;
+        }
         open.revision = revision;
         open.is_asked_again = false;
         open.is_old = false;
@@ -116,6 +119,7 @@ impl Places {
             let own = addons.iter().find(|own| own.package.id == id);
             own.is_some_and(|own| is_stopped(&own.condition))
         };
+        self.forgets_last(has_ended);
         let mut open = self.open.borrow_mut();
         for (_, open) in open.iter_mut().filter(|((id, ..), _)| has_ended(id)) {
             open.revision = 0;
@@ -209,6 +213,7 @@ impl Places {
             is_old: false,
             asked_in: self.frame.get(),
             revision: 0,
+            first: 0,
             size: content.as_deref().map(size_of).unwrap_or_default(),
             content: content.clone(),
             root: None,

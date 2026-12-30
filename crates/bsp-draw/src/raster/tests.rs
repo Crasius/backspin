@@ -102,3 +102,23 @@ fn what_lies_off_the_canvas_is_left_out_and_bad_meshes_draw_nothing() {
     empty.draw(&square(0.0, 8.0, RED), [0.0; 2]);
     assert!(empty.pixels().is_empty() && empty.pixel(0, 0) == [0; 4]);
 }
+
+/// Every colour channel at every opacity over a clear pixel and over what is there: the plate's way in
+/// whole numbers and the way over fractions agree.
+#[test]
+fn a_flat_fill_gives_what_the_interpolated_way_gives() {
+    for alpha in 0..=255_u8 {
+        for channel in 0..=255_u8 {
+            let colour = [channel, 255 - channel, alpha, alpha];
+            for under in [[0; 4], [31, 200, 255, 255], [5, 64, 100, 128]] {
+                let (mut flat, mut mixed) = ([under], under);
+                fill(&mut flat, colour);
+                blend(&mut mixed, colour.map(f32::from));
+                assert_eq!(flat[0], mixed, "{colour:?} over {under:?}");
+            }
+        }
+    }
+    for of in 0..=255 * 255_u32 {
+        assert_eq!(u32::from(nearest(of)), (of * 2 + 255) / 510, "{of}");
+    }
+}

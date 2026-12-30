@@ -1,0 +1,11 @@
+[package]
+name = "bsp-sqlite"
+description = "The SQLite of Windows (winsqlite3.dll) behind safe calls: a database, its statements and their rows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true

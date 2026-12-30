@@ -81,7 +81,7 @@ impl Window<'_> {
 /// to the internet or read files of others.
 fn next<T>(app: &App, mut pick: impl FnMut(FromHost) -> Option<T>) -> T {
     loop {
-        if let Some(found) = pick(app.notices.recv().expect("the host is there")) {
+        if let Some(found) = pick(app.whole(app.notices.recv().expect("the host is there"))) {
             return found;
         }
     }

@@ -27,7 +27,7 @@ use bsp_model::settings::{
 use bsp_model::time::HNS_PER_SEC;
 use bsp_model::units::{Bitrate, ByteSize};
 
-use super::encode::Stream;
+use super::pass::encode::Stream;
 use super::pick::Pick;
 use super::source::Clip;
 use super::{ExportError, Sound, Video, mix};
@@ -185,27 +185,32 @@ fn as_source(sound: &Sound, facts: &ClipFacts) -> Plan {
     }
 }
 
+/// What one pass made: the encoded video's bytes, those the file has beside it, and the video.
+pub(crate) struct Made<T> {
+    pub video: u64,
+    pub beside: u64,
+    pub encoded: T,
+}
+
 /// Runs encode passes until one fits `limit` (module doc, The fit loop). `pass` encodes
-/// everything at the bitrate it is given and answers the encoded video's bytes and what it
-/// made; `beside` is what the file holds besides the video. The pass that fits comes back with
-/// its number.
+/// everything at the bitrate it is given. The video of the pass that fits comes back with the
+/// pass's number.
 pub(crate) fn fit<T>(
     limit: Option<ByteSize>,
     first: Bitrate,
-    beside: u64,
-    mut pass: impl FnMut(u8, Bitrate) -> Result<(u64, T), ExportError>,
+    mut pass: impl FnMut(u8, Bitrate) -> Result<Made<T>, ExportError>,
 ) -> Result<(T, u8), ExportError> {
     let mut bitrate = first;
     let mut number = 1;
     loop {
-        let (video, made) = pass(number, bitrate)?;
-        let Some(limit) = limit else { return Ok((made, number)) };
+        let Made { video, beside, encoded } = pass(number, bitrate)?;
+        let Some(limit) = limit else { return Ok((encoded, number)) };
         let bytes = video.saturating_add(beside);
         if bytes <= limit.as_bytes() {
-            return Ok((made, number));
+            return Ok((encoded, number));
         }
         // The pass that did not fit goes before the next one is made: its temp file with it.
-        drop(made);
+        drop(encoded);
         let room = limit.as_bytes().saturating_sub(beside);
         let wanted = u128::from(bitrate.as_bps()) * u128::from(room) * RETRY_SHARE_PERCENT
             / (u128::from(video.max(1)) * 100);
@@ -240,11 +245,11 @@ mod tests {
         (seconds, percent): (u64, &[u64]),
     ) -> (Result<(u64, u8), ExportError>, Vec<u32>) {
         let mut asked = Vec::new();
-        let fitted = fit(limit.map(ByteSize::from_bytes), first, beside, |number, bitrate| {
+        let fitted = fit(limit.map(ByteSize::from_bytes), first, |number, bitrate| {
             asked.push(bitrate.as_bps());
             let share = percent[usize::from(number) - 1];
             let bytes = u64::from(bitrate.as_bps()) / 8 * seconds * share / 100;
-            Ok((bytes, bytes))
+            Ok(Made { video: bytes, beside, encoded: bytes })
         });
         (fitted, asked)
     }

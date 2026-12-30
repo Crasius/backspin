@@ -88,11 +88,16 @@ impl Gpu {
 
     /// Writes `pattern`'s frame `frame` into `texture` (the whole resource, both planes).
     pub fn upload(&self, texture: &ID3D11Texture2D, pattern: &Pattern, frame: usize) {
-        let data: *const c_void = pattern.frame(frame).as_ptr().cast();
-        // SAFETY: `data` points at `pattern.frame_len()` readable bytes laid out as the texture's
-        // planes (rows of `row_pitch` bytes, the chroma rows after the luma rows), and the
-        // texture is not in use by NVENC (the caller checked `Encoder::input_busy`).
-        unsafe { self.context.UpdateSubresource(texture, 0, None, data, pattern.row_pitch, 0) };
+        self.upload_bytes(texture, pattern.frame(frame), pattern.row_pitch);
+    }
+
+    /// Writes `bytes`, a whole frame in rows of `row_pitch` bytes, into `texture`.
+    pub fn upload_bytes(&self, texture: &ID3D11Texture2D, bytes: &[u8], row_pitch: u32) {
+        let data: *const c_void = bytes.as_ptr().cast();
+        // SAFETY: `data` points at a frame of readable bytes laid out as the texture's planes
+        // (rows of `row_pitch` bytes, the chroma rows after the luma rows), and the texture is not
+        // in use by NVENC (the caller checked `Encoder::input_busy`).
+        unsafe { self.context.UpdateSubresource(texture, 0, None, data, row_pitch, 0) };
     }
 }
 
@@ -247,7 +252,7 @@ impl Pattern {
         }
     }
 
-    fn frame(&self, frame: usize) -> &[u8] {
+    pub fn frame(&self, frame: usize) -> &[u8] {
         let start = (frame % self.starts) * self.stride;
         &self.bytes[start..start + self.frame_len]
     }

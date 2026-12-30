@@ -398,3 +398,60 @@ fn a_recording_without_input_has_no_input_track() {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+/// The writer is woken once a fragment, so a second of video and its sound wait when it comes:
+/// it takes them by time, and the fragment the keyframe closes holds its sound and hides the
+/// priming. What a crash then leaves on the drive is that fragment, whole.
+#[test]
+fn a_fragment_holds_its_sound_and_is_whole_on_the_drive_once_the_next_keyframe_came() {
+    let (root, paths) = scratch("fragment");
+    let (mut video, video_out) = feed(1 << 16);
+    let (mut audio, audio_out) = feed(1 << 16);
+    let at = |hns: i64| Timestamp::from_hns(10_000_000 + hns);
+    let game = Stream::Audio(AudioTrackKind::Game);
+    // A second of video and the keyframe of the next one; the sound is two packets behind.
+    for n in 0..=60 {
+        assert!(video.push(Stream::Video, at(n * FRAME), n % 60 == 0, &[7; 64]));
+    }
+    for n in 0..45 {
+        assert!(audio.push(game, at(n * AAC), false, &[9; 32]));
+    }
+    let mut parts = parts(paths, video_out, audio_out);
+    let mut bytes = Vec::new();
+    let mut open = wait_for_keyframe(&mut parts, &mut bytes).unwrap().unwrap();
+    assert_eq!(
+        round(&mut open, &mut parts, &mut bytes),
+        ControlFlow::Continue(()),
+        "the recording goes on"
+    );
+
+    // The process dies here: the file as it lies there, read by somebody else.
+    let crashed = root.join("crashed.mp4");
+    std::fs::copy(&open.path, &crashed).unwrap();
+    let file = Mp4File::open(&crashed).unwrap();
+    let samples = |file: &Mp4File, track| file.samples(track).len();
+    let (pictures, sound) = (file.video_track().unwrap(), file.audio_tracks().next().unwrap());
+    assert_eq!((samples(&file, pictures), samples(&file, sound)), (60, 45));
+    let priming = audio_spec(AudioTrackKind::Game).as_audio().unwrap().priming;
+    let hidden = file.track(sound).unwrap().presented_range().0;
+    assert_eq!(hidden, i64::from(priming), "the sound begins after its priming");
+
+    // It goes on instead, and stops far from the next wake: the rest is in the file too.
+    for n in 61..70 {
+        assert!(video.push(Stream::Video, at(n * FRAME), false, &[7; 64]));
+    }
+    for n in 45..52 {
+        assert!(audio.push(game, at(n * AAC), false, &[9; 32]));
+    }
+    drop(video);
+    drop(audio);
+    assert_eq!(
+        round(&mut open, &mut parts, &mut bytes),
+        ControlFlow::Break(None),
+        "it ends, and not early"
+    );
+    let entry = finish(open, &parts).unwrap();
+    let file = Mp4File::open(&entry.video_path).unwrap();
+    assert_eq!((samples(&file, pictures), samples(&file, sound)), (70, 52));
+    std::fs::remove_dir_all(root).unwrap();
+}

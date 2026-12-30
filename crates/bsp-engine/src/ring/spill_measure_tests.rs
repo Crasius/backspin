@@ -174,7 +174,7 @@ fn measure(run: &Run, speed: i64, paths: &AppPaths) -> String {
     let read = read_clip(&mut ring);
     drop(ring);
     if let Some(spill) = spill {
-        spill.join();
+        spill.leave().join().unwrap();
     }
     let writes = stats.mean_write().as_hns();
     format!(

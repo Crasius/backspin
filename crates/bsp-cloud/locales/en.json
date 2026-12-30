@@ -29,7 +29,8 @@
     "no_call": "the endpoint cannot be called",
     "no_request": "the request could not be built",
     "request_failed": "the request failed",
-    "answer_broke_off": "the answer broke off"
+    "answer_broke_off": "the answer broke off",
+    "other_range": "the answer does not hold the bytes that were asked for"
   },
   "line": {
     "timed_out": "timed out",
@@ -56,7 +57,6 @@
     "rejected": "the target does not take the request",
     "past_end": "the read starts past the object's end",
     "failed": "the call failed",
-    "no_ranges": "the target does not read ranges",
     "too_many_parts": "an upload has at most 10,000 parts"
   },
   "odd": {
@@ -130,7 +130,6 @@
     "create": "create the file",
     "write": "write the file",
     "finish": "finish the file",
-    "pace": "pace the download",
     "write_journal": "write the journal",
     "remove_journal": "remove the journal",
     "start_thread": "start a part's thread"

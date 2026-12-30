@@ -13,8 +13,9 @@
 //!   first" (the decode guide, 2.3): the send collects one frame into its queue and submits
 //!   again. `AMF_REPEAT` means the buffer held more than one frame: the send submits nothing
 //!   until the component took the rest.
-//! - **Output.** Each frame is read back into host memory as it is taken (`Runtime`), so no
-//!   AMF surface stays out and the component never runs dry of them because of us.
+//! - **Output.** Each wanted frame is read back into host memory as it is taken (`Runtime`), an
+//!   unwanted one is let go unread (`crate::decoder`, Asked before it is copied), so no AMF
+//!   surface stays out and the component never runs dry of them because of us.
 //! - **The drain** asks the component to give everything (`Drain`) and waits for each frame, up
 //!   to `AMF_EOF`; the decode goes on with the next send without a flush (`QueryOutput` in the
 //!   API reference: "after which input samples can continue to be submitted").
@@ -32,13 +33,13 @@ use bsp_sdk::amf::amf_sys::{AMF_INPUT_FULL, AMF_NEED_MORE_INPUT, AMF_OK, AMF_REP
 
 use super::failed;
 use super::sys::{AMF_DECODER_NO_FREE_SURFACES, AMF_RESOLUTION_CHANGED};
-use crate::decoder::{Decoded, Session};
+use crate::decoder::{Decoded, Output, Session, Wanted};
 use crate::error::DecodeError;
 use crate::gpu::Backend;
 
 /// What the component answered a `QueryOutput` with.
-pub(crate) enum Polled<T = Frame> {
-    /// A frame, read back.
+pub(crate) enum Polled<T> {
+    /// A frame, still the component's.
     Frame(T),
     /// Nothing yet.
     NotYet,
@@ -48,11 +49,17 @@ pub(crate) enum Polled<T = Frame> {
 
 /// The decoder component as the session drives it (module doc).
 pub(crate) trait Engine {
+    /// A decoded frame as the component hands it out.
+    type Picture;
     /// `SubmitInput` of a buffer holding `bytes` whose frame comes out with `pts`, or of nothing
     /// after `AMF_REPEAT`. The status as the component gave it; `Err` when no buffer was had.
     fn submit(&mut self, input: Option<(&[u8], i64)>) -> Result<AmfResult, DecodeError>;
-    /// `QueryOutput`, a frame read back into host memory.
-    fn query(&mut self) -> Result<Polled, DecodeError>;
+    /// `QueryOutput`.
+    fn query(&mut self) -> Result<Polled<Self::Picture>, DecodeError>;
+    /// The pts `picture`'s sample was sent with.
+    fn pts(picture: &Self::Picture) -> i64;
+    /// Reads `picture` back into host memory.
+    fn read(&mut self, picture: Self::Picture) -> Result<Frame, DecodeError>;
     fn drain(&mut self) -> AmfResult;
     fn flush(&mut self) -> AmfResult;
     /// The time the waits are bounded by.
@@ -85,7 +92,7 @@ pub(crate) struct AmfSession<E> {
     primed: bool,
     /// The bytes of one submit: the header and the sample.
     input: Vec<u8>,
-    ready: VecDeque<Frame>,
+    ready: VecDeque<Output>,
     /// Samples sent whose frame has not come out.
     pending: usize,
     /// `Drain` was called and `AMF_EOF` not yet seen.
@@ -107,11 +114,16 @@ impl<E: Engine> AmfSession<E> {
     }
 
     /// Takes what the component answers, without waiting; `true` when something came.
-    fn take(&mut self) -> Result<bool, DecodeError> {
+    fn take(&mut self, wanted: Wanted<'_>) -> Result<bool, DecodeError> {
         match self.engine.query()? {
-            Polled::Frame(frame) => {
+            Polled::Frame(picture) => {
                 self.pending = self.pending.saturating_sub(1);
-                self.ready.push_back(frame);
+                let pts = E::pts(&picture);
+                self.ready.push_back(if wanted(pts) {
+                    Output::of(Decoded::Host(self.engine.read(picture)?))
+                } else {
+                    Output::unwanted(pts)
+                });
                 Ok(true)
             }
             Polled::NotYet => Ok(false),
@@ -124,23 +136,23 @@ impl<E: Engine> AmfSession<E> {
     }
 
     /// Waits until the component answers with a frame or the drain's end (module doc, Waiting).
-    fn wait(&mut self) -> Result<(), DecodeError> {
+    fn wait(&mut self, wanted: Wanted<'_>) -> Result<(), DecodeError> {
         let started = self.engine.now();
         loop {
-            if self.take()? {
+            if self.take(wanted)? {
                 return Ok(());
             }
-            let waited = self.engine.now().since(started);
-            if waited > PATIENCE {
+            let elapsed = self.engine.now().since(started);
+            if elapsed > PATIENCE {
                 tracing::warn!(pending = self.pending, "decode: AMF gave no frame in time");
                 return Err(failed("AMFComponent::QueryOutput", AMF_REPEAT));
             }
-            self.engine.pause(if waited < SPIN { Pause::Yield } else { Pause::Sleep });
+            self.engine.pause(if elapsed < SPIN { Pause::Yield } else { Pause::Sleep });
         }
     }
 
     /// Submits the bytes in `self.input` (module doc, Back pressure).
-    fn submit(&mut self, pts: i64) -> Result<(), DecodeError> {
+    fn submit(&mut self, pts: i64, wanted: Wanted<'_>) -> Result<(), DecodeError> {
         let mut status = self.engine.submit(Some((&self.input, pts)))?;
         loop {
             match status {
@@ -152,11 +164,11 @@ impl<E: Engine> AmfSession<E> {
                 AMF_REPEAT => {
                     status = self.engine.submit(None)?;
                     if status == AMF_REPEAT {
-                        self.wait()?;
+                        self.wait(wanted)?;
                     }
                 }
                 AMF_INPUT_FULL | AMF_DECODER_NO_FREE_SURFACES => {
-                    self.wait()?;
+                    self.wait(wanted)?;
                     status = self.engine.submit(Some((&self.input, pts)))?;
                 }
                 other => return Err(failed("AMFComponent::SubmitInput", other)),
@@ -175,7 +187,7 @@ impl<E: Engine> Session for AmfSession<E> {
         Ok(())
     }
 
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError> {
+    fn send(&mut self, sample: &mut [u8], pts: i64, wanted: Wanted<'_>) -> Result<(), DecodeError> {
         if self.codec != VideoCodec::Av1 {
             nal::to_annex_b(sample).map_err(|error| {
                 tracing::warn!(%error, "decode: a sample's NAL lengths do not add up");
@@ -188,26 +200,26 @@ impl<E: Engine> Session for AmfSession<E> {
         }
         // The drain must end before more input goes in (the API reference, `Drain`).
         while self.draining {
-            self.wait()?;
+            self.wait(wanted)?;
         }
         self.input.clear();
         if std::mem::take(&mut self.primed) {
             self.input.extend_from_slice(&self.header);
         }
         self.input.extend_from_slice(sample);
-        self.submit(pts)?;
+        self.submit(pts, wanted)?;
         self.pending += 1;
         Ok(())
     }
 
-    fn receive(&mut self) -> Result<Option<Decoded>, DecodeError> {
+    fn receive(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
         if self.ready.is_empty() && self.pending > 0 {
-            self.take()?;
+            self.take(wanted)?;
         }
-        Ok(self.ready.pop_front().map(Decoded::Host))
+        Ok(self.ready.pop_front())
     }
 
-    fn drain(&mut self) -> Result<Option<Decoded>, DecodeError> {
+    fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
         if self.ready.is_empty() && self.pending > 0 {
             if !self.draining {
                 match self.engine.drain() {
@@ -216,10 +228,10 @@ impl<E: Engine> Session for AmfSession<E> {
                 }
             }
             while self.ready.is_empty() && self.draining {
-                self.wait()?;
+                self.wait(wanted)?;
             }
         }
-        Ok(self.ready.pop_front().map(Decoded::Host))
+        Ok(self.ready.pop_front())
     }
 
     fn flush(&mut self) -> Result<(), DecodeError> {
@@ -238,6 +250,7 @@ mod tests {
     use bsp_sdk::amf::amf_sys::{AMF_EOF, AMF_INPUT_FULL};
 
     use super::*;
+    use crate::decoder::EVERY;
     use crate::host::HostPicture;
 
     fn frame(pts: i64) -> Frame {
@@ -274,9 +287,22 @@ mod tests {
         busy: usize,
         /// The pauses taken, each a millisecond long.
         pauses: Vec<Pause>,
+        /// The frames read back.
+        read: Vec<i64>,
     }
 
     impl Engine for Fake {
+        type Picture = i64;
+
+        fn pts(picture: &i64) -> i64 {
+            *picture
+        }
+
+        fn read(&mut self, picture: i64) -> Result<Frame, DecodeError> {
+            self.read.push(picture);
+            Ok(frame(picture))
+        }
+
         fn submit(&mut self, input: Option<(&[u8], i64)>) -> Result<AmfResult, DecodeError> {
             let Some((bytes, pts)) = input else {
                 return Ok(if std::mem::take(&mut self.repeated) { AMF_OK } else { AMF_REPEAT });
@@ -298,17 +324,17 @@ mod tests {
             Ok(self.taken)
         }
 
-        fn query(&mut self) -> Result<Polled, DecodeError> {
+        fn query(&mut self) -> Result<Polled<i64>, DecodeError> {
             if self.busy > 0 {
                 self.busy -= 1;
                 return Ok(Polled::NotYet);
             }
             if let Some(pts) = self.out.pop_front() {
-                return Ok(Polled::Frame(frame(pts)));
+                return Ok(Polled::Frame(pts));
             }
             if self.draining {
                 if let Some(pts) = self.held.pop_front() {
-                    return Ok(Polled::Frame(frame(pts)));
+                    return Ok(Polled::Frame(pts));
                 }
                 self.draining = false;
                 return Ok(Polled::End);
@@ -343,19 +369,19 @@ mod tests {
         AmfSession::new(fake, VideoCodec::Av1)
     }
 
-    fn pts(decoded: Option<Decoded>) -> Option<i64> {
-        decoded.map(|decoded| decoded.pts())
+    fn pts(output: Option<Output>) -> Option<i64> {
+        output.map(|output| output.pts)
     }
 
     #[test]
     fn the_header_goes_in_front_of_the_first_sample_after_each_prime() {
         let mut session = on(Fake::default());
         session.prime(b"HDR").unwrap();
-        session.send(&mut b"key".to_vec(), 0).unwrap();
-        session.send(&mut b"p".to_vec(), 1).unwrap();
+        session.send(&mut b"key".to_vec(), 0, EVERY).unwrap();
+        session.send(&mut b"p".to_vec(), 1, EVERY).unwrap();
         session.flush().unwrap();
         session.prime(b"HDR").unwrap();
-        session.send(&mut b"key2".to_vec(), 5).unwrap();
+        session.send(&mut b"key2".to_vec(), 5, EVERY).unwrap();
         let inputs: Vec<&[u8]> = session.engine.inputs.iter().map(Vec::as_slice).collect();
         assert_eq!(inputs, [&b"HDRkey"[..], b"p", b"HDRkey2"]);
         assert_eq!(session.engine.flushes, 1);
@@ -367,21 +393,21 @@ mod tests {
         session.prime(&[]).unwrap();
         let mut got = Vec::new();
         for index in 0..5 {
-            session.send(&mut [1], index).unwrap();
-            while let Some(pts) = pts(session.receive().unwrap()) {
+            session.send(&mut [1], index, EVERY).unwrap();
+            while let Some(pts) = pts(session.receive(EVERY).unwrap()) {
                 got.push(pts);
             }
         }
         assert_eq!(got, [0, 1, 2]);
-        while let Some(pts) = pts(session.drain().unwrap()) {
+        while let Some(pts) = pts(session.drain(EVERY).unwrap()) {
             got.push(pts);
         }
         assert_eq!(got, [0, 1, 2, 3, 4]);
         assert_eq!(session.engine.drains, 1, "one Drain for the whole drain");
         // After the drain's end the decode goes on without a flush.
-        session.send(&mut [1], 5).unwrap();
-        assert_eq!(pts(session.drain().unwrap()), Some(5));
-        assert_eq!(pts(session.drain().unwrap()), None);
+        session.send(&mut [1], 5, EVERY).unwrap();
+        assert_eq!(pts(session.drain(EVERY).unwrap()), Some(5));
+        assert_eq!(pts(session.drain(EVERY).unwrap()), None);
     }
 
     #[test]
@@ -390,12 +416,12 @@ mod tests {
             let mut session = on(Fake { full: Some((1, status)), ..Fake::default() });
             session.prime(&[]).unwrap();
             for index in 0..4 {
-                session.send(&mut [u8::try_from(index).unwrap()], index).unwrap();
+                session.send(&mut [u8::try_from(index).unwrap()], index, EVERY).unwrap();
             }
             // Every sample went in once; the frames the sends took first wait in order.
             assert_eq!(session.engine.inputs.len(), 4, "{status}");
             let mut got = Vec::new();
-            while let Some(pts) = pts(session.drain().unwrap()) {
+            while let Some(pts) = pts(session.drain(EVERY).unwrap()) {
                 got.push(pts);
             }
             assert_eq!(got, [0, 1, 2, 3], "{status}");
@@ -403,11 +429,26 @@ mod tests {
     }
 
     #[test]
+    fn only_a_wanted_frame_is_read_back_also_when_a_full_input_takes_it_out() {
+        let mut session = on(Fake { full: Some((1, AMF_INPUT_FULL)), ..Fake::default() });
+        session.prime(&[]).unwrap();
+        for index in 0..5 {
+            session.send(&mut [1], index, &|pts| pts == 1).unwrap();
+        }
+        let mut got = Vec::new();
+        while let Some(output) = session.drain(&|pts| pts == 4).unwrap() {
+            got.push((output.pts, output.frame.is_some()));
+        }
+        assert_eq!(got, [(0, false), (1, true), (2, false), (3, false), (4, true)]);
+        assert_eq!(session.engine.read, [1, 4]);
+    }
+
+    #[test]
     fn a_buffer_of_two_frames_is_finished_with_an_empty_submit() {
         let mut session = on(Fake { repeat: true, ..Fake::default() });
         session.prime(&[]).unwrap();
-        session.send(&mut [1], 0).unwrap();
-        session.send(&mut [2], 1).unwrap();
+        session.send(&mut [1], 0, EVERY).unwrap();
+        session.send(&mut [2], 1, EVERY).unwrap();
         assert_eq!(session.engine.inputs.len(), 2);
         assert!(!session.engine.repeated, "the rest was taken before the next sample");
     }
@@ -416,14 +457,14 @@ mod tests {
     fn a_failed_submit_names_its_call_and_a_flush_forgets_the_frames_in_flight() {
         let mut session = on(Fake { full: Some((0, AMF_EOF)), ..Fake::default() });
         session.prime(&[]).unwrap();
-        let error = session.send(&mut [1], 0).unwrap_err();
+        let error = session.send(&mut [1], 0, EVERY).unwrap_err();
         assert_eq!(error, failed("AMFComponent::SubmitInput", AMF_EOF));
 
         let mut session = on(Fake { delay: 3, ..Fake::default() });
         session.prime(&[]).unwrap();
-        session.send(&mut [1], 0).unwrap();
+        session.send(&mut [1], 0, EVERY).unwrap();
         session.flush().unwrap();
-        assert_eq!(pts(session.drain().unwrap()), None, "nothing in flight after the flush");
+        assert_eq!(pts(session.drain(EVERY).unwrap()), None, "nothing in flight after the flush");
         assert_eq!(session.engine.drains, 0);
     }
 
@@ -433,18 +474,18 @@ mod tests {
     fn need_more_input_is_taken_and_a_new_picture_size_fails_by_name() {
         let mut session = on(Fake { delay: 1, taken: AMF_NEED_MORE_INPUT, ..Fake::default() });
         session.prime(&[]).unwrap();
-        session.send(&mut [1], 0).unwrap();
-        session.send(&mut [2], 1).unwrap();
+        session.send(&mut [1], 0, EVERY).unwrap();
+        session.send(&mut [2], 1, EVERY).unwrap();
         assert_eq!(session.engine.inputs.len(), 2, "each buffer went in once");
         let mut got = Vec::new();
-        while let Some(pts) = pts(session.drain().unwrap()) {
+        while let Some(pts) = pts(session.drain(EVERY).unwrap()) {
             got.push(pts);
         }
         assert_eq!(got, [0, 1]);
 
         let mut session = on(Fake { taken: AMF_RESOLUTION_CHANGED, ..Fake::default() });
         session.prime(&[]).unwrap();
-        let error = session.send(&mut [1], 0).unwrap_err();
+        let error = session.send(&mut [1], 0, EVERY).unwrap_err();
         assert_eq!(error, failed(RESIZED, AMF_RESOLUTION_CHANGED));
     }
 
@@ -452,16 +493,16 @@ mod tests {
     fn a_wait_yields_then_sleeps_and_fails_once_its_patience_ran_out() {
         let mut session = on(Fake { delay: 1, ..Fake::default() });
         session.prime(&[]).unwrap();
-        session.send(&mut [1], 0).unwrap();
+        session.send(&mut [1], 0, EVERY).unwrap();
         session.engine.busy = 4;
-        assert_eq!(pts(session.drain().unwrap()), Some(0));
+        assert_eq!(pts(session.drain(EVERY).unwrap()), Some(0));
         assert_eq!(session.engine.pauses, [Pause::Yield, Pause::Yield, Pause::Sleep, Pause::Sleep]);
 
         let mut session = on(Fake { delay: 1, ..Fake::default() });
         session.prime(&[]).unwrap();
-        session.send(&mut [1], 0).unwrap();
+        session.send(&mut [1], 0, EVERY).unwrap();
         session.engine.busy = usize::MAX;
-        let error = session.drain().map(drop).unwrap_err();
+        let error = session.drain(EVERY).map(drop).unwrap_err();
         assert_eq!(error, failed("AMFComponent::QueryOutput", AMF_REPEAT));
         assert!(session.engine.now() > Timestamp::from_hns(0) + PATIENCE);
     }
@@ -470,7 +511,7 @@ mod tests {
     fn hevc_and_h264_samples_go_in_as_annex_b() {
         let mut session = AmfSession::new(Fake::default(), VideoCodec::Hevc);
         session.prime(&[0, 0, 0, 1, 0x40]).unwrap();
-        session.send(&mut [0, 0, 0, 2, 0x26, 0x01], 0).unwrap();
+        session.send(&mut [0, 0, 0, 2, 0x26, 0x01], 0, EVERY).unwrap();
         assert_eq!(session.engine.inputs[0], [0, 0, 0, 1, 0x40, 0, 0, 0, 1, 0x26, 0x01]);
     }
 }

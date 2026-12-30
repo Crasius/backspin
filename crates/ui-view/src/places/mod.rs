@@ -208,6 +208,7 @@ impl Places {
                 self.show_again();
             }
             FromHost::Addons(addons) => self.heard(addons),
+            FromHost::Stand(changed) => self.stand(changed),
             FromHost::Shown { view, revision, content } => {
                 return self.shown(view, revision, &content.0);
             }
@@ -262,28 +263,50 @@ impl Places {
 
     /// The host's own list, with the switches it has not heard of yet.
     fn heard(&self, mut addons: Vec<AddonState>) {
-        let on = addons.iter().filter(|addon| addon.is_on).map(|addon| addon.package.id.clone());
-        *self.confirmed.borrow_mut() = on.collect();
+        self.confirmed.borrow_mut().clear();
         let (known, mut new) = (self.addons(), Vec::new());
-        let mut switched = self.switched.borrow_mut();
         for addon in &mut addons {
             let id = &addon.package.id;
-            if let Some(is_on) = switched.get(id).copied() {
-                if is_on && !known.iter().any(|own| own.package.id == *id) {
-                    new.push(id.clone());
-                }
-                if addon.is_on == is_on {
-                    switched.remove(id);
-                }
-                addon.is_on = is_on;
+            let is_switched_on = self.switched.borrow().get(id) == Some(&true);
+            if is_switched_on && !known.iter().any(|own| own.package.id == *id) {
+                new.push(id.clone());
             }
+            self.confirm(addon);
         }
-        drop(switched);
         self.is_known.set(true);
         self.set_addons(addons);
         // Switched on before the app knew them, as at the end of an installation.
         for id in new {
             self.takes_free_areas(&id);
+        }
+    }
+
+    /// How these stand by the host's word now; one that is not in the list came with none.
+    fn stand(&self, changed: Vec<AddonState>) {
+        let mut addons = self.addons().as_ref().clone();
+        for now in changed {
+            if let Some(own) = addons.iter_mut().find(|own| own.package.id == now.package.id) {
+                own.stands(now);
+                self.confirm(own);
+            }
+        }
+        self.set_addons(addons);
+    }
+
+    /// Takes the host's word whether `addon` is on; a switch it has not heard of yet still counts.
+    fn confirm(&self, addon: &mut AddonState) {
+        let id = &addon.package.id;
+        if addon.is_on {
+            self.confirmed.borrow_mut().insert(id.clone());
+        } else {
+            self.confirmed.borrow_mut().remove(id);
+        }
+        let mut switched = self.switched.borrow_mut();
+        if let Some(is_on) = switched.get(id).copied() {
+            if addon.is_on == is_on {
+                switched.remove(id);
+            }
+            addon.is_on = is_on;
         }
     }
 
@@ -570,7 +593,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use backspin_contract::clip::Span;
-    use backspin_contract::link::About;
+    use backspin_contract::link::{About, Condition};
     use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
     use backspin_contract::place::{Content, Contribution, Does};
@@ -858,6 +881,41 @@ mod tests {
         host.shows(views[0], 2, words("Frame 900"));
         places.begin_frame();
         assert_eq!(title(&places.show(&added, frame(900)).unwrap()), "Frame 900");
+    }
+
+    /// The host says how one add-on stands: its package stays, the others stay as they are, and a
+    /// switch of another one that the host has not heard of yet neither turns back nor counts.
+    #[test]
+    fn a_word_of_one_add_on_leaves_the_others_and_every_package_as_they_were() {
+        let (host, places, ..) = page();
+        let mut addons = places.addons().to_vec();
+        let mut other = addons[0].clone();
+        other.package.id = "other".to_owned();
+        addons.push(AddonState { is_on: false, ..other });
+        host.next.borrow_mut().push_back(FromHost::Addons(addons));
+        places.begin_frame();
+        let package = places.addons()[0].package.clone();
+        places.switch("other", true);
+
+        let stands = |id: &str, is_on, condition| {
+            let package = Package { id: id.to_owned(), ..Package::default() };
+            let now = AddonState { package, is_on, condition, ..AddonState::default() };
+            host.next.borrow_mut().push_back(FromHost::Stand(vec![now]));
+            places.begin_frame();
+            places.addons().iter().map(|own| own.is_on).collect::<Vec<_>>()
+        };
+        let fault = Condition::Stopped("it trapped".to_owned());
+        assert_eq!(stands("matches", true, fault.clone()), [true, true]);
+        assert_eq!(places.addons()[0].condition, fault);
+        assert_eq!(places.addons()[0].package, package);
+        assert!(!places.is_confirmed_on("other") && places.is_switching());
+        assert_eq!(places.at(&Place::Page, None).len(), 2, "both pages are there");
+
+        assert_eq!(stands("other", true, Condition::Working), [true, true]);
+        assert!(places.is_confirmed_on("other") && !places.is_switching());
+        assert_eq!(stands("matches", false, Condition::Resting), [false, true]);
+        assert!(!places.is_confirmed_on("matches"));
+        assert_eq!(stands("nobody", true, Condition::Working), [false, true]);
     }
 
     #[test]

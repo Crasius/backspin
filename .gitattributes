@@ -26,4 +26,5 @@
 *.woff2 binary
 *.mp3 binary
 *.dll binary
+*.cso binary
 *.snk binary

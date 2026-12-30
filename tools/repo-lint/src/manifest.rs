@@ -27,10 +27,17 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("backspin-words", &[], &[]),
     ("bsp-i18n", &["backspin-words"], &[]),
     ("bsp-model", &[], &[]),
+    // How a program behaves beside a game: the recorder, its workers and the add-on host.
+    ("bsp-process", &[], &[]),
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-store", &["backspin-contract", "bsp-model", "bsp-integration"], &["bsp-testkit"]),
+    ("bsp-sqlite", &[], &[]),
+    (
+        "bsp-store",
+        &["backspin-contract", "bsp-model", "bsp-integration", "bsp-sqlite"],
+        &["bsp-testkit"],
+    ),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-integration", &["bsp-model"], &[]),
@@ -64,7 +71,11 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("bsp-gpu", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-audio", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-media", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-events", &["bsp-model", "bsp-integration", "bsp-policy"], &["bsp-testkit", "bsp-games"]),
+    (
+        "bsp-events",
+        &["bsp-model", "bsp-integration", "bsp-policy", "bsp-sqlite"],
+        &["bsp-testkit", "bsp-games"],
+    ),
     ("bsp-detect", &["bsp-model", "bsp-integration"], &["bsp-testkit", "bsp-games"]),
     ("bsp-sdk", &["bsp-model"], &[]),
     // Layer 4.
@@ -115,13 +126,17 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-games",
             "bsp-engine",
             "bsp-input",
+            "bsp-process",
         ],
         // Its tests play the whole line: a real host, a real module, a real video.
         &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
+    // What the app sees of its window, and an app without one for the tests.
+    ("ui-shell", &[], &[]),
     // The theme without a window: what the widgets and an add-on's view stand on.
-    ("ui-theme", &["bsp-model"], &[]),
+    // `ui-shell` only for its tests' support, whose pictures the window's painter draws.
+    ("ui-theme", &["bsp-model", "ui-shell"], &[]),
     ("ui-base", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     ("ui-widgets", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     // What add-ons make of clips, through the recorder's export worker.
@@ -139,6 +154,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
+            "bsp-process",
             "bsp-cloud",
             "bsp-media",
             "bsp-decode",
@@ -157,6 +173,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-input",
             "bsp-ipc",
             "bsp-model",
+            "bsp-process",
             "bsp-storage",
             "bsp-store",
             "bsp-studio",
@@ -256,6 +273,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-input",
             "ui-theme",
             "ui-base",
+            "ui-shell",
             "ui-widgets",
             "ui-view",
             "ui-overlay",

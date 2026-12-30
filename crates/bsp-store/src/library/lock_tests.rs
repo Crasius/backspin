@@ -28,7 +28,7 @@ const ROUNDS: usize = 100;
 /// Tells the child its sidecar.
 const CHILD_ENV: &str = "BSP_STORE_LOCK_RACE";
 /// Tells the child the scope of the parent's lock names (`super::name`).
-const SCOPE_ENV: &str = "BSP_STORE_LOCK_SCOPE";
+pub(in crate::library) const SCOPE_ENV: &str = "BSP_STORE_LOCK_SCOPE";
 /// The child's line when it is ready, and the parent's answer.
 const READY: &str = "lock race: ready";
 const GO: &str = "go";
@@ -38,7 +38,7 @@ const RACE_CLIP: u128 = 0x7ace;
 
 /// The scope of this test process's lock names: the parent's in a race's child, else its own
 /// process id (module doc of `super`, This crate's tests).
-pub(super) fn scope() -> String {
+pub(in crate::library) fn scope() -> String {
     std::env::var(SCOPE_ENV).unwrap_or_else(|_| std::process::id().to_string())
 }
 

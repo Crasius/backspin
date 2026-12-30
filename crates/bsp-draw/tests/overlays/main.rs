@@ -11,6 +11,7 @@ mod caps_tests;
 mod cut_tests;
 mod keys_tests;
 mod label_tests;
+mod measure;
 mod pad_tests;
 mod trail_tests;
 

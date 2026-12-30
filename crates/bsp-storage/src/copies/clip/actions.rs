@@ -148,7 +148,7 @@ fn bring_back(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     let words = site.place.words();
-    let pace = Pace::free(site.clock.as_ref(), stop);
+    let pace = Pace::new(site.clock.as_ref(), stop);
     let progress = Progress::new();
     let transfer = Transfer::new(line, &pace, &progress);
     // First: once the video is here its copy goes, with all that lies beside it.

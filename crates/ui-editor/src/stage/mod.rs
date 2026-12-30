@@ -379,7 +379,8 @@ impl Editor {
                 viewer::added::settle(self, places);
             }
             act::ask_to_play(self, &ctx);
-            ahead::strips(self);
+            ahead::strip(self);
+            ahead::neighbours(self);
             ahead::keep(self, tick);
         } else {
             // Lets the player free its GL objects after a close.

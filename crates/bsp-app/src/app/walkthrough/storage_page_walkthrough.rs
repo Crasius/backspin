@@ -73,8 +73,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
         for (theme, suffix) in [(Theme::Dark, ""), (Theme::Light, "-light")] {
             ui_theme::theme::activate(&stage.harness.ctx, theme);
             stage.settle();
-            if let Some(path) = shots::save(&mut stage.harness, &format!("{name}{suffix}")).unwrap()
-            {
+            if let Some(path) = shots::save(&stage.harness, &format!("{name}{suffix}")).unwrap() {
                 assert!(path.is_file(), "{}", path.display());
             }
         }
@@ -84,7 +83,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     // The library takes its scans while it shows, so the user sees the change from there.
     std::fs::remove_file(&first.video_path).unwrap();
     stage.open(Page::Library);
-    let app = stage.harness.state_mut();
+    let app = &mut **stage.harness.state_mut();
     app.library.refresh(&app.background);
     let id = ClipId::from_u128(1);
     stage.until("the library to read the clip again", |app| !app.library.is_here(id));

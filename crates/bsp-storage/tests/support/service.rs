@@ -178,11 +178,12 @@ impl Cloud {
                     own.eq_ignore_ascii_case(name).then(|| value.trim().to_owned())
                 })
             };
-            let mut etag = String::new();
+            let mut more = String::new();
+            let mut status = "200 Fine";
             let body = if head.first()?.starts_with("PUT") {
                 let mut body = vec![0; of("content-length")?.parse().ok()?];
                 lines.0.read_exact(&mut body).ok()?;
-                etag = format!("etag: \"{}\"\r\n", Md5::of(&body));
+                more = format!("etag: \"{}\"\r\n", Md5::of(&body));
                 if !self.takes(id, body)? {
                     // Only a client that hangs up ends this.
                     let _hung_up = lines.0.read(&mut [0]);
@@ -193,13 +194,21 @@ impl Cloud {
                 Vec::new()
             } else {
                 let file = self.held(id)?;
-                let range = of("range").unwrap_or_else(|| format!("bytes=0-{}", file.len()));
-                let (from, to) = range.strip_prefix("bytes=")?.split_once('-')?;
-                let (from, to): (usize, usize) = (from.parse().ok()?, to.parse().ok()?);
-                file.get(from..file.len().min(to + 1))?.to_vec()
+                match of("range") {
+                    None => file,
+                    Some(range) => {
+                        let (from, to) = range.strip_prefix("bytes=")?.split_once('-')?;
+                        let (from, to): (usize, usize) = (from.parse().ok()?, to.parse().ok()?);
+                        let end = file.len().min(to + 1);
+                        status = "206 Partial";
+                        more =
+                            format!("content-range: bytes {from}-{}/{}\r\n", end - 1, file.len());
+                        file.get(from..end)?.to_vec()
+                    }
+                }
             };
             let len = body.len();
-            write!(out, "HTTP/1.1 206 Partial\r\n{etag}content-length: {len}\r\n\r\n").ok()?;
+            write!(out, "HTTP/1.1 {status}\r\n{more}content-length: {len}\r\n\r\n").ok()?;
             out.write_all(&body).ok()?;
         }
     }

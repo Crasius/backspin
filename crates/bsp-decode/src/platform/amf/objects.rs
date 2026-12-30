@@ -66,7 +66,7 @@ macro_rules! owned {
     ($($(#[$doc:meta])* $name:ident($object:ty);)*) => {
         $(
             $(#[$doc])*
-            pub(super) struct $name(NonNull<$object>);
+            pub(crate) struct $name(NonNull<$object>);
 
             impl $name {
                 fn ptr(&self) -> *mut $object {

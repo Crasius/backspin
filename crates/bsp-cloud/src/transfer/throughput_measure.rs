@@ -144,7 +144,7 @@ fn upload_all(bench: &Bench, clips: &[Clip], lanes: usize, at_once: usize) -> Ti
     std::thread::scope(|scope| {
         for _ in 0..at_once {
             scope.spawn(|| {
-                let (pace, progress) = (Pace::new(&QpcClock, &stop, None), Progress::new());
+                let (pace, progress) = (Pace::new(&QpcClock, &stop), Progress::new());
                 let transfer =
                     Transfer::new(&line, &pace, &progress).sharing(Arc::clone(&lanes), false);
                 while let Some((id, video)) = next() {

@@ -15,8 +15,8 @@
 //!   no number a module names makes the host set aside memory of its own.
 //! - **Time**: a call that worked for [`Limits::work`] of *processor* time ends. The wall clock
 //!   would end innocent calls on a busy PC \[measured: 50 ms of it passed while a call only waited
-//!   for a core\]. A clock thread counts [`TICK`] while a call runs and sleeps for good while none
-//!   does, so an idle host costs nothing.
+//!   for a core\]. A clock thread counts [`TICK`] while calls run and sleeps for good while none
+//!   does, so an idle host costs nothing, and one with many short calls two wakes a second.
 //! - **Stack**: [`STACK`] for its own code; a module that goes deeper ends with a trap, never the
 //!   process.
 
@@ -31,15 +31,19 @@ use std::time::Duration;
 
 #[cfg(feature = "compile")]
 use backspin_contract::package::Setup;
-use wasmtime::{Config, Module};
+#[cfg(feature = "compile")]
+use wasmtime::Module;
+use wasmtime::{Config, InstancePre};
 
+use instance::State;
 pub use instance::{Instance, Limits, Trap};
 pub use platform::load;
 #[cfg(windows)]
 pub use platform::thread_time;
 
-/// How often a running call is looked at.
-pub const TICK: Duration = Duration::from_millis(50);
+/// How often a running call is looked at (our own number): a call ends so much after its
+/// [`Limits::work`] at most, which are seconds.
+pub const TICK: Duration = Duration::from_millis(500);
 /// The stack a module's code may use. The thread it runs on needs this and room for the host's
 /// own calls: [`THREAD_STACK`].
 pub const STACK: usize = 512 * 1024;
@@ -53,9 +57,10 @@ pub struct Engine {
     clock: clock::Clock,
 }
 
-/// A module ready to run.
+/// A module ready to run, with what it asks of the host looked up already: a start makes its memory
+/// and runs.
 #[derive(Clone)]
-pub struct Code(Module);
+pub struct Code(InstancePre<State>);
 
 /// A module that does not load or compile.
 #[derive(Debug, thiserror::Error)]
@@ -98,7 +103,7 @@ impl Engine {
     /// The module compiled in place, for a program that has the compiler.
     #[cfg(feature = "compile")]
     pub fn module(&self, wasm: &[u8]) -> Result<Code, Unusable> {
-        Ok(Code(Module::new(&self.own, wasm)?))
+        instance::prepared(self, &Module::new(&self.own, wasm)?)
     }
 
     /// What the add-on `wasm` adds: runs its `setup` on two PCs that have nothing in common, and

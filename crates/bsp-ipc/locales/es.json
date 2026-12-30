@@ -12,6 +12,7 @@
     "programs": "Listar programas abiertos",
     "record_game": "Grabar un juego",
     "test_codecs": "Probar codecs",
+    "host_runs": "Unirse al host de complementos",
     "unknown": "Comando desconocido"
   }
 }

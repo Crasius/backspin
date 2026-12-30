@@ -54,7 +54,7 @@ mod write;
 
 use std::io;
 
-pub use cut::cut;
+pub use cut::{Cutter, cut};
 pub use overview::Overview;
 pub use read::{ChunkIndex, read};
 pub use write::{TrackWriter, write};

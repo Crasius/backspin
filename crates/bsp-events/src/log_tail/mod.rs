@@ -17,6 +17,9 @@
 //!   holds its log open for the whole session. The timer is the bound of the wait on the wake
 //!   channel, so a test runs the thread without one and asks for each look (`start_stepped`).
 //!   A look that leaves more to read is followed by the next one at once.
+//! - **What the code gets** of the lines are those with one of the texts its tracker looks for
+//!   (`bsp_integration::LogDef::texts`), and every new file. Most looks at a running match find
+//!   none, and ask nothing.
 //! - **The session's start.** The thread starts with the game's session and reads the file from
 //!   its start, so a match already running when the recorder started is known with its mode and
 //!   rounds. What the file held before the thread started is the baseline: a match the player
@@ -120,30 +123,30 @@ impl LogTailThread {
     /// Reads `game`'s log at `path` with the game's `code` and hands every update to `sink` with
     /// what `arrive` gave when its lines were read (module doc, The arrival).
     pub fn start<M: Send + 'static>(
-        game: GameId,
+        (game, def): (GameId, &LogDef),
         code: Arc<dyn GameCode>,
         path: PathBuf,
         arrive: impl Fn() -> M + Send + 'static,
         sink: impl FnMut(LogUpdate, &M) + Send + 'static,
     ) -> io::Result<Self> {
-        Self::spawn(game, code, path, (arrive, sink), Some(LOOK_EVERY))
+        Self::spawn((game, *def), code, path, (arrive, sink), Some(LOOK_EVERY))
     }
 
     /// [`LogTailThread::start`] without the timer: after its first look the thread looks only
     /// when [`LogTailThread::look`] asks for it.
     #[cfg(test)]
     fn start_stepped(
-        game: GameId,
+        (game, def): (GameId, &LogDef),
         code: Arc<dyn GameCode>,
         path: PathBuf,
         mut sink: impl FnMut(LogUpdate) + Send + 'static,
     ) -> io::Result<Self> {
-        Self::spawn(game, code, path, (|| (), move |update, &()| sink(update)), None)
+        Self::spawn((game, *def), code, path, (|| (), move |update, &()| sink(update)), None)
     }
 
     /// Starts the thread; it looks every `look_every`, or on a wake alone without one.
     fn spawn<M: Send + 'static>(
-        game: GameId,
+        (game, def): (GameId, LogDef),
         code: Arc<dyn GameCode>,
         path: PathBuf,
         (arrive, sink): (
@@ -155,6 +158,7 @@ impl LogTailThread {
         let (wake, wakes) = mpsc::channel();
         let follow = Follow {
             game: game.clone(),
+            def,
             code: Arc::clone(&code),
             tail: Tail::new(path),
             memory: Memory::default(),
@@ -203,6 +207,8 @@ impl Drop for LogTailThread {
 /// The lines of one look and how far the game's code has read them (module doc, What was read).
 struct Open<M> {
     look: Look,
+    /// How many lines were read, and those the game's code has to see (module doc).
+    read: u64,
     lines: Vec<LogLine>,
     /// How many of them were answered, and what they said.
     asked: usize,
@@ -213,6 +219,7 @@ struct Open<M> {
 /// The tail thread's state (module doc).
 struct Follow<M, A, S> {
     game: GameId,
+    def: LogDef,
     code: Arc<dyn GameCode>,
     tail: Tail,
     memory: Memory,
@@ -238,13 +245,13 @@ impl<M, A: Fn() -> M, S: FnMut(LogUpdate, &M)> Follow<M, A, S> {
                 // The lines wait (module doc, What was read).
                 Ok(None) => false,
                 Ok(Some(open)) if open.look.missing => false,
-                Ok(Some(Open { look, lines, said, mark, .. })) => {
+                Ok(Some(Open { look, read, lines, said, mark, .. })) => {
                     let (facts, reports) = merged(&lines, said, &mut baseline);
                     counts.bytes += look.bytes;
                     let is_new = |line: &&LogLine| matches!(line, LogLine::NewFile);
                     let files = lines.iter().filter(is_new).count() as u64;
                     counts.files += files;
-                    counts.lines += lines.len() as u64 - files;
+                    counts.lines += read;
                     if !reading {
                         reading = true;
                         failure = None;
@@ -284,15 +291,18 @@ impl<M, A: Fn() -> M, S: FnMut(LogUpdate, &M)> Follow<M, A, S> {
 
     /// One look at the file; an error is why it did not read, in the user's words.
     fn look(&mut self) -> Result<Open<M>, String> {
-        let mut lines = Vec::new();
-        let looked = self.tail.look(|seen| {
-            lines.push(match seen {
-                Seen::NewFile => LogLine::NewFile,
-                Seen::Line(line) => LogLine::Line(line.to_owned()),
-            });
+        let (mut lines, mut read) = (Vec::new(), 0);
+        let looked = self.tail.look(|seen| match seen {
+            Seen::NewFile => lines.push(LogLine::NewFile),
+            Seen::Line(line) => {
+                read += 1;
+                if self.def.reads(line) {
+                    lines.push(LogLine::Line(line.to_owned()));
+                }
+            }
         });
         let look = looked.map_err(|error| t!("log.unread", error = error.to_string()))?;
-        Ok(Open { look, lines, asked: 0, said: Vec::new(), mark: (self.arrive)() })
+        Ok(Open { look, read, lines, asked: 0, said: Vec::new(), mark: (self.arrive)() })
     }
 
     /// `open` with what the game's code says of all its lines, each by its place among them;

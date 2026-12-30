@@ -15,7 +15,11 @@
 //! - **The other way it has one too** ([`Mail::may_say`]): an add-on that says more than the core
 //!   has read yet waits.
 //! - **An add-on with nothing left to do is told to the core once** ([`Taken::Quiet`]), which may
-//!   let it rest if nothing came since ([`Mail::is_quiet_since`]).
+//!   let it rest if nothing came since ([`Mail::is_quiet_since`]). One that has another reason to
+//!   run is not told of until that is gone ([`Mail::stay`]): a game asks its add-on ten times a
+//!   second, and the core has nothing to decide after each.
+//! - **An event that waits when the add-on ends by itself goes to its next start**
+//!   ([`Mail::events_left`]), so one that stops while it sets itself up misses nothing.
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -70,9 +74,10 @@ pub(crate) enum Taken {
 struct Queue {
     feeds: VecDeque<Letter>,
     others: VecDeque<Letter>,
-    /// How many letters came, and up to which one it was told that all are done.
+    /// How many letters came, and whether it is to be told once all of them are done.
     came: u64,
-    told: u64,
+    is_news: bool,
+    stays: bool,
     /// Turns whose words the core has not read.
     said: usize,
     is_closed: bool,
@@ -119,6 +124,7 @@ impl Mail {
             }
         }
         queue.came += 1;
+        queue.is_news = true;
         drop(queue);
         self.arrived.notify_one();
         true
@@ -135,12 +141,31 @@ impl Mail {
             if let Some(letter) = next {
                 return Some(Taken::Letter(Box::new(letter)));
             }
-            if queue.told != queue.came {
-                queue.told = queue.came;
+            if queue.is_news && !queue.stays {
+                queue.is_news = false;
                 return Some(Taken::Quiet(queue.came));
             }
             queue = self.arrived.wait(queue).unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// Whether it stays whatever its mail says; after that it is told anew that all is done.
+    pub(crate) fn stay(&self, stays: bool) {
+        let mut queue = self.queue();
+        let was = std::mem::replace(&mut queue.stays, stays);
+        if was && !stays && !queue.is_closed {
+            queue.is_news = true;
+            drop(queue);
+            self.arrived.notify_one();
+        }
+    }
+
+    /// The events nobody has heard yet, for the next start.
+    pub(crate) fn events_left(&self) -> Vec<Letter> {
+        let mut queue = self.queue();
+        let all = std::mem::take(&mut queue.others);
+        let is_event = |letter: &Letter| matches!(letter, Letter::Message(ToAddon::Event { .. }));
+        all.into_iter().filter(is_event).collect()
     }
 
     /// Whether nothing came since `letter`.
@@ -329,5 +354,22 @@ mod tests {
         assert!(mail.is_quiet_since(until));
         mail.send(act(1));
         assert!(!mail.is_quiet_since(until));
+    }
+
+    /// A game asks its add-on ten times a second, and each of them woke the core.
+    #[test]
+    fn while_it_stays_nobody_is_told_that_it_is_done_and_afterwards_once() {
+        let mail = Mail::default();
+        mail.stay(true);
+        mail.send(heard());
+        assert!(matches!(mail.take(), Some(Taken::Letter(_))));
+        mail.stay(true);
+        mail.send(heard());
+        assert!(matches!(mail.take(), Some(Taken::Letter(_))), "no word between the two");
+        mail.stay(false);
+        assert!(matches!(mail.take(), Some(Taken::Quiet(2))));
+        mail.stay(false);
+        mail.send(act(1));
+        assert!(matches!(mail.take(), Some(Taken::Letter(_))), "told once");
     }
 }

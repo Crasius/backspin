@@ -4,20 +4,23 @@
 //! samples carry none), and the sync-sample test (a key frame with `show_frame` and a sequence
 //! header).
 //!
-//! The sequence header parser lives in `sequence`; nothing here decodes.
+//! The sequence header parser lives in `sequence`, that of the frame headers in [`frame`]; nothing
+//! here decodes.
 
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
+pub mod frame;
 mod sequence;
 
-pub use sequence::{Chroma, ColorDescription, SequenceInfo};
+pub use sequence::{Chroma, ColorDescription, OperatingPoint, Sequence, SequenceInfo};
 
+use crate::codec::bits::Bits;
 use crate::error::{MediaError, Result};
-use sequence::{BitReader, parse_sequence_header};
 
 pub const OBU_SEQUENCE_HEADER: u8 = 1;
 pub const OBU_TEMPORAL_DELIMITER: u8 = 2;
 pub const OBU_FRAME_HEADER: u8 = 3;
+pub const OBU_TILE_GROUP: u8 = 4;
 pub const OBU_FRAME: u8 = 6;
 pub const OBU_REDUNDANT_FRAME_HEADER: u8 = 7;
 
@@ -31,6 +34,14 @@ pub struct Obu<'a> {
     pub payload: &'a [u8],
     /// The whole OBU as it sits in the stream, size field included.
     pub raw: &'a [u8],
+}
+
+impl Obu<'_> {
+    /// `temporal_id` and `spatial_id`; an OBU without the extension belongs to the first layers.
+    pub fn layer(&self) -> (u32, u32) {
+        let extension = u32::from(self.header.get(1).copied().unwrap_or(0));
+        (extension >> 5, extension >> 3 & 3)
+    }
 }
 
 /// The OBUs of a low-overhead bitstream (a temporal unit, `av1C` config OBUs). An OBU without
@@ -128,16 +139,16 @@ pub fn is_sync_sample(tu: &[u8]) -> Result<bool> {
     for obu in obus(tu) {
         let obu = obu?;
         match obu.kind {
-            OBU_SEQUENCE_HEADER => sequence = Some(parse_sequence_header(obu.payload)?),
+            OBU_SEQUENCE_HEADER => sequence = Some(Sequence::read(obu.payload)?.info),
             OBU_FRAME | OBU_FRAME_HEADER | OBU_REDUNDANT_FRAME_HEADER => {
                 let Some(seq) = sequence else { return Ok(false) };
                 if seq.reduced_still_picture_header {
                     return Ok(true);
                 }
-                let mut bits = BitReader::new(obu.payload);
-                let show_existing_frame = bits.bit()?;
+                let mut bits = Bits::new(obu.payload);
+                let show_existing_frame = bits.flag()?;
                 let frame_type = bits.bits(2)?;
-                let show_frame = bits.bit()?;
+                let show_frame = bits.flag()?;
                 return Ok(!show_existing_frame && frame_type == KEY_FRAME && show_frame);
             }
             _ => {}
@@ -158,7 +169,7 @@ impl Av1Config {
     /// OBU, possibly behind a temporal delimiter, with or without a size field.
     pub fn from_sequence_header(obus_bytes: &[u8]) -> Result<Self> {
         let obu = first_sequence_header(obus_bytes)?;
-        let info = parse_sequence_header(obu.payload)?;
+        let info = Sequence::read(obu.payload)?.info;
         let mut record = Vec::with_capacity(8 + obu.raw.len());
         let ss_x = u8::from(matches!(info.chroma, Chroma::Mono | Chroma::Yuv420 | Chroma::Yuv422));
         let ss_y = u8::from(matches!(info.chroma, Chroma::Mono | Chroma::Yuv420));

@@ -14,7 +14,7 @@
 //!   `bsp_media::SourcedClip` takes a track's first presented tick). A mixed track is
 //!   `super::mix`'s.
 //! - **Picture.** Eight bits, in 4:2:0 or 4:4:4: the GPU's decoder reads both, and the
-//!   export makes 4:2:0 of a 4:4:4 picture (`super::picture::blend`, Fill). A 10-bit clip would need the
+//!   export makes 4:2:0 of a 4:4:4 picture (`bsp_gpu::Composer`). A 10-bit clip would need the
 //!   HDR path and an odd size no hardware encoder takes; both are refused with their reason
 //!   ([`Clip::open`]). An export that keeps the picture's bytes takes every clip
 //!   ([`Clip::find`]).

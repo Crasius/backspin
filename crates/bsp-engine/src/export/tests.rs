@@ -2,9 +2,9 @@
 //! never a clip of the user's.
 //!
 //! Without a graphics card, in the default test run:
-//! - [`the_decode_thread_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_part`]
-//!   runs the decoder's thread on `bsp_decode`'s pattern backend, which decodes nothing and checks
-//!   the decode contract: the cut, the pick, a second pass on the same decoder, and a 4:4:4 clip.
+//! - [`the_decode_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_part`]
+//!   runs the decode on `bsp_decode`'s pattern backend, which decodes nothing and checks
+//!   the decode contract: the cut, the pick and a second pass on the same decoder.
 //! - [`a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal`] holds each
 //!   refusal at the decoder's open as the export's failure and cause.
 //! - [`a_mixed_track_holds_each_kept_track_at_its_gain_from_the_parts_first_sample`]: the mix
@@ -14,9 +14,8 @@
 //!   sound become, read back with `bsp_media`'s parser. The encoder is stood in for by the
 //!   fixture's own AV1 frames in the spool.
 //!
-//! With one (a D3D11 device, its vendor's hardware encoder and decoder), ignored by default;
-//! they open no window, and every frame they read back is decoded by the GPU's own decoder
-//!:
+//! With one (a D3D11 device, its vendor's hardware encoder and its decoder), ignored by default;
+//! they open no window, and every frame they read back is decoded by the card:
 //! - [`an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound`]: "Save with
 //!   overlay". The exported file is decoded again and three of its frames are held against the
 //!   clip's own frames with the layers painted on them, inside each one and outside both; the
@@ -33,23 +32,29 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use backspin_contract::drawing::{Color, Drawing};
-use bsp_decode::test_support as decode_support;
-use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
+use bsp_decode::{Decoder, Gpu, test_support as decode_support};
+use bsp_draw::layer::{Painted, Painter};
+use bsp_draw::reel::{Reader, Reel, Stands, Stretch, Writer};
+use bsp_gpu::{AdapterChoice, ColourRange, Composer, Composition, Layer};
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
-    AudioDecoder, MediaError, Mp4File, SampleMeta, SampleSource, SourcedClip, SourcedTrack, Track,
+    AudioDecoder, Frame, MediaError, Mp4File, Plane, SampleMeta, SampleSource, SourcedClip,
+    SourcedTrack, Track, TrackSpec, VideoSpec,
 };
 use bsp_model::clip::{AudioTrackKind, Trim, VideoCodec};
 use bsp_model::settings::{ExportPreset, Limit, Plan, RateControl};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
-use bsp_model::units::{Bitrate, FrameRate};
+use bsp_model::units::{Bitrate, FrameRate, FrameSize};
 
-use super::encode::Stream;
-use super::frames::{Part, decode, decoder_on, open_decoder};
+use super::pass::card::{Card, line_of};
+use super::pass::encode::{Stage, Stream};
+use super::pass::{decode, opened};
 use super::pick::Pick;
+use super::platform::{Event as Ended, Line};
 use super::spool::SpoolReader;
 use super::*;
 
@@ -118,122 +123,151 @@ fn overlay_job(source: &Path, destination: PathBuf, layers: PathBuf) -> Job {
     }
 }
 
-/// The presented frames `wanted` of the clip at `path`, decoded by the GPU's own decoder on
-/// the high-performance adapter, the one the tests' exports encode on, and filled in as the
-/// export fills them (4:2:0 of a 4:4:4 frame).
-fn decoded(path: &Path, wanted: &[usize]) -> Vec<Nv12> {
-    let clip = Clip::open(path, None).unwrap();
-    let mut decoder = open_decoder(None, &clip).unwrap_or_else(|_| panic!("the GPU decodes it"));
-    decoder.prime().unwrap();
-    let (width, height) = (clip.spec.width as usize, clip.spec.height as usize);
-    let mut pictures: Vec<Option<Nv12>> = wanted.iter().map(|_| None).collect();
-    let mut keep = |frame: &bsp_media::Frame| {
-        let number = usize::try_from(frame.pts()).unwrap().checked_sub(clip.first);
-        if let Some(slot) = number.and_then(|number| wanted.iter().position(|w| *w == number)) {
-            let mut picture = Nv12::new(width, height, false);
-            picture.fill(frame).unwrap();
-            pictures[slot] = Some(picture);
-        }
+/// A picture as the tests hold one against another: 4:2:0, its chroma as pairs of U and V.
+#[derive(Clone)]
+struct Shown {
+    width: usize,
+    luma: Vec<u8>,
+    chroma: Vec<u8>,
+}
+
+fn byte(value: f32) -> u8 {
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped before")]
+    let byte = value.round().clamp(0.0, 255.0) as u8;
+    byte
+}
+
+/// The mean of each of `to` by `to_height` areas of a plane of `width` values a row, `step` of them
+/// to a pixel.
+fn areas(plane: &[u8], (width, step): (usize, usize), (to, to_height): (usize, usize)) -> Vec<u8> {
+    let (columns, rows) = (width / step, plane.len() / width);
+    let span = |at: usize, from: usize, to: usize| at * from / to..((at + 1) * from).div_ceil(to);
+    let mean = |x: usize, y: usize, channel: usize| {
+        let area = span(y, rows, to_height)
+            .flat_map(|row| span(x, columns, to).map(move |column| row * width + column * step));
+        let values = area.map(|at| usize::from(plane[at + channel]));
+        let (sum, count) = values.fold((0, 0), |(sum, count), value| (sum + value, count + 1));
+        u8::try_from((sum + count / 2) / count).unwrap()
     };
-    let last = clip.first + wanted.iter().max().copied().unwrap_or(0);
-    let mut sample = Vec::new();
-    for index in clip.key..=last.min(clip.last) {
-        clip.file.read_sample(clip.video, index, &mut sample).unwrap();
-        decoder.send(&mut sample, i64::try_from(index).unwrap()).unwrap();
-        while let Some(decoded) = decoder.receive().unwrap() {
-            keep(&decoded.into_host().unwrap());
+    let pixels = (0..to_height).flat_map(|y| (0..to).map(move |x| (x, y)));
+    pixels.flat_map(|(x, y)| (0..step).map(move |channel| mean(x, y, channel))).collect()
+}
+
+impl Shown {
+    /// `frame` with the chroma the export makes of it: of 4:4:4 the mean of each two by two block.
+    fn of(frame: &Frame) -> Self {
+        let plane = |name| {
+            let plane = frame.plane(name).unwrap();
+            let rows = plane.data.chunks(plane.stride).take(plane.height);
+            rows.flat_map(|row| row[..plane.width].to_vec()).collect::<Vec<u8>>()
+        };
+        let (width, height) = (frame.width(), frame.height());
+        let [u, v] = [Plane::U, Plane::V].map(plane);
+        let pairs: Vec<u8> = u.iter().zip(&v).flat_map(|(u, v)| [*u, *v]).collect();
+        let is_full = u.len() == width * height;
+        let half = (width / 2, height / 2);
+        let chroma = if is_full { areas(&pairs, (width * 2, 2), half) } else { pairs };
+        Self { width, luma: plane(Plane::Y), chroma }
+    }
+
+    /// The picture at another size, each pixel the mean of the area it covers.
+    fn at(&self, width: usize, height: usize) -> Self {
+        let luma = areas(&self.luma, (self.width, 1), (width, height));
+        let chroma = areas(&self.chroma, (self.width, 2), (width / 2, height / 2));
+        Self { width, luma, chroma }
+    }
+
+    /// Lays `layer` over the luma.
+    fn lay(&mut self, layer: Painted<'_>) {
+        let [left, top] = layer.origin.map(|at| at as usize);
+        let rows = layer.pixels.chunks_exact(layer.size[0] as usize * 4);
+        for (row, pixels) in self.luma.chunks_exact_mut(self.width).skip(top).zip(rows) {
+            for (under, pixel) in row[left..].iter_mut().zip(pixels.as_chunks::<4>().0) {
+                let [red, green, blue, alpha] = pixel.map(f32::from);
+                let grey = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+                let own = 16.0 * alpha / 255.0 + 219.0 / 255.0 * grey;
+                *under = byte(own + f32::from(*under) * (255.0 - alpha) / 255.0);
+            }
         }
     }
-    while let Some(decoded) = decoder.drain().unwrap() {
-        keep(&decoded.into_host().unwrap());
-    }
+}
+
+/// The presented frames `wanted` of the clip at `path`, decoded on the high-performance adapter,
+/// the one the tests' exports run on.
+fn decoded(path: &Path, wanted: &[usize]) -> Vec<Shown> {
+    let clip = Clip::open(path, None).unwrap();
+    let gpu = Gpu::of(AdapterChoice::HighPerformance).unwrap();
+    let decoder = opened(Decoder::textures(&gpu, &clip.spec.config, 2));
+    let mut decoder = decoder.unwrap_or_else(|error| panic!("the card decodes it: {error}"));
+    let last = clip.first + wanted.iter().max().copied().unwrap_or(0);
+    let clip = Clip { last: last.min(clip.last), ..clip };
+    let mut pictures: Vec<Option<Shown>> = wanted.iter().map(|_| None).collect();
+    let control = Control::new();
+    let played = control.on_the_card(&mut None::<()>, |turn, _| {
+        let pick = Pick::every(clip.frames());
+        decode((&clip, false), &pick, &mut decoder, turn, &mut |number, frame| {
+            if let Some(slot) = wanted.iter().position(|wanted| *wanted == number) {
+                pictures[slot] = Some(Shown::of(&frame.into_host()?));
+            }
+            Ok(())
+        })
+    });
+    played.unwrap();
     pictures.into_iter().map(|picture| picture.expect("every wanted frame decodes")).collect()
 }
 
 /// The mean difference of the chroma of `a` and `b`, in code values.
-fn chroma_difference(a: &Nv12, b: &Nv12) -> f64 {
-    let sum: u64 = a.chroma().iter().zip(b.chroma()).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+fn chroma_difference(a: &Shown, b: &Shown) -> f64 {
+    let sum: u64 = a.chroma.iter().zip(&b.chroma).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
     #[expect(clippy::cast_precision_loss, reason = "sums over one small picture")]
-    let mean = sum as f64 / a.chroma().len().max(1) as f64;
+    let mean = sum as f64 / a.chroma.len().max(1) as f64;
     mean
 }
 
-/// What the decoder's thread hands on for `part`, with room for every frame so it never waits.
-fn handed_on(
-    part: Part<'_>,
-    pick: &Pick,
-    decoder: &mut bsp_decode::Decoder,
-    blank: &Nv12,
-) -> Vec<(usize, Nv12)> {
-    let room = pick.frames().max(1);
-    let (filled, pictures) = mpsc::sync_channel(room);
-    let (back, free) = mpsc::channel();
-    for _ in 0..room {
-        back.send(blank.clone()).unwrap();
-    }
-    let clocked = (&still() as &dyn Clock, &Control::new());
-    decode(part, pick, decoder, clocked, (&free, &filled)).unwrap();
-    drop(filled);
-    pictures.into_iter().collect()
-}
-
-/// The picture the pattern backend draws for sample `index` of `clip`, as the export fills it.
-fn pattern_picture(clip: &Clip, index: usize) -> Nv12 {
-    let (width, height) = (clip.spec.width as usize, clip.spec.height as usize);
-    let pts = i64::try_from(index).unwrap();
-    let drawn = decode_support::picture(width, height, 8, clip.is_full_chroma(), pts);
-    let mut picture = Nv12::new(width, height, false);
-    picture.fill(&drawn.into_frame().unwrap()).unwrap();
-    picture
-}
-
 #[test]
-fn the_decode_thread_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_part() {
-    let dir = TempDir::new("export-decode-thread");
+fn the_decode_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_part() {
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+    let dir = TempDir::new("export-decode");
     let source = pattern_clip(&dir, &[]);
     // Frames 35 to 64: five frames after the clip's second keyframe.
     let range = Some(Trim { start: frames(35), end: frames(64) });
     let clip = Clip::open(&source, range).unwrap();
     assert!(clip.key < clip.first, "the part starts after a keyframe: {}", clip.first);
-    let blank = Nv12::new(clip.spec.width as usize, clip.spec.height as usize, false);
     // Half the rate: every second frame of the part.
     let (starts, end) = clip.starts();
     let rate = FrameRate::fps(test_support::FPS / 2);
     let pick = Pick::at_rate(&starts, end, clip.track.timescale(), rate);
     let shown: Vec<usize> = (0..clip.frames()).filter(|frame| pick.shows(*frame) > 0).collect();
     assert_eq!(shown.len(), 15);
-    // A decoder that hands each frame out two sends late, as AMF and oneVPL may; the pattern
-    // backend fails a send that breaks the contract (a sample before the header or the
-    // keyframe, a gap).
-    let mut decoder =
-        decoder_on(&decode_support::delayed(2), &clip).unwrap_or_else(|_| panic!("opens"));
+    // A decoder that hands each frame out two sends late, as one may; the pattern backend fails a
+    // send that breaks the contract (a sample before the header or the keyframe, a gap).
+    let gpu = decode_support::counting(2, &DRAWN);
+    let mut decoder = Decoder::textures(&gpu, &clip.spec.config, 2).unwrap();
     // The second pass of a size's fit loop runs on the same decoder, flushed.
     for again in [false, true] {
-        let part = Part { source: &source, range, again };
-        let got = handed_on(part, &pick, &mut decoder, &blank);
+        let mut got = Vec::new();
+        let control = Control::new();
+        let done = control.on_the_card(&mut None::<()>, |turn, _| {
+            decode((&clip, again), &pick, &mut decoder, turn, &mut |number, frame| {
+                got.push((number, frame.into_host()?));
+                Ok(())
+            })
+        });
+        done.unwrap();
         let numbers: Vec<usize> = got.iter().map(|(number, _)| *number).collect();
         assert_eq!(numbers, shown, "pass after another: {again}");
+        // The frames between the keyframe and the part, and those the rate leaves out, are
+        // decoded but never leave the decoder.
+        assert_eq!(DRAWN.swap(0, Ordering::Relaxed), shown.len(), "pass after another: {again}");
+        let (width, height) = (clip.spec.width as usize, clip.spec.height as usize);
         for (number, picture) in &got {
-            let wanted = pattern_picture(&clip, clip.first + number);
-            assert!(picture.luma() == wanted.luma(), "frame {number}: its sample's luma");
-            assert!(picture.chroma() == wanted.chroma(), "frame {number}: its sample's chroma");
+            let sample = i64::try_from(clip.first + number).unwrap();
+            let wanted = decode_support::picture(width, height, 8, false, sample);
+            let wanted = Shown::of(&wanted.into_frame().unwrap());
+            let picture = Shown::of(picture);
+            assert!(picture.luma == wanted.luma, "frame {number}: its sample's luma");
+            assert!(picture.chroma == wanted.chroma, "frame {number}: its sample's chroma");
         }
-    }
-
-    // A 4:4:4 clip, every frame: 4:2:0 pictures of its samples.
-    let full = dir.join("full.mp4");
-    test_support::write_full_chroma_clip(&full);
-    let clip = Clip::open(&full, None).unwrap();
-    let blank = Nv12::new(clip.spec.width as usize, clip.spec.height as usize, false);
-    let pick = Pick::every(clip.frames());
-    let mut decoder = decoder_on(&decode_support::pattern(), &clip).unwrap_or_else(|_| panic!());
-    let part = Part { source: &full, range: None, again: false };
-    let got = handed_on(part, &pick, &mut decoder, &blank);
-    assert_eq!(got.len(), clip.frames());
-    for (number, picture) in &got {
-        let wanted = pattern_picture(&clip, clip.first + number);
-        let same = picture.luma() == wanted.luma() && picture.chroma() == wanted.chroma();
-        assert!(same, "frame {number}: its sample, in 4:2:0");
     }
 }
 
@@ -249,7 +283,8 @@ fn a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal() {
         bit_depth: 8,
         why: Refusal::FullChroma,
     };
-    let Err(failed) = decoder_on(&decode_support::refusing(refusal), &clip) else {
+    let refusing = decode_support::refusing(refusal);
+    let Err(failed) = opened(Decoder::textures(&refusing, &clip.spec.config, 2)) else {
         panic!("{refusal}: the open is refused");
     };
     assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");
@@ -261,10 +296,10 @@ type Area = [usize; 4];
 
 /// The mean difference of the luma of `a` and `b` inside `area` (or outside every one of
 /// `areas` with `inside` false), in code values.
-fn luma_difference(a: &Nv12, b: &Nv12, areas: &[Area], inside: bool) -> f64 {
-    let width = a.width();
+fn luma_difference(a: &Shown, b: &Shown, areas: &[Area], inside: bool) -> f64 {
+    let width = a.width;
     let (mut sum, mut count) = (0u64, 0u64);
-    for (at, (a, b)) in a.luma().iter().zip(b.luma()).enumerate() {
+    for (at, (a, b)) in a.luma.iter().zip(&b.luma).enumerate() {
         let (x, y) = (at % width, at / width);
         let hit = areas.iter().any(|[l, t, r, b]| (*l..*r).contains(&x) && (*t..*b).contains(&y));
         if hit == inside {
@@ -278,8 +313,8 @@ fn luma_difference(a: &Nv12, b: &Nv12, areas: &[Area], inside: bool) -> f64 {
 }
 
 /// The mean luma of `picture` inside `area`.
-fn mean_luma(picture: &Nv12, [left, top, right, bottom]: Area) -> f64 {
-    let rows = picture.luma().chunks_exact(picture.width()).skip(top).take(bottom - top);
+fn mean_luma(picture: &Shown, [left, top, right, bottom]: Area) -> f64 {
+    let rows = picture.luma.chunks_exact(picture.width).skip(top).take(bottom - top);
     let values = rows.flat_map(|row| &row[left..right]);
     let (sum, count) =
         values.fold((0u64, 0u64), |(sum, count), v| (sum + u64::from(*v), count + 1));
@@ -559,11 +594,18 @@ fn an_exported_clip_holds_the_overlay_at_its_places_and_the_clips_own_sound() {
     // The picture, at three frames: the key is white at the first and the third.
     let wanted = [12, 36, 54];
     let (clean, exported) = (decoded(&source, &wanted), decoded(&destination, &wanted));
-    let mut drawn = Layers::open(job.layers.as_ref().unwrap()).unwrap();
+    let layers = std::fs::File::open(job.layers.as_ref().unwrap()).unwrap();
+    let mut layers = Reader::new(std::io::BufReader::new(layers)).unwrap();
+    let mut painters = [Painter::default(), Painter::default()];
     let mut key_luma = Vec::new();
     for ((number, clean), exported) in wanted.iter().zip(clean).zip(&exported) {
         let mut expected = clean.clone();
-        drawn.paint(frames(i64::try_from(*number).unwrap()), &mut expected).unwrap();
+        let at = frames(i64::try_from(*number).unwrap()).as_hns() / 10;
+        let whole = layers.reel().size;
+        let shown = layers.at(u64::try_from(at).unwrap()).unwrap();
+        for (painter, shown) in painters.iter_mut().zip(shown) {
+            expected.lay(painter.paint(shown.unwrap(), whole, [320, 180]).unwrap());
+        }
         for (name, layer) in [("pad", PAD), ("key", KEY)] {
             let changed = luma_difference(&expected, &clean, &[layer], true);
             let off = luma_difference(exported, &expected, &[layer], true);
@@ -621,24 +663,32 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     });
     assert!(matches!(late, Err(ExportError::Cancelled)), "{late:?}");
     assert_eq!(files_in(&dir), kept);
-    // Paused between two frames and resumed from another thread: the session waits and the
-    // export ends with every frame. (That a paused export waits is `control`'s own test.)
+    // Paused after its first frames: the card is free for another export before it is resumed, and it
+    // ends with every frame.
     let control = &Control::new();
     let (paused, heard) = mpsc::channel();
-    let mut asked = false;
+    let mut encoded = Vec::new();
     let resumed = std::thread::scope(|scope| {
-        scope.spawn(move || heard.recv().is_ok().then(|| control.resume()));
-        let report = run(&job, &Stepping(still()), control, &mut |event| {
-            let encoding = matches!(event, Event::Progress(Progress { step: Step::Encoding, .. }));
-            if encoding && !std::mem::replace(&mut asked, true) {
+        scope.spawn(move || {
+            heard.recv().unwrap();
+            let card = Gpu::of(AdapterChoice::HighPerformance).unwrap();
+            let line = Line::take(&line_of(card.luid()), &Ended::new().unwrap()).unwrap();
+            assert!(line.is_some(), "the paused export is off the card");
+            control.resume();
+        });
+        run(&job, &Stepping(still()), control, &mut |event| {
+            let Event::Progress(Progress { step: Step::Encoding, frames_done, .. }) = event else {
+                return;
+            };
+            encoded.push(frames_done);
+            if encoded.len() == 3 {
                 control.pause();
                 paused.send(()).unwrap();
             }
-        });
-        drop(paused);
-        report
+        })
     });
     assert_eq!(resumed.expect("a resumed export ends").frames, test_support::FRAMES as u64);
+    assert_eq!(encoded[..5], [1, 2, 3, 1, 2], "the pass begins again after the pause");
     std::fs::remove_file(&job.destination).unwrap();
     // The layers are gone: refused before anything is opened. That a clip nothing is drawn over is
     // not sent here at all is the app's test (`overlay_walkthrough`).
@@ -649,14 +699,16 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
 }
 
 /// A moving pattern with fine detail, so the decoder and the encoder have work: a tile of
-/// noise over a gradient, shifted by `frame` pixels.
-fn pattern(picture: &mut Nv12, tile: &[u8], frame: usize) {
-    let (width, height) = (picture.width(), picture.height());
-    picture.write_luma(|x, y| {
-        let noise = tile[((y + frame) % 256) * 256 + (x + frame * 3) % 256];
-        let ramp = u8::try_from(x * 160 / width + y * 40 / height).unwrap();
-        16 + ramp / 2 + noise / 4
-    });
+/// noise over a gradient, shifted by `frame` pixels, in grey.
+fn pattern(pixels: &mut [u8], (width, height): (usize, usize), tile: &[u8], frame: usize) {
+    for (y, row) in pixels.chunks_exact_mut(width * 4).enumerate() {
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let noise = tile[((y + frame) % 256) * 256 + (x + frame * 3) % 256];
+            let ramp = u8::try_from(x * 160 / width + y * 40 / height).unwrap();
+            let grey = ramp / 2 + noise / 4;
+            *pixel = [grey, grey, grey, 255];
+        }
+    }
 }
 
 /// The pattern clip of the GPU tests: its stream, its length and how many sound tracks it has.
@@ -685,13 +737,7 @@ impl SampleSource for PatternSamples<'_> {
 fn write_pattern_clip(path: &Path, clip: PatternClip) {
     let PatternClip { stream, seconds, sound } = clip;
     let (width, height) = (stream.width as usize, stream.height as usize);
-    let mut stage = Stage::open(stream, None).unwrap();
-    let header = stage.sequence_header().unwrap();
-    let spec = TrackSpec::Video(
-        VideoSpec::from_encoder(stream.codec, &header, stream.frame_rate).unwrap(),
-    );
     let frames = (stream.frame_rate.rounded() * seconds) as usize;
-    let mut spool = Spool::create(path, stream.codec, frames).unwrap();
     let mut noise = 0x9E37_79B9_7F4A_7C15_u64;
     let tile: Vec<u8> = (0..256 * 256)
         .map(|_| {
@@ -701,13 +747,31 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
             (noise >> 56) as u8
         })
         .collect();
-    let mut picture = Nv12::new(width, height, false);
-    for frame in 0..frames {
-        pattern(&mut picture, &tile, frame);
-        stage.encode(&picture, &mut spool, &still()).unwrap();
-    }
-    stage.finish(&mut spool).unwrap();
-    let mut reader = spool.finish().unwrap();
+    let size = FrameSize::new(stream.width, stream.height);
+    let mut pixels = vec![0; width * height * 4];
+    let made = Control::new().on_the_card(&mut None::<()>, |turn, _| {
+        let card = Card::take(None, turn)?;
+        let mut stage = Stage::open(stream, card.device())?;
+        let header = stage.sequence_header()?;
+        let mut spool = Spool::create(path, stream.codec, frames).map_err(ExportError::Write)?;
+        let whole = Composition::whole(size, size, ColourRange::Limited);
+        let mut composer = Composer::new(card.device(), whole)?;
+        for frame in 0..frames {
+            pattern(&mut pixels, (width, height), &tile, frame);
+            let layer = Layer { origin: [0; 2], size: [size.width, size.height], pixels: &pixels };
+            composer.set_layer(card.device(), 0, Some(layer))?;
+            stage.encode(
+                |device, target| composer.compose(device, None, None, target),
+                &mut spool,
+                (&still(), turn),
+            )?;
+        }
+        stage.finish(&mut spool)?;
+        Ok((header, spool.finish().map_err(ExportError::Write)?))
+    });
+    let (header, mut reader) = made.unwrap();
+    let spec = VideoSpec::from_encoder(stream.codec, &header, stream.frame_rate).unwrap();
+    let spec = TrackSpec::Video(spec);
     let ticks = i64::from(spec.as_video().unwrap().frame_duration());
     let samples: Vec<SampleMeta> = reader
         .samples()
@@ -724,7 +788,7 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
     let fixture = fixture();
     let priming = i64::from(test_support::PRIMING);
     let packets = (seconds as usize * 48_000).div_ceil(AAC_FRAME as usize) + 1;
-    let sine: Vec<SampleMeta> = (0..packets)
+    let tone: Vec<SampleMeta> = (0..packets)
         .zip(0i64..)
         .map(|(packet, index)| SampleMeta {
             size: u32::try_from(fixture.aac[packet % fixture.aac.len()].len()).unwrap(),
@@ -737,7 +801,7 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
     let specs: Vec<TrackSpec> =
         kinds.iter().take(sound).map(|kind| fixture.audio_track(*kind)).collect();
     let mut tracks = vec![SourcedTrack { spec: &spec, samples: &samples }];
-    tracks.extend(specs.iter().map(|spec| SourcedTrack { spec, samples: &sine }));
+    tracks.extend(specs.iter().map(|spec| SourcedTrack { spec, samples: &tone }));
     let clip = SourcedClip { tracks: &tracks, window: None, created: None };
     clip.write(path, &mut PatternSamples(&mut reader)).unwrap();
 }
@@ -780,7 +844,7 @@ fn preset_job(
 }
 
 /// What a finished preset export must be, read back from its file.
-fn assert_exported(job: &Job, report: &Report, codec: VideoCodec, source_first: &Nv12) {
+fn assert_exported(job: &Job, report: &Report, codec: VideoCodec, source_first: &Shown) {
     let file = Mp4File::open(&job.destination).unwrap();
     let video = file.track(file.video_track().unwrap()).unwrap();
     let spec = video.spec.as_video().unwrap();
@@ -798,24 +862,19 @@ fn assert_exported(job: &Job, report: &Report, codec: VideoCodec, source_first: 
     assert!((length - report.duration).abs() < TimeSpan::from_millis(40), "sound of {length}");
     // The first frame is the clip's, at the new size.
     let exported = decoded(&job.destination, &[0]);
-    let mut wanted = Nv12::new(spec.width as usize, spec.height as usize, false);
-    let from = [source_first.width(), source_first.height()];
-    let to = [wanted.width(), wanted.height()];
-    if from == to {
-        wanted = source_first.clone();
-    } else {
-        Scaler::new(from, to).scale(source_first, &mut wanted).unwrap();
-    }
+    let (width, height) = (spec.width as usize, spec.height as usize);
+    let wanted = source_first.at(width, height);
     // Away from the layers, which the export paints and the clip's own frame lacks:
     // the top fifth of the picture.
-    let top = [0, 0, to[0], to[1] / 5];
+    let top = [0, 0, width, height / 5];
     let off = luma_difference(&exported[0], &wanted, &[top], true);
     eprintln!("    first frame off by {off:.2} code values in its top fifth");
     assert!(off < 12.0, "the clip's picture, scaled: off by {off}");
 }
 
 #[test]
-#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder;             release mode, `cargo test --release`: the debug build reads back and fills 1440p             frames unoptimised"]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder; \
+            release mode, `cargo test --release`: the debug build draws its 1440p clip unoptimised"]
 fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
     let dir = TempDir::new("export-presets");
     let source = dir.join("pattern.mp4");
@@ -855,7 +914,7 @@ fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
             let steps = |step| {
                 heard.iter().any(|event| matches!(event, Event::Progress(p) if p.step == step))
             };
-            assert!(steps(Step::Reading) && steps(Step::Encoding) && steps(Step::Writing));
+            assert!(steps(Step::Encoding) && steps(Step::Writing));
             // 120 fps cut to the preset's 60, or to what its size leaves, over two seconds.
             assert!(frame_rate.rounded() <= 60, "{frame_rate:?}");
             assert_eq!(report.frames, u64::from(2 * frame_rate.rounded()));
@@ -881,8 +940,7 @@ fn every_shipped_preset_exports_in_every_codec_the_card_offers() {
 /// where the rate stays; a 4:4:4 clip is refused, since the result is a library clip.
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder; \
-            release mode, `cargo test --release`: the debug build reads back 1440p frames \
-            unoptimised"]
+            release mode, `cargo test --release`: the debug build draws its 1440p clip unoptimised"]
 fn a_re_encode_keeps_every_sound_track_and_cuts_the_picture_to_the_template() {
     let dir = TempDir::new("export-recode");
     let source = dir.join("pattern.mp4");

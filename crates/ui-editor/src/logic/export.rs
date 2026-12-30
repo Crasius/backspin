@@ -57,9 +57,6 @@ use bsp_model::time::{TimeSpan, WallTime};
 use super::frames::Grid;
 use super::trim::TrimRange;
 
-/// `<stem> (2)` up to `<stem> (99)` before a new name gives up (bsp-store's limit).
-const MAX_SUFFIX: u32 = 99;
-
 /// Whether the editor records the user's verdicts on auto clips (DT-10, opt-in).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Labels {
@@ -202,23 +199,6 @@ impl ExportPlan {
             source_label: None,
         }
     }
-
-    /// The first free video path for the new clip, given which paths are `taken`; `None` once
-    /// every suffix is taken.
-    pub fn output_path(&self, taken: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-        free_path(&self.dir, &self.stem, taken)
-    }
-}
-
-/// The first video path `<stem>.mp4`, `<stem> (2).mp4` to `<stem> (99).mp4` in `dir` whose video
-/// and sidecar are both free, given which paths are `taken`.
-fn free_path(dir: &Path, stem: &str, taken: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    let free = |stem: &str| {
-        let video = dir.join(format!("{stem}.mp4"));
-        let is_free = !taken(&video) && !taken(&video.with_extension("json"));
-        is_free.then_some(video)
-    };
-    free(stem).or_else(|| (2..=MAX_SUFFIX).find_map(|n| free(&format!("{stem} ({n})"))))
 }
 
 /// Everything an export with the overlay writes.
@@ -267,12 +247,6 @@ impl OverlayExportPlan {
             sidecar,
             overlay,
         }
-    }
-
-    /// The first free video path for the new clip, given which paths are `taken`; `None` once
-    /// every suffix is taken.
-    pub fn output_path(&self, taken: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-        free_path(&self.dir, &self.stem, taken)
     }
 }
 
@@ -364,7 +338,6 @@ pub fn verdict(sidecar: &Sidecar, verdict: Label, labels: Labels) -> Option<Labe
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::collections::HashSet;
     use std::fs;
 
     use bsp_media::test_support::TempDir;
@@ -509,25 +482,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_new_clip_takes_the_first_free_name_beside_the_source() {
+    fn the_new_clip_is_named_by_its_moments_beside_the_source() {
         let (plan, _) = plan(ClipKind::Manual, Labels::Off);
-        let dir = Path::new(r"C:\Clips\Counter-Strike 2");
+        assert_eq!(plan.dir, Path::new(r"C:\Clips\Counter-Strike 2"));
         assert_eq!(plan.stem, "Counter-Strike 2 2026-11-06 22-30-15 Headshot, assist");
-        assert_eq!(
-            plan.output_path(|_| false),
-            Some(dir.join("Counter-Strike 2 2026-11-06 22-30-15 Headshot, assist.mp4"))
-        );
-        let taken: HashSet<PathBuf> = [
-            dir.join("Counter-Strike 2 2026-11-06 22-30-15 Headshot, assist.mp4"),
-            dir.join("Counter-Strike 2 2026-11-06 22-30-15 Headshot, assist (2).json"),
-        ]
-        .into();
-        assert_eq!(
-            plan.output_path(|path| taken.contains(path)),
-            Some(dir.join("Counter-Strike 2 2026-11-06 22-30-15 Headshot, assist (3).mp4")),
-            "a lone sidecar takes its name too"
-        );
-        assert_eq!(plan.output_path(|_| true), None);
     }
 
     #[test]

@@ -6,8 +6,8 @@ use backspin_contract::message::{FromAddon, ToAddon};
 use backspin_contract::op::{Answer, Question};
 use backspin_contract::{decode, encode};
 use wasmtime::{
-    Caller, Error, Extern, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
-    UpdateDeadline,
+    Caller, Error, Extern, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
+    TypedFunc, UpdateDeadline,
 };
 
 use crate::{Code, Engine, Unusable, thread_time, wasi};
@@ -104,13 +104,9 @@ impl Instance {
             }
             Err(Error::msg(format!("it worked for {} s without an end", worked.as_secs())))
         });
-        let mut linker = Linker::new(&engine.own);
-        wasi::link(&mut linker)?;
-        linker.func_wrap("backspin", "ask", ask)?;
-        linker.define_unknown_imports_as_traps(&code.0)?;
         // A module may run code of its own while it is made.
         let running = engine.clock.enter();
-        let instance = linker.instantiate(&mut store, &code.0)?;
+        let instance = code.0.instantiate(&mut store)?;
         drop(running);
         let memory = instance.get_memory(&mut store, "memory");
         let memory = memory.ok_or_else(|| Unusable("it has no memory".to_owned()))?;
@@ -159,6 +155,15 @@ impl Instance {
     pub fn memory(&self) -> usize {
         self.memory.data_size(&self.store)
     }
+}
+
+/// `module` with the functions of the host it asks for, which every instance of it shares.
+pub(crate) fn prepared(engine: &Engine, module: &Module) -> Result<Code, Unusable> {
+    let mut linker = Linker::new(&engine.own);
+    wasi::link(&mut linker)?;
+    linker.func_wrap("backspin", "ask", ask)?;
+    linker.define_unknown_imports_as_traps(module)?;
+    Ok(Code(linker.instantiate_pre(module)?))
 }
 
 fn length(len: usize) -> wasmtime::Result<u32> {

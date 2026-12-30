@@ -77,7 +77,7 @@ fn about_credits_every_translator_and_opens_their_page() {
         harness.run_settled();
         assert_eq!(harness.state().actions.last(), Some(&Action::OpenLink(by.url)));
     }
-    shots::save(&mut harness, "settings-about-translations").unwrap();
+    shots::save(&harness, "settings-about-translations").unwrap();
 }
 
 /// The sidebar's search finds About's rows by their words.

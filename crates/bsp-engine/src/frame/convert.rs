@@ -1,19 +1,15 @@
-//! The conversion thread (crate doc, Threads): capture leases through the pacer
+//! The conversion of the video thread (`frame::video`): capture leases through the pacer
 //! (`frame::pacing`), each fresh slot converted on the GPU into a pooled NV12 texture (AYUV in a
-//! 4:4:4 session), handed to the encoder thread. It waits only for its input, at most half a frame
-//! period, so a stall still yields the pacer's duplicates on time: in the health check's stall at
-//! 60 fps it woke every 9.0 to 9.5 ms for a wait of 8.3 ms, and each of the 713 duplicates came
-//! from its own wake, 0.4 to 10.6 ms after the pacer could close its slot. The system timer's
-//! resolution does not delay them, so nothing here raises it or waits on a timer of its own.
+//! 4:4:4 session) and handed on to the encoder.
 //!
 //! - **Output size** (`frame::pacing`, Output size). Each arrival's content size gives the target
-//!   size; the first sets the output, a larger one that holds is proposed to the encoder thread,
+//!   size; the first sets the output, a larger one that holds is proposed to the encoder,
 //!   and once it takes it the output pool is recreated at that size on the next arrival. Every
 //!   other content size is scaled into the current output, whose aspect ratio may then differ
 //!   \[untested\].
 //! - **Black capture** (`frame::content`): each arrival's capture texture goes to the check
 //!   first, which reads the thumbnails that are done and, at most twice a second, submits this
-//!   one. Its pass is a dispatch, and this is the thread that binds compute state.
+//!   one.
 //! - **Detector** (`crate::detect`): each arrival's capture texture goes to the session's
 //!   detector, if it has one, before the lease moves into the pacer: the region pass at the
 //!   detector rate, the poll and the tick, none of which waits.
@@ -23,32 +19,27 @@
 //! - **Statistics.** Once a second the pacer's counters, the converter's mean GPU time and the
 //!   detector's cost and losses go to the stage counters.
 //! - **Device loss** (`frame::encode`, Device loss). A failed conversion asks the device, and so
-//!   does the check once a second, which stands for the capture: its copies fail inside the WGC
-//!   callback without reaching this thread. Once the device is lost, this thread drops what
-//!   arrives (counted) until the control thread stops it for the rebuild.
+//!   does the check once a second, which stands for the capture: a lost device brings no more
+//!   frames, so no call here would fail. Once the device is lost, the thread drops what arrives
+//!   (counted) until the control thread stops it for the rebuild.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use bsp_gpu::{Converter, GpuDevice, GpuError, Lease, OutputFormat, OutputPool, OutputTexture};
 use bsp_model::settings::OutputResolution;
-use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_model::time::Timestamp;
 use bsp_model::units::{FrameRate, FrameSize};
 
-use crate::clock::SharedClock;
 use crate::detect::{GpuRegions, LiveDetector};
-use crate::frame::capture::{CaptureHandOff, CaptureLease};
+use crate::frame::capture::{Arrival, CaptureHandOff, CaptureLease};
 use crate::frame::content::{ContentCheck, ContentWatch};
 use crate::frame::encode::{DeviceLoss, LossStage};
-use crate::frame::pacing::{Convert, EncodeHandOff, OutputSize, Pacing, SizeFollow, target_size};
+use crate::frame::pacing::{Convert, EncodeItem, OutputSize, Pacing, SizeFollow, target_size};
 use crate::frame::tone::ToneLatch;
 use crate::stats::StageCounters;
 
-/// Output textures: two in NVENC, two queued, one shown (repeats), one being written.
-pub(crate) const OUTPUT_POOL: usize = 6;
-const PUBLISH_EVERY: TimeSpan = TimeSpan::from_secs(1);
+/// Output textures: two the encoder reads, one shown (repeats), one being written.
+pub(crate) const OUTPUT_POOL: usize = 4;
 
 pub(crate) type OutputLease = Lease<OutputTexture>;
 
@@ -63,7 +54,7 @@ pub(crate) struct GpuConvert {
     width_step: u32,
     size: Arc<OutputSize>,
     follow: SizeFollow,
-    /// A larger size is proposed to the encoder thread.
+    /// A larger size is proposed to the encoder.
     proposing: bool,
     logged: bool,
 }
@@ -122,7 +113,7 @@ impl Convert for GpuConvert {
     }
 }
 
-/// What the conversion thread is built from.
+/// What the conversion is built from.
 pub(crate) struct ConvertParts {
     pub(crate) device: Arc<GpuDevice>,
     pub(crate) rate: FrameRate,
@@ -132,12 +123,9 @@ pub(crate) struct ConvertParts {
     /// What the conversion writes: NV12, or AYUV in a 4:4:4 session.
     pub(crate) format: OutputFormat,
     pub(crate) input: Arc<CaptureHandOff>,
-    pub(crate) output: Arc<EncodeHandOff<OutputLease>>,
-    pub(crate) stop: Arc<AtomicBool>,
-    pub(crate) clock: SharedClock,
     pub(crate) counters: Arc<StageCounters>,
     pub(crate) loss: Arc<DeviceLoss>,
-    /// The session's output size, shared with the encoder thread.
+    /// The session's output size, shared with the encoder.
     pub(crate) size: Arc<OutputSize>,
     /// The black-capture check's run, read by the health tick.
     pub(crate) content: Arc<ContentWatch>,
@@ -145,130 +133,121 @@ pub(crate) struct ConvertParts {
     pub(crate) tone: Arc<ToneLatch>,
 }
 
-/// The session's detector on the conversion thread.
+/// The session's detector on the video thread.
 pub(crate) type SessionDetector = LiveDetector<GpuRegions>;
 
-/// Starts the conversion thread with the session's detector, if any; the converter and the
-/// black-capture check are created first, so their shaders compile here, on the control thread,
-/// and a GPU without the shader support fails here.
-pub(crate) fn spawn(
+/// The conversion half of the video thread (module doc).
+pub(crate) struct Conversion {
     parts: ConvertParts,
+    pacing: Pacing<GpuConvert>,
+    content: ContentCheck,
     detector: Option<SessionDetector>,
-) -> Result<JoinHandle<()>, String> {
-    let converter = Converter::new(&parts.device, parts.format).map_err(|e| e.to_string())?;
-    let convert = GpuConvert {
-        device: Arc::clone(&parts.device),
-        loss: Arc::clone(&parts.loss),
-        converter,
-        format: parts.format,
-        pool: None,
-        resolution: parts.resolution,
-        width_step: parts.width_step,
-        size: Arc::clone(&parts.size),
-        follow: SizeFollow::default(),
-        proposing: false,
-        logged: false,
-    };
-    let pacing = Pacing::new(parts.rate, convert).ok_or("the frame rate is zero")?;
-    let content =
-        ContentCheck::new(&parts.device, Arc::clone(&parts.content), Arc::clone(&parts.tone));
-    thread::Builder::new()
-        .name("bsp-engine convert".to_owned())
-        .spawn(move || run(&parts, pacing, content, detector))
-        .map_err(|e| e.to_string())
 }
 
-fn run(
-    parts: &ConvertParts,
-    mut pacing: Pacing<GpuConvert>,
-    mut content: ContentCheck,
-    mut detector: Option<SessionDetector>,
-) {
-    parts.input.register_consumer();
-    let wait = half_period(parts.rate);
-    let mut published = parts.clock.now();
-    loop {
-        if parts.loss.removal().is_some() {
-            drop_arrivals(parts);
-            if parts.stop.load(Ordering::Acquire) {
-                break;
-            }
-            thread::park_timeout(wait);
-            continue;
+impl Conversion {
+    /// The conversion with the session's detector, if any. Made on the control thread, so a GPU
+    /// without the shader support fails there.
+    pub(crate) fn new(
+        parts: ConvertParts,
+        detector: Option<SessionDetector>,
+    ) -> Result<Self, String> {
+        let converter = Converter::new(&parts.device, parts.format).map_err(|e| e.to_string())?;
+        let convert = GpuConvert {
+            device: Arc::clone(&parts.device),
+            loss: Arc::clone(&parts.loss),
+            converter,
+            format: parts.format,
+            pool: None,
+            resolution: parts.resolution,
+            width_step: parts.width_step,
+            size: Arc::clone(&parts.size),
+            follow: SizeFollow::default(),
+            proposing: false,
+            logged: false,
+        };
+        let pacing = Pacing::new(parts.rate, convert).ok_or("the frame rate is zero")?;
+        let content =
+            ContentCheck::new(&parts.device, Arc::clone(&parts.content), Arc::clone(&parts.tone));
+        Ok(Self { parts, pacing, content, detector })
+    }
+
+    /// Makes the calling thread the one each arrival wakes.
+    pub(crate) fn register(&self) {
+        self.parts.input.register_consumer();
+    }
+
+    /// The next arrival, if one waits.
+    pub(crate) fn next_arrival(&self) -> Option<Arrival> {
+        self.parts.input.pop()
+    }
+
+    /// Hands `arrival` to the checks and the pacer; what that closes goes to `out`.
+    pub(crate) fn arrive(
+        &mut self,
+        (lease, at): Arrival,
+        out: &mut impl FnMut(EncodeItem<OutputLease>),
+    ) {
+        if let Err(error) = self.pacing.convert_mut().prepare(lease.size(), at) {
+            self.pacing.convert_mut().log_once("the output pool", &error);
+            StageCounters::bump(&self.parts.counters.dropped);
+            return;
         }
-        while let Some((lease, at)) = parts.input.pop() {
-            if let Err(error) = pacing.convert_mut().prepare(lease.size(), at) {
-                pacing.convert_mut().log_once("the output pool", &error);
-                StageCounters::bump(&parts.counters.dropped);
-                continue;
-            }
-            let tone = parts.tone.state(at);
-            pacing.convert_mut().converter.set_tone(tone);
-            content.set_tone(tone);
-            if let Some(detector) = detector.as_mut() {
-                detector.set_tone(tone);
-            }
-            {
-                #[cfg(test)]
-                let _stage = crate::stages::CONVERT_CONTENT.time();
-                content.on_frame(&parts.device, lease.texture(), at);
-            }
-            if let Some(detector) = detector.as_mut() {
-                #[cfg(test)]
-                let _stage = crate::stages::CONVERT_DETECTOR.time();
-                detector.on_frame(lease.texture(), at);
-            }
+        let tone = self.parts.tone.state(at);
+        self.pacing.convert_mut().converter.set_tone(tone);
+        self.content.set_tone(tone);
+        if let Some(detector) = self.detector.as_mut() {
+            detector.set_tone(tone);
+        }
+        {
             #[cfg(test)]
-            let _stage = crate::stages::CONVERT_ARRIVE.time();
-            pacing.arrive(at, lease, &parts.output);
+            let _stage = crate::stages::CONVERT_CONTENT.time();
+            self.content.on_frame(&self.parts.device, lease.texture(), at);
         }
-        let now = parts.clock.now();
+        if let Some(detector) = self.detector.as_mut() {
+            #[cfg(test)]
+            let _stage = crate::stages::CONVERT_DETECTOR.time();
+            detector.on_frame(lease.texture(), at);
+        }
         #[cfg(test)]
-        let tick = crate::stages::CONVERT_TICK.time();
-        pacing.tick(now, &parts.output);
+        let _stage = crate::stages::CONVERT_ARRIVE.time();
+        self.pacing.arrive(at, lease, out);
+    }
+
+    /// Closes the slots whose time ran out by `now` without an arrival; their items go to `out`.
+    pub(crate) fn tick(&mut self, now: Timestamp, out: &mut impl FnMut(EncodeItem<OutputLease>)) {
         #[cfg(test)]
-        drop(tick);
-        if now.since(published) >= PUBLISH_EVERY {
-            published = now;
-            publish(&mut pacing, detector.as_mut(), &parts.counters);
-            // The capture's check (module doc, Device loss); the next round sees the answer.
-            parts.loss.lost(&parts.device, LossStage::Capture, true);
+        let _stage = crate::stages::CONVERT_TICK.time();
+        self.pacing.tick(now, out);
+    }
+
+    /// When [`Self::tick`] has a slot to close (`FramePacer::next_close`).
+    pub(crate) fn next_close(&self) -> Option<Timestamp> {
+        self.pacing.next_close()
+    }
+
+    /// Closes the pending slot: the end of the session.
+    pub(crate) fn finish(&mut self, out: &mut impl FnMut(EncodeItem<OutputLease>)) {
+        self.pacing.finish(out);
+    }
+
+    /// Drops the arrivals of a lost device, counted (module doc, Device loss).
+    pub(crate) fn drop_arrivals(&self) {
+        while let Some((lease, _)) = self.parts.input.pop() {
+            drop(lease);
+            StageCounters::bump(&self.parts.counters.dropped);
         }
-        if parts.stop.load(Ordering::Acquire) {
-            break;
+    }
+
+    /// The statistics of the time since the last call (module doc, Statistics) and the
+    /// capture's check (module doc, Device loss).
+    pub(crate) fn publish(&mut self) {
+        self.pacing.publish(&self.parts.counters);
+        if let Some(us) = self.pacing.convert_mut().converter.take_mean_gpu_us() {
+            StageCounters::set(&self.parts.counters.convert_gpu_us, us);
         }
-        thread::park_timeout(wait);
+        if let Some(detector) = self.detector.as_mut() {
+            detector.publish();
+        }
+        self.parts.loss.lost(&self.parts.device, LossStage::Capture, true);
     }
-    if parts.loss.removal().is_none() {
-        pacing.finish(&parts.output);
-    }
-    publish(&mut pacing, detector.as_mut(), &parts.counters);
-}
-
-/// Drops the arrivals of a lost device, counted (module doc, Device loss).
-fn drop_arrivals(parts: &ConvertParts) {
-    while let Some((lease, _)) = parts.input.pop() {
-        drop(lease);
-        StageCounters::bump(&parts.counters.dropped);
-    }
-}
-
-fn publish(
-    pacing: &mut Pacing<GpuConvert>,
-    detector: Option<&mut SessionDetector>,
-    counters: &StageCounters,
-) {
-    pacing.publish(counters);
-    if let Some(us) = pacing.convert_mut().converter.take_mean_gpu_us() {
-        StageCounters::set(&counters.convert_gpu_us, us);
-    }
-    if let Some(detector) = detector {
-        detector.publish();
-    }
-}
-
-/// Half a frame period as a wait, at least 1 ms.
-fn half_period(rate: FrameRate) -> Duration {
-    let hns = u64::try_from(rate.frame_duration().as_hns() / 2).unwrap_or(10_000);
-    Duration::from_nanos(hns.saturating_mul(100)).max(Duration::from_millis(1))
 }

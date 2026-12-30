@@ -5,12 +5,13 @@
 pub mod all;
 pub mod module;
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use backspin_contract::link::{About, AddonState, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, AddonState, Condition, FromHost, SPEAKS, ToHost, Who};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::Content;
@@ -100,10 +101,15 @@ impl Place {
         App::connect(&self.pipe, who).expect("the host is there")
     }
 
+    /// A tool of before the pipe learned its first word ([`SPEAKS`]).
+    pub fn older_tool(&self) -> App {
+        App::connect_with(&self.pipe, (Who::Tool, 0), || {}).expect("the host is there")
+    }
+
     /// An app that reads nothing until the sender is dropped.
     pub fn stalling_app(&self) -> (App, Sender<()>) {
         let (reads_on, stalls) = channel();
-        let app = App::connect_with(&self.pipe, Who::App, move || {
+        let app = App::connect_with(&self.pipe, (Who::App, SPEAKS), move || {
             let _reads_on = stalls.recv();
         });
         (app.expect("the host is there"), reads_on)
@@ -145,16 +151,22 @@ pub fn assert_runs(own: &AddonState) {
 pub struct App {
     client: HostClient,
     pub notices: Receiver<FromHost>,
+    /// The add-ons as it knows them, from the whole list and every change since.
+    addons: RefCell<Vec<AddonState>>,
 }
 
 impl App {
     /// Joins the host at `pipe`; `None` while there is none.
     pub fn connect(pipe: &str, who: Who) -> Option<Self> {
-        Self::connect_with(pipe, who, || {})
+        Self::connect_with(pipe, (who, SPEAKS), || {})
     }
 
     /// `before` runs before each message is read.
-    fn connect_with(pipe: &str, who: Who, before: impl Fn() + Send + 'static) -> Option<Self> {
+    fn connect_with(
+        pipe: &str,
+        (who, speaks): (Who, u32),
+        before: impl Fn() + Send + 'static,
+    ) -> Option<Self> {
         let (seen, notices) = channel();
         let client = HostClient::connect(pipe, move |event| {
             before();
@@ -162,8 +174,8 @@ impl App {
                 let _over = seen.send(notice);
             }
         });
-        let app = Self { client: client.ok()?, notices };
-        app.send(ToHost::Hello { who, contract: CONTRACT });
+        let app = Self { client: client.ok()?, notices, addons: RefCell::default() };
+        app.send(ToHost::Hello { who, contract: CONTRACT, speaks });
         Some(app)
     }
 
@@ -176,7 +188,7 @@ impl App {
     /// failed at ends the test when `pick` does not want it: what is waited for may never come.
     pub fn until<T>(&self, mut pick: impl FnMut(FromHost) -> Option<T>) -> T {
         loop {
-            let notice = self.notices.recv().expect("the host is there");
+            let notice = self.whole(self.notices.recv().expect("the host is there"));
             let failed = match &notice {
                 FromHost::Failed { addon, what, text, detail } => {
                     Some(format!("{addon}, {what}: {text} ({detail})"))
@@ -187,6 +199,25 @@ impl App {
                 return found;
             }
             assert!(failed.is_none(), "it failed: {}", failed.unwrap_or_default());
+        }
+    }
+
+    /// How some add-ons stand now as the whole list; any other notice as it is.
+    pub fn whole(&self, notice: FromHost) -> FromHost {
+        let mut all = self.addons.borrow_mut();
+        match notice {
+            FromHost::Welcome { ref addons, .. } | FromHost::Addons(ref addons) => {
+                all.clone_from(addons);
+                notice
+            }
+            FromHost::Stand(changed) => {
+                for now in changed {
+                    let own = all.iter_mut().find(|own| own.package.id == now.package.id);
+                    own.expect("the list had it").stands(now);
+                }
+                FromHost::Addons(all.clone())
+            }
+            other => other,
         }
     }
 

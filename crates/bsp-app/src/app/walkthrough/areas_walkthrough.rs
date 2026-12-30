@@ -67,7 +67,7 @@ fn the_player_the_user_switched_on_stays_theirs_after_a_restart() {
     switch(&mut stage, "coach", true);
     assert!(says(&stage, "coach"));
     if shots_on() {
-        shots::save(&mut stage.harness, "areas-app").unwrap();
+        shots::save(&stage.harness, "areas-app").unwrap();
     }
     switch(&mut stage, "rival", true);
     assert!(says(&stage, "coach") && !says(&stage, "rival"), "the second one waits");

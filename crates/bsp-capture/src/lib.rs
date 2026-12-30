@@ -43,7 +43,7 @@ pub use display::{ColourDue, ColourWatch};
 pub use pacer::{DELIVERY_ALLOWANCE, FramePacer, Paced, PacerStats};
 pub use programs::{RunningProgram, running_programs};
 pub use session::{
-    BorderAccess, CaptureError, CaptureOptions, CaptureSession, CaptureStats, CaptureTarget,
-    CapturedFrame, SessionSetup, TargetVisibility, exclusive_fullscreen,
+    BorderAccess, CaptureBuffer, CaptureError, CaptureOptions, CaptureSession, CaptureStats,
+    CaptureTarget, CapturedFrame, SessionSetup, TargetVisibility, exclusive_fullscreen,
 };
 pub use watcher::{FocusSource, GameSighting, GameWatcher, SCAN_INTERVAL, WatchEvent};

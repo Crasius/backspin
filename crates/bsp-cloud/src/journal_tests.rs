@@ -39,12 +39,13 @@ fn journal() -> Journal {
         file: stamp(),
         started: WallTime::from_unix_millis(STARTED),
         checksum: true,
+        proof: Proof::Ahead,
     })
 }
 
 fn part(number: u32) -> PieceDone {
     let md5 = Md5::of(&number.to_le_bytes());
-    PieceDone { number, len: 1000, md5, etag: format!("\"{md5}\""), crc64nvme: None }
+    PieceDone { number, len: 1000, md5: Some(md5), etag: format!("\"{md5}\""), crc64nvme: None }
 }
 
 fn held(number: u32) -> HeldPiece {
@@ -146,6 +147,7 @@ fn a_journal_holds_no_field_a_secret_could_sit_in() {
         "object",
         "part_size",
         "parts",
+        "proof",
         "stalled",
         "started",
         "target",

@@ -495,7 +495,7 @@ fn shoot(stage: &mut Stage, (name, small): (&str, Vec2), bring: impl Fn(&mut Sta
             ui_theme::theme::activate(&stage.harness.ctx, theme);
             stage.settle();
             bring(stage);
-            shots::save(&mut stage.harness, &format!("{name}-{look}-{window}")).unwrap();
+            shots::save(&stage.harness, &format!("{name}-{look}-{window}")).unwrap();
         }
     }
 }

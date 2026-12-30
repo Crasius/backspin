@@ -1,0 +1,277 @@
+//! A video's pictures on the card: as a decoder writes them ([`PictureArray`]) and as a shader reads
+//! them ([`PictureLease`]).
+//!
+//! - **The array** is the decoder's alone: a decoder wants all its pictures in one array, and Windows
+//!   gives no shader's view of an array with the decoder's binding (`D3D11_BIND_DECODER` \[docs\]).
+//! - **A picture that is used** is copied on the card into a texture of its own, at the size that is
+//!   shown ([`PictureArray::take`]): one command, nothing waits. The decoder may write its slot again
+//!   at once, so the array holds what the stream refers to and nothing more.
+//! - **A lease** ([`PictureLease`]) keeps such a texture until it drops, on any thread. The pool is as
+//!   large as its owner said; the copy, whoever reads it and the next copy into the same texture go
+//!   through the one immediate context, which keeps their order.
+//! - **The views** give a value as a fraction of its format's largest code (`UNORM`), so one pass can
+//!   filter while another gets the exact code back by rounding.
+#![expect(unsafe_code, reason = "D3D11 texture and view creation and the copy between them")]
+
+use std::sync::Arc;
+
+use bsp_model::units::FrameSize;
+use windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2D;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_DECODER, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_SHADER_RESOURCE_VIEW_DESC1,
+    D3D11_SHADER_RESOURCE_VIEW_DESC1_0, D3D11_TEX2D_SRV1, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_DEFAULT, ID3D11ShaderResourceView, ID3D11Texture2D,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_AYUV, DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_FORMAT_R8_UNORM,
+    DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM,
+    DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM, DXGI_FORMAT_Y410, DXGI_SAMPLE_DESC,
+};
+
+use super::device::GpuDevice;
+use crate::error::{CallContext, GpuError, created};
+use crate::pool::{Lease, PoolTexture, TexturePool};
+
+/// How a decoded picture lies in its texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureFormat {
+    /// 8-bit 4:2:0: a luma plane, then one of Cb and Cr pairs.
+    Nv12,
+    /// 10-bit 4:2:0 as [`Self::Nv12`], the value in the upper bits of 16.
+    P010,
+    /// 8-bit 4:4:4 in one plane; through its view R is Cr, G is Cb, B is luma.
+    Ayuv,
+    /// 10-bit 4:4:4 in one plane; through its view R is Cb, G is luma, B is Cr.
+    Y410,
+}
+
+impl PictureFormat {
+    pub const fn dxgi(self) -> DXGI_FORMAT {
+        match self {
+            Self::Nv12 => DXGI_FORMAT_NV12,
+            Self::P010 => DXGI_FORMAT_P010,
+            Self::Ayuv => DXGI_FORMAT_AYUV,
+            Self::Y410 => DXGI_FORMAT_Y410,
+        }
+    }
+
+    pub const fn bit_depth(self) -> u8 {
+        match self {
+            Self::Nv12 | Self::Ayuv => 8,
+            Self::P010 | Self::Y410 => 10,
+        }
+    }
+
+    /// A chroma sample per pixel, in one plane with the luma.
+    pub const fn is_full_chroma(self) -> bool {
+        matches!(self, Self::Ayuv | Self::Y410)
+    }
+
+    /// The view format of each plane.
+    const fn planes(self) -> [Option<DXGI_FORMAT>; 2] {
+        match self {
+            Self::Nv12 => [Some(DXGI_FORMAT_R8_UNORM), Some(DXGI_FORMAT_R8G8_UNORM)],
+            Self::P010 => [Some(DXGI_FORMAT_R16_UNORM), Some(DXGI_FORMAT_R16G16_UNORM)],
+            Self::Ayuv => [Some(DXGI_FORMAT_R8G8B8A8_UNORM), None],
+            Self::Y410 => [Some(DXGI_FORMAT_R10G10B10A2_UNORM), None],
+        }
+    }
+}
+
+/// The pictures of one decoder (module doc).
+pub struct PictureArray {
+    device: Arc<GpuDevice>,
+    texture: ID3D11Texture2D,
+    slots: u8,
+    taken: TexturePool<PictureTexture>,
+    shown: FrameSize,
+}
+
+/// How large and how many the pictures of a decoder are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureLayout {
+    pub format: PictureFormat,
+    /// The size the decoder writes, both sides even.
+    pub stored: FrameSize,
+    /// The video's own size: the top left part of what is stored.
+    pub shown: FrameSize,
+    /// The pictures the decoder has.
+    pub slots: u8,
+    /// The most leases at once, 1 to 32.
+    pub leases: usize,
+}
+
+impl PictureArray {
+    pub fn new(device: Arc<GpuDevice>, layout: PictureLayout) -> Result<Self, GpuError> {
+        let PictureLayout { format, stored, shown, slots, leases } = layout;
+        // 4:2:0 textures have even sides.
+        let own = FrameSize::new(shown.width.next_multiple_of(2), shown.height.next_multiple_of(2));
+        if own.width > stored.width || own.height > stored.height {
+            return Err(GpuError::SizeMismatch { expected: stored, actual: own });
+        }
+        let texture = create_texture(&device, format, stored, slots, D3D11_BIND_DECODER.0)?;
+        let taken = TexturePool::new(&device, own, format, leases)?;
+        Ok(Self { device, texture, slots, taken, shown })
+    }
+
+    /// The texture array, for the decoder's own views.
+    pub fn texture(&self) -> &ID3D11Texture2D {
+        &self.texture
+    }
+
+    /// Fills `slot` with rows of `pitch` bytes, a planar format's chroma behind its luma (tests only:
+    /// shipped pictures come from a decoder).
+    #[cfg(test)]
+    pub(crate) fn upload(&self, slot: u8, bytes: &[u8], pitch: u32) {
+        // SAFETY: the data holds every row of the slice, as the tests lay it out; the call copies it.
+        unsafe {
+            self.device.context().UpdateSubresource(
+                &self.texture,
+                u32::from(slot),
+                None,
+                bytes.as_ptr().cast(),
+                pitch,
+                0,
+            );
+        };
+    }
+
+    /// Queues the copy of the picture in `slot` into a texture of its own (module doc); `None` when
+    /// every one is leased, or for a slot the array does not have.
+    pub fn take(&self, slot: u8) -> Option<PictureLease> {
+        if slot >= self.slots {
+            return None;
+        }
+        let picture = self.taken.acquire()?;
+        let FrameSize { width, height } = self.taken.size();
+        let region = D3D11_BOX { left: 0, top: 0, front: 0, right: width, bottom: height, back: 1 };
+        let target = &picture.texture().texture;
+        // SAFETY: two textures of this device in one format; the box is the target's size, even, and
+        // lies inside the array's (`new`); `slot` is one of its slices, checked above, and a slice's
+        // number is its subresource (one mip level).
+        unsafe {
+            let (slot, region) = (u32::from(slot), Some(&raw const region));
+            let context = self.device.context();
+            context.CopySubresourceRegion(target, 0, 0, 0, 0, &self.texture, slot, region);
+        };
+        Some(PictureLease { device: Arc::clone(&self.device), picture, shown: self.shown })
+    }
+}
+
+/// A texture a decoded picture is copied into, with a view for each of its planes.
+struct PictureTexture {
+    texture: ID3D11Texture2D,
+    /// The packed formats leave the second empty.
+    views: [Option<ID3D11ShaderResourceView>; 2],
+    size: FrameSize,
+    format: PictureFormat,
+}
+
+impl PoolTexture for PictureTexture {
+    type Format = PictureFormat;
+
+    fn create(
+        device: &GpuDevice,
+        size: FrameSize,
+        format: PictureFormat,
+    ) -> Result<Self, GpuError> {
+        let texture = create_texture(device, format, size, 1, D3D11_BIND_SHADER_RESOURCE.0)?;
+        let mut views = [None, None];
+        for ((view, plane), at) in views.iter_mut().zip(format.planes()).zip(0..) {
+            if let Some(plane) = plane {
+                *view = Some(plane_view(device, &texture, plane, at)?);
+            }
+        }
+        Ok(Self { texture, views, size, format })
+    }
+}
+
+/// One picture of a video, which nothing writes until this drops.
+pub struct PictureLease {
+    device: Arc<GpuDevice>,
+    picture: Lease<PictureTexture>,
+    shown: FrameSize,
+}
+
+impl PictureLease {
+    /// The device the picture lies on.
+    pub fn device(&self) -> &Arc<GpuDevice> {
+        &self.device
+    }
+
+    pub fn format(&self) -> PictureFormat {
+        self.picture.texture().format
+    }
+
+    /// The picture's size.
+    pub fn shown(&self) -> FrameSize {
+        self.shown
+    }
+
+    /// The size of its texture: the picture's, with even sides.
+    pub fn stored(&self) -> FrameSize {
+        self.picture.texture().size
+    }
+
+    pub fn texture(&self) -> &ID3D11Texture2D {
+        &self.picture.texture().texture
+    }
+
+    /// The views of the picture's planes for a shader; the packed formats have one.
+    pub fn views(&self) -> &[Option<ID3D11ShaderResourceView>; 2] {
+        &self.picture.texture().views
+    }
+}
+
+fn create_texture(
+    device: &GpuDevice,
+    format: PictureFormat,
+    size: FrameSize,
+    slices: u8,
+    bind: i32,
+) -> Result<ID3D11Texture2D, GpuError> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: size.width,
+        Height: size.height,
+        MipLevels: 1,
+        ArraySize: u32::from(slices),
+        Format: format.dxgi(),
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: bind.cast_unsigned(),
+        CPUAccessFlags: 0,
+        MiscFlags: 0,
+    };
+    let mut texture = None;
+    // SAFETY: the desc is a valid local; no initial data; the out pointer is a valid local.
+    unsafe { device.device().CreateTexture2D(&raw const desc, None, Some(&raw mut texture)) }
+        .context("CreateTexture2D(pictures)")?;
+    created("CreateTexture2D(pictures)", texture)
+}
+
+fn plane_view(
+    device: &GpuDevice,
+    texture: &ID3D11Texture2D,
+    format: DXGI_FORMAT,
+    plane: u32,
+) -> Result<ID3D11ShaderResourceView, GpuError> {
+    let desc = D3D11_SHADER_RESOURCE_VIEW_DESC1 {
+        Format: format,
+        ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC1_0 {
+            Texture2D: D3D11_TEX2D_SRV1 { MostDetailedMip: 0, MipLevels: 1, PlaneSlice: plane },
+        },
+    };
+    let mut view = None;
+    // SAFETY: a valid texture with the binding of a shader's source; the desc names one of its planes
+    // with that plane's view format.
+    unsafe {
+        device.device3().CreateShaderResourceView1(
+            texture,
+            Some(&raw const desc),
+            Some(&raw mut view),
+        )
+    }
+    .context("CreateShaderResourceView1(picture)")?;
+    Ok(created("CreateShaderResourceView1(picture)", view)?.into())
+}

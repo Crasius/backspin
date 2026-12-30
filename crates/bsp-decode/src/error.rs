@@ -31,6 +31,9 @@ pub enum RuntimeState {
     TooOld(&'static str),
     /// The runtime loaded and refused to start, with its own code (`cuInit`'s 100: no device).
     Init(i64),
+    /// The driver's decoder is known to crash or to draw wrong pictures (`crate::drivers`): it is
+    /// not asked for a frame.
+    Faulty(u64),
 }
 
 /// Which part of the stream the decoder does not take.
@@ -106,6 +109,9 @@ impl std::fmt::Display for DecodeError {
             }
             Self::Runtime(RuntimeState::Init(code)) => {
                 write!(f, "the decoder's runtime did not start ({code})")
+            }
+            Self::Runtime(RuntimeState::Faulty(driver)) => {
+                write!(f, "the driver {driver:#018x} is known to decode wrong or to crash")
             }
             Self::Refused { codec, full_chroma, bit_depth, why } => {
                 let chroma = if *full_chroma { "4:4:4" } else { "4:2:0" };

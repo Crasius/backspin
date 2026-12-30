@@ -5,6 +5,7 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 
 use backspin_contract::clip::mins;
+use bsp_cloud::limit::Limits;
 use bsp_cloud::verify::Md5;
 use bsp_model::addon::AddonId;
 use bsp_model::time::ManualClock;
@@ -81,17 +82,17 @@ impl SigningStore {
             stream.read_exact(&mut body).ok()?;
             let count: u32 = head[0].split(' ').nth(1)?.strip_prefix('/')?.parse().ok()?;
             let (last, status) = lock(&self.inside).ran_out;
-            let (status, etag, body) = if count <= last {
+            let (status, more, body) = if count <= last {
                 (status, String::new(), &[][..])
             } else if let Some(range) = of("range: bytes=") {
                 let (from, to) = range.split_once('-')?;
-                let range = from.parse().ok()?..=to.parse().ok()?;
-                (206, String::new(), self.bytes.get(range)?)
+                let named = format!("content-range: bytes {range}/{}\r\n", self.bytes.len());
+                (206, named, self.bytes.get(from.parse().ok()?..=to.parse().ok()?)?)
             } else {
                 (200, format!("etag: \"{}\"\r\n", Md5::of(&body)), &[][..])
             };
             let length = body.len();
-            write!(out, "HTTP/1.1 {status} Said\r\n{etag}content-length: {length}\r\n\r\n").ok()?;
+            write!(out, "HTTP/1.1 {status} Said\r\n{more}content-length: {length}\r\n\r\n").ok()?;
             out.write_all(body).ok()?;
         }
     }
@@ -142,6 +143,7 @@ fn target_of(service: &Arc<SigningStore>, tag: &str) -> (SignedTarget, Arc<Manua
         SignedTarget::new(
             Shared::new(signs, time, notes, (known, Box::new(|| {}))),
             "Backspin Cloud".to_owned(),
+            &Lines::new(false, 4, &Limits::default()),
         ),
         clock,
     )
@@ -194,7 +196,8 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
         let session = target.begin(&plan, None).expect("it begins");
         let send = || {
             let (md5, mut body) = (Md5::of(&bytes), &bytes[..]);
-            let piece = Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body };
+            let piece =
+                Piece { number: 1, len: 1000, md5: Some(md5), crc64nvme: None, body: &mut body };
             target.send(&session, piece)
         };
         // The first send keeps the address, which then runs out.

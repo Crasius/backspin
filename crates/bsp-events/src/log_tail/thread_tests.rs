@@ -5,6 +5,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::vec::Drain;
@@ -51,8 +52,15 @@ impl LogTracker for Lines {
     }
 }
 
+const LOG: LogDef = LogDef {
+    root: LogRoot::LocalAppData,
+    folder: &["Game", "Logs"],
+    file: "Game.log",
+    texts: &[" in", " out", " end"],
+};
+
 static GAME: Game = Game {
-    log: Some(LogDef { root: LogRoot::LocalAppData, folder: &["Game", "Logs"], file: "Game.log" }),
+    log: Some(LOG),
     code: Code { log: Some(LogTrackerDef::of::<Lines>()), ..Code::NONE },
     ..Game::listed("test", "Test", &[], None)
 };
@@ -94,7 +102,8 @@ fn the_tail_keeps_the_baseline_reads_appends_and_follows_a_new_file() {
     let game = GameId::new("test");
     let send = move |update| sender.send(update).unwrap();
     let code = Arc::new(Native::new(&GAME));
-    let thread = LogTailThread::start_stepped(game.clone(), code, path.clone(), send).unwrap();
+    let thread =
+        LogTailThread::start_stepped((game.clone(), &LOG), code, path.clone(), send).unwrap();
     assert!(matches!(next(&updates), LogUpdate::Reading(ref g) if *g == game));
     let LogUpdate::Facts(_, baseline) = next(&updates) else { panic!("the baseline's facts") };
     let times: Vec<i64> = baseline.iter().map(at).collect();
@@ -145,7 +154,7 @@ fn lines_wait_for_code_that_ended() {
     let code = Arc::new(Shaky(AtomicBool::new(false)));
     let game = GameId::new("test");
     let asked: Arc<dyn GameCode> = Arc::clone(&code) as _;
-    let thread = LogTailThread::start_stepped(game, asked, path.clone(), send).unwrap();
+    let thread = LogTailThread::start_stepped((game, &LOG), asked, path.clone(), send).unwrap();
     assert!(matches!(next(&updates), LogUpdate::Reading(_)));
     assert!(matches!(next(&updates), LogUpdate::Facts(..)));
 
@@ -167,5 +176,46 @@ fn lines_wait_for_code_that_ended() {
     }
     assert_eq!((times, query), (vec![50, 60, 70], Some(50)));
     assert_eq!(thread.join().failures, 0);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The game's code gets the lines it looks for and every new file, and nothing of a look without
+/// any; what they say has its place all the same, so a new file still ends the baseline.
+#[test]
+fn the_code_gets_only_the_lines_it_reads() {
+    /// Counts the questions and keeps their lines.
+    struct Heard(Mutex<Vec<Vec<LogLine>>>);
+
+    impl GameCode for Heard {
+        fn ask(&self, ask: GameAsk) -> GameAnswer {
+            let GameAsk::Log { lines, .. } = &ask else { panic!("{ask:?}") };
+            self.0.lock().unwrap().push(lines.clone());
+            Native::new(&GAME).ask(ask)
+        }
+    }
+
+    let dir = scratch("reads");
+    let path = dir.join("Game.log");
+    append(&path, "a header\n10 in\nsome noise\n20 end\n");
+    let (sender, updates) = mpsc::channel();
+    let send = move |update| sender.send(update).unwrap();
+    let code = Arc::new(Heard(Mutex::default()));
+    let asked: Arc<dyn GameCode> = Arc::clone(&code) as _;
+    let own = (GameId::new("test"), &LOG);
+    let thread = LogTailThread::start_stepped(own, asked, path.clone(), send).unwrap();
+    assert!(matches!(next(&updates), LogUpdate::Reading(_)));
+    assert!(matches!(next(&updates), LogUpdate::Facts(..)));
+    append(&path, "more noise\nand more\n");
+    thread.look();
+    fs::rename(&path, dir.join("Game-backup-1.log")).unwrap();
+    append(&path, "another header, longer than all that the old file held before\n60 out\n");
+    thread.look();
+    let LogUpdate::Facts(_, fresh) = next(&updates) else { panic!("the new file's facts") };
+    assert_eq!(fresh.iter().map(at).collect::<Vec<_>>(), [60]);
+    assert_eq!(thread.join().lines, 8, "all of them were read");
+
+    let line = |text: &str| LogLine::Line(text.to_owned());
+    let expected = [vec![line("10 in"), line("20 end")], vec![LogLine::NewFile, line("60 out")]];
+    assert_eq!(*code.0.lock().unwrap(), expected);
     fs::remove_dir_all(dir).unwrap();
 }

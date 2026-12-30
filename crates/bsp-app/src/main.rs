@@ -91,6 +91,7 @@ mod app;
 mod platform;
 mod second_start;
 mod shot;
+mod window;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -146,9 +147,7 @@ fn run(parts: app::Parts, title: &str) -> ExitCode {
         warn!("ui-state.json: {note:?}");
     }
     load_games(&parts.paths);
-    let options = eframe::NativeOptions { viewport: app::viewport(title), ..Default::default() };
-    let run =
-        eframe::run_native(title, options, Box::new(|cc| Ok(Box::new(app::start(cc, parts)))));
+    let run = window::run(parts, title);
     if let Err(error) = &run {
         warn!("the window stopped: {error}");
     }

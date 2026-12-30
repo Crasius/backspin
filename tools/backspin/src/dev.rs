@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use backspin_contract::CONTRACT;
-use backspin_contract::link::{AddonState, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{AddonState, Condition, FromHost, SPEAKS, ToHost, Who};
 use backspin_contract::message::Level;
 use backspin_contract::package::COMPILED_FILE;
 use backspin_contract::package::Setup;
@@ -136,7 +136,7 @@ impl Backspin {
         };
         self.host = HostClient::connect(&self.pipe, hears).ok();
         let Some(host) = &self.host else { return };
-        let hello = ToHost::Hello { who: Who::Tool, contract: CONTRACT };
+        let hello = ToHost::Hello { who: Who::Tool, contract: CONTRACT, speaks: SPEAKS };
         if host.send(&hello).is_err() || welcome.recv_timeout(HELLO).is_err() {
             self.host = None;
         }
@@ -161,6 +161,15 @@ fn hear(
     let (is_welcome, addons) = match notice {
         FromHost::Welcome { addons, .. } => (true, addons),
         FromHost::Addons(addons) => (false, addons),
+        FromHost::Stand(changed) => {
+            let mut all = known.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            for now in changed {
+                if let Some(own) = all.get_mut(&now.package.id) {
+                    own.stands(now);
+                }
+            }
+            (false, all.into_values().collect())
+        }
         FromHost::Log { addon, level, text } if addon == id => {
             return say(format!("  {}{text}", mark(level)));
         }

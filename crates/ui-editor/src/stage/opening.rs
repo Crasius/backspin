@@ -32,8 +32,7 @@ pub(super) fn open(editor: &mut Editor, clip: OpenClip, copy: Option<RemoteClip>
     editor.session = Some(session);
     overlay::attach(editor);
     editor.full.switched();
-    ahead::strips(editor);
-    ahead::firsts(editor);
+    ahead::strip(editor);
 }
 
 /// Leaves the open clip: the points the user set and did not save stay with the stage (module
@@ -73,5 +72,5 @@ pub(super) fn again(editor: &mut Editor, entry: ClipEntry) {
     overlay::attach(editor);
     editor.mode = editor.opened_as;
     editor.full.switched();
-    ahead::strips(editor);
+    ahead::strip(editor);
 }

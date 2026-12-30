@@ -452,7 +452,7 @@ impl App {
         });
         let host = Arc::new(host.expect("the host serves its pipe"));
         assert!(line.set(Arc::clone(&host)).is_ok());
-        host.send(&ToHost::Hello { who: Who::App, contract: CONTRACT }).expect(OWN);
+        host.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: 0 }).expect(OWN);
         board.until("the add-on", |now| {
             let condition = &now.addon.condition;
             assert!(!matches!(condition, Condition::Cannot(_)), "{condition:?}");
@@ -704,7 +704,8 @@ impl Running<'_> {
         is_there
     }
 
-    fn rests(&self) {
+    /// Blocks until the storage has worked off everything it was told, by the add-on too.
+    pub fn rests(&self) {
         // What the storage said may change what the add-on asks of it.
         for _ in 0..2 {
             if self.app.is_connected() || self.has_storage() {

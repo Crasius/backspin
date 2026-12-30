@@ -41,12 +41,14 @@ use backspin_contract::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
 };
 use backspin_contract::{Blob, decode, encode};
-use bsp_cloud::http::{Line, Timeouts, read_into, retry_after, transport_error};
+use bsp_cloud::http::{
+    Calls, Line, Lines, read_into, read_range, read_text, retry_after, transport_error,
+};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
@@ -56,7 +58,7 @@ use bsp_model::units::ByteSize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::SendBody;
-use ureq::http::{Request, Response, StatusCode, Uri};
+use ureq::http::{Request, Response, Uri};
 
 use super::missing::Known;
 use super::speed_test;
@@ -168,8 +170,8 @@ pub(super) struct SignedTarget {
     shared: Shared,
     /// What the user calls the place.
     name: String,
-    /// The line to the store.
-    store: Line,
+    /// The calls to the store.
+    store: Calls,
     /// The calls to the add-on that wait.
     calls: Mutex<HashMap<u64, SyncSender<Result<Blob, Fault>>>>,
     number: AtomicU64,
@@ -182,12 +184,12 @@ pub(super) struct SignedTarget {
 }
 
 impl SignedTarget {
-    pub(super) fn new(shared: Shared, name: String) -> Self {
+    /// The place over `lines` to its store.
+    pub(super) fn new(shared: Shared, name: String, lines: &Lines) -> Self {
         Self {
             shared,
             name,
-            // Loopback is a test's store; `checked` lets nothing else through without https.
-            store: Line::new(false, Timeouts::PRODUCT),
+            store: lines.calls(),
             calls: Mutex::default(),
             number: AtomicU64::new(0),
             open: Mutex::default(),
@@ -289,9 +291,8 @@ impl SignedTarget {
     pub(super) fn fetch(&self, address: &ReadAddress, size: u64) -> Result<Vec<u8>, TargetError> {
         const WHAT: Text = text!("storage.call.read");
         let answer = self.store(WHAT, Request::get(&address.url), SendBody::none());
-        let answer = answer.map_err(|(_status, error)| error)?;
-        // One more than it holds: the read meets the end, and the connection serves the next.
-        let mut bytes = vec![0; usize::try_from(size).unwrap_or(0) + 1];
+        let (answer, _line) = answer.map_err(|(_status, error)| error)?;
+        let mut bytes = vec![0; usize::try_from(size).unwrap_or(0)];
         let read = read_into(WHAT, answer.into_body(), &mut bytes)?;
         bytes.truncate(read);
         Ok(bytes)
@@ -375,20 +376,24 @@ impl SignedTarget {
     }
 
     /// Sends `request` to the store with `body`; an answer of 300 or above is the failure it
-    /// names, with its status.
+    /// names, with its status. The answer comes with its line, which goes back once it is read.
     fn store(
         &self,
         what: Text,
         request: ureq::http::request::Builder,
         body: SendBody<'_>,
-    ) -> Result<Response<ureq::Body>, (u16, TargetError)> {
+    ) -> Result<(Response<ureq::Body>, Line), (u16, TargetError)> {
         let request = request.body(body).map_err(|_error| (0, self.foreign()))?;
-        let answer = self.store.agent().run(request);
-        let answer = answer.map_err(|error| (0, transport_error(what, &error)))?;
+        let server = request.uri().authority().map_or("", |own| own.as_str()).to_owned();
+        let line = self.store.line(&server);
+        let answer = line.agent().run(request);
+        let mut answer = answer.map_err(|error| (0, transport_error(what, &error)))?;
         let status = answer.status();
         if status.is_success() {
-            return Ok(answer);
+            return Ok((answer, line));
         }
+        // Its text may name what was signed, so it is only read to keep the connection.
+        let _unread = read_text(answer.body_mut());
         let (problem, words): (_, Kept) = match status.as_u16() {
             400 => (Problem::Damaged, text!("storage.store.not_taken").into()),
             // The address ran out, 401 or 403 by the store; the caller asks for a new one.
@@ -431,12 +436,9 @@ impl SignedTarget {
             Err((401 | 403, _refused)) => get(&self.read_address(&remote.object, true)?.url),
             answer => answer,
         };
-        let answer = answer.map_err(|(_status, error)| error)?;
-        if answer.status() != StatusCode::PARTIAL_CONTENT && range.start > 0 {
-            let why = text!("storage.store.whole_file");
-            return Err(TargetError::of_call(Problem::Unsupported, WHAT, why));
-        }
-        read_into(WHAT, answer.into_body(), into)
+        let (answer, _line) = answer.map_err(|(_status, error)| error)?;
+        let (head, body) = answer.into_parts();
+        read_range(WHAT, (head.status, &head.headers), body, (range.start, into))
     }
 }
 
@@ -478,7 +480,7 @@ impl Target for SignedTarget {
 
     fn check(&self) -> Result<Probe, TargetError> {
         let _ended: Vec<String> = self.call(text!("storage.call.unfinished"), "ended", ())?;
-        Ok(Probe { can_delete: true, stores_crc64nvme: false })
+        Ok(Probe { can_delete: true, stores_crc64nvme: false, proof: Proof::Ahead })
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
@@ -531,13 +533,13 @@ impl Target for SignedTarget {
             let why = text!("storage.signed.other_length");
             return Err(TargetError::of_call(Problem::Rejected, WHAT, why));
         }
-        let request = Request::builder()
-            .method("PUT")
-            .uri(&address.url)
-            .header("content-length", piece.len)
-            .header("content-md5", piece.md5.to_base64());
+        let mut request =
+            Request::builder().method("PUT").uri(&address.url).header("content-length", piece.len);
+        if let Some(md5) = piece.md5 {
+            request = request.header("content-md5", md5.to_base64());
+        }
         let sent = self.store(WHAT, request, SendBody::from_reader(piece.body));
-        let answer = sent.map_err(|(status, error)| {
+        let (mut answer, _line) = sent.map_err(|(status, error)| {
             if matches!(status, 401 | 403)
                 && let Some(open) = &mut *lock(&self.open)
             {
@@ -545,6 +547,7 @@ impl Target for SignedTarget {
             }
             error
         })?;
+        let _nothing = read_text(answer.body_mut());
         let etag = answer.headers().get("etag").and_then(|value| value.to_str().ok());
         Ok(PieceDone {
             number: piece.number,

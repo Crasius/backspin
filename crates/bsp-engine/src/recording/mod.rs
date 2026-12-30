@@ -1,5 +1,5 @@
-//! Long recordings (`docs/product.md`, Recordings; PL-08): the feeds from the encoder threads
-//! ([`feed`]), the writer thread ([`writer`]), the input track it writes beside the file
+//! Long recordings (`docs/product.md`, Recordings; PL-08): the feeds from the video and audio
+//! threads ([`feed`]), the writer thread ([`writer`]), the input track it writes beside the file
 //! ([`input`]) and the state file that makes a crash recoverable ([`state`]).
 //!
 //! A [`RecordingRun`] is started by the control thread: it creates both feeds, starts the writer
@@ -13,9 +13,9 @@
 //! sidecar. Events during the recording go to [`RecordingRun::mark`], the game's round states
 //! to [`RecordingRun::mark_round`] (only a change) and the start of each match with its facets to
 //! [`RecordingRun::mark_match`] (the recording's course; `bsp_model::clip::course`): at
-//! most [`MAX_MARKERS`] of each, later ones are dropped and logged. The facets the file is filed under are
-//! the ones in the writer's slot when it finishes: those at the start, replaced by every later
-//! stretch the control thread tells ([`RecordingRun::set_facets`]; `crate::clips::facets`, A
+//! most [`MAX_MARKERS`] of each, later ones are dropped and logged. The facets the file is filed
+//! under are the ones in the writer's slot when it finishes: those at the start, replaced by every
+//! later stretch the control thread tells ([`RecordingRun::set_facets`]; `crate::clips::facets`, A
 //! recording's facets). Neither lock is taken by a pipeline thread: the control thread writes,
 //! the writer thread reads once, at the file's end. A rate control that changes while it runs
 //! (`control::live`, Live changes) is told to [`RecordingRun::rate_changed`], so the sidecar
@@ -56,8 +56,8 @@ pub(crate) struct Marks {
     is_open: bool,
 }
 
-/// What is said of a recording may still change, so its writer waits with the sidecar, until this is
-/// dropped (module doc).
+/// What is said of a recording may still change, so its writer waits with the sidecar, until this
+/// is dropped (module doc).
 pub(crate) struct OpenMarks {
     markers: Arc<Mutex<Marks>>,
     writer: Option<Thread>,

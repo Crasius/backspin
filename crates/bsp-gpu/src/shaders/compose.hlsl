@@ -1,0 +1,210 @@
+// A decoded picture with layers over it, scaled into an NV12 texture. The design is in bsp-gpu's
+// compose.rs; the constant layout matches `Constants` there.
+//
+// One thread per 2x2 block of output pixels: four luma values and their one pair of chroma. All of
+// it is whole numbers but the blend of a layer, so a picture without layers keeps its exact codes.
+
+Texture2D<float4> luma_or_packed : register(t0);
+Texture2D<float4> chroma_pairs : register(t1);
+ByteAddressBuffer layer_pixels : register(t2);
+ByteAddressBuffer axes : register(t3);
+RWTexture2D<unorm float> luma_plane : register(u0);
+RWTexture2D<unorm float2> chroma_plane : register(u1);
+
+#define MAX_LAYERS 256
+#define NO_SOURCE 0
+#define PLANAR 1
+#define PACKED 2
+
+struct Layer
+{
+    uint2 origin;  // on the source picture, even
+    uint2 size;    // even; zero for a layer that shows nothing
+    uint pixels;   // where its rows start in layer_pixels, in bytes
+    uint3 unused;
+};
+
+cbuffer Params : register(b0)
+{
+    uint2 target_size;   // output pixels, even
+    uint2 origin;        // where the picture stands in the output, even
+    uint2 size;          // the picture's size there, even
+    uint source_kind;
+    uint layer_count;
+    uint4 taps;          // per axis: luma across and down, chroma across and down; 0: 1:1
+    uint4 axis_at;       // where each axis starts in `axes`, in bytes
+    float4 range;        // black, the luma's span over 255, the chroma's span over 255
+    uint is_faded;
+    uint black;
+    uint2 unused;
+    Layer layers[MAX_LAYERS];
+    uint4 fade[32];      // 256 luma codes, then 256 chroma codes, four to a word
+};
+
+// BT.709's luma weights and the divisors of the two colour differences.
+static const float3 LUMA_WEIGHTS = float3(0.2126, 0.7152, 0.0722);
+static const float2 CHROMA_DIVISORS = float2(1.8556, 1.5748);
+
+uint code(float value)
+{
+    return uint(value * 255.0 + 0.5);
+}
+
+uint faded(uint value, uint plane)
+{
+    if (is_faded == 0)
+    {
+        return value;
+    }
+    uint at = plane * 256 + value;
+    return (fade[at / 16][(at / 4) % 4] >> (at % 4 * 8)) & 0xFF;
+}
+
+float4 layer_pixel(Layer layer, uint2 at)
+{
+    uint bits = layer_pixels.Load(layer.pixels + (at.y * layer.size.x + at.x) * 4);
+    return float4(bits & 0xFF, (bits >> 8) & 0xFF, (bits >> 16) & 0xFF, bits >> 24);
+}
+
+// `under` with the premultiplied `over`, whose own share of the code comes with it.
+uint blended(uint under, float over, float alpha)
+{
+    return uint(clamp(floor(over + float(under) * (255.0 - alpha) / 255.0 + 0.5), 0.0, 255.0));
+}
+
+// The luma of one pixel of the source picture, layers and all.
+uint source_luma(uint2 p)
+{
+    uint value = black;
+    if (source_kind == PLANAR)
+    {
+        value = code(luma_or_packed.Load(int3(p, 0)).r);
+    }
+    else if (source_kind == PACKED)
+    {
+        value = code(luma_or_packed.Load(int3(p, 0)).b);
+    }
+    [loop] for (uint i = 0; i < layer_count; ++i)
+    {
+        Layer layer = layers[i];
+        uint2 at = p - layer.origin;
+        if (all(p >= layer.origin) && all(at < layer.size))
+        {
+            float4 pixel = layer_pixel(layer, at);
+            if (pixel.a > 0.0)
+            {
+                float over = range.x * pixel.a / 255.0 + range.y * dot(LUMA_WEIGHTS, pixel.rgb);
+                value = blended(value, over, pixel.a);
+            }
+        }
+    }
+    return value;
+}
+
+// The Cb and Cr of one 2x2 block of the source picture, layers and all.
+uint2 source_chroma(uint2 block)
+{
+    uint2 value = uint2(128, 128);
+    if (source_kind == PLANAR)
+    {
+        float2 pair = chroma_pairs.Load(int3(block, 0)).rg;
+        value = uint2(code(pair.x), code(pair.y));
+    }
+    else if (source_kind == PACKED)
+    {
+        // The mean of the block's four, rounded to the nearest code.
+        uint2 sum = uint2(2, 2);
+        [unroll] for (uint k = 0; k < 4; ++k)
+        {
+            float2 pair = luma_or_packed.Load(int3(block * 2 + uint2(k % 2, k / 2), 0)).gr;
+            sum += uint2(code(pair.x), code(pair.y));
+        }
+        value = sum / 4;
+    }
+    [loop] for (uint i = 0; i < layer_count; ++i)
+    {
+        Layer layer = layers[i];
+        uint2 at = block * 2 - layer.origin;
+        if (all(block * 2 >= layer.origin) && all(at < layer.size))
+        {
+            float4 mean = (layer_pixel(layer, at) + layer_pixel(layer, at + uint2(1, 0))
+                + layer_pixel(layer, at + uint2(0, 1)) + layer_pixel(layer, at + uint2(1, 1))) / 4.0;
+            if (mean.a > 0.0)
+            {
+                float2 difference = (mean.br - dot(LUMA_WEIGHTS, mean.rgb)) / CHROMA_DIVISORS;
+                float2 over = 128.0 * mean.a / 255.0 + range.z * difference;
+                value = uint2(blended(value.x, over.x, mean.a), blended(value.y, over.y, mean.a));
+            }
+        }
+    }
+    return value;
+}
+
+// The first source pixel of output pixel `at` along an axis; its weights follow.
+uint first_of(uint axis, uint at, out uint weights)
+{
+    uint entry = axis_at[axis] + at * (taps[axis] + 1) * 4;
+    weights = entry + 4;
+    return axes.Load(entry);
+}
+
+// One output value: its source pixels by their weights, which sum to 256 along each axis.
+uint2 scaled(uint2 at, uint plane)
+{
+    uint across = plane * 2;
+    uint down = across + 1;
+    uint2 weights;
+    uint2 first = uint2(first_of(across, at.x, weights.x), first_of(down, at.y, weights.y));
+    uint2 sum = uint2(32768, 32768);
+    [loop] for (uint j = 0; j < taps[down]; ++j)
+    {
+        uint row = axes.Load(weights.y + j * 4);
+        [loop] for (uint i = 0; i < taps[across]; ++i)
+        {
+            uint weight = row * axes.Load(weights.x + i * 4);
+            if (weight > 0)
+            {
+                uint2 p = first + uint2(i, j);
+                sum += weight * (plane == 0 ? source_luma(p).xx : source_chroma(p));
+            }
+        }
+    }
+    return sum >> 16;
+}
+
+float output_luma(uint2 p)
+{
+    uint value = black;
+    uint2 at = p - origin;
+    if (all(p >= origin) && all(at < size))
+    {
+        value = taps.x == 0 ? source_luma(at) : scaled(at, 0).x;
+    }
+    return faded(value, 0) / 255.0;
+}
+
+float2 output_chroma(uint2 block)
+{
+    uint2 value = uint2(128, 128);
+    uint2 at = block - origin / 2;
+    if (all(block >= origin / 2) && all(at < size / 2))
+    {
+        value = taps.x == 0 ? source_chroma(at) : scaled(at, 1);
+    }
+    return float2(faded(value.x, 1), faded(value.y, 1)) / 255.0;
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+    uint2 p = id.xy * 2;
+    if (any(p >= target_size))
+    {
+        return;
+    }
+    luma_plane[p] = output_luma(p);
+    luma_plane[p + uint2(1, 0)] = output_luma(p + uint2(1, 0));
+    luma_plane[p + uint2(0, 1)] = output_luma(p + uint2(0, 1));
+    luma_plane[p + uint2(1, 1)] = output_luma(p + uint2(1, 1));
+    chroma_plane[id.xy] = output_chroma(id.xy);
+}

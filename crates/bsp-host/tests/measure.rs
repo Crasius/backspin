@@ -41,9 +41,10 @@ fn given(name: &str) -> PathBuf {
     std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set")).into()
 }
 
-/// The folders of the profile `measure`; no other is ever touched.
+/// The folders of a profile whose name begins with `measure`; no other is ever touched.
 fn paths() -> AppPaths {
-    assert_eq!(bsp_model::profile::profile(), Some("measure"), "it has a profile of its own");
+    let profile = bsp_model::profile::profile();
+    assert!(profile.is_some_and(|own| own.starts_with("measure")), "it has a profile of its own");
     AppPaths::for_user().unwrap()
 }
 
@@ -211,8 +212,7 @@ fn start_and_memory() {
     );
     listen(&app, running.began);
     println!("  nothing shown: {}", running.memory());
-    let page = views.iter().position(|own| own.place == Where::Page).unwrap();
-    show(&app, &views[page..=page]);
+    show(&app, &views[..1]);
     listen(&app, running.began);
     println!("  one awake: {}", running.memory());
     let began = Instant::now();
@@ -262,6 +262,29 @@ fn from_a_click_to_the_new_view() {
         round_trips(&app, "all cores busy");
         stop.store(true, Ordering::Relaxed);
     });
+}
+
+/// The user opens a menu, closes it and opens the next: what a view waits for its add-on.
+#[test]
+#[ignore = "measure: a view that is opened and closed again and again"]
+fn a_view_opened_again_and_again() {
+    let (_running, views) = Running::copies(1);
+    let app = app();
+    let mut took: Vec<Duration> = (0..100)
+        .map(|_| {
+            let began = Instant::now();
+            show(&app, &views);
+            app.shown(1);
+            let took = began.elapsed();
+            app.send(ToHost::Hide(ViewId(1)));
+            std::thread::sleep(Duration::from_millis(20));
+            took
+        })
+        .collect();
+    let first = took.remove(0);
+    took.sort();
+    let (half, late) = (took[took.len() / 2], took[took.len() * 95 / 100]);
+    println!("a view: the first after {first:.1?}, then p50 {half:.1?}, p95 {late:.1?}");
 }
 
 #[test]

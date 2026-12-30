@@ -333,7 +333,7 @@ Who
   | Recorder
   | Tool
 ToHost
-  | Hello who: Who contract: u32
+  | Hello who: Who contract: u32 speaks?: u32
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
   | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
@@ -359,6 +359,7 @@ ToHost
 FromHost
   | Welcome contract: u32 addons: Vec<AddonState>
   | Addons (Vec<AddonState>)
+  | Stand (Vec<AddonState>)
   | Shown view: ViewId revision: u64 content: Blob
   | Done (ViewId)
   | Resting (ViewId)

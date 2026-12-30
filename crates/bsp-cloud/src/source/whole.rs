@@ -127,8 +127,10 @@ fn read_into(
     }
     let single = plan.is_single() && !is_of_parts(&copy.etag);
     let is_copy = source.len() == total
-        && copy.crc64nvme.is_none_or(|recorded| recorded == crc.value())
-        && expected_etag(&md5s, single) == bare_etag(&copy.etag);
+        && copy.crc64nvme.map_or_else(
+            || expected_etag(&md5s, single) == bare_etag(&copy.etag),
+            |recorded| recorded == crc.value(),
+        );
     if !is_copy {
         return Err(FetchError::WrongCopy);
     }

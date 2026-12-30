@@ -15,6 +15,7 @@ use super::clients::show;
 use super::operations::Doing;
 use super::{Core, Event};
 use crate::library::ClipsChanged;
+use crate::manners::Stance;
 use crate::runner::mail::Letter;
 use crate::work::{Cancel, Key};
 
@@ -23,6 +24,19 @@ impl Core {
     /// Whether a game runs; one that closed only has its last clips written.
     fn is_playing(&self) -> bool {
         self.games.iter().any(|run| run.ended == Time::default())
+    }
+
+    /// Behaves as it has to beside a game, for a window or for nobody ([`crate::manners`]).
+    pub(super) fn behave(&mut self) {
+        let is_looked_at = self.clients.values().any(|own| own.is_window());
+        let stance = match (self.is_playing(), is_looked_at) {
+            (true, _) => Stance::BesideGame,
+            (false, true) => Stance::Seen,
+            (false, false) => Stance::Unseen,
+        };
+        if std::mem::replace(&mut self.stance, stance) != stance {
+            (self.parts.behave)(stance);
+        }
     }
 
     /// Makes a video nobody waits for, once no game runs.
@@ -57,7 +71,7 @@ impl Core {
     pub(super) fn clips_changed(&mut self, changed: ClipsChanged) {
         let ClipsChanged { clips, is_ours, saved } = changed;
         if is_ours {
-            self.everyone(&FromHost::ClipsChanged(clips.clone()));
+            self.windows_hear(&FromHost::ClipsChanged(clips.clone()));
         }
         // Before the views: what was read of a clip, its input too, is forgotten with it.
         for up in self.addons.values().filter_map(|own| own.up.as_ref()) {
@@ -65,8 +79,9 @@ impl Core {
                 up.mail.send(Letter::Message(ToAddon::Changed(Changed::Clips(clips.clone()))));
             }
         }
-        // A view about one of them is asked again with the clips as they are now.
-        let library = self.parts.shared.library.clips();
+        // A view about one of them is asked again with the clips as they are now. One that waits
+        // for the first reading of the clips sees them so anyway.
+        let library = self.parts.shared.library.known().unwrap_or_default();
         let ids: HashSet<&ClipId> = clips.iter().collect();
         let has = |own: &[ClipId]| ids.is_empty() || own.iter().any(|id| ids.contains(id));
         let is_about = |about: &About| match about {
@@ -103,7 +118,6 @@ impl Core {
             return;
         }
         let shared = &self.parts.shared;
-        shared.threads.set_game(!self.games.is_empty());
         shared.running.write().unwrap_or_else(PoisonError::into_inner).clone_from(&self.games);
         for mut run in before.iter().filter(|run| !is_in(&self.games, run)).cloned() {
             if run.ended == Time::default() {
@@ -120,6 +134,8 @@ impl Core {
         for run in started {
             self.publish(topic::GAME_STARTED, &Blob(encode(&run)));
         }
+        self.games_let_rest();
+        self.behave();
         self.hold_all();
         self.everybody_hears(&ToAddon::Changed(Changed::Running));
     }
@@ -128,5 +144,6 @@ impl Core {
     pub(super) fn over(&mut self, run: &GameRun) {
         self.publish(topic::GAME_ENDED, &Blob(encode(run)));
         self.ending.retain(|own| own.id != run.id);
+        self.games_let_rest();
     }
 }

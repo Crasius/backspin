@@ -15,7 +15,7 @@ use bsp_media::Mp4File;
 use bsp_model::time::{Clock, QpcClock};
 
 use crate::test_support::hardware;
-use crate::{Backend, Decoder, process, select};
+use crate::{Backend, Decoder, EVERY, process, select};
 
 const AMD: u32 = 0x1002;
 
@@ -74,14 +74,14 @@ fn decode_rate_with_the_read_back_at_1440p144_and_2160p60_per_codec() {
         let (mut sample, mut frames) = (Vec::new(), 0_usize);
         for index in 0..samples {
             file.read_sample(track, index, &mut sample).unwrap();
-            decoder.send(&mut sample, i64::try_from(index).unwrap()).unwrap();
-            while let Some(decoded) = decoder.receive().unwrap() {
-                drop(decoded.into_host().unwrap());
+            decoder.send(&mut sample, i64::try_from(index).unwrap(), EVERY).unwrap();
+            while let Some(output) = decoder.receive(EVERY).unwrap() {
+                drop(output.into_host().unwrap());
                 frames += 1;
             }
         }
-        while let Some(decoded) = decoder.drain().unwrap() {
-            drop(decoded.into_host().unwrap());
+        while let Some(output) = decoder.drain(EVERY).unwrap() {
+            drop(output.into_host().unwrap());
             frames += 1;
         }
         let elapsed_ms = usize::try_from(QpcClock.now().since(started).as_hns() / 10_000).unwrap();

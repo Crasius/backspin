@@ -112,13 +112,20 @@ pub(super) enum Found {
 pub(super) fn of_root(root: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Found {
     let place = list_root(root, roots, notes);
     let Found::Here { folders, .. } = &place else { return place };
-    let ended = folders.iter().map(|folder| proven::end_all(&folder.notes, &folder.parts));
-    // Each folder's, not only the first one's.
-    if ended.fold(false, |any, ended| any | ended) {
+    #[cfg(test)]
+    seams::at(seams::Moment::Listed);
+    let (mut has_changed, mut left) = (false, Vec::new());
+    for folder in folders {
+        has_changed |= proven::end_all(&folder.notes, &folder.parts, &mut left);
+    }
+    let place = if has_changed {
         // Files have other names now.
         notes.clear();
-        return list_root(root, roots, notes);
-    }
+        list_root(root, roots, notes)
+    } else {
+        place
+    };
+    notes.append(&mut left);
     place
 }
 
@@ -169,13 +176,16 @@ fn list_root(Root { path: root, key }: &Root, roots: &[Root], notes: &mut Vec<Sc
 /// Fails when the listing does not begin.
 fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Folder> {
     let mut folder = Folder::new(path, true);
+    let mut last = Last::default();
     for item in fs::read_dir(path)? {
         let Ok((item, file)) = item.and_then(|item| item.metadata().map(|file| (item, file)))
         else {
             folder.is_whole = false;
             break;
         };
-        if file.is_dir() {
+        // A game's folder may be the door to one elsewhere: a junction.
+        let leads_on = || fs::metadata(item.path()).is_ok_and(|own| own.is_dir());
+        if file.is_dir() || file.is_symlink() && leads_on() {
             if let Some(subfolders) = &mut subfolders {
                 subfolders.push(item.path());
             }
@@ -184,35 +194,51 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
             // A name that is no Unicode is none a program of Windows writes, and no message to another
             // process could say it.
             let Some(name) = name.to_str() else { continue };
-            if input::is_part(name) || unfinished::is_one(name) {
+            if input::part_of(name).is_some() || unfinished::is_one(name) {
                 folder.parts.push(item.path());
             } else if proven::is_note(name) {
                 folder.notes.push(item.path());
             } else {
-                take(&mut folder.clips, name, &file);
+                take(&mut folder.clips, &mut last, (name, &file));
             }
         }
     }
     Ok(folder)
 }
 
+/// The clip of the last file, with its key: a folder lists the files of one clip together, mostly.
+#[derive(Default)]
+struct Last {
+    stem: String,
+    key: String,
+}
+
 /// Files the file `name` under its clip, when it is one of a clip's.
-fn take(clips: &mut HashMap<String, Files>, name: &str, file: &Metadata) {
+fn take(clips: &mut HashMap<String, Files>, last: &mut Last, (name, file): (&str, &Metadata)) {
     let Some((stem, kind)) = name.rsplit_once('.') else { return };
     // What a Mac writes beside each file of a shared drive. Our own hidden files have other endings.
     if stem.is_empty() || stem.starts_with("._") {
         return;
     }
     let is = |own: &str| kind.eq_ignore_ascii_case(own);
+    if !["json", "mp4", picture::EXTENSION, input::EXTENSION].into_iter().any(is) {
+        return;
+    }
+    if last.stem != stem {
+        *last = Last { stem: stem.to_owned(), key: names::key(stem) };
+    }
+    let own = match clips.get_mut(&last.key) {
+        Some(own) => own,
+        None => clips.entry(last.key.clone()).or_default(),
+    };
     let stamp = Some(FileStamp::of_listed(file));
     if is("json") {
-        let own = clips.entry(names::key(stem)).or_default();
         (own.sidecar, own.stem) = (stamp, stem.to_owned());
     } else if is("mp4") {
-        clips.entry(names::key(stem)).or_default().video = stamp;
+        own.video = stamp;
     } else if is(picture::EXTENSION) {
-        clips.entry(names::key(stem)).or_default().picture = stamp;
-    } else if is(input::EXTENSION) {
-        clips.entry(names::key(stem)).or_default().has_input = true;
+        own.picture = stamp;
+    } else {
+        own.has_input = true;
     }
 }

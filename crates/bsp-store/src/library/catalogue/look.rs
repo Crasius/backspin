@@ -12,11 +12,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bsp_model::ids::ClipId;
-use bsp_sqlite::{Database, Error};
+use bsp_sqlite::{Database, Error, Row};
 
 use super::super::{ScanNote, ScanProblem, input};
 use super::disk::{self, OnDisk};
-use super::listing::{self, FileStamp, Files, Folder, Found};
+use super::listing::{self, Files, Folder, Found};
 use super::names::Root;
 use super::rows::{self, Seen, State};
 use super::{Catalogue, TRIES};
@@ -37,13 +37,6 @@ pub(super) struct Look {
     pub parsed: usize,
     /// Something in the catalogue is another than before.
     pub has_changed: bool,
-}
-
-/// A row as a look compares it.
-struct Known {
-    files: Files,
-    /// Else a file of a sidecar's name that is none; what lies beside it does not count.
-    is_clip: bool,
 }
 
 /// Looks at the folders (module doc). `None` when it did not come to its end, because the catalogue does
@@ -207,7 +200,7 @@ fn both<'f>(
 }
 
 /// The videos of the clips under `root` whose files are not as their rows say, by what `folders`
-/// lists.
+/// lists. Of a library that is as it was, no row is kept and nothing of one copied.
 fn differing(
     database: &Database,
     roots: (&Root, &[Root]),
@@ -221,57 +214,43 @@ fn differing(
          FROM files WHERE folder = ?1",
     )?;
     let video = |folder: &PathBuf, stem: &str| folder.join(format!("{stem}.mp4"));
-    let clips = |folder: &Folder| {
-        let clips = folder.clips.values().filter(|own| own.sidecar.is_some());
-        clips.map(|own| video(&folder.path, &own.stem)).collect::<Vec<_>>()
-    };
     for (own, listed) in both {
-        let mut known = known_in(&mut find, own.row)?;
-        let Some(listed) = listed else {
-            // Not there any more; each of its clips is looked for by itself.
-            differ.extend(known.values().map(|row| video(&own.path, &row.files.stem)));
-            continue;
-        };
+        // Not listed any more: each of its clips is looked for by itself.
+        let path = listed.map_or(&own.path, |listed| &listed.path);
         // Under another spelling each clip has another path.
-        let is_spelled_so = own.path.file_name() == listed.path.file_name();
-        for (key, files) in listed.clips.iter().filter(|(_, own)| own.sidecar.is_some()) {
-            let row = known.remove(key);
-            if !(is_spelled_so && row.is_some_and(|row| is_same(&row, files))) {
-                differ.push(video(&listed.path, &files.stem));
+        let is_spelled_so = own.path.file_name() == path.file_name();
+        let is_whole = listed.is_none_or(|listed| listed.is_whole);
+        let mut left: HashMap<&str, &Files> = listed.map(clips_of).unwrap_or_default();
+        find.rows(&[own.row.into()], |row| {
+            match left.remove(row.text(0)) {
+                Some(files) if is_spelled_so && is_same(row, files) => {}
+                Some(files) => differ.push(video(path, &files.stem)),
+                None if is_whole => differ.push(video(path, row.text(1))),
+                None => {}
             }
-        }
-        if listed.is_whole {
-            differ.extend(known.values().map(|row| video(&listed.path, &row.files.stem)));
-        }
+            Ok::<(), Error>(())
+        })?;
+        differ.extend(left.into_values().map(|files| video(path, &files.stem)));
     }
-    differ.extend(new.into_iter().flat_map(clips));
+    for folder in new {
+        differ.extend(clips_of(folder).into_values().map(|own| video(&folder.path, &own.stem)));
+    }
     Ok(differ)
 }
 
-/// Whether the folder lists what the row says.
-fn is_same(row: &Known, listed: &Files) -> bool {
-    if row.is_clip {
-        *listed == Files { has_input: listed.has_input, ..row.files.clone() }
-    } else {
-        (listed.sidecar, &listed.stem) == (row.files.sidecar, &row.files.stem)
-    }
+/// The clips a folder lists, by their keys.
+fn clips_of(folder: &Folder) -> HashMap<&str, &Files> {
+    let clips = folder.clips.iter().filter(|(_, own)| own.sidecar.is_some());
+    clips.map(|(key, own)| (key.as_str(), own)).collect()
 }
 
-/// The rows of the folder `folder`, by their keys.
-fn known_in(
-    find: &mut bsp_sqlite::Statement<'_>,
-    folder: i64,
-) -> Result<HashMap<String, Known>, Error> {
-    let mut known = HashMap::new();
-    find.rows(&[folder.into()], |row| {
-        let stamp = |at| -> Option<FileStamp> { rows::stamp(row, at) };
-        let stem = row.text(1).to_owned();
-        let files =
-            Files { stem, sidecar: stamp(2), video: stamp(4), picture: stamp(6), has_input: false };
-        known.insert(row.text(0).to_owned(), Known { files, is_clip: !row.is_null(8) });
-        Ok::<(), Error>(())
-    })?;
-    Ok(known)
+/// Whether the folder lists what the row of [`differing`] says. What lies beside a file of a sidecar's name
+/// that is none does not count.
+fn is_same(row: &Row<'_>, listed: &Files) -> bool {
+    row.text(1) == listed.stem
+        && rows::stamp(row, 2) == listed.sidecar
+        && (row.is_null(8)
+            || (rows::stamp(row, 4), rows::stamp(row, 6)) == (listed.video, listed.picture))
 }
 
 /// Forgets the clips that left longest ago, once twice as many as [`REMEMBERED`] are kept; who has

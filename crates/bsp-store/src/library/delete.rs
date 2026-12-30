@@ -29,7 +29,9 @@
 //!
 //! What the user deletes is the clip, whatever its name is by then: a program may have renamed it since
 //! they saw it. So it is looked for by its id where its files are not, and only one that is nowhere
-//! counts as deleted.
+//! counts as deleted. Under another name it goes only when it is that one for sure: its video is the
+//! one they saw, by its size and its time, and no copy of its files that somebody made. Else it stays,
+//! for the one they meant may be gone and this one the last there is.
 //!
 //! Whoever deletes on a decision made earlier, over entries in memory, is asked again under the same
 //! lock ([`delete_clips_if`]): the storage limits, an add-on after an upload, a move to a folder.
@@ -184,10 +186,18 @@ pub fn delete_clips(
 /// The clip of `entry` where it is now, held; `None` when it is nowhere (module doc, Whose the files
 /// are).
 fn find(library: &Catalogue, entry: &ClipEntry) -> Result<Option<HeldClip>, KeptReason> {
+    // Before a look forgets the one that was seen.
+    let copies = library.copies(entry.id, &entry.video_path);
     let mut at = entry.video_path.clone();
     loop {
         let why = match HeldClip::of(entry.id, &at) {
-            Ok(clip) => return Ok(Some(clip)),
+            Ok(clip) if at == entry.video_path => return Ok(Some(clip)),
+            // Under another name (module doc).
+            Ok(clip) => {
+                let is_it = (clip.entry.size, clip.entry.modified) == (entry.size, entry.modified);
+                let is_a_copy = copies.contains(&at) || !library.copies(entry.id, &at).is_empty();
+                return if is_it && !is_a_copy { Ok(Some(clip)) } else { Err(KeptReason::Changed) };
+            }
             Err(why @ NotProven::CannotTell(_)) => return Err(why.into()),
             Err(why) => why,
         };
@@ -521,6 +531,42 @@ mod tests {
             assert!(entry.sidecar_path.exists() && beside.iter().all(|path| path.exists()));
             assert!(renamed.video_path.exists());
             drop(open);
+        }
+    }
+
+    /// Regression (Astra, 30 December): a clip was cut and its original had been brought back beside it,
+    /// by hand and so with the same id. The one that was to go went in Explorer first, and the delete
+    /// took the other one: the last there was, and the only one that was whole.
+    #[test]
+    fn a_delete_takes_no_other_file_of_the_clip_than_the_one_that_was_chosen() {
+        for (original, has_looked) in
+            [(&b"the whole video"[..], false), (b"the whole video", true), (b"video", false)]
+        {
+            let scratch = Scratch::new("delete-copy");
+            let entry = one_clip(&scratch);
+            let library = Catalogue::of(&scratch.paths());
+            let copy = entry.video_path.with_file_name("b.mp4");
+            // Of the same size it has the same time, too: Explorer copies both.
+            fs::copy(&entry.video_path, &copy).unwrap();
+            fs::copy(&entry.sidecar_path, copy.with_extension("json")).unwrap();
+            if original.len() != 5 {
+                fs::write(&copy, original).unwrap();
+            }
+            assert_eq!(scan(&library).entries, std::slice::from_ref(&entry), "one of the two");
+            fs::remove_file(&entry.video_path).unwrap();
+            fs::remove_file(&entry.sidecar_path).unwrap();
+            if has_looked {
+                library.look();
+            }
+
+            let outcome = delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
+            assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::Changed));
+            assert_eq!(fs::read(&copy).unwrap(), original);
+            // The library lists it now, and there it goes.
+            let left = scan(&library).entries;
+            assert_eq!(left.iter().map(|own| &own.video_path).collect::<Vec<_>>(), [&copy]);
+            assert_eq!(delete_clips(&library, &left, Trigger::Owner).deleted, [entry.id]);
+            assert!(!copy.exists());
         }
     }
 

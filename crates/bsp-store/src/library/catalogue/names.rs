@@ -1,6 +1,7 @@
 //! Names as Windows compares them: without case. Two programs spell the clips folder in two ways, the
-//! user gives a game's folder other capitals, and all of it is one place. So rows are found by a
-//! name's key ([`key`]), and next to it stands how the disk spells it, which is what is shown.
+//! user gives a game's folder other capitals or ends it in a `\`, and all of it is one place. So rows
+//! are found by a name's key ([`key`]), and next to it stands how the disk spells it, which is what is
+//! shown.
 
 use std::path::{Path, PathBuf};
 
@@ -11,9 +12,12 @@ pub(in crate::library) fn key(name: &str) -> String {
     if name.is_ascii() { name.to_ascii_uppercase() } else { upper(name) }
 }
 
-/// [`key`] of a whole path; `None` for one that is no Unicode, which no row can hold.
+/// [`key`] of a whole path, however its parts are joined; `None` for one that is no Unicode, which no
+/// row can hold.
 pub(in crate::library) fn key_of(path: &Path) -> Option<String> {
-    path.to_str().map(key)
+    // What a path begins with keeps its own strokes among its parts.
+    let path = PathBuf::from(path.to_str()?.replace('/', r"\"));
+    path.components().collect::<PathBuf>().to_str().map(key)
 }
 
 /// A folder the user's clips may be in: the clips folder or the fallback folder.
@@ -65,6 +69,31 @@ mod tests {
         }
         for (one, other) in [("straße", "strasse"), ("ı", "i"), ("ä", "a")] {
             assert_ne!(key(one), key(other), "{one}");
+        }
+    }
+
+    /// Regression (Astra, 30 December): a clips folder that was typed with a `\` at its end was not
+    /// the folder its clips are in, and the library was empty.
+    #[test]
+    fn a_folder_has_one_key_however_it_is_written() {
+        let folders = [
+            (r"D:\Clips", vec![r"D:\Clips\", "D:/Clips", r"D:\\Clips\\", r"d:\clips\."]),
+            (r"\\nas\clips\Ace", vec![r"\\NAS\clips\Ace\", "//nas/clips/Ace"]),
+        ];
+        for (folder, others) in folders {
+            let own = Root::of(Path::new(folder));
+            for other in others {
+                assert_eq!(Root::of(Path::new(other)).key, own.key, "{other}");
+            }
+        }
+        // The root of a drive or a share is what its folders lie in.
+        for (root, video) in [
+            (r"D:\", r"D:\cs2\a.mp4"),
+            (r"\\nas\clips", r"\\nas\clips\cs2\a.mp4"),
+            (r"\\nas\clips\", r"\\nas\clips\cs2\a.mp4"),
+        ] {
+            let name = Name::of(Path::new(video)).unwrap();
+            assert!(name.is_in(&Root::of(Path::new(root))), "{root}: {name:?}");
         }
     }
 }

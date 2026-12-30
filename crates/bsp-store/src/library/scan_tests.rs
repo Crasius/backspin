@@ -1,4 +1,5 @@
 use std::fs;
+use std::process::Stdio;
 
 use bsp_model::clip::ClipPlace;
 use bsp_model::clip::{ClipKind, ClipMarker, Label, Trim};
@@ -98,6 +99,47 @@ fn a_clip_whose_name_begins_with_a_dot_is_listed() {
     let renamed = rename(&library, &first.entries[0], "._Clutch").unwrap();
     assert_eq!(renamed.video_path, video.with_file_name("_._Clutch.mp4"));
     assert_eq!(renamed.sidecar.title.as_deref(), Some("._Clutch"));
+}
+
+/// Regression (Astra, 30 December): with a `\` at the end of the clips folder in the settings the library
+/// was empty.
+#[test]
+fn a_clips_folder_may_end_in_a_separator() {
+    let scratch = Scratch::new("scan-separator");
+    let paths = scratch.paths();
+    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"a");
+    let ends = PathBuf::from(format!("{}\\", paths.clips_dir().display()));
+    let local = paths.local_dir().to_owned();
+    let library = Catalogue::of(&AppPaths::new(scratch.path().join("config"), local, ends));
+    assert_eq!(ids(&scan(&library)), [1]);
+    assert_eq!(ids(&scan(&Catalogue::of(&paths))), [1], "it is the same one");
+}
+
+/// A game's folder may be a junction to one of another name, on this drive or on another. Its clips are
+/// listed where the clips folder has them, by a look and by a step.
+#[test]
+fn a_games_folder_may_lie_elsewhere() {
+    let scratch = Scratch::new("scan-junction");
+    let paths = scratch.paths();
+    let elsewhere = scratch.path().join("on another drive");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::create_dir_all(paths.clips_dir()).unwrap();
+    let own = paths.clips_dir().join("cs2");
+    let mut link = std::process::Command::new("cmd");
+    link.args(["/c", "mklink", "/J"]).arg(&own).arg(&elsewhere).stdout(Stdio::null());
+    assert!(link.spawn().unwrap().wait().unwrap().success());
+    let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"a");
+    assert!(elsewhere.join("a.mp4").exists());
+
+    let library = Catalogue::of(&paths);
+    let clips = scan(&library).entries;
+    assert_eq!(clips.iter().map(|own| &own.video_path).collect::<Vec<_>>(), [&video]);
+    update_sidecar(&library, &clips[0], |own| own.favourite = true).unwrap();
+    let told = library.read(None).clips;
+    assert_eq!(told.iter().map(|own| own.entry.sidecar.favourite).collect::<Vec<_>>(), [true]);
+    assert_eq!(told[0].entry.video_path, video);
+    // The folder behind it is no part of the test's own.
+    fs::remove_dir(own).unwrap();
 }
 
 #[test]

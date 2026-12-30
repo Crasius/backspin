@@ -56,7 +56,7 @@ use super::catalogue::seams;
 use super::input::{InputSwap, Part};
 use super::lock::Held;
 use super::ops::file_name;
-use super::proven::{FileIdentity, HeldClip, Swapped, UnderWay};
+use super::proven::{FileIdentity, HeldClip, Noted, Swapped, UnderWay};
 use super::scan::wall_time;
 use crate::{at_path, atomic, platform};
 
@@ -99,7 +99,9 @@ fn replace(
     let HeldClip { lock: _lock, entry: now, video, sidecar } =
         HeldClip::of(entry.id, &entry.video_path)?;
     let video = video.filter(|_| (now.size, now.modified) == (entry.size, entry.modified));
-    let was = video.ok_or_else(|| io::Error::other(VideoChanged))?.identity()?;
+    let video = video.ok_or_else(|| io::Error::other(VideoChanged))?;
+    let was = (video.identity()?, Noted::of(video.file())?);
+    drop(video);
     // Windows replaces the video by its name, and the sidecar is written anew.
     drop(sidecar);
     let replaced = replace_files(entry, was, replacement, change);
@@ -112,7 +114,7 @@ fn replace(
 /// lock.
 fn replace_files(
     entry: &ClipEntry,
-    was: FileIdentity,
+    (was, noted): (FileIdentity, Noted),
     (new, track): (&Path, Track),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
@@ -121,7 +123,7 @@ fn replace_files(
     let video = entry.video_path.as_path();
     let input = swap_input(video, track, &mut held.sidecar)?;
     let mut swap = Swap { video, new, old: atomic::temp_path(video)?, input };
-    let files = swap.noted(was).map_err(|error| at_path(error, new))?;
+    let files = swap.noted(noted)?;
     let under_way = UnderWay::replace(entry.id, video, files, held.changed()?)?;
     let written = swap.begin(was).and_then(|()| held.write(&entry.sidecar_path));
     #[cfg(test)]
@@ -167,11 +169,10 @@ struct Swap<'a> {
 
 impl Swap<'_> {
     /// All of them as they are written down before they move.
-    fn noted(&self, was: FileIdentity) -> io::Result<(Swapped, Option<Swapped>)> {
-        let video = Swapped::new(
-            Some((self.old.as_path(), was)),
-            Some((self.new, FileIdentity::at(self.new)?)),
-        )?;
+    fn noted(&self, was: Noted) -> io::Result<(Swapped, Option<Swapped>)> {
+        let new = Noted::at(self.new)?
+            .ok_or_else(|| at_path(io::ErrorKind::NotFound.into(), self.new))?;
+        let video = Swapped::new(Some((self.old.as_path(), was)), Some((self.new, new)))?;
         Ok((video, self.input.as_ref().map(InputSwap::noted).transpose()?))
     }
 

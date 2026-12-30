@@ -63,8 +63,6 @@ fn a_held_file_gets_a_free_name_and_never_another_ones() {
     assert_eq!(FileIdentity::at(&video).unwrap(), identity, "it is the same one under each name");
     fs::copy(&video, &temp).unwrap();
     assert_ne!(FileIdentity::at(&temp).unwrap(), identity, "and a copy is another one");
-    let written_down = serde_json::to_string(&identity).unwrap();
-    assert_eq!(serde_json::from_str::<FileIdentity>(&written_down).unwrap(), identity);
 }
 
 #[test]

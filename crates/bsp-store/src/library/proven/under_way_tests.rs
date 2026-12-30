@@ -5,11 +5,14 @@ use std::fs::File;
 use std::os::windows::fs::OpenOptionsExt as _;
 
 use bsp_model::clip::{ClipKind, Sidecar};
+use bsp_model::game::GameId;
+use bsp_sqlite::{Access, Database};
 
 use super::*;
 use crate::library::catalogue::Catalogue;
-use crate::library::{ClipEntry, read_entry, rename, scan, update_sidecar};
-use crate::scratch::{Scratch, sidecar, write_clip};
+use crate::library::catalogue::seams::{self, Moment};
+use crate::library::{ClipEntry, HeldClip, read_entry, rename, scan, update_sidecar};
+use crate::scratch::{Scratch, paths_in, sidecar, write_clip};
 
 const KINDS: [&str; 5] = ["mp4", "bspinput", "jpg", "film-0000000a", "json"];
 
@@ -179,17 +182,150 @@ fn work_that_is_still_done_is_left_alone() {
 }
 
 /// A new clip, 2, made with a part of clip 1's track; its program died before the part had its name.
-fn dies_in_a_publish(scratch: &Scratch) -> (ClipEntry, PathBuf) {
+fn dies_in_a_publish(root: &Path) -> (ClipEntry, PathBuf) {
+    let paths = paths_in(root);
     let mut own = sidecar(2, "cs2", ClipKind::Auto, 0);
     own.source_clip = Some(ClipId::from_u128(1));
-    let video = scratch.paths().game_dir(&own.game).unwrap().join("part.mp4");
+    let video = paths.game_dir(&own.game).unwrap().join("part.mp4");
     fs::write(&video, b"a part").unwrap();
     let staged = video.with_file_name(".part.bspinput.1-1.cut");
     fs::write(&staged, b"keys").unwrap();
-    let held = HeldFile::open(&staged).unwrap();
-    let _never_over = UnderWay::track(own.id, &video, &held).unwrap();
-    write_clip(&scratch.paths(), "part", &own, b"a part");
+    let _never_over = UnderWay::track(own.id, &video, &staged).unwrap();
+    write_clip(&paths, "part", &own, b"a part");
     (read_entry(&video).unwrap(), staged)
+}
+
+/// Regression (Astra, 30 December): a program on another PC, or in another session of Windows, has no
+/// lock that anybody here could see. A look here took the note of its rename away, and when it died
+/// then nobody could end that any more.
+#[test]
+fn a_note_is_its_programs_as_long_as_that_has_it_open() {
+    let scratch = Scratch::new("under-way-other-pc");
+    let entry = clip(&scratch);
+    let library = Catalogue::of(&scratch.paths());
+    let becomes = entry.video_path.with_file_name("b.mp4");
+    let video = [HeldFile::open(&entry.video_path).unwrap()];
+    let under_way = UnderWay::rename(entry.id, (&entry.video_path, &becomes), &video).unwrap();
+    drop(video);
+    scan(&library);
+    assert_eq!(notes(&entry), 1);
+    fs::rename(&entry.video_path, &becomes).unwrap();
+    scan(&library);
+    HeldClip::of(entry.id, &entry.video_path).unwrap_err();
+    assert!(becomes.exists() && notes(&entry) == 1);
+    // It dies.
+    drop(under_way);
+    assert_eq!(scan(&library).entries, std::slice::from_ref(&entry));
+    assert_eq!((of(&entry.video_path), notes(&entry)), (whole(), 0));
+}
+
+/// Regression (Astra, 30 December): a folder that was copied with a note in it, to another drive or out
+/// of a backup, has files of other numbers. Its clip lay in two halves for good. The same with a
+/// second sidecar, by which somebody tried to mend it.
+#[test]
+fn a_rename_that_died_is_ended_in_a_copy_of_its_folder_too() {
+    for has_both in [false, true] {
+        let scratch = Scratch::new("under-way-copied");
+        let entry = clip(&scratch);
+        let becomes = dies_in_a_rename(&entry, &KINDS[..1]);
+        if has_both {
+            fs::copy(&entry.sidecar_path, becomes.with_extension("json")).unwrap();
+        }
+        let other = Scratch::new("under-way-copy");
+        let folder = other.paths().game_dir(&entry.sidecar.game).unwrap();
+        for file in fs::read_dir(entry.video_path.parent().unwrap()).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), folder.join(file.file_name())).unwrap();
+        }
+        let clips = scan(&Catalogue::of(&other.paths())).entries;
+        let name = if has_both { "b.mp4" } else { "a.mp4" };
+        assert_eq!(
+            clips.iter().map(|own| own.video_path.clone()).collect::<Vec<_>>(),
+            [folder.join(name)]
+        );
+        assert_eq!((of(&folder.join(name)), notes(&clips[0])), (whole(), 0), "{has_both}");
+    }
+}
+
+/// A note that is not whole says nothing and stands in nobody's way. One in the words of a later
+/// Backspin does, and a look tells of it.
+#[test]
+fn a_note_that_does_not_read_blocks_only_when_a_later_backspin_wrote_it() {
+    for (words, is_later) in
+        [(&br#"{"rename": {"was": "a", "bec"#[..], false), (br#"{"merge": {"of": "a"}}"#, true)]
+    {
+        let scratch = Scratch::new("under-way-words");
+        let entry = clip(&scratch);
+        let library = Catalogue::of(&scratch.paths());
+        let note = note_of(entry.id, &entry.video_path);
+        fs::write(&note, words).unwrap();
+        assert_eq!(rename(&library, &entry, "b").is_err(), is_later);
+        let told = scan(&library).notes;
+        assert_eq!(told.iter().any(|own| own.path == note), is_later, "{told:?}");
+        assert_eq!(note.exists(), is_later);
+    }
+}
+
+/// Regression (Astra, 30 December): the renames of 0.8.0 are in its catalogue. The first program after the
+/// update took that away with one in it, whose clip lay in two halves for good.
+#[test]
+fn what_the_catalogue_of_0_8_0_says_of_a_rename_is_ended_before_it_goes() {
+    let scratch = Scratch::new("under-way-before");
+    let paths = scratch.paths();
+    let entry = clip(&scratch);
+    let becomes = entry.video_path.with_file_name("b.mp4");
+    fs::create_dir_all(paths.local_dir()).unwrap();
+    let before = paths.local_dir().join("library-1.db");
+    let own = Database::open(&before, Access::Write, Duration::ZERO).unwrap();
+    own.run("CREATE TABLE renames(id BLOB PRIMARY KEY, was TEXT NOT NULL, becomes TEXT NOT NULL)")
+        .unwrap();
+    let id = entry.id.as_u128().to_be_bytes();
+    let names = [&entry.video_path, &becomes].map(|own| own.to_str().into());
+    own.prepare("INSERT INTO renames VALUES (?1, ?2, ?3)")
+        .unwrap()
+        .run(&[id.as_slice().into(), names[0], names[1]])
+        .unwrap();
+    drop(own);
+    fs::rename(&entry.video_path, &becomes).unwrap();
+
+    // The drive is out at the first look.
+    let out = scratch.path().join("out");
+    fs::rename(paths.clips_dir(), &out).unwrap();
+    scan(&Catalogue::of(&paths));
+    assert!(before.exists(), "it waits for the clip's folder");
+    fs::rename(&out, paths.clips_dir()).unwrap();
+    assert_eq!(scan(&Catalogue::of(&paths)).entries, std::slice::from_ref(&entry));
+    assert_eq!((of(&entry.video_path), before.exists()), (whole(), false));
+}
+
+/// Regression (Astra, 30 December): a look listed a part that somebody wrote. That one wrote its note,
+/// published the clip and died. The look had seen no note and took the part away, the only track the
+/// clip had. 0.8.0 wrote none at all.
+#[test]
+fn a_part_that_was_published_after_it_was_listed_becomes_its_clips() {
+    for has_note in [true, false] {
+        let scratch = Scratch::new("under-way-part-late");
+        let paths = scratch.paths();
+        let folder = paths.game_dir(&GameId::new("cs2")).unwrap();
+        fs::write(folder.join(".part.bspinput.1-1.cut"), b"keys").unwrap();
+        if has_note {
+            let other = scratch.path().to_owned();
+            seams::set(move |moment| {
+                if moment == Moment::Listed && !folder.join("part.mp4").exists() {
+                    dies_in_a_publish(&other);
+                }
+            });
+        } else {
+            let (entry, _) = dies_in_a_publish(scratch.path());
+            fs::remove_file(note_of(entry.id, &entry.video_path)).unwrap();
+        }
+        let library = Catalogue::of(&paths);
+        scan(&library);
+        seams::clear();
+        let clips = scan(&library).entries;
+        assert_eq!(clips.len(), 1, "{has_note}");
+        assert_eq!(fs::read(input_path(&clips[0].video_path)).unwrap(), b"keys", "{has_note}");
+    }
 }
 
 /// Regression (review of 30 December): a part was given to whatever clip has the name, when that was
@@ -197,21 +333,17 @@ fn dies_in_a_publish(scratch: &Scratch) -> (ClipEntry, PathBuf) {
 #[test]
 fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
     let scratch = Scratch::new("under-way-part");
-    let (entry, staged) = dies_in_a_publish(&scratch);
+    let (entry, staged) = dies_in_a_publish(scratch.path());
     scan(&Catalogue::of(&scratch.paths()));
     let track = input_path(&entry.video_path);
     assert_eq!((fs::read(&track).unwrap().as_slice(), staged.exists()), (&b"keys"[..], false));
 
-    // It moved on and another part has its name; its video was cut since; its track was removed.
+    // It moved on and another part has its name; its track was removed.
     let another = |entry: &ClipEntry| {
         fs::remove_file(&entry.video_path).unwrap();
         fs::write(&entry.video_path, b"a part").unwrap();
         let own = Sidecar { id: ClipId::from_u128(3), ..entry.sidecar.clone() };
         fs::write(&entry.sidecar_path, serde_json::to_vec(&own).unwrap()).unwrap();
-    };
-    let cut = |entry: &ClipEntry| {
-        fs::remove_file(&entry.video_path).unwrap();
-        fs::write(&entry.video_path, b"another video").unwrap();
     };
     let removed = |entry: &ClipEntry| {
         drop(
@@ -219,13 +351,13 @@ fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
                 .unwrap(),
         );
     };
-    for case in ["another clip", "another video", "removed"] {
+    for case in ["another clip", "removed"] {
         let scratch = Scratch::new("under-way-part-other");
-        let (entry, staged) = dies_in_a_publish(&scratch);
-        match case {
-            "another clip" => another(&entry),
-            "another video" => cut(&entry),
-            _ => removed(&entry),
+        let (entry, staged) = dies_in_a_publish(scratch.path());
+        if case == "removed" {
+            removed(&entry);
+        } else {
+            another(&entry);
         }
         scan(&Catalogue::of(&scratch.paths()));
         assert!(!input_path(&entry.video_path).exists() && !staged.exists(), "{case}");
@@ -234,7 +366,7 @@ fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
 
     // Nobody can tell now: the part stays for the look that can.
     let scratch = Scratch::new("under-way-part-held");
-    let (entry, staged) = dies_in_a_publish(&scratch);
+    let (entry, staged) = dies_in_a_publish(scratch.path());
     let open = File::options().read(true).share_mode(0).open(&entry.sidecar_path).unwrap();
     scan(&Catalogue::of(&scratch.paths()));
     assert!(staged.exists() && notes(&entry) == 1);

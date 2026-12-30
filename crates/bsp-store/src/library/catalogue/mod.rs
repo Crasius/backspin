@@ -87,14 +87,14 @@ use super::lock::ClipLock;
 use super::view::sort_newest_first;
 use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem, scan};
 use crate::{AppPaths, settings_file};
-use disk::{OnDisk, Read};
+use disk::{OnDisk, Read, Under};
 use listing::Found;
 use names::{Name, Root};
 use rows::{Clips, Shelf, State, Stored};
 use step::{Put, Step};
 
 pub use bell::{Bell, Reader};
-pub(crate) use database::{LAYOUT, file_name};
+pub(crate) use database::LAYOUT;
 pub use rows::Mark;
 
 /// How often what others wrote meanwhile is read again before a step or a look gives up. Each time
@@ -228,6 +228,7 @@ impl Catalogue {
 
     /// [`Self::look`] with all it found; `None` when it did not come to its end.
     fn looked(&self) -> Option<look::Look> {
+        database::end_before(&self.file);
         let look = look::at_folders(self);
         lock(&self.hold).is_behind = look.is_none();
         bell::ring(&self.file);
@@ -298,6 +299,14 @@ impl Catalogue {
             None => Ok(None),
         };
         self.with(|own| own.read(find))?
+    }
+
+    /// The videos that say they are the clip `id` beside the one at `at`, as far as the catalogue knows
+    /// them: somebody copied its files. None when the one at `at` is not known.
+    pub(super) fn copies(&self, id: ClipId, at: &Path) -> Vec<PathBuf> {
+        let known = self.rows_of(id).unwrap_or_default().into_iter().map(|own| own.video_path);
+        let (own, others): (Vec<_>, Vec<_>) = known.partition(|own| Name::of(own) == Name::of(at));
+        if own.is_empty() { own } else { others }
     }
 
     /// The clip `id` as the disk has it now, which had its video at `at` when somebody said so. `None`
@@ -382,10 +391,11 @@ impl Catalogue {
         for root in roots.iter() {
             let place = listing::of_root(root, &roots, notes);
             let Found::Here { folders, .. } = place else { continue };
+            let under = Under::of(&root.path);
             for folder in folders {
                 for files in folder.clips.values().filter(|files| files.sidecar.is_some()) {
                     let video = folder.path.join(format!("{}.mp4", files.stem));
-                    let disk = disk::read(&video, &root.path).disk;
+                    let disk = disk::read(&video, &under).disk;
                     stored.extend(Stored::of_file((video, files.has_input), disk, notes));
                 }
             }
@@ -397,13 +407,13 @@ impl Catalogue {
     /// doc, Steps); `None` when they did not get there.
     fn refresh(&self, roots: &[Root], videos: Vec<PathBuf>) -> Option<Written> {
         let mut all = Written { are_clips: true, ..Written::default() };
-        // A rename that only changes the case of a name leaves nothing behind: one clip has both.
-        let mut left: Vec<PathBuf> = Vec::new();
-        for video in videos {
-            let name = Name::of(&video);
-            left.retain(|own| Name::of(own) != name);
-            left.push(video);
-        }
+        // A rename that only changes the case of a name leaves nothing behind: one clip has both, and the
+        // last one is how it is spelled now.
+        let mut names = HashSet::with_capacity(videos.len());
+        let mut left = videos;
+        left.reverse();
+        left.retain(|own| names.insert(Name::of(own)));
+        left.reverse();
         for _ in 0..TRIES {
             if left.is_empty() {
                 return Some(all);
@@ -460,11 +470,16 @@ impl Catalogue {
 
 /// What the disk says now of the clips at `videos`.
 fn read_disk(roots: &[Root], videos: &[PathBuf]) -> Vec<Read> {
+    let mut under: Vec<Option<Under<'_>>> = roots.iter().map(|_| None).collect();
     let read = |video: &PathBuf| {
         let name = Name::of(video);
-        let is_over = |root: &&Root| name.as_ref().is_some_and(|name| name.is_in(root));
-        let root = roots.iter().find(is_over).map(|root| root.path.as_path());
-        disk::read(video, root.unwrap_or(video.parent().unwrap_or(video)))
+        let is_over = |(root, _): &(&Root, _)| name.as_ref().is_some_and(|own| own.is_in(root));
+        match roots.iter().zip(&mut under).find(is_over) {
+            Some((root, under)) => {
+                disk::read(video, under.get_or_insert_with(|| Under::of(&root.path)))
+            }
+            None => disk::read(video, &Under::of(video.parent().unwrap_or(video))),
+        }
     };
     videos.iter().map(read).collect()
 }

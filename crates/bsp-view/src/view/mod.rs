@@ -403,6 +403,20 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         all
     }
 
+    /// Calls `look` with `node` and everything in it that takes room now, after [`Self::begin`].
+    pub fn each_there(&mut self, node: &'d Node, id: Id, look: &mut dyn FnMut(&'d Node)) {
+        let own = self.own(node);
+        if own.presence <= 0.0 {
+            return;
+        }
+        look(node);
+        let before = self.give(&own, own.fixed());
+        for (child, id) in self.children(node, id) {
+            self.each_there(child, id, look);
+        }
+        self.given = before;
+    }
+
     /// Hands down what a node gives what stands in it: letters, and its width where it has one of
     /// its own. What was before comes back.
     fn give(&mut self, own: &Own, width: Option<f32>) -> Given {

@@ -336,7 +336,6 @@ impl ControlLoop {
             ControlMsg::Ipc { client, command, at } => {
                 return self.on_command(client, &command, at);
             }
-            ControlMsg::Left(client) => self.host.iter().for_each(|host| host.app_left(client)),
             ControlMsg::Action { action, at, source } => {
                 info!("{} ({source:?})", action.text().source());
                 let command = action_command(action, &self.recording_in_force(), at);
@@ -492,7 +491,8 @@ impl ControlLoop {
                 }
                 self.desktop.find_keyboards();
             }
-            Command::HostRuns => self.host.iter().for_each(|host| host.app_has_host(client)),
+            // The line to the host heard of it where it came in (`crate::queue`).
+            Command::HostRuns => {}
             Command::Shutdown => {
                 info!("shutdown requested by {client}");
                 return Flow::Stop;

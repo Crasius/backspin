@@ -21,7 +21,8 @@
 //!   and the sound start together. Before, both started with the command: the sound of a seek
 //!   played while the picture's GOP was still read and decoded, and the clock ran away from a
 //!   picture that had to catch up. On a file the wait is a few milliseconds; on a clip read from
-//!   far away it is the fetch, and the user hears nothing ahead of what shows. A play that goes on
+//!   far away it is the fetch, and the user hears nothing ahead of what shows. Its sound is asked
+//!   for all the while (`audio::shared`, Hold), so the output runs when the clock turns to it. A play that goes on
 //!   from frames at hand (the step ring after a pause) holds nothing, and neither does one past the
 //!   last frame.
 //! - **A starved source** ([`starve`]). Whoever knows how much of a clip read from far away is at
@@ -197,6 +198,9 @@ fn start_clock(
     let comes = player.decode.is_some() && from <= *video.presented().end();
     if comes && (player.starved || player.frames.upcoming().is_none()) {
         player.held = Some(rate);
+        if let Some(audio) = player.audio.as_ref().filter(|_| rate.sounds(player.speed)) {
+            audio.hold();
+        }
     } else {
         run_clock(player, rate);
     }
@@ -218,14 +222,13 @@ pub(super) fn starve(player: &mut Player, starved: bool) {
     }
 }
 
-/// The first picture of a held play is queued: the clock and the sound start (module doc).
-pub(super) fn release(player: &mut Player) {
-    if !player.starved
-        && player.frames.upcoming().is_some()
-        && let Some(rate) = player.held.take()
-    {
-        run_clock(player, rate);
-    }
+/// The first picture of a held play is queued: the clock and the sound start (module doc). Whether
+/// they did now.
+pub(super) fn release(player: &mut Player) -> bool {
+    let is_due = !player.starved && player.frames.upcoming().is_some();
+    let Some(rate) = player.held.take_if(|_| is_due) else { return false };
+    run_clock(player, rate);
+    true
 }
 
 /// Runs the timeline at `rate` and the player's speed from the position of now, as segment

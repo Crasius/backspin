@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use backspin::test::{InHand, OnIt, Shot, carries, is_called, takes_there};
-use backspin_contract::place::{Content, Place};
+use backspin_contract::place::{Content, Place, Stands};
 use backspin_contract::view::{LiveValue, Node, Spot, State};
 use backspin_contract::{area, decode};
 use bsp_model::settings::Theme;
@@ -126,13 +126,13 @@ pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
                 own.package.id
             ));
         }
-        for View { name, place, mut node, pose } in views {
+        for View { name, place, stands, mut node, pose } in views {
             let given = pose.size.map(|own| own + around(&place) + PANEL);
             let usual = given.unwrap_or_else(|| usual(&place));
             stop_clocks(&mut node);
             for (what, state, size) in wanted.pictures(usual) {
                 let forced = pose.forced().and(Forced::all(state));
-                let stand = Stand::new(&own.author(), (&place, &node), forced);
+                let stand = Stand::new(&own.author(), (&place, stands, &node), forced);
                 let light = if wanted.is_light { LIGHT } else { "" };
                 let file = folder.join(format!("{name}{what}{light}.png"));
                 say(draw((stand, &pose, &node), size, wanted.is_light, &file)?.display());
@@ -173,6 +173,7 @@ fn forget(folder: &Path, is_light: bool) -> Result {
 pub(crate) struct View {
     pub name: String,
     pub place: Place,
+    pub stands: Stands,
     pub node: Node,
     pub pose: Pose,
 }
@@ -222,12 +223,12 @@ pub(crate) fn handed_over(folder: &Path) -> Result<Vec<View>> {
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         let bytes = fs::read(&file).map_err(|error| wrong(&error))?;
         let shot = decode::<Shot>(&bytes).map_err(|error| wrong(&error))?;
-        let Shot { place, content, size, hovered, focused, held, is_still } = shot;
+        let Shot { place, stands, content, size, hovered, focused, held, is_still } = shot;
         let pose = Pose { size: size.map(Vec2::from), hovered, focused, held, is_still };
         let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         // An empty place is a view without anything in it.
         let node = if let Content::View(node) = content { node } else { Node::default() };
-        views.push(View { name, place, node, pose });
+        views.push(View { name, place, stands, node, pose });
         let _stays = fs::remove_file(&file);
     }
     Ok(views)
@@ -405,7 +406,7 @@ mod tests {
         stop_clocks(&mut node);
         let pose = Pose { size: Some(vec2(300.0, 400.0)), hovered: Some(ace()), ..Pose::default() };
         let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
-        let stand = Stand::new(&author, (&Place::Page, &node), pose.forced());
+        let stand = Stand::new(&author, (&Place::Page, Stands::Beside, &node), pose.forced());
         stand.lists(true);
         let mut harness = stands(stand, vec2(300.0, 400.0) + around(&Place::Page) + PANEL, false);
         let _before = harness.state().drawn();
@@ -430,9 +431,25 @@ mod tests {
         let node = Node { children, ..Kind::Column.into() };
         let place = Place::Region("backspin/player".into());
         let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
-        let stand = Stand::new(&author, (&place, &node), Forced::default());
+        let stand = Stand::new(&author, (&place, Stands::Instead, &node), Forced::default());
         let harness = stands(stand, vec2(300.0, 400.0), false);
         assert!(harness.query_by_label("Too early").is_some());
+    }
+
+    #[test]
+    fn what_stands_beside_an_area_is_drawn_with_the_area_beside_it() {
+        let node = Kind::text("Loop", TextStyle::Body).into();
+        let place = Place::Region("backspin/player/timeline".into());
+        let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
+        let drawn = |how| {
+            let stand = Stand::new(&author, (&place, how, &node), Forced::default());
+            let harness = stands(stand, vec2(300.0, 400.0), false);
+            let area = harness.query_by_label("backspin/player/timeline").map(|own| own.rect());
+            area.map(|area| (area, harness.get_by_label("Loop").rect()))
+        };
+        let (area, words) = drawn(Stands::Beside).expect("the timeline is there");
+        assert!(words.top() >= area.bottom(), "{area:?} {words:?}");
+        assert_eq!(drawn(Stands::Instead), None, "it is in its place");
     }
 
     #[test]
@@ -451,7 +468,7 @@ mod tests {
             ..Kind::Column.into()
         };
         let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
-        let stand = Stand::new(&author, (&Place::Page, &node), Forced::default());
+        let stand = Stand::new(&author, (&Place::Page, Stands::Beside, &node), Forced::default());
         let mut harness = stands(stand, vec2(300.0, 400.0), false);
         let tops = |harness: &Harness<'_, Stand>| {
             harness.state().lists(true);

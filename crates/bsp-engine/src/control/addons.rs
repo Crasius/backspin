@@ -40,12 +40,11 @@
 //!   the silence of an add-on waits beyond the bound, once behind its last step.
 
 use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::Blob;
-use backspin_contract::clip::Time;
+use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{FromHost, ToHost};
 use backspin_contract::message::{GameRun, RunId};
 use backspin_contract::op::{Fault, FaultKind, Happened, RecorderOp};
@@ -58,6 +57,7 @@ use bsp_model::event::{Event, EventSource};
 use bsp_model::game::{GameId, GameSource};
 use bsp_model::settings::HotkeyAction;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
+use bsp_store::library::ClipEntry;
 
 use super::run::Run;
 use super::session::Input;
@@ -347,8 +347,10 @@ impl Addons {
     }
 
     /// A clip was written: the add-ons that wait for new clips hear of it.
-    pub(super) fn tell_saved(&self, video: &Path) {
-        (self.tell)(ToHost::Saved(video.to_string_lossy().into_owned()));
+    pub(super) fn tell_saved(&self, entry: &ClipEntry) {
+        let clip = ClipId(entry.id.as_u128());
+        let video = entry.video_path.to_string_lossy().into_owned();
+        (self.tell)(ToHost::Saved { clip, video });
     }
 
     fn end(&mut self, result: Result<(), Fault>) -> Option<Lease> {

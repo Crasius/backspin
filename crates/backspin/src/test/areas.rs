@@ -4,6 +4,8 @@ use backspin_contract::area::{self, is_inside};
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::op::Query;
 use backspin_contract::place::{Contribution, Stands, WallFilter};
+use backspin_contract::{Blob, encode};
+use serde::Serialize;
 
 use super::{Place, Shown, Subject, TestApp};
 use crate::Addon;
@@ -14,7 +16,8 @@ use crate::setup::OnWall;
 #[diagnostic::on_unimplemented(
     message = "the area is about something else",
     note = "say a clip of the test for the player, clips for the bar of a selection, a game for \
-            the library, and `()` for a page of the settings"
+            the library, and `()` for a page of the settings; for a region of another add-on what \
+            that says it is about, as `&MatchId(7)`"
 )]
 pub trait AboutArea<S: ?Sized> {
     #[doc(hidden)]
@@ -45,9 +48,24 @@ impl AboutArea<AnyArea> for ClipId {
     }
 }
 
+/// A region of another add-on, about what that says of it with `.about(..)`: the add-on's own type or
+/// one that is written the same way.
+impl<A: Serialize> AboutArea<AnyArea> for &A {
+    fn subject<T: Addon>(self, _: &TestApp<T>) -> Subject {
+        Subject::Own(Blob(encode(self)))
+    }
+}
+
 impl<I: IntoIterator<Item = ClipId>> AboutArea<[Clip]> for I {
     fn subject<T: Addon>(self, app: &TestApp<T>) -> Subject {
         Subject::Clips(self.into_iter().map(|clip| app.clip_now(clip)).collect())
+    }
+}
+
+/// The id of a game.
+impl AboutArea<str> for &str {
+    fn subject<T: Addon>(self, _: &TestApp<T>) -> Subject {
+        Subject::Game(self.to_owned())
     }
 }
 
@@ -56,7 +74,8 @@ impl AboutArea<OnWall> for &str {
     fn subject<T: Addon>(self, app: &TestApp<T>) -> Subject {
         let game = Some(self.to_owned());
         let clips = app.library.find(&Query { game: game.clone(), ..Query::default() });
-        Subject::Wall { clips, filter: WallFilter { game, ..WallFilter::default() } }
+        let clips = clips.into_iter().map(|clip| clip.id).collect();
+        Subject::Wall(app.library.wall(WallFilter { game, ..WallFilter::default() }, clips))
     }
 }
 
@@ -95,11 +114,11 @@ impl<T: Addon> TestApp<T> {
         self.standing(Stands::Around, name.name(), about)
     }
 
-    /// Looks at what the add-on puts beside what is in an area (`app.region(..)`).
+    /// Looks at what the add-on puts beside what is in an area (`app.beside(..)`).
     ///
     /// # Panics
     /// When `setup` puts nothing beside such an area.
-    pub fn docked<N: AreaName>(
+    pub fn beside<N: AreaName>(
         &mut self,
         name: N,
         about: impl AboutArea<N::About>,
@@ -116,7 +135,7 @@ impl<T: Addon> TestApp<T> {
             let call = match stands {
                 Stands::Around => "wrap",
                 Stands::Instead => "replace",
-                Stands::Beside | Stands::Newer => "region",
+                Stands::Beside | Stands::Newer => "beside",
             };
             panic!("`setup` says no `app.{call}(..)` about `{area}`")
         });

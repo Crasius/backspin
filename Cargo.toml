@@ -69,6 +69,7 @@ bsp-model = { path = "crates/bsp-model" }
 bsp-integration = { path = "crates/bsp-integration" }
 # Every crate with words to show brings them in through it.
 bsp-i18n = { path = "crates/bsp-i18n" }
+bsp-groups = { path = "crates/bsp-groups" }
 game-aimlab = { path = "crates/game-aimlab" }
 game-apex-legends = { path = "crates/game-apex-legends" }
 game-battlefield-6 = { path = "crates/game-battlefield-6" }

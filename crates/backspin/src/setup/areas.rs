@@ -1,24 +1,26 @@
 //! What stands in the areas of the app and in the regions of other add-ons: beside what is there,
 //! around it or instead of it.
 
+use std::collections::BTreeSet;
+
 use backspin_contract::area::is_inside;
 use backspin_contract::message::Level;
 use backspin_contract::place::{Content, Place, Stands};
-use backspin_contract::view::Node;
+use backspin_contract::view::{Kind, Node};
 
 use super::names::Name;
 use super::{Added, More, Setup, named, shown};
 use crate::action::Handler;
-use crate::area::AreaName;
+use crate::area::{AreaName, TakesBeside, TakesInstead};
 use crate::region::{self, Fills};
 use crate::run;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the areas stand in a file of their own")]
 impl<T: 'static> Setup<T> {
     /// Adds to an area of the app ([`crate::area`]) or to a region another add-on opened, beside
-    /// what is there: `app.region("league-of-legends/match", Self::tips)`. The method can take what
-    /// the region is about ([`crate::region`]).
-    pub fn region<N: AreaName, M>(
+    /// what is there: `app.beside("league-of-legends/match", Self::tips)`. The method can take what
+    /// the region is about ([`crate::region`]). [`More::title`] says what the user calls it.
+    pub fn beside<N: TakesBeside, M>(
         &mut self,
         name: N,
         view: impl Fills<T, N::About, M>,
@@ -58,7 +60,7 @@ impl<T: 'static> Setup<T> {
     ///     row((self.notes(clip).width(300.0), region(area::PLAYER_PICTURE).grow()))
     /// }
     /// ```
-    pub fn replace<N: AreaName, M>(
+    pub fn replace<N: TakesInstead, M>(
         &mut self,
         name: N,
         title: &str,
@@ -105,9 +107,23 @@ fn looked_at(node: &Node, area: &str, stands: Stands) {
                     where the area goes, or take it over with `app.replace(..)`";
         run::say_once(Level::Error, area, says);
     }
-    let mut inside = node.regions().into_iter().map(|(name, _)| name);
-    let twice = inside.find(|name| is_inside(name, area)).filter(|_| holds_original);
-    if let Some(name) = twice {
-        run::say_once(Level::Error, name, "stands in `original()` already and is not shown twice");
+    let mut seen = BTreeSet::new();
+    for (name, _) in node.regions().into_iter().filter(|(name, _)| is_inside(name, area)) {
+        if holds_original {
+            let says = "stands in `original()` already and is not shown twice";
+            run::say_once(Level::Error, name, says);
+        } else if !seen.insert(name) {
+            run::say_once(Level::Error, name, TWICE);
+        }
     }
+    if originals(node) > 1 {
+        run::say_once(Level::Error, "original()", TWICE);
+    }
+}
+
+const TWICE: &str = "stands in this view twice, and only the first one is shown";
+
+fn originals(node: &Node) -> usize {
+    let own = usize::from(node.kind == Kind::Original);
+    own + node.children.iter().map(originals).sum::<usize>()
 }

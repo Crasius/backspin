@@ -61,6 +61,8 @@ pub(crate) trait Program {
     fn method(&self, contribution: &str) -> Option<String>;
     /// The area it stands around or instead of.
     fn area(&self, contribution: &str) -> Option<String>;
+    /// Whether `setup` opens the region of this full name.
+    fn opens(&self, region: &str) -> bool;
     fn draw(&self, contribution: &str) -> Option<Draw>;
     /// Whether these are entries of a clip's menu that depend on the clip.
     fn is_menu(&self, contribution: &str) -> bool;
@@ -422,7 +424,9 @@ pub(crate) fn reads_clips() {
 /// Asks for a fact; a view that asks is drawn again when the fact changes.
 pub(crate) fn ask(question: Question) -> Answer {
     let outside = match &question {
-        Question::Clip(_) | Question::Clips(_) | Question::Described => Some(Outside::Clips),
+        Question::Clip(_) | Question::Clips(_) | Question::OnWall { .. } | Question::Described => {
+            Some(Outside::Clips)
+        }
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),
@@ -458,6 +462,11 @@ pub(crate) fn go_on() -> Vec<FromAddon> {
 /// The area the view that is being drawn stands around or instead of.
 pub(crate) fn stands_in() -> Option<String> {
     with(|own| own.views.borrow().get(&own.drawing.get()?)?.area.clone())
+}
+
+/// Whether the add-on opens the region of this full name to others.
+pub(crate) fn opens(region: &str) -> bool {
+    with(|own| own.program.borrow().as_ref().is_some_and(|own| own.opens(region)))
 }
 
 /// A number no other ticket, task or sheet of this add-on has.

@@ -73,6 +73,9 @@ pub(super) struct Adds {
 pub const ADDED: [Place; 4] =
     [Place::Moments, Place::Lane, Place::PlayerPanel, Place::PlayerDetails];
 
+/// The Viewer as an area add-ons stand in ([`super::viewer::areas`]).
+pub const PLAYER: &str = "backspin/player";
+
 impl Adds {
     /// Asks for everything add-ons add to the clip of `session` on `mode`'s page.
     pub fn ask(&mut self, places: &Places, session: &mut Session, mode: Mode) -> Here {

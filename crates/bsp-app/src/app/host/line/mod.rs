@@ -24,7 +24,8 @@ pub enum State {
     Quiet,
     /// The host starts, or the line is being made.
     Starting,
-    Up,
+    /// There is one, of this number: no host after it has the same.
+    Up(u64),
     /// The host did not start, or it ended; why. The next [`Line::start`] tries again.
     Down(Words),
 }

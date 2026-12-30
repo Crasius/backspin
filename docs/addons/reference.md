@@ -261,6 +261,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.icon(icon: Icon)` | One of the app's icons. |
+| `.title(title: &str)` | What the user calls it, for what stands beside an area: `app.beside(..).title("Build tips")`. |
 | `.for_many(words: impl Fn(u32) -> String)` | Its words on a selection of several, from their number: `.for_many(\|count\| t!("tag_many", count))`. |
 | `.on_selection(label: &str, hint: &str, name: impl Fn(u32) -> String)` | A button too in the bar that shows while clips are selected, with the icon of `More::icon`. |
 | `.changes_clip()` | It changes the clips, so it rests while another change of them is being saved. |
@@ -1159,13 +1160,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `TestApp::named(id: &str)` | With the id the add-on has when it is installed, which stands before its facts. |
 | `TestApp::before(prepare: impl FnOnce(&mut Self))` | An app in which something was there before the add-on ran for the first time. |
 | `.started_again()` | The same app tomorrow: the add-on starts anew with what it saved, the library and the settings stay. |
-| `.beside(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
+| `.neighbour(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
 | `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, clips it changed. |
 | `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
 | `.setup() -> Setup` | What `setup` says. |
 | `.replaced(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on shows instead of an area (`app.replace(..)`), about a clip where it is an area of the player. |
 | `.wrapped(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts around an area (`app.wrap(..)`). |
-| `.docked(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.region(..)`). |
+| `.beside(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.beside(..)`). |
 | `.event(event: &impl Event)` |  |
 | `.other(work: impl Future<Output = crate::Result<R>> + 'static) -> crate::Result<R>` | What another add-on does with this one, over an interface it provides. |
 | `.game_closes(game: &str)` | A game closes while its last clips are still being written: it runs no more, and that it ended is told at `TestApp::game_ends`. |
@@ -1290,7 +1291,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## The areas of the app
 
-What `app.region(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.
+What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.
 
 | `area::` | Name | About | Beside | Instead | |
 |---|---|---|---|---|---|
@@ -1319,7 +1320,7 @@ What `app.region(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions
 | `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes | in a later version |
 | `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes | in a later version |
 | `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes | in a later version |
-| `SETTINGS_GAMES` | `backspin/settings/games` |  | below | yes | in a later version |
+| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes | in a later version |
 | `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes | in a later version |
 | `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes | in a later version |
 | `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes | in a later version |

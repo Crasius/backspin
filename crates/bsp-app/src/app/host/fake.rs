@@ -39,6 +39,8 @@ struct Inner {
     shown: RefCell<Vec<(ViewId, String)>>,
     revision: Cell<u64>,
     is_up: Cell<bool>,
+    /// The number of its line ([`State::Up`]).
+    line: Cell<u64>,
     down: RefCell<Option<String>>,
     /// It keeps its word on what changed to itself ([`FakeHost::hold`]).
     is_held: Cell<bool>,
@@ -103,6 +105,11 @@ impl FakeHost {
 
     pub fn say(&self, message: FromHost) {
         self.0.says.borrow_mut().push_back(message);
+    }
+
+    /// Another host came in its place, and has not said Welcome yet.
+    pub fn is_another(&self) {
+        self.0.line.set(self.0.line.get() + 1);
     }
 
     pub fn jobs(&self, jobs: Vec<JobState>) {
@@ -238,13 +245,14 @@ impl Line for FakeHost {
     fn state(&self) -> State {
         match &*self.0.down.borrow() {
             Some(why) => State::Down(why.clone().into()),
-            None if self.0.is_up.get() => State::Up,
+            None if self.0.is_up.get() => State::Up(self.0.line.get()),
             None => State::Quiet,
         }
     }
 
     fn start(&self) {
         if self.0.down.borrow().is_none() && !self.0.is_up.replace(true) {
+            self.is_another();
             let addons = self.0.addons.borrow().clone();
             self.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
         }

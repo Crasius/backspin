@@ -19,7 +19,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support;
 
 use crate::Painter;
-use crate::areas::{self, Spot, Surface};
+use crate::areas::{self, Held, SeenIn, Spot, Surface};
 use crate::places::{Added, Places};
 use crate::tests::bench::{Host, NothingKept, Painted, Stage, node, on, text};
 
@@ -39,6 +39,10 @@ pub(super) const TOO_LONG: usize = 15;
 #[derive(Default)]
 pub(super) struct Own {
     pub drawn: Vec<(String, Rect)>,
+    /// The scope each was drawn in.
+    pub scopes: Vec<(String, egui::Id)>,
+    /// What add-ons have on the page's timeline by an older way.
+    pub marks: Vec<Rc<Added>>,
     pub clicked: Vec<String>,
     about: About,
     game: Option<String>,
@@ -51,6 +55,7 @@ impl Surface for Own {
 
     fn draw(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, area: &str, rect: Rect) {
         self.drawn.push((area.to_owned(), rect));
+        self.scopes.push((area.to_owned(), ui.scope_id()));
         let own = ui.interact(rect, egui::Id::unique(area), Sense::click());
         own.widget_info(|| WidgetInfo::labeled(Role::Button, true, area));
         if own.clicked() {
@@ -66,6 +71,12 @@ impl Surface for Own {
             areas::show(ui, painter, self, spot.at(TIMELINE), line(1.0));
             areas::show(ui, painter, self, spot.at(CONTROLS), line(0.0));
         }
+    }
+
+    fn held(&self, area: &str) -> Vec<Held> {
+        let marks = self.marks.iter().filter(|_| area == TIMELINE);
+        let held = |added| Held { added, about: self.about.clone(), seen_in: SeenIn::Apps };
+        marks.cloned().map(held).collect()
     }
 }
 
@@ -98,6 +109,11 @@ impl Who {
 
     pub fn for_game(mut self, game: &str) -> Self {
         self.own.game = Some(game.to_owned());
+        self
+    }
+
+    pub fn called(mut self, title: &str) -> Self {
+        self.own.title = title.to_owned();
         self
     }
 
@@ -136,6 +152,7 @@ impl Town {
     fn frame(&mut self, ui: &mut Ui) {
         self.places.begin_frame();
         self.own.drawn.clear();
+        self.own.scopes.clear();
         self.room = ui.max_rect();
         let mut painter = Painter::new(&self.places, &mut self.pictures, &mut self.parts);
         if let Some(page) = &self.page {
@@ -144,14 +161,22 @@ impl Town {
         }
         let (about, game) = (self.own.about.clone(), self.own.game.clone());
         let spot = Spot { area: PLAYER, about: &about, game: game.as_deref() };
-        areas::keys(ui, &mut painter, spot);
+        areas::keys(ui, &mut painter, PLAYER, &about);
         areas::show(ui, &mut painter, &mut self.own, spot, self.room);
     }
 
-    /// The host tells who there is.
+    /// The host tells who there is, all of them on.
     pub fn there_are(&self, all: Vec<Who>) {
-        let all = all.into_iter().map(|own| own.state(Condition::Working)).collect();
-        self.tell(FromHost::Addons(all));
+        self.there_are_but_off(all, &[]);
+    }
+
+    /// The same with these switched off.
+    pub fn there_are_but_off(&self, all: Vec<Who>, off: &[&str]) {
+        let state = |own: Who| {
+            let is_on = !off.contains(&own.id);
+            AddonState { is_on, ..own.state(Condition::Working) }
+        };
+        self.tell(FromHost::Addons(all.into_iter().map(state).collect()));
     }
 
     /// Those that are there, `id` in another condition.
@@ -168,11 +193,11 @@ impl Town {
     }
 
     /// The view the page asked `id` for last; `<id>/also` is the other one it has.
-    fn asked(&self, id: &str) -> Option<ViewId> {
+    fn asked(&self, id: &str, of: impl Fn(&About) -> bool) -> Option<ViewId> {
         let (id, own) = id.split_once('/').unwrap_or((id, "own"));
         self.host.said.borrow().iter().rev().find_map(|message| match message {
-            ToHost::Show { view, addon, contribution, .. }
-                if addon == id && contribution == own =>
+            ToHost::Show { view, addon, contribution, about }
+                if addon == id && contribution == own && of(about) =>
             {
                 Some(*view)
             }
@@ -181,12 +206,21 @@ impl Town {
     }
 
     pub fn is_asked(&self, id: &str) -> bool {
-        self.asked(id).is_some()
+        self.asked(id, |_| true).is_some()
     }
 
     /// `id` answers what it was asked last.
     pub fn answers(&self, id: &str, content: &Content) {
-        let view = self.asked(id).expect("it was asked");
+        self.answer(self.asked(id, |_| true), content);
+    }
+
+    /// `id` answers what it was asked last of this.
+    pub fn shows_about(&self, id: &str, about: &About, view: Node) {
+        self.answer(self.asked(id, |own| own == about), &Content::View(view));
+    }
+
+    fn answer(&self, view: Option<ViewId>, content: &Content) {
+        let view = view.expect("it was asked");
         *self.revision.borrow_mut() += 1;
         let (revision, content) = (*self.revision.borrow(), Blob(encode(content)));
         self.tell(FromHost::Shown { view, revision, content });

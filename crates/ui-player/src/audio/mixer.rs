@@ -179,7 +179,7 @@ impl MixFeed {
             self.shared.add_starved(short);
         }
         self.unfilled += self.handed - before;
-        let fell_silent = made == 0 && !self.shared.playing() && self.shared.fell_silent();
+        let fell_silent = self.shared.fell_silent(made > 0);
         let wants_decode = adopted || ran_short || fell_silent || self.unfilled >= self.refill;
         if wants_decode {
             self.unfilled = 0;

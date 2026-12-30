@@ -41,7 +41,7 @@ pub(crate) fn bytes(
         destination: file.0.clone(),
         width,
     });
-    made::media(studio, &job, Work { told: &|_| {}, ..work })?;
+    made::media(studio, (&job, None), Work { told: &|_| {}, ..work })?;
     std::fs::read(&file.0).map(Some).map_err(|error| failed("The clip's frame", &error))
 }
 

@@ -6,7 +6,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use backspin_contract::drawing::Color;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Place, Stands};
 use backspin_contract::view::{
     Cond, Fill, Kind, Node, On, Paint, Reaction, State, TextStyle, Weight, When,
 };
@@ -50,7 +50,13 @@ fn ranks(title: &str) -> Node {
 }
 
 fn view(name: &str, node: Node) -> View {
-    View { name: name.into(), place: Place::Page, node, pose: Pose::default() }
+    View {
+        name: name.into(),
+        place: Place::Page,
+        stands: Stands::Beside,
+        node,
+        pose: Pose::default(),
+    }
 }
 
 struct Window {

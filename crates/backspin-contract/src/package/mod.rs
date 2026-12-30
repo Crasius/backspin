@@ -251,6 +251,13 @@ impl Setup {
         self.contributions.iter().any(|own| own.place == Place::Storage)
     }
 
+    /// Leaves out what stands in an area as this version does not know it, so the rest of an add-on
+    /// that was made for a newer one works here. Its author hears of it all the same
+    /// ([`Self::problems`]).
+    pub fn skip_unknown_areas(&mut self) {
+        self.contributions.retain(area::is_known);
+    }
+
     /// What is wrong with it, a sentence for each. `pack` and a test refuse it with these, and so
     /// does whoever reads a package: nobody has to have made it with `pack`.
     pub fn problems(&self) -> Vec<String> {

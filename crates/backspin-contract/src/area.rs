@@ -17,6 +17,8 @@ pub const OWNER: &str = "backspin";
 pub enum Gives {
     /// [`crate::place::Subject::None`]
     Nothing,
+    /// [`crate::place::Subject::Game`]
+    Game,
     /// [`crate::place::Subject::Clip`]
     Clip,
     /// [`crate::place::Subject::Clips`]
@@ -145,10 +147,11 @@ pub const ALL: &[AppArea] = &[
     AppArea::new("backspin/trim", "the Trim page", Gives::Clip).fills(),
     AppArea::new("backspin/trim/picture", "the picture on the Trim page", Gives::Clip)
         .never_replaced()
-        .fills(),
+        .fills()
+        .holds(&[Place::Overlay]),
     AppArea::new("backspin/trim/timeline", "the timeline on the Trim page", Gives::Clip)
         .beside(Side::Below)
-        .holds(&[Place::Moments]),
+        .holds(&[Place::Moments, Place::Lane]),
     AppArea::new("backspin/trim/controls", "the controls on the Trim page", Gives::Clip)
         .beside(Side::InLine),
     AppArea::new("backspin/trim/details", "the details on the Trim page", Gives::Clip)
@@ -192,7 +195,9 @@ pub const ALL: &[AppArea] = &[
     settings("backspin/settings/recording", "the settings page Recording"),
     settings("backspin/settings/audio", "the settings page Audio"),
     settings("backspin/settings/keys", "the settings page Keys"),
-    settings("backspin/settings/games", "the settings page Games"),
+    AppArea::new("backspin/settings/games", "the settings page of a game", Gives::Game)
+        .beside(Side::Below)
+        .holds(&[Place::GameSettings]),
     settings("backspin/settings/storage", "the settings page Storage"),
     settings("backspin/settings/export", "the settings page Export"),
     settings("backspin/settings/general", "the settings page General"),
@@ -207,6 +212,16 @@ const fn settings(name: &'static str, said: &'static str) -> AppArea {
     AppArea::new(name, said, Gives::Nothing).beside(Side::Below)
 }
 
+/// Whether this version has what `own` stands in and knows how it stands there. A newer one may have
+/// more areas, and may let add-ons do more with those there are.
+pub(crate) fn is_known(own: &Contribution) -> bool {
+    let is_there = |name: &str| named(name).is_some_and(|own_area| own_area.takes(own.stands));
+    match &own.place {
+        Place::Region(name) if is_the_apps(name) => is_there(name),
+        _ => own.stands != Stands::Newer,
+    }
+}
+
 /// Why `own` cannot stand where it says it does.
 pub(crate) fn problem(own: &Contribution) -> Option<String> {
     let id = &own.id;
@@ -216,6 +231,9 @@ pub(crate) fn problem(own: &Contribution) -> Option<String> {
             format!("`{id}`: only an area is wrapped or replaced, and the place `{place}` is none")
         });
     };
+    if own.stands == Stands::Newer {
+        return Some(format!("`{id}` stands in `{name}` as only a newer Backspin knows"));
+    }
     if !name.contains('/') {
         return Some(format!(
             "`{name}` is no place of another add-on: write its id before it, `<add-on>/{name}`"

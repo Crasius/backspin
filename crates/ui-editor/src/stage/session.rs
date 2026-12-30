@@ -13,7 +13,7 @@ use bsp_i18n::{language, t};
 use bsp_model::clip::Trim;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
-use egui::Id;
+use egui::{Id, Rangef};
 
 use super::jobs::OpKind;
 use super::overlay::Overlay;
@@ -56,6 +56,8 @@ pub(super) struct Drag {
     pub was_legacy: bool,
     pub position: TimeSpan,
     pub offset: f32,
+    /// Where the strip was across the window: a time under the pointer means something there only.
+    pub across: Rangef,
 }
 
 /// The pointer over the strip: where, and since when it rests there (UI-05: the popup waits for

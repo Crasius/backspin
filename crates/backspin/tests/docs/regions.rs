@@ -17,8 +17,9 @@ impl Addon for Coach {
         app.wrap(area::PLAYER_CONTROLS, "Key guide", Self::keys);
         app.wrap(area::PLAYER, "Ace", Self::after_an_ace);
         app.replace(area::PLAYER, "Coach", Self::player);
-        app.region("league-of-legends/match", Self::tips);
+        app.beside("league-of-legends/match", Self::tips);
         app.replace("league-of-legends/match", "Bracket", Self::bracket);
+        app.replace(area::LIBRARY_CLIPS, "Table", Self::table);
         app.opens("match");
         app.page("matches", "Matches", Self::matches);
     }
@@ -43,6 +44,14 @@ impl Coach {
     fn after_an_ace(&self, clip: &Clip) -> Option<View> {
         let is_ace = clip.moments.iter().any(|own| own.is("ace"));
         is_ace.then(|| column((heading("Ace"), original().grow())))
+    }
+
+    fn table(&self, wall: &OnWall) -> View {
+        list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip)))
+    }
+
+    fn line(&self, clip: &Clip) -> View {
+        text(&clip.title)
     }
 
     fn matches(&self) -> View {
@@ -74,4 +83,6 @@ fn a_test_sees_what_stands_in_an_area() {
     assert!(player.sees("Notes"));
     assert!(player.areas().contains(&"backspin/player/picture"));
     assert_eq!(player.leaves_out(), ["backspin/player/controls", "backspin/player/actions"]);
+    let bracket = app.replaced("league-of-legends/match", &7);
+    assert!(bracket.sees("Match 7"));
 }

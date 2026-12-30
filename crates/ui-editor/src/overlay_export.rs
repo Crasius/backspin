@@ -19,14 +19,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_i18n::t;
 use bsp_model::clip::InputOverlay;
 use bsp_model::time::TimeSpan;
+use bsp_store::library::ClipName;
 
 /// One export, as the app's exporter is asked for it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct OverlayExport {
     /// The clip's video; its input track lies beside it.
     pub source: PathBuf,
-    /// The new file: a free name in the clip's folder.
-    pub destination: PathBuf,
+    /// The new clip's, a free one in the clip's folder: whoever writes it holds it too.
+    pub name: ClipName,
     pub overlay: InputOverlay,
 }
 

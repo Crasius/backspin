@@ -52,7 +52,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
+use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
@@ -62,11 +62,12 @@ use bsp_view::Probe;
 use egui::{Id, Rect};
 use ui_theme::theme::look::Look;
 
-pub use areas::Pick;
-pub(crate) use areas::{Here, STANDS, Seen};
+pub(crate) use areas::{Here, STANDS, Seen, Standing};
+pub use areas::{Pick, Taken};
 pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
 use open::{Key, Open};
 
+use crate::areas::Composition;
 use crate::looks;
 
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
@@ -101,6 +102,8 @@ pub struct Places {
     /// The host that asked and worked is gone since the last look.
     is_host_gone: Cell<bool>,
     changed_clips: RefCell<Option<Vec<ClipId>>>,
+    /// The wall as the host was told of it last ([`Places::wall_shows`]).
+    wall: RefCell<Option<Box<ShownWall>>>,
     changed_pictures: RefCell<Vec<(String, String)>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
@@ -110,10 +113,18 @@ pub struct Places {
     hidden: RefCell<Vec<String>>,
     /// Who stands in each region somebody stands in ([`Places::here`]).
     regions: RefCell<HashMap<String, Rc<Here>>>,
+    /// The same by every name such a region is or lies in ([`Places::taken`]).
+    within: RefCell<HashMap<String, areas::Within>>,
     picks: RefCell<Rc<Vec<Pick>>>,
-    /// What each contribution in an area showed last, by its add-on and its id; none that was not
-    /// shown for [`KEEP_FRAMES`].
-    last: RefCell<HashMap<(String, String), areas::Last>>,
+    /// The picks each switch took that the host has not confirmed.
+    taken_by: RefCell<HashMap<String, Vec<Pick>>>,
+    /// What the areas are composed of in this frame, each by its place.
+    composed: RefCell<HashMap<bsp_view::Id, Rc<Composition>>>,
+    /// What each contribution showed at its place in the last frame, and in this one so far.
+    last: RefCell<HashMap<bsp_view::Id, areas::Last>>,
+    /// The views in areas whose keys work now, and those that stand in this frame so far.
+    stood: RefCell<Vec<areas::Stood>>,
+    stands: RefCell<Vec<areas::Stood>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -152,14 +163,20 @@ impl Places {
             cancelled: RefCell::default(),
             is_host_gone: Cell::new(false),
             changed_clips: RefCell::default(),
+            wall: RefCell::default(),
             changed_pictures: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
             regions: RefCell::default(),
+            within: RefCell::default(),
             picks: RefCell::default(),
+            taken_by: RefCell::default(),
+            composed: RefCell::default(),
             last: RefCell::default(),
+            stood: RefCell::default(),
+            stands: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -194,7 +211,7 @@ impl Places {
         for key in old {
             self.close(&key);
         }
-        self.forget_areas();
+        self.begin_areas();
         changed
     }
 
@@ -204,6 +221,9 @@ impl Places {
                 // A new host knows none of our views: each is shown to it again. What the one
                 // before it asked and worked on ended with it.
                 self.forget_host();
+                if let Some(wall) = &*self.wall.borrow() {
+                    self.link.send(ToHost::Wall(wall.clone()));
+                }
                 self.heard(addons);
                 self.show_again();
             }
@@ -220,6 +240,7 @@ impl Places {
             | FromHost::Order { .. }
             | FromHost::Release(_)
             | FromHost::Silent(_)
+            | FromHost::Took(_)
             | FromHost::Say { .. } => return false,
             FromHost::Ask { ask, addon, op } => {
                 self.waiting.borrow_mut().insert(ask);
@@ -253,7 +274,9 @@ impl Places {
             }
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
             FromHost::Failed { addon, text, .. } => {
-                self.switched.borrow_mut().remove(&addon);
+                if self.switched.borrow_mut().remove(&addon).is_some() {
+                    self.gives_back_areas(&addon);
+                }
                 *self.failures.borrow_mut().entry(addon.clone()).or_default() += 1;
                 self.failed.borrow_mut().push((addon, text));
             }
@@ -275,6 +298,7 @@ impl Places {
         }
         self.is_known.set(true);
         self.set_addons(addons);
+        self.drop_old_picks();
         // Switched on before the app knew them, as at the end of an installation.
         for id in new {
             self.takes_free_areas(&id);
@@ -305,6 +329,7 @@ impl Places {
         if let Some(is_on) = switched.get(id).copied() {
             if addon.is_on == is_on {
                 switched.remove(id);
+                self.taken_by.borrow_mut().remove(id);
             }
             addon.is_on = is_on;
         }
@@ -393,8 +418,10 @@ impl Places {
         let keys = self.shortcuts.borrow();
         let mut added: Vec<Rc<Added>> = Vec::new();
         for addon in addons.iter().filter(|addon| addon.is_on) {
-            let all = addon.package.setup.contributions.iter();
-            added.extend(all.map(|contribution| {
+            // An `order` is among an add-on's own; the user's is that of the add-ons.
+            let mut all: Vec<_> = addon.package.setup.contributions.iter().collect();
+            all.sort_by_key(|own| own.order);
+            added.extend(all.into_iter().map(|contribution| {
                 let mut contribution = contribution.clone();
                 // Also one that wishes none: it may do what a piece with a key does.
                 let name = format!("{}/{}", addon.package.id, contribution.id);
@@ -408,7 +435,6 @@ impl Places {
                 })
             }));
         }
-        added.sort_by_key(|added| added.contribution.order);
         added
     }
 
@@ -421,6 +447,7 @@ impl Places {
         for key in gone {
             self.close(&key);
         }
+        self.end_runs(&addons);
         *self.added.borrow_mut() = added;
         self.settle_areas();
         let looks = looks::own(&addons, &self.looks.borrow());

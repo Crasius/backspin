@@ -268,7 +268,8 @@ impl Harness {
         let n = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
         let name = format!(r"\\.\pipe\Backspin.test.recorder.{tag}.{}.{n}", std::process::id());
         let server =
-            IpcServer::serve(&name, queue.ipc_forwarder(Arc::clone(&shared_clock))).unwrap();
+            IpcServer::serve(&name, queue.ipc_forwarder(Arc::clone(&shared_clock), |_, _| {}))
+                .unwrap();
         let (calls_tx, calls) = mpsc::channel();
         let (desktop_tx, desktop) = mpsc::channel();
         let status = Arc::new(Mutex::new(status));

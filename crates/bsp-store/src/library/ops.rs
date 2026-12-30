@@ -200,37 +200,35 @@ pub struct NewClipPath {
 /// Why a new clip went to the fallback folder (`crate::AppPaths`, The fallback folder).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FellBack {
-    /// The clips folder whose game folder could not be made.
+    /// The clips folder that took no clip.
     pub clips_dir: PathBuf,
     pub fallback_dir: PathBuf,
-    /// Why it could not be made.
+    /// Why it took none.
     pub reason: String,
 }
 
-/// [`new_clip_path`], or the same name in the fallback folder when the clips folder's game
-/// folder cannot be made (its drive is gone, or the folder cannot be created). A clip that can go
-/// to neither fails with both reasons.
+/// [`new_clip_path`], or the same name in the fallback folder when the clips folder takes no clip:
+/// its drive is gone, the game's folder cannot be made there, or no name in it can be held. A clip
+/// that can go to neither fails with both reasons.
 pub fn new_clip_path_or_fallback(
     paths: &AppPaths,
     sidecar: &Sidecar,
     local_created: WallTime,
 ) -> io::Result<NewClipPath> {
-    let reason = match paths.game_dir(&sidecar.game) {
-        Ok(dir) => {
-            let name = named(&dir, sidecar, local_created)?;
-            return Ok(NewClipPath { name, fell_back: None });
-        }
-        Err(error) => at_path(error, paths.clips_dir()),
+    let dir = paths.game_dir(&sidecar.game).map_err(|error| at_path(error, paths.clips_dir()));
+    let reason = match dir.and_then(|dir| named(&dir, sidecar, local_created)) {
+        Ok(name) => return Ok(NewClipPath { name, fell_back: None }),
+        Err(error) => error,
     };
     let fallback_dir = paths.fallback_clips_dir();
-    let dir = paths.fallback_game_dir(&sidecar.game).map_err(|error| {
+    let dir = paths.fallback_game_dir(&sidecar.game);
+    let name = dir.and_then(|dir| named(&dir, sidecar, local_created)).map_err(|error| {
         let error = at_path(error, &fallback_dir);
         io::Error::new(
             error.kind(),
             t!("folder.fallback", reason = reason.to_string(), error = error.to_string()),
         )
     })?;
-    let name = named(&dir, sidecar, local_created)?;
     let clips_dir = paths.clips_dir().to_owned();
     let fell_back = FellBack { clips_dir, fallback_dir, reason: reason.to_string() };
     Ok(NewClipPath { name, fell_back: Some(fell_back) })

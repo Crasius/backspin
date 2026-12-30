@@ -71,6 +71,10 @@ impl<T: Addon> Program for Runs<T> {
         }
     }
 
+    fn opens(&self, region: &str) -> bool {
+        self.setup.says.regions.iter().any(|own| own == region)
+    }
+
     fn draw(&self, contribution: &str) -> Option<Draw> {
         let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
         let (this, drawn) = (Rc::clone(&self.this), Rc::clone(added.drawn.as_ref()?));

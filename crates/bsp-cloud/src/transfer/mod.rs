@@ -16,7 +16,8 @@
 //!   file beside the target path, checked against the copy's size and `ETag`, then renamed.
 //! - [`parts`]: how a file is cut ([`PartPlan`]).
 //! - [`lanes`]: the connections uploads may hold at once, and with them their memory.
-//! - `book`: a file's parts on their way and what their threads share.
+//! - `file`: a video as its transfers read it.
+//! - `summing`: the sums of its parts, read from the disk.
 //! - [`retry`]: what follows a failed call ([`Backoff`]). Every call on the target that may
 //!   pass later is tried again inside the transfer, with the back-off's waits, up to [`TRIES`]
 //!   times in a row; then the transfer ends with the failure, the journal stays, and the
@@ -29,9 +30,9 @@
 //! `gate`): the caller starts a transfer and stops it through the pace's
 //! wait and [`crate::Target::hang_up`].
 
-mod book;
 pub mod clip;
 pub mod download;
+mod file;
 pub mod lanes;
 pub mod later;
 pub mod leftovers;
@@ -39,6 +40,7 @@ pub mod parts;
 pub mod release;
 pub mod retry;
 mod small;
+mod summing;
 pub mod upload;
 
 use std::fmt;
@@ -46,9 +48,10 @@ use std::fs::Metadata;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::thread::Scope;
 
 use crate::CloudCopy;
-use bsp_i18n::{Text, kept};
+use bsp_i18n::{Text, kept, text};
 use bsp_model::units::ByteSize;
 
 pub use clip::ClipUpload;
@@ -243,6 +246,18 @@ impl<'a> Transfer<'a> {
     }
 }
 
+/// Runs `work` on a thread of `scope` with this name; `failed` hears why there is none.
+fn spawn<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    (name, work): (&str, impl FnOnce() + Send + 'scope),
+    failed: &dyn Fn(TransferError),
+) {
+    let thread = std::thread::Builder::new().name(name.to_owned());
+    if let Err(error) = thread.spawn_scoped(scope, work) {
+        failed(TransferError::file(text!("file.start_thread"))(error));
+    }
+}
+
 /// The length and modified time of the file at `path`, as the library's scan stamps a video
 /// (`bsp_store::library::ClipEntry`): the time to the millisecond.
 pub fn file_stamp(path: &Path) -> io::Result<FileStamp> {
@@ -262,8 +277,6 @@ mod download_tests;
 pub(crate) mod test_support;
 #[cfg(test)]
 mod throughput_measure;
-#[cfg(test)]
-mod upload_tests;
 
 #[cfg(test)]
 mod tests {

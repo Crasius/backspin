@@ -319,6 +319,7 @@ impl PlaceDesk {
                     at: moves.wall(),
                     can_delete: found.can_delete,
                     stores_crc64nvme: found.stores_crc64nvme,
+                    proof: found.proof,
                 });
                 moves.go_on();
                 moves.sweep_again();
@@ -370,6 +371,8 @@ impl Drop for PlaceDesk {
             look.stop();
         }
         self.links.making.iter().filter_map(Weak::upgrade).for_each(|making| making.stop());
+        // The user's limit on this place's uploads ends with the place.
+        self.way.limits.holds_uploads(self.way.id.as_str(), None);
     }
 }
 
@@ -498,6 +501,7 @@ impl Desk for PlaceDesk {
             self.again = None;
             moves.go_on();
         }
+        self.way.limits.holds_uploads(self.way.id.as_str(), self.limits.rate_limit);
         self.look(moves);
         self.clear_links();
     }

@@ -5,6 +5,7 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 
 use backspin_contract::clip::mins;
+use bsp_cloud::limit::Limits;
 use bsp_cloud::verify::Md5;
 use bsp_model::addon::AddonId;
 use bsp_model::time::ManualClock;
@@ -142,7 +143,7 @@ fn target_of(service: &Arc<SigningStore>, tag: &str) -> (SignedTarget, Arc<Manua
         SignedTarget::new(
             Shared::new(signs, time, notes, (known, Box::new(|| {}))),
             "Backspin Cloud".to_owned(),
-            &Lines::new(false, 4),
+            &Lines::new(false, 4, &Limits::default()),
         ),
         clock,
     )
@@ -195,7 +196,8 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
         let session = target.begin(&plan, None).expect("it begins");
         let send = || {
             let (md5, mut body) = (Md5::of(&bytes), &bytes[..]);
-            let piece = Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body };
+            let piece =
+                Piece { number: 1, len: 1000, md5: Some(md5), crc64nvme: None, body: &mut body };
             target.send(&session, piece)
         };
         // The first send keeps the address, which then runs out.

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::units::ByteSize;
 
 use super::{ClipUpload, FileUpload, Lanes, Transfer, TransferError, Uploaded};
 use crate::pace::{Pace, Progress};
@@ -86,14 +86,9 @@ impl Bench {
         TargetId::new("fake").unwrap()
     }
 
-    /// Runs `work` with a transfer on `target`, paced at `rate`.
-    pub fn with<T>(
-        &self,
-        target: &dyn Target,
-        rate: Option<Bitrate>,
-        work: impl FnOnce(&Transfer<'_>) -> T,
-    ) -> T {
-        let pace = Pace::new(&self.clock, &self.wait, rate);
+    /// Runs `work` with a transfer on `target`.
+    pub fn with<T>(&self, target: &dyn Target, work: impl FnOnce(&Transfer<'_>) -> T) -> T {
+        let pace = Pace::new(&self.clock, &self.wait);
         let transfer = Transfer {
             target,
             pace: &pace,
@@ -113,7 +108,7 @@ impl Bench {
         checksum: bool,
     ) -> Result<Uploaded, TransferError> {
         let (id, journal) = (Self::target_id(), self.journal());
-        self.with(target, None, |transfer| {
+        self.with(target, |transfer| {
             transfer.upload_file(&FileUpload {
                 clip: Self::CLIP,
                 target: &id,
@@ -130,7 +125,7 @@ impl Bench {
         let sidecar = video.with_extension("json");
         fs::write(&sidecar, Self::SIDECAR).unwrap();
         let (id, journal) = (Self::target_id(), self.journal());
-        self.with(target, None, |transfer| {
+        self.with(target, |transfer| {
             transfer.upload_clip(&ClipUpload {
                 clip: Self::CLIP,
                 target: &id,

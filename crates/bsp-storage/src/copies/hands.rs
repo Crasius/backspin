@@ -123,7 +123,7 @@ impl Hands<'_> {
             }
         });
         let (pace, progress) =
-            (Pace::free(self.site.clock.as_ref(), self.stop), Progress::default());
+            (Pace::new(self.site.clock.as_ref(), self.stop), Progress::default());
         Transfer::new(line.as_ref(), &pace, &progress)
             .download_told(&copy, dest, told)
             .map(|_proven| ())

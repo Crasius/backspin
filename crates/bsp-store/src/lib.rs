@@ -35,7 +35,7 @@ pub mod steam;
 
 pub use bsp_model::profile::profile;
 pub use paths::{AppPaths, InsideOneDrive, check_clips_folder};
-pub use platform::free_space;
+pub use platform::{free_space, is_on_ssd};
 
 use std::fmt;
 use std::io;

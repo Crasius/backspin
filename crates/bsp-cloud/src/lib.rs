@@ -18,7 +18,8 @@
 //!   against a crash through the [`journal`]; the download of a clip back to this PC; the retry
 //!   rule; the sweep of unfinished uploads no journal names; taking a video off this PC.
 //! - [`journal`]: the state of a running upload on disk, one file per clip.
-//! - [`pace`]: the rate limit, a token bucket around a `Read`.
+//! - [`limit`]: the user's limits on the line, one for all uploads and one for all downloads.
+//! - [`pace`]: what a transfer waits with, and how far it is.
 //! - [`verify`]: what was sent against what the target holds: size, `ETag`, CRC64NVME.
 //! - [`wait`]: how a transfer waits and learns that it must stop.
 //! - [`secret`]: a target's keys in memory; `platform` keeps them in Windows' Credential
@@ -58,13 +59,16 @@ pub mod files;
 pub mod gate;
 pub mod http;
 pub mod journal;
+pub mod limit;
 pub mod measure;
 pub mod pace;
+mod pages;
 pub mod plan;
 mod platform;
 pub mod secret;
 pub mod settings;
 pub mod source;
+mod sums;
 pub mod target;
 pub mod transfer;
 pub mod verify;

@@ -157,7 +157,7 @@ pub(crate) enum Token {
 
 impl SignIns {
     pub(crate) fn new(data: &std::path::Path, secrets: KeyStore, world: World) -> Self {
-        let line = http::agent(false, Timeouts::PRODUCT);
+        let line = http::agent(false, Timeouts::PRODUCT, &world.limits);
         Self {
             folder: data.join("sign-in"),
             secrets,

@@ -57,6 +57,10 @@ pub trait Target: Send + Sync {
     fn traits(&self) -> TargetTraits;
     /// Whether the target answers and the credentials hold; what the probe found.
     fn check(&self) -> Result<Probe, TargetError>;
+    /// What proves the parts of an upload to it, as its last probe found it.
+    fn proof(&self) -> Proof {
+        Proof::Ahead
+    }
     /// Starts an upload, or picks up the one the journal names. A `resume` the target no longer
     /// knows is [`Problem::Missing`].
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError>;
@@ -130,6 +134,21 @@ pub struct Probe {
     pub can_delete: bool,
     /// The target stores a full-object CRC64NVME and returns it.
     pub stores_crc64nvme: bool,
+    pub proof: Proof,
+}
+
+/// What proves that the parts of an upload arrived as they were sent. A target is asked for no more
+/// than it was seen to do ([`Probe::proof`]): the connection test makes an upload in parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proof {
+    /// Each part goes with its MD5 ahead, and its CRC64NVME where the target stores one, and the
+    /// target refuses one that is damaged. Every target does this, so it holds until more is known.
+    #[default]
+    Ahead,
+    /// The target keeps a CRC64NVME of every object by itself. It is held against ours once the
+    /// object is made.
+    Checksum,
 }
 
 /// The object an upload makes.
@@ -188,7 +207,9 @@ pub struct HeldPiece {
 pub struct Piece<'a> {
     pub number: u32,
     pub len: u64,
-    pub md5: Md5,
+    /// What the target is to hold the bytes against as they arrive; none where the proof comes after
+    /// ([`Proof`]).
+    pub md5: Option<Md5>,
     /// The CRC64NVME of this piece, for a session that sends checksums.
     pub crc64nvme: Option<u64>,
     pub body: &'a mut (dyn Read + Send),
@@ -199,10 +220,12 @@ pub struct Piece<'a> {
 pub struct PieceDone {
     pub number: u32,
     pub len: u64,
-    pub md5: Md5,
+    /// None where the whole object's checksum is the proof ([`Proof::Checksum`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md5: Option<Md5>,
     /// What the target answered; [`Target::finish`] sends it back.
     pub etag: String,
-    /// The CRC64NVME this piece was sent with; [`Target::finish`] names it again.
+    /// The CRC64NVME of this piece; [`Target::finish`] names it again where it was sent with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
 }

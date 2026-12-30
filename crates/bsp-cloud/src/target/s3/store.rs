@@ -373,7 +373,10 @@ impl Store {
         for (name, value) in &reply.headers {
             write!(head, "{name}: {value}\r\n")?;
         }
-        if !reply.headers.iter().any(|(name, _)| name == "content-length") {
+        let says_its_length = |(name, _): &(String, _)| {
+            matches!(name.as_str(), "content-length" | "transfer-encoding")
+        };
+        if !reply.headers.iter().any(says_its_length) {
             write!(head, "content-length: {}\r\n", reply.body.len())?;
         }
         head.extend_from_slice(b"\r\n");

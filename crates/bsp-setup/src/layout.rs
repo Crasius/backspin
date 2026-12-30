@@ -1,9 +1,11 @@
 //! Where the setup puts things: the install folder laid out as `dist\` (rule `rust`,
 //! Ship), the setup's own copy beside the base for the Apps & Features entry, the registry keys
-//! under HKCU and the Start menu shortcut. Tests move the registry root and the Start menu folder
-//! ([`Places::from_env`]), so they never touch the user's entries.
+//! under HKCU, the Start menu shortcut and the user's data. Tests move the registry root, the Start
+//! menu folder and the data ([`Places::from_env`]), so they never touch what is the user's.
 
 use std::path::PathBuf;
+
+use bsp_store::AppPaths;
 
 /// The setup's file name, in the download and in the install folder.
 pub const SETUP_EXE: &str = "Backspin Setup.exe";
@@ -34,6 +36,9 @@ pub const REGISTRY_ROOT_VAR: &str = "BSP_SETUP_REGISTRY_ROOT";
 /// The variable that moves the Start menu's Programs folder for tests.
 pub const START_MENU_VAR: &str = "BSP_SETUP_START_MENU";
 
+/// The variable that names the folder of the user's data for tests.
+pub const USER_DATA_VAR: &str = "BSP_SETUP_USER_DATA";
+
 /// The places outside the install folder that an install writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places {
@@ -41,6 +46,8 @@ pub struct Places {
     pub registry_root: String,
     /// The Start menu's Programs folder; `None` when Windows names none.
     pub start_menu: Option<PathBuf>,
+    /// The user's folders, where the update of an add-on lies; `None` when Windows names none.
+    pub user: Option<AppPaths>,
 }
 
 impl Places {
@@ -52,7 +59,13 @@ impl Places {
             let roaming = PathBuf::from(std::env::var_os("APPDATA")?);
             Some(roaming.join(r"Microsoft\Windows\Start Menu\Programs"))
         });
-        Self { registry_root: registry_root.unwrap_or_else(|| "Software".to_owned()), start_menu }
+        let user = std::env::var_os(USER_DATA_VAR).map(PathBuf::from);
+        let own = |root: PathBuf| {
+            AppPaths::new(root.join("config"), root.join("local"), root.join("clips"))
+        };
+        let user = user.map(own).or_else(|| AppPaths::for_user().ok());
+        let registry_root = registry_root.unwrap_or_else(|| "Software".to_owned());
+        Self { registry_root, start_menu, user }
     }
 
     /// The Uninstall entry's key.

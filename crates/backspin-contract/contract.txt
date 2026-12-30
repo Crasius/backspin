@@ -341,6 +341,12 @@ Whose
   contribution?: String
   about?: About
   job?: Option<u64>
+Agreed
+  addon: String
+  version: String
+  sum: String
+  permissions: Vec<Permission>
+  opens: Vec<Opening>
 Who
   | App
   | Recorder
@@ -363,7 +369,8 @@ ToHost
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
   | Move (MoveAsk)
-  | Install path: String
+  | Install path: String agreed?: Option<Agreed>
+  | GoBack addon: String
   | Remove addon: String
   | Reload addon: String
   | Language (String)
@@ -390,6 +397,7 @@ FromHost
   | Moves (Option<Box<MoveState>>)
   | MovePage (MovePage)
   | Failed addon: String what: String text: String detail?: String
+  | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish> opens: Vec<Opening>
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -406,7 +414,7 @@ AddonState
   folder?: String
   is_on?: bool
   condition?: Condition
-  refused?: Vec<crate::package::Permission>
+  refused?: Vec<Permission>
   hidden?: Vec<String>
   settings?: Blob
   games?: BTreeMap<String, Blob>
@@ -415,6 +423,7 @@ AddonState
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
+  came_with?: Option<String>
   storage?: Option<String>
 Condition
   | Resting
@@ -747,6 +756,14 @@ Theme
   dark?: std::collections::BTreeMap<String, String>
   light?: std::collections::BTreeMap<String, String>
   radius?: Option<u8>
+Opening
+  game: String
+  what: Opens
+Opens
+  | Host (String)
+  | Port (Option<u16>)
+  | Reads (String)
+  | Writes (String)
 Entered = BTreeMap<String, String>
 Wish
   permission: Permission

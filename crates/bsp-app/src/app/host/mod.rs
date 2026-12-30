@@ -40,6 +40,7 @@ use backspin_contract::package::SettingValue;
 use backspin_contract::place::Place;
 use bsp_i18n::language;
 use bsp_model::ids::ClipId;
+use bsp_store::packages::arriving::is_unfinished;
 use bsp_store::{AppPaths, packages};
 use egui::Context;
 use ui_theme::theme::{icons, look};
@@ -76,9 +77,11 @@ impl HostParts {
     }
 
     /// The host in the folder `programs`, over the user's pipe, needed at once when an add-on is
-    /// on. What the views showed last lies in the cache under `paths`.
+    /// on, or on its way since before the PC went down: only the host brings it back. What the views
+    /// showed last lies in the cache under `paths`.
     pub fn in_folder(paths: &AppPaths, programs: PathBuf) -> Self {
-        let starts = packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
+        let starts = is_unfinished(paths)
+            || packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
         let views = paths.addon_views_dir();
         let folder = programs.clone();
         let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {

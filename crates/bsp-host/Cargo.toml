@@ -43,6 +43,8 @@ bsp-studio.workspace = true
 bsp-wasm.workspace = true
 # Digests: the name of a compiled module, the fingerprint of where a clip was sent.
 ring.workspace = true
+# The file an add-on of ours comes in (src/install.rs).
+zip.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

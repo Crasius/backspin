@@ -65,11 +65,19 @@
     "not_saved": "Die Einstellung wurde nicht gespeichert"
   },
   "install": {
-    "none": "Das ist kein Add-on",
-    "no_id": "Das Add-on hat keine brauchbare ID",
-    "shipped": "{name} ist in Backspin schon dabei",
-    "not_copied": "{name} ließ sich nicht kopieren",
-    "too_large": "{name} ist zu groß für ein Add-on"
+    "none": "Das ist kein Add-on: wähle eine Datei, die auf .bspaddon endet, oder den Ordner eines Add-ons",
+    "no_id": "Das muss sein Autor beheben: `{id}` kann nicht die ID eines Add-ons sein",
+    "shipped": "{name} ist bei Backspin dabei: schalte es unter Einstellungen, Add-ons ein und lass dieses hier weg",
+    "not_ours": "Diese Datei ist beschädigt oder kein Add-on von uns: lade sie neu herunter",
+    "not_newer": "Das musst du nicht installieren: du hast {name} {there}, und in dieser Datei ist {version}",
+    "wants_more": "{name} will mehr dürfen als bisher: installiere es in Backspin",
+    "gone": "{name} ist nicht mehr da: wähle es neu aus",
+    "no_room": "Für {name} ist kein Platz: schaffe Platz auf dem Laufwerk und versuche es noch einmal",
+    "not_copied": "{name} ließ sich nicht kopieren: starte Backspin neu und versuche es noch einmal",
+    "too_large": "{name} ist zu groß für ein Add-on: such nach einer neueren Version davon",
+    "not_removed": "{name} bleibt, weil Windows noch eine Datei davon festhält: starte Backspin neu und deinstalliere es noch einmal",
+    "not_back": "{name} bleibt, wie es ist, weil Windows noch eine Datei davon festhält: starte Backspin neu und versuche es noch einmal",
+    "none_to_go_back": "Das {name}, das bei Backspin dabei war, ist beschädigt: installiere Backspin neu und geh dann zurück"
   },
   "shelf": {
     "not_saved": "Deine Sammlungen ließen sich nicht speichern: {error}"

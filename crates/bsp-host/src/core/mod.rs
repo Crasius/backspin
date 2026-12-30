@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
+use backspin_contract::link::{AddonState, Agreed, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId};
 use backspin_contract::op::{Fault, Op};
 use backspin_contract::package::{Package, Permission};
@@ -42,6 +42,7 @@ use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{Choice, Found};
 
 use crate::Secrets;
+use crate::install::Arrived;
 use crate::keep::Keep;
 use crate::library::{ClipsChanged, Librarian};
 use crate::manners::{Behave, Stance};
@@ -176,10 +177,13 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
-    /// A package the client asked for lies in its place, or why it does not.
-    Installed {
+    /// The package at this path, which the client asked for, is ready to take its place, or why it
+    /// cannot.
+    Arrived {
         client: ClientId,
-        result: Result<Box<Found>, String>,
+        path: String,
+        agreed: Option<Agreed>,
+        result: Result<Box<Arrived>, String>,
     },
     /// Everybody who listens was told of this clip of the recorder ([`Telling`]).
     Told(ClipId),
@@ -336,8 +340,6 @@ pub(crate) struct Core {
     leaving: HashSet<(String, u64)>,
     /// The folders of removed add-ons, until nothing of them runs ([`Core::clear_away`]).
     removed: HashMap<String, PathBuf>,
-    /// Packages on their way into the user's folder.
-    installing: usize,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
     /// How the windows heard that each add-on stands, without its package ([`Core::tell`]).
@@ -384,7 +386,6 @@ impl Core {
             behind: None,
             leaving: HashSet::new(),
             removed: HashMap::new(),
-            installing: 0,
             number: 0,
             told: BTreeMap::new(),
             untold: Untold::Nothing,
@@ -535,7 +536,9 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
-            Event::Installed { client, result } => self.installed(client, result),
+            Event::Arrived { client, path, agreed, result } => {
+                self.arrived((client, path), agreed.as_ref(), result);
+            }
             Event::Told(clip) => self.told_of(clip),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),

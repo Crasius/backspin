@@ -23,11 +23,17 @@ fn def(loopback_root: Option<&'static str>) -> &'static ReportDef {
     Box::leak(Box::new(ReportDef {
         provider: "Acme",
         hosts: &[HOST],
+        file: &[],
         loopback_root,
         on_by_default: true,
         holds: TimeSpan::from_secs(3600),
         anchor_lag: TimeSpan::ZERO,
     }))
+}
+
+/// The same provider when it declares `file` as the one it reads.
+fn reading(file: &[&'static str], def: &ReportDef) -> &'static ReportDef {
+    Box::leak(Box::new(ReportDef { file: Vec::leak(file.to_vec()), ..*def }))
 }
 
 /// The I/O of a provider without a loopback step, its HTTPS step dialling `port` on loopback.
@@ -229,30 +235,42 @@ fn a_host_the_game_does_not_declare_is_refused_before_any_socket() {
 }
 
 #[test]
-fn a_file_below_the_known_folder_is_read_whole_and_a_long_or_missing_one_fails() {
+fn the_declared_file_is_read_whole_a_long_or_missing_one_fails_and_no_other_is_opened() {
     let dir = TempDir::new("files");
     dir.write(&["Acme", "Config", "lockfile"], b"name:1:2:pw:https");
     dir.write(&["Acme", "long"], &vec![b'a'; usize::try_from(MAX_FILE).unwrap() + 1]);
     dir.write(&["Acme", "full"], &vec![b'a'; usize::try_from(MAX_FILE).unwrap()]);
     dir.write(&["Acme", "binary"], &[0xff, 0xfe, 0x00]);
-    let mut io = Machinery::with(def(None), Some(dir.0.clone()), None);
     let root = ReportRoot::LocalAppData;
+    let declares = |file: &[&'static str]| {
+        Machinery::with(reading(file, def(None)), Some(dir.0.clone()), None)
+    };
+    let mut io = declares(&["Acme", "Config", "lockfile"]);
     assert_eq!(io.read_file(root, &["Acme", "Config", "lockfile"]).unwrap(), "name:1:2:pw:https");
-    assert_eq!(io.read_file(root, &["Acme", "full"]).unwrap().len() as u64, MAX_FILE);
-    for name in ["long", "binary", "missing"] {
+    let full = declares(&["Acme", "full"]).read_file(root, &["Acme", "full"]).unwrap();
+    assert_eq!(full.len() as u64, MAX_FILE);
+    let unread = [
+        ("long", "a file is too long"),
+        ("binary", "a file is no UTF-8 text"),
+        ("missing", "a file did not open or read ("),
+    ];
+    for (name, note) in unread {
+        let mut io = declares(&["Acme", name]);
         assert_eq!(failed(io.read_file(root, &["Acme", name])), "A file of Acme did not read");
+        assert!(io.take_notes()[0].starts_with(note), "{name}");
     }
-    assert_eq!(
-        failed(io.read_file(root, &["..", "Acme"])),
-        "Acme's match data could not be asked for"
-    );
-    let notes = io.take_notes();
-    assert_eq!(notes[0], "a file is too long");
-    assert_eq!(notes[1], "a file is no UTF-8 text");
-    assert!(notes[2].starts_with("a file did not open or read ("), "{}", notes[2]);
-    assert_eq!(notes[3], "refused a file path that is not plain names");
+    let refused = [
+        (&["Acme", "full"][..], "refused a file the game does not declare"),
+        (&["Acme", "Config"], "refused a file the game does not declare"),
+        (&["..", "Acme"], "refused a file path that is not plain names"),
+    ];
+    for (path, note) in refused {
+        let words = failed(io.read_file(root, path));
+        assert_eq!(words, "Acme's match data could not be asked for");
+        assert_eq!(io.take_notes(), [note]);
+    }
 
-    let mut rootless = Machinery::with(def(None), None, None);
+    let mut rootless = Machinery::with(reading(&["Acme"], def(None)), None, None);
     assert_eq!(failed(rootless.read_file(root, &["Acme"])), "A file of Acme did not read");
 }
 
@@ -381,11 +399,14 @@ fn no_text_the_machinery_makes_holds_the_marker_over_every_failure_path() {
         texts.push(format!("{error:?}"));
     };
 
-    // The file step: not UTF-8, too long, missing, a refused path.
+    // The file step: not UTF-8, too long, missing, a refused path, one nobody declared.
+    let mut notes = Vec::new();
+    for file in [&[MARKER][..], &["long"], &["missing", MARKER], &["..", MARKER]] {
+        let mut io = Machinery::with(reading(file, def(None)), Some(dir.0.clone()), None);
+        keep(io.read_file(local, file).map(drop));
+        notes.extend(io.take_notes());
+    }
     keep(io.read_file(local, &[MARKER]).map(drop));
-    keep(io.read_file(local, &["long"]).map(drop));
-    keep(io.read_file(local, &["missing", MARKER]).map(drop));
-    keep(io.read_file(local, &["..", MARKER]).map(drop));
     // The loopback step: a refused header and path, a status, a torn body, another root, nobody.
     keep(io.loopback_get(1, &path, ("Authorization", &broken)).map(drop));
     keep(io.loopback_get(1, &format!("{path} x"), header).map(drop));
@@ -403,7 +424,8 @@ fn no_text_the_machinery_makes_holds_the_marker_over_every_failure_path() {
     keep(io.get(HOST, &path, &headers).map(drop));
     keep(io.get(HOST, &path, &headers).map(drop));
     // Port 0: a connect that fails at once (`a_body_past_the_cap_...`).
-    let mut nobody = Machinery::with(def(None), None, Some(Internet::to_loopback(0)));
+    let nobodys = reading(&[MARKER], def(None));
+    let mut nobody = Machinery::with(nobodys, None, Some(Internet::to_loopback(0)));
     keep(nobody.get(HOST, &path, &headers).map(drop));
     keep(nobody.loopback_get(1, &path, header).map(drop));
     keep(nobody.read_file(local, &[MARKER]).map(drop));
@@ -414,11 +436,12 @@ fn no_text_the_machinery_makes_holds_the_marker_over_every_failure_path() {
     let answer = answering.get(HOST, &path, &headers).expect("a status is an answer");
     assert_eq!((answer.status, answer.body.len()), (403, body.len()));
     texts.push(format!("{answer:?}"));
+    texts.extend(notes);
     texts.extend(io.take_notes());
     texts.extend(nobody.take_notes());
     texts.extend(answering.take_notes());
 
-    assert_eq!(texts.len(), 18 + 18 + 1, "each failure, its note, and the answer");
+    assert_eq!(texts.len(), 19 + 19 + 1, "each failure, its note, and the answer");
     for text in &texts {
         assert!(!text.contains(MARKER) && !text.contains("s3cr3t"), "{text}");
     }

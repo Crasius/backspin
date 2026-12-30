@@ -84,7 +84,7 @@ impl Core {
         let start = Run {
             package: Arc::clone(&own.package),
             folder: own.found.folder.clone(),
-            is_ours: own.found.is_ours,
+            is_shipped: own.found.is_shipped,
             code: Arc::clone(&own.code),
             keep: Arc::clone(&own.keep),
             refused: Arc::clone(&own.refused),

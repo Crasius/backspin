@@ -4,6 +4,7 @@
 //! upload that was under way and links of every kind.
 
 use std::fs;
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use backspin_contract::decode;
@@ -111,6 +112,52 @@ fn line_values() -> Vec<Value> {
 }
 
 const NONE: [Value; 0] = [];
+
+/// Regression: a file that did not read once counted as one with nothing in it, and the takeover as
+/// done. Nothing is taken over while one of main's files does not read, and none of them changes.
+#[test]
+fn a_file_of_main_that_does_not_read_is_tried_again_and_stays_as_it_is() {
+    for (id, secrets, read) in [
+        ("s3-storage", &["key_id", "key"][..], &["settings", "cloud-s3/settings"][..]),
+        ("network-share", &["password"], &["settings", "share/settings"]),
+        (
+            "backspin-cloud",
+            &[],
+            &[
+                "settings",
+                "backspin-cloud/settings",
+                "backspin-cloud/account",
+                "backspin-cloud/shares",
+            ],
+        ),
+    ] {
+        let (scratch, store) = left(&format!("from-main-unread-{id}"));
+        for name in read {
+            let file = match *name {
+                "settings" => scratch.paths.settings_file(),
+                name => scratch.paths.local_dir().join("addons").join(format!("{name}.json")),
+            };
+            let whole = fs::read(&file).unwrap_or_else(|_| b"{}".to_vec());
+            fs::write(&file, &whole).unwrap();
+            let own = keep_in(store.clone(), &scratch, id, secrets);
+            let refuses = |why: &str| {
+                assert!(take_over(id, &scratch.paths, &own).is_err(), "{name} {why}");
+                assert_eq!(own.saved(CHOSEN), None, "{name} {why}: nothing is written");
+            };
+            // Nobody else may read it: as a scanner of viruses holds a file.
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+            refuses("is held");
+            drop(held);
+            fs::write(&file, b"{ \"upload_after\": ").unwrap();
+            let before = (files(scratch.paths.local_dir()), files(scratch.paths.config_dir()));
+            refuses("is damaged");
+            let after = (files(scratch.paths.local_dir()), files(scratch.paths.config_dir()));
+            assert!(before == after, "{name}: main's files stay");
+            fs::write(&file, whole).unwrap();
+        }
+        taken(&scratch, &store, id, secrets);
+    }
+}
 
 #[test]
 fn a_bucket_of_main_goes_on_whole() {

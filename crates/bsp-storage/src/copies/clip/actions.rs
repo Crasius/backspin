@@ -40,7 +40,7 @@ use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::source::{FetchError, RemoteSource, StreamSetup, StreamedClip, fetch_whole};
 use bsp_cloud::target::Target;
-use bsp_cloud::transfer::{Transfer, TransferError, release_copy};
+use bsp_cloud::transfer::{Bringing, Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_ipc::storage::message::{ClipOffer, FromStorage, Outcome};
@@ -153,7 +153,9 @@ fn bring_back(
     let transfer = Transfer::new(line, &pace, &progress);
     // First: once the video is here its copy goes, with all that lies beside it.
     bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
-    let proven = match transfer.download_told(copy, &entry.video_path, told) {
+    let map = site.download_file(entry.id);
+    let bringing = Bringing { copy, dest: &entry.video_path, map: Some(&map) };
+    let proven = match transfer.download(bringing, told) {
         Ok(downloaded) => downloaded.proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
         Err(error) => return Err(kept!("clip.not_brought_back", error = error.words())),

@@ -22,7 +22,8 @@ use bsp_cloud::target::{
     Session, Target, TargetError, TargetTraits,
 };
 use bsp_cloud::transfer::{
-    ClipUpload, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded, abort_leftovers,
+    Bringing, ClipUpload, Downloaded, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded,
+    abort_leftovers,
 };
 use bsp_cloud::verify::{Crc64Nvme, Md5, Verdict, bare_etag, expected_etag};
 use bsp_cloud::wait::StopSignal;
@@ -117,6 +118,18 @@ impl Rig {
         let mut transfer = Transfer::new(target, &pace, &self.progress);
         transfer.part_size = ByteSize::from_bytes(part_size);
         work(&transfer)
+    }
+
+    /// Brings the video of `copy` to `dest`.
+    fn back(
+        &self,
+        target: &S3Target,
+        copy: &CloudCopy,
+        dest: &Path,
+    ) -> Result<Downloaded, TransferError> {
+        self.transfer(target, PART_SIZE, |transfer| {
+            transfer.download(Bringing { copy, dest, map: None }, &|_, _| {})
+        })
     }
 
     fn upload(
@@ -326,7 +339,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
 
         // The whole video comes back as it was, with its time.
         let back = rig.dir.join(format!("back/cs2/{name}.mp4"));
-        let downloaded = rig.transfer(&target, PART_SIZE, |t| t.download(&copy, &back));
+        let downloaded = rig.back(&target, &copy, &back);
         assert!(downloaded.unwrap().proven, "{name}");
         assert!(fs::read(&back).unwrap() == bytes, "{name}: the download is the file");
         let stamp = bsp_cloud::transfer::file_stamp(&back).unwrap();
@@ -347,7 +360,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
         target.read(&RemoteRef::of_copy(old), ByteRange { start: 0, len: 1000 }, &mut into);
     assert_eq!(replaced.unwrap_err().problem, Problem::Replaced, "If-Match on a replaced object");
     let back = rig.dir.join("back/cs2/replaced.mp4");
-    let failed = rig.transfer(&target, PART_SIZE, |t| t.download(old, &back));
+    let failed = rig.back(&target, old, &back);
     assert!(matches!(failed, Err(TransferError::Target(_))) && !back.exists(), "{failed:?}");
 
     remove(&target, &stored);

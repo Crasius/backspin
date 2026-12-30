@@ -34,7 +34,7 @@ use bsp_cloud::plan::SETTLE;
 use bsp_cloud::settings::{AfterUpload, LineMeasurement};
 use bsp_cloud::target::{ErrorClass, Problem, Target, TargetError};
 use bsp_cloud::transfer::retry::CLIP_SKIP;
-use bsp_cloud::transfer::{ClipUpload, TransferError, release_copy};
+use bsp_cloud::transfer::{ClipUpload, TransferError, forget_expired_downloads, release_copy};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_decode::stills::{RgbaImage, StillError};
 use bsp_i18n::{Kept, kept};
@@ -167,6 +167,7 @@ pub(super) fn run(job: Job, bench: &Bench) -> Outcome {
     match job {
         Job::Sweep(sweep) => {
             let journals = bench.files.journals_dir();
+            forget_expired_downloads(&bench.files.downloads_dir(), bench.clock.wall_now());
             Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
         }
         Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(bench, &entry) },

@@ -30,6 +30,8 @@
 //! # Stopping
 //! [`Target::hang_up`] ends the calls in flight, those to the store and those to the add-on.
 
+mod calls;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -41,14 +43,12 @@ use backspin_contract::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
 };
 use backspin_contract::{Blob, decode, encode};
-use bsp_cloud::http::{
-    Calls, Line, Lines, read_into, read_range, read_text, retry_after, transport_error,
-};
+use bsp_cloud::http::{Calls, Lines, fetch_range, read_into, read_range, read_text};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits,
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
@@ -58,8 +58,9 @@ use bsp_model::units::ByteSize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::SendBody;
-use ureq::http::{Request, Response, Uri};
+use ureq::http::{Request, Uri};
 
+use self::calls::{READ, Wanted};
 use super::missing::Known;
 use super::speed_test;
 
@@ -357,89 +358,6 @@ impl SignedTarget {
         let none = || TargetError::new(Problem::Busy, text!("storage.signed.no_address"));
         open.addresses.get(&number).cloned().ok_or_else(none)
     }
-
-    /// The address `object` is read from: the one at hand while it holds, unless a new one is
-    /// wanted.
-    fn read_address(&self, object: &str, is_new: bool) -> Result<ReadAddress, TargetError> {
-        let slot = self.shared.slot(object);
-        let mut held = lock(&slot.0);
-        if let Some((address, until)) = &*held
-            && !is_new
-            && self.shared.0.clock.now() < *until
-        {
-            return Ok(address.clone());
-        }
-        let address: ReadAddress = self.call(text!("storage.call.ask"), "read", (object,))?;
-        self.checked(&address.url)?;
-        *held = Some((address.clone(), self.shared.until(address.holds)));
-        Ok(address)
-    }
-
-    /// Sends `request` to the store with `body`; an answer of 300 or above is the failure it
-    /// names, with its status. The answer comes with its line, which goes back once it is read.
-    fn store(
-        &self,
-        what: Text,
-        request: ureq::http::request::Builder,
-        body: SendBody<'_>,
-    ) -> Result<(Response<ureq::Body>, Line), (u16, TargetError)> {
-        let request = request.body(body).map_err(|_error| (0, self.foreign()))?;
-        let server = request.uri().authority().map_or("", |own| own.as_str()).to_owned();
-        let line = self.store.line(&server);
-        let answer = line.agent().run(request);
-        let mut answer = answer.map_err(|error| (0, transport_error(what, &error)))?;
-        let status = answer.status();
-        if status.is_success() {
-            return Ok((answer, line));
-        }
-        // Its text may name what was signed, so it is only read to keep the connection.
-        let _unread = read_text(answer.body_mut());
-        let (problem, words): (_, Kept) = match status.as_u16() {
-            400 => (Problem::Damaged, text!("storage.store.not_taken").into()),
-            // The address ran out, 401 or 403 by the store; the caller asks for a new one.
-            401 | 403 => (Problem::Busy, text!("storage.store.address_over").into()),
-            404 => (Problem::Missing, kept!("storage.store.missing", name = &self.name)),
-            412 => (Problem::Replaced, text!("storage.store.replaced").into()),
-            416 => (Problem::PastEnd, text!("storage.store.ends_before").into()),
-            408 | 429 | 500.. => (Problem::Busy, text!("storage.store.busy").into()),
-            _ => (Problem::Rejected, text!("storage.store.refused").into()),
-        };
-        let words = kept!("storage.store.answered", why = words, status = status.as_u16());
-        let mut error = TargetError::of_call(problem, what, words);
-        let wait = answer.headers().get("retry-after").and_then(|value| value.to_str().ok());
-        error.retry_after = retry_after(wait);
-        Err((status.as_u16(), error))
-    }
-
-    fn read_range(
-        &self,
-        remote: &RemoteRef,
-        range: ByteRange,
-        into: &mut [u8],
-    ) -> Result<usize, TargetError> {
-        const WHAT: Text = text!("storage.call.read");
-        let room = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
-        let Some(into) = into.get_mut(..room).filter(|into| !into.is_empty()) else {
-            return Ok(0);
-        };
-        let last = range.start.saturating_add(u64::try_from(room).unwrap_or(u64::MAX)) - 1;
-        let get = |url: &str| {
-            let mut request =
-                Request::get(url).header("range", format!("bytes={}-{last}", range.start));
-            if let Some(etag) = &remote.etag {
-                request = request.header("if-match", format!("\"{}\"", bare_etag(etag)));
-            }
-            self.store(WHAT, request, SendBody::none())
-        };
-        let answer = match get(&self.read_address(&remote.object, false)?.url) {
-            // The address ran out before its time: a new one, once.
-            Err((401 | 403, _refused)) => get(&self.read_address(&remote.object, true)?.url),
-            answer => answer,
-        };
-        let (answer, _line) = answer.map_err(|(_status, error)| error)?;
-        let (head, body) = answer.into_parts();
-        read_range(WHAT, (head.status, &head.headers), body, (range.start, into))
-    }
 }
 
 /// What an answer of the add-on means to a transfer. Its words are the add-on's own.
@@ -615,7 +533,7 @@ impl Target for SignedTarget {
         let (size, etag) = if let Some(stored) = just_made {
             (stored.bytes, stored.etag)
         } else {
-            let address = self.read_address(&remote.object, true)?;
+            let address = self.read_address(&remote.object, Wanted::New)?;
             (address.bytes, address.etag)
         };
         let (size, etag) = (ByteSize::from_bytes(size), bare_etag(&etag));
@@ -628,11 +546,33 @@ impl Target for SignedTarget {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError> {
-        let read = self.read_range(remote, range, into);
-        if read.as_ref().is_err_and(|error| error.is(Problem::Missing)) {
-            (self.shared.0.gone)();
+        let len = range.len.min(u64::try_from(into.len()).unwrap_or(u64::MAX));
+        if len == 0 {
+            return Ok(0);
         }
-        read
+        let read = self.range_of(remote, ByteRange { len, ..range }).and_then(|(answer, _line)| {
+            let (head, body) = answer.into_parts();
+            let into = into.get_mut(..usize::try_from(len).unwrap_or(usize::MAX));
+            let into = into.unwrap_or_default();
+            read_range(READ, (head.status, &head.headers), body, (range.start, into))
+        });
+        self.told_of(read)
+    }
+
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        if range.len == 0 {
+            return Ok(0);
+        }
+        let fetched = self.range_of(remote, range).and_then(|(answer, _line)| {
+            let (head, body) = answer.into_parts();
+            fetch_range(READ, (head.status, &head.headers), body, (range, into))
+        });
+        self.told_of(fetched)
     }
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {

@@ -80,7 +80,7 @@ use serde::Deserialize;
 
 use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits,
 };
 use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
@@ -545,6 +545,32 @@ impl Target for ShareTarget {
         let want = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
         let into = into.get_mut(..want).unwrap_or_default();
         files::read_at(&file, range.start, into, &going).map_err(failed)
+    }
+
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        self.connect()?;
+        let path = self.path_of(&remote.object)?;
+        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
+        let file = File::open(&path).map_err(|error| self.failed(&error, text!("share.open")))?;
+        let (mut at, end) = (range.start, range.start.saturating_add(range.len));
+        while at < end {
+            let room = into.room();
+            let want = usize::try_from(end - at).unwrap_or(usize::MAX).min(room.len());
+            let read = files::read_at(&file, at, room.get_mut(..want).unwrap_or_default(), &going);
+            let read = read.map_err(|error| self.stepped(&error, text!("share.read")))?;
+            if read == 0 {
+                break;
+            }
+            let taken = into.came(read);
+            taken.map_err(|_told_by_the_sink| TargetError::stopped(text!("share.read")))?;
+            at += u64::try_from(read).unwrap_or(0);
+        }
+        Ok(at - range.start)
     }
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {

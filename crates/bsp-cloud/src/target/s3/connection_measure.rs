@@ -29,7 +29,7 @@ use super::*;
 use crate::CloudCopy;
 use crate::pace::{Pace, Progress};
 use crate::transfer::test_support::Bench;
-use crate::transfer::{ClipUpload, Lanes, Transfer};
+use crate::transfer::{Bringing, ClipUpload, Lanes, Transfer};
 use crate::wait::StopSignal;
 
 /// Where the store tells what it counted.
@@ -248,7 +248,8 @@ fn up_and_down(what: &str, ways: &str, line: Option<Line>) {
     let (stop, progress, target) = (StopSignal::new(), Progress::new(), store.job());
     let pace = Pace::new(&QpcClock, &stop);
     let transfer = Transfer::new(&target, &pace, &progress).sharing(lanes, true);
-    transfer.download(&copy, &back).unwrap();
+    let bringing = Bringing { copy: &copy, dest: &back, map: None };
+    transfer.download(bringing, &|_, _| {}).unwrap();
     told("down", bytes, before, &store);
 }
 

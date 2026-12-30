@@ -36,7 +36,7 @@ pub mod fake;
 pub mod s3;
 pub mod share;
 
-use std::io::Read;
+use std::io::{self, Read};
 
 use bsp_i18n::{Kept, kept, text};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,20 @@ pub trait Target: Send + Sync {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError>;
+    /// The same for a range that is too long for one piece of memory: `into` takes the bytes as they
+    /// come. How many did; fewer than asked for is no failure, the rest is asked for again.
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        let room = into.room();
+        let len = u64::try_from(room.len()).unwrap_or(u64::MAX).min(range.len);
+        let read = self.read(remote, ByteRange { len, ..range }, room)?;
+        into.came(read).map_err(|_told_by_the_sink| TargetError::stopped(text!("call.read")))?;
+        Ok(u64::try_from(read).unwrap_or(0))
+    }
     /// Deletes a stored object (module doc, Deleting).
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError>;
     /// Closes every connection to the target now; a call in flight on another thread fails at
@@ -257,6 +271,14 @@ pub struct RemoteStat {
     pub size: ByteSize,
     pub etag: String,
     pub crc64nvme: Option<u64>,
+}
+
+/// Takes the bytes of a range as they come ([`Target::fetch`]).
+pub trait Sink {
+    /// Memory for the next bytes: never none before the range is whole.
+    fn room(&mut self) -> &mut [u8];
+    /// `count` bytes came into it. A failure ends the call.
+    fn came(&mut self, count: usize) -> io::Result<()>;
 }
 
 /// `len` bytes from `start`.

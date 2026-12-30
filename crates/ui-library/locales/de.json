@@ -132,6 +132,7 @@
     "bad_title": "Der Titel enthält kein Zeichen, das in einem Dateinamen erlaubt ist.",
     "no_copy": "Vom Video gibt es keine Kopie, deshalb bleibt es hier.",
     "kept": "Windows hat die Dateien behalten; vielleicht hat ein anderes Programm sie geöffnet.",
+    "changed": "Das Video hat sich geändert, nachdem du es löschen wolltest, deshalb bleibt die Datei.",
     "lost": "Das Speichern ist unerwartet abgebrochen.",
     "other": "Windows meldet: {detail}."
   },
@@ -174,7 +175,8 @@
     "length": "Länge",
     "size": "Größe",
     "previous": "Voriger Clip",
-    "next": "Nächster Clip"
+    "next": "Nächster Clip",
+    "both_versions": "Backspin wurde beim Ändern des Clips unterbrochen, deshalb gibt es beide Fassungen. Lösche die, die du nicht willst."
   },
   "delete": {
     "one": {

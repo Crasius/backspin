@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_store::library::{ClipEntry, Trigger};
+use bsp_store::library::{Chosen, ClipEntry, Trigger};
 use bsp_store::retention::{Limits, UsableAddons};
 use egui::Key;
 use egui::accesskit::Role;
@@ -95,17 +95,20 @@ fn a_shot_start_changes_no_file_in_its_clips_folder() {
 
     // What no page offers yet, or only retention does.
     let entry = &entries[1];
-    let one = std::slice::from_ref(entry);
+    let chosen = Chosen::now(entry.clone());
     assert!(writes.set_favourite(entry, true).is_err(), "favourite");
     assert!(writes.rename(entry, "Renamed").is_err(), "rename");
-    assert!(writes.delete(entry, Trigger::Owner).is_err(), "delete");
+    assert!(writes.delete(&chosen, Trigger::Owner).is_err(), "delete");
     assert!(writes.write_picture(entry.id, &entry.video_path, b"jpeg").is_err(), "picture");
     assert!(editor_files.update_sidecar(entry, &mut |s| s.favourite = true).is_err(), "sidecar");
     assert!(editor_files.rename(entry, "Renamed").is_err(), "the editor's rename");
-    assert!(editor_files.delete(one, Trigger::Owner).is_err(), "the editor's delete");
+    assert!(editor_files.delete(&chosen, Trigger::Owner).is_err(), "the editor's delete");
     let (usable, moving) = (UsableAddons::default(), PathBuf::new());
     let limits = Limits { usable, moving, rule: String::new() };
-    assert!(delete(&stage.library(), one, &limits).is_err(), "retention's delete");
+    assert!(
+        delete(&stage.library(), std::slice::from_ref(entry), &limits).is_err(),
+        "retention's delete"
+    );
 
     assert_eq!(files(paths.clips_dir()), before, "the clips folder as it was, byte for byte");
     stage.audit("library after a shot start's refused writes");

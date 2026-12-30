@@ -11,7 +11,8 @@
 //!   that a later Backspin wrote in a way this one does not read, is no "no".
 //! - **A file without an id of its own** (a video, a picture, an input track) is told by what it is:
 //!   as long as a program lives by its number ([`FileIdentity`]), and after it died by its length and its
-//!   last write ([`Noted`]). So what it left between two files can be ended ([`under_way`]).
+//!   last write ([`Noted`]). So what it left between two files can be ended ([`under_way`]). Neither is a
+//!   proof after a death: nothing is deleted by them, only moved.
 
 mod under_way;
 
@@ -34,7 +35,9 @@ use super::lock::ClipLock;
 use super::scan::of_video;
 use crate::{at_path, platform};
 
-pub(super) use under_way::{Change, Swapped, UnderWay, end_all, end_of, end_rename_of, is_note};
+pub(super) use under_way::{
+    UnderWay, Version, end_all, end_of, end_rename_of, is_note, is_one_file,
+};
 
 /// Which file one is, whatever it is called: two of these are equal only when they are of one file. What
 /// was written into it since is not in it (`Noted`).
@@ -140,9 +143,9 @@ impl HeldFile {
         Self::delete_all(vec![self])
     }
 
-    /// Deletes `files` for good, all of them or none: they go together when the last mark is set,
-    /// also when this program dies then. One that is still there afterwards, because the drive keeps it
-    /// for a program that has it open, is an error.
+    /// Deletes `files` for good, all of them, or none when one cannot go. A program that dies between
+    /// two marks leaves the files behind it: those that were marked go. One that is still there afterwards,
+    /// because the drive keeps it for a program that has it open, is an error.
     pub fn delete_all(files: Vec<Self>) -> io::Result<()> {
         let mut going = Vec::with_capacity(files.len());
         for (at, own) in files.iter().enumerate() {

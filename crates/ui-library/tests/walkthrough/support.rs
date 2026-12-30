@@ -14,7 +14,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use bsp_media::RgbaImage;
 use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::clip::{
-    ClipKind, ClipMarker, Facet, FacetKind, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipKind, ClipMarker, Facet, FacetKind, Interrupted, SIDECAR_VERSION, Sidecar, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::collection::CollectionId;
 use bsp_model::event::{Confidence, EventSource};
@@ -113,6 +114,8 @@ pub struct Clip {
     pub collections: Vec<CollectionId>,
     /// Its video stops early: the clip cannot play.
     pub is_cut_short: bool,
+    /// It is what an interrupted change left beside the clip.
+    pub interrupted: Option<Interrupted>,
 }
 
 impl Clip {
@@ -131,6 +134,7 @@ impl Clip {
             facets: Vec::new(),
             collections: Vec::new(),
             is_cut_short: false,
+            interrupted: None,
         }
     }
 
@@ -153,6 +157,12 @@ impl Clip {
 
     pub fn cut_short(mut self) -> Self {
         self.is_cut_short = true;
+        self
+    }
+
+    /// The clip as it was before a change that was interrupted.
+    pub fn old_version(mut self) -> Self {
+        self.interrupted = Some(Interrupted::Before);
         self
     }
 
@@ -238,6 +248,7 @@ impl Clip {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: self.interrupted,
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
             collections: self.collections.clone(),

@@ -15,6 +15,9 @@
 //! files alone: whoever lists the folders does it, with a catalogue or without one. A half file that
 //! was to become a clip's goes, too, unless somebody has it open: a part of an input track
 //! (`super::super::input`), and a video that was written (`bsp_model::unfinished`).
+//!
+//! **Two names that differ only in case** are one for Windows and for the catalogue. A folder that
+//! another system made may tell them apart; the second file is then a problem the library names.
 
 use std::collections::HashMap;
 use std::fs::{self, Metadata};
@@ -87,15 +90,17 @@ pub(super) struct Folder {
     /// the notes of work under way.
     parts: Vec<PathBuf>,
     notes: Vec<PathBuf>,
+    /// Files of clips whose name another one has in another case (module doc).
+    twins: Vec<PathBuf>,
     /// The listing came to its end: a name that is not in it is not in the folder.
     pub is_whole: bool,
 }
 
 impl Folder {
     fn new(path: &Path, is_whole: bool) -> Self {
-        let (parts, notes) = (Vec::new(), Vec::new());
+        let (parts, notes, twins) = (Vec::new(), Vec::new(), Vec::new());
         let Root { path, key } = Root::of(path);
-        Self { path, key, clips: HashMap::new(), parts, notes, is_whole }
+        Self { path, key, clips: HashMap::new(), parts, notes, twins, is_whole }
     }
 }
 
@@ -106,26 +111,32 @@ pub(super) enum Found {
     Away,
 }
 
-/// Lists the folder `root`, one of `roots`, and its game folders, after what dead programs left there was ended
-/// (module doc); what failed is in `notes`. A folder that is a root itself is listed as that one
-/// only.
-pub(super) fn of_root(root: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Found {
-    let place = list_root(root, roots, notes);
-    let Found::Here { folders, .. } = &place else { return place };
-    #[cfg(test)]
-    seams::at(seams::Moment::Listed);
-    let (mut has_changed, mut left) = (false, Vec::new());
-    for folder in folders {
-        has_changed |= proven::end_all(&folder.notes, &folder.parts, &mut left);
+/// Lists the folder `root`, one of `roots`, and its game folders, after what dead programs left there was
+/// ended (module doc); the videos of the clips that were ended are in `ended`, and what failed in `notes`. A
+/// folder that is a root itself is listed as that one only.
+pub(super) fn of_root(
+    root: &Root,
+    roots: &[Root],
+    (notes, ended): (&mut Vec<ScanNote>, &mut Vec<PathBuf>),
+) -> Found {
+    let mut own = Vec::new();
+    let mut place = list_root(root, roots, &mut own);
+    if let Found::Here { folders, .. } = &place {
+        #[cfg(test)]
+        seams::at(seams::Moment::Listed);
+        let (mut changed, mut left) = (Vec::new(), Vec::new());
+        for folder in folders {
+            changed.append(&mut proven::end_all(&folder.notes, &folder.parts, &mut left));
+        }
+        if !changed.is_empty() {
+            // Files have other names now.
+            own.clear();
+            place = list_root(root, roots, &mut own);
+            ended.append(&mut changed);
+        }
+        own.append(&mut left);
     }
-    let place = if has_changed {
-        // Files have other names now.
-        notes.clear();
-        list_root(root, roots, notes)
-    } else {
-        place
-    };
-    notes.append(&mut left);
+    notes.append(&mut own);
     place
 }
 
@@ -169,6 +180,9 @@ fn list_root(Root { path: root, key }: &Root, roots: &[Root], notes: &mut Vec<Sc
     if volume_serial(root).ok() != Some(volume) {
         return Found::Away;
     }
+    for path in folders.iter_mut().flat_map(|own| std::mem::take(&mut own.twins)) {
+        notes.push(ScanNote { path, problem: ScanProblem::SameName });
+    }
     Found::Here { volume, folders }
 }
 
@@ -198,8 +212,8 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
                 folder.parts.push(item.path());
             } else if proven::is_note(name) {
                 folder.notes.push(item.path());
-            } else {
-                take(&mut folder.clips, &mut last, (name, &file));
+            } else if !take(&mut folder.clips, &mut last, (name, &file)) {
+                folder.twins.push(item.path());
             }
         }
     }
@@ -213,16 +227,21 @@ struct Last {
     key: String,
 }
 
-/// Files the file `name` under its clip, when it is one of a clip's.
-fn take(clips: &mut HashMap<String, Files>, last: &mut Last, (name, file): (&str, &Metadata)) {
-    let Some((stem, kind)) = name.rsplit_once('.') else { return };
+/// Files the file `name` under its clip, when it is one of a clip's. False for a video or a sidecar whose
+/// place another one has already.
+fn take(
+    clips: &mut HashMap<String, Files>,
+    last: &mut Last,
+    (name, file): (&str, &Metadata),
+) -> bool {
+    let Some((stem, kind)) = name.rsplit_once('.') else { return true };
     // What a Mac writes beside each file of a shared drive. Our own hidden files have other endings.
     if stem.is_empty() || stem.starts_with("._") {
-        return;
+        return true;
     }
     let is = |own: &str| kind.eq_ignore_ascii_case(own);
     if !["json", "mp4", picture::EXTENSION, input::EXTENSION].into_iter().any(is) {
-        return;
+        return true;
     }
     if last.stem != stem {
         *last = Last { stem: stem.to_owned(), key: names::key(stem) };
@@ -232,6 +251,9 @@ fn take(clips: &mut HashMap<String, Files>, last: &mut Last, (name, file): (&str
         None => clips.entry(last.key.clone()).or_default(),
     };
     let stamp = Some(FileStamp::of_listed(file));
+    if is("json") && own.sidecar.is_some() || is("mp4") && own.video.is_some() {
+        return false;
+    }
     if is("json") {
         (own.sidecar, own.stem) = (stamp, stem.to_owned());
     } else if is("mp4") {
@@ -240,5 +262,23 @@ fn take(clips: &mut HashMap<String, Files>, last: &mut Last, (name, file): (&str
         own.picture = stamp;
     } else {
         own.has_input = true;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression (Astra, 30 December): in a folder that tells the case of names apart one of two clips
+    /// was not in the library, and nobody heard of it.
+    #[test]
+    fn a_clip_whose_name_another_one_has_in_another_case_is_told_of() {
+        let file = fs::metadata(std::env::current_exe().unwrap()).unwrap();
+        let (mut clips, mut last) = (HashMap::new(), Last::default());
+        let names = ["Ace.json", "Ace.mp4", "ace.json", "ACE.mp4", "ace.jpg", "ace.txt", "b.mp4"];
+        let taken = names.map(|name| take(&mut clips, &mut last, (name, &file)));
+        assert_eq!(taken, [true, true, false, false, true, true, true]);
+        assert_eq!((clips.len(), clips[&names::key("ace")].stem.as_str()), (2, "Ace"));
     }
 }

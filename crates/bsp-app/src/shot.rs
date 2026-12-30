@@ -31,7 +31,7 @@ use bsp_model::clip::{Films, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
+use bsp_store::library::{Chosen, ClipEntry, DeleteOutcome, Trigger};
 use bsp_store::retention::Limits;
 use ui_editor::ClipFiles;
 use ui_editor::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
@@ -78,7 +78,7 @@ impl Writes for NoWrites {
         Err(refused())
     }
 
-    fn delete(&self, _entry: &ClipEntry, _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+    fn delete(&self, _chosen: &Chosen, _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
         Err(refused())
     }
 
@@ -100,7 +100,7 @@ impl ClipFiles for NoWrites {
         Err(refused())
     }
 
-    fn delete(&self, _entries: &[ClipEntry], _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+    fn delete(&self, _chosen: &Chosen, _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
         Err(refused())
     }
 

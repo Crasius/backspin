@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use bsp_model::ids::ClipId;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
+use bsp_store::library::{Chosen, ClipEntry, DeleteOutcome, Trigger};
 use ui_library::{DiskWrites, Writes};
 
 use crate::support::Gate;
@@ -69,12 +69,13 @@ impl Writes for HeldWrites {
         self.disk().rename(entry, title)
     }
 
-    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
         self.pass()?;
-        if self.held_clips.lock().unwrap_or_else(PoisonError::into_inner).contains(&entry.id) {
+        let id = chosen.entry().id;
+        if self.held_clips.lock().unwrap_or_else(PoisonError::into_inner).contains(&id) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
-        self.disk().delete(entry, trigger)
+        self.disk().delete(chosen, trigger)
     }
 
     /// Never held: a held write stands for the user's, and a picture is no choice of theirs.

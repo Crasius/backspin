@@ -7,13 +7,9 @@ use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{TimeSpan, WallTime};
 
-/// The user's title, else one from the clip's events ([`Sidecar::event_title`]), else the kind
-/// ("Clip", "Recording").
+/// The clip's title as every program of Backspin says it ([`Sidecar::shown_title`]).
 pub fn title(sidecar: &Sidecar) -> String {
-    if let Some(own) = sidecar.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        return own.to_owned();
-    }
-    sidecar.event_title().unwrap_or_else(|| sidecar.kind.label().to_owned())
+    sidecar.shown_title()
 }
 
 /// A local calendar day.

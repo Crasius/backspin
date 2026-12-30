@@ -6,7 +6,7 @@ use bsp_model::clip::{ClipKind, Sidecar};
 
 use super::*;
 use crate::library::{
-    ClipName, KeptReason, Trigger, delete_clips, read_entry, rename, scan, update_sidecar,
+    Chosen, ClipName, KeptReason, Trigger, delete_clips, read_entry, rename, scan, update_sidecar,
     write_new,
 };
 use crate::scratch::{Scratch, copy_of, films, sidecar, write_clip};
@@ -18,6 +18,11 @@ const STRAY: FilmId = FilmId::from_u32(0xc);
 
 fn library(scratch: &Scratch) -> Arc<Catalogue> {
     Catalogue::of(&scratch.paths())
+}
+
+/// The user chooses `entry` now.
+fn chosen(entry: &ClipEntry) -> [Chosen; 1] {
+    [Chosen::now(entry.clone())]
 }
 
 /// The clip `id` called `name` with the films `ids`, each file of which says its id.
@@ -130,7 +135,7 @@ fn a_copy_ends_beside_its_clip_wherever_that_is_by_then_or_leaves_nothing() {
 
     let second = clip(&scratch, (2, "b"), &[]);
     let deletes = |_| {
-        delete_clips(&library, std::slice::from_ref(&second), Trigger::Owner);
+        delete_clips(&library, &chosen(&second), Trigger::Owner);
         true
     };
     assert_eq!(take(&second, &deletes), Err(io::ErrorKind::NotFound));
@@ -197,8 +202,7 @@ fn a_deleted_clip_takes_its_films_and_one_that_somebody_holds_keeps_the_clip() {
     let other = clip(&scratch, (2, "b"), &[]);
     let clip = clip(&scratch, (1, "a"), &[LOGO]);
     fs::hard_link(&other.video_path, film_path(&clip.video_path, STRAY)).unwrap();
-    let delete =
-        |clip: &ClipEntry| delete_clips(&library, std::slice::from_ref(clip), Trigger::Owner);
+    let delete = |clip: &ClipEntry| delete_clips(&library, &chosen(clip), Trigger::Owner);
     let whole = names(&clip);
     let mut alone = OpenOptions::new();
     let held = alone.read(true).share_mode(0).open(film_path(&clip.video_path, LOGO)).unwrap();
@@ -214,7 +218,7 @@ fn a_deleted_clip_takes_its_films_and_one_that_somebody_holds_keeps_the_clip() {
     let entry = entry.unwrap();
     fs::write(film_path(&entry.video_path, LOGO), b"logo").unwrap();
     let trigger = Trigger::CopyStays { why: "its copy was proven" };
-    delete_clips(&library, std::slice::from_ref(&entry), trigger);
+    delete_clips(&library, &chosen(&entry), trigger);
     assert_eq!(names(&entry), ["b.film-0000000a", "b.json"]);
 }
 
@@ -252,7 +256,7 @@ fn a_new_clip_has_second_names_of_the_films_it_keeps_and_a_copy_where_none_is_le
     assert!(!film_path(&new.video_path, STRAY).exists(), "it is missing here as it is there");
     drop(name);
     // The other clip goes, and takes nothing of this one.
-    delete_clips(&library, &[now], Trigger::Owner);
+    delete_clips(&library, &chosen(&now), Trigger::Owner);
     let own =
         ["film-0000000a", "film-0000000b", "json", "mp4"].map(|kind| format!("Ace (2).{kind}"));
     assert_eq!(names(&new), own);

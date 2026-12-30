@@ -16,16 +16,12 @@
 //! - **The parts of a split**: each a trimmed save, all from one opening of the recording
 //!   (`bsp_media::Trimmer`), since opening one walks every fragment. A save finds its clip by the
 //!   id in its plan: under the name the clip had then may lie another one.
-//! - **Writes to a clip's own files** ([`Writes`]): rename, the favourite, labels, its
-//!   own overlay with the files of its pictures, the removal of its input data, the cut of its video and the
-//!   delete. They
-//!   run one at a time in the order the user made them, each on the entry the previous one left (a
-//!   rename moves the files the next write touches), so no write undoes another (UW-05).
+//! - **Writes to a clip's own files** ([`Writes`]): one at a time.
 //! - **The cut** ("Trim this clip"): `bsp_media::trim` writes the kept part into a temp file beside
 //!   the clip's video, [`check_cut`] reads it back, and `bsp_store::library::cut_video` puts it
 //!   in the video's place with the cut of the clip's input track and rewrites the sidecar, all of
-//!   it or nothing; then the picture is made again and the file of a film goes of which nothing is left. A failure before the swap removes the temp file
-//!   and leaves the clip as it was.
+//!   it or nothing; then the picture is made again and the file of a film goes of which nothing is left. A
+//!   failure before the swap removes the temp file and leaves the clip as it was.
 //!
 //! - **The export with the overlay** ([`export`]; `crate::overlay_export`): the app's
 //!   exporter writes the new video under the first free name, then the sidecar and the picture
@@ -42,7 +38,8 @@
 //! once (UR-05). The channel is unbounded: one message per job, and jobs come from the user's own
 //! actions and the clips on screen.
 
-use std::collections::{HashMap, VecDeque};
+mod writes;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,14 +47,14 @@ use std::sync::mpsc::Sender;
 
 use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
+use bsp_model::clip::Sidecar;
 use bsp_model::clip::overlay::films::{FilmId, Films};
-use bsp_model::clip::{InputOverlay, Label, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::films::{self, Origin};
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
-use bsp_store::library::{self, ClipEntry, ClipName, DeleteOutcome, Trigger};
+use bsp_store::library::{self, Chosen, ClipEntry, ClipName, DeleteOutcome, Trigger};
 use ui_base::runtime::Spawner;
 
 use crate::firsts::FirstKey;
@@ -67,6 +64,7 @@ use crate::overlay_export::{ExportFailure, ExportWatch, Exporter, OverlayExport}
 use crate::strips::{StripImage, StripKey};
 
 use super::overlay::share;
+pub use writes::{Op, OpKind, Writes, Written};
 
 /// Every write the editor makes next to a clip (module doc). Called on a worker, one at a time;
 /// each returns the entry as the disk holds it afterwards.
@@ -78,8 +76,8 @@ pub trait ClipFiles: Send + Sync {
         change: &mut dyn FnMut(&mut Sidecar),
     ) -> io::Result<ClipEntry>;
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
-    /// Deletes the clips' files for good (`bsp_store::library::delete_clips`).
-    fn delete(&self, entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
+    /// Deletes the files of the clip the user chose for good (`bsp_store::library::delete_clips`).
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
     /// Writes the trimmed clip of `plan` from `source` beside it, with its sidecar and picture; the
     /// user's sentence when it fails (UW-03).
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept>;
@@ -145,8 +143,8 @@ impl ClipFiles for DiskFiles {
         library::rename(&self.library, entry, title)
     }
 
-    fn delete(&self, entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        Ok(library::delete_clips(&self.library, entries, trigger))
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        Ok(library::delete_clips(&self.library, std::slice::from_ref(chosen), trigger))
     }
 
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
@@ -272,157 +270,6 @@ pub enum Done {
         id: ClipId,
         arrived: input::Arrived,
     },
-}
-
-/// What a write to a clip's own files does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Op {
-    Rename(String),
-    /// Into the favourites, or out of them.
-    Favourite(bool),
-    /// "Trim this clip": the clip's video cut down to the kept part.
-    Cut(CutPlan),
-    Label(Label),
-    /// Deleted for good, after the label, if any.
-    Delete(Option<Label>),
-    /// The clip's own overlay; `None` takes it away, and the clip follows its game's again.
-    Overlay(Option<Box<InputOverlay>>),
-    /// The files of these pictures go, unless the clip's look names one again.
-    Films(Vec<FilmId>),
-    /// "Remove input data": the clip's companion file goes.
-    RemoveInput,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpKind {
-    Rename,
-    Favourite,
-    Cut,
-    Label,
-    Delete,
-    Overlay,
-    Films,
-    RemoveInput,
-}
-
-impl Op {
-    fn kind(&self) -> OpKind {
-        match self {
-            Self::Rename(_) => OpKind::Rename,
-            Self::Favourite(_) => OpKind::Favourite,
-            Self::Cut(_) => OpKind::Cut,
-            Self::Label(_) => OpKind::Label,
-            Self::Delete(_) => OpKind::Delete,
-            Self::Overlay(_) => OpKind::Overlay,
-            Self::Films(_) => OpKind::Films,
-            Self::RemoveInput => OpKind::RemoveInput,
-        }
-    }
-}
-
-pub enum Written {
-    Entry(Box<ClipEntry>),
-    Deleted(DeleteOutcome),
-}
-
-/// The writes to clips' own files, one at a time (module doc).
-pub struct Writes {
-    files: Arc<dyn ClipFiles>,
-    queue: VecDeque<(ClipId, Op)>,
-    is_busy: bool,
-    /// The newest entry of each clip with writes queued or running.
-    latest: HashMap<ClipId, ClipEntry>,
-}
-
-impl Writes {
-    /// No writes yet; each goes through `files`.
-    pub fn new(files: Arc<dyn ClipFiles>) -> Self {
-        Self { files, queue: VecDeque::new(), is_busy: false, latest: HashMap::new() }
-    }
-
-    /// Queues `op` on the clip of `entry`.
-    pub fn push(&mut self, entry: &ClipEntry, op: Op, jobs: (&Spawner, &Sender<Done>)) {
-        self.latest.entry(entry.id).or_insert_with(|| entry.clone());
-        self.queue.push_back((entry.id, op));
-        self.next(jobs);
-    }
-
-    /// Takes the result of the running write: the newest entry of its clip is the one it left.
-    pub fn finished(
-        &mut self,
-        id: ClipId,
-        result: &Result<Written, Kept>,
-        jobs: (&Spawner, &Sender<Done>),
-    ) {
-        self.is_busy = false;
-        match result {
-            Ok(Written::Entry(entry)) => {
-                self.latest.insert(id, ClipEntry::clone(entry));
-            }
-            Ok(Written::Deleted(_)) | Err(_) => {
-                // A failed write leaves the next ones of this clip without a known state.
-                self.queue.retain(|(queued, _)| *queued != id);
-            }
-        }
-        if !self.queue.iter().any(|(queued, _)| *queued == id) {
-            self.latest.remove(&id);
-        }
-        self.next(jobs);
-    }
-
-    pub fn is_busy(&self) -> bool {
-        self.is_busy || !self.queue.is_empty()
-    }
-
-    fn next(&mut self, (spawner, done): (&Spawner, &Sender<Done>)) {
-        if self.is_busy {
-            return;
-        }
-        let Some((id, op)) = self.queue.pop_front() else { return };
-        let Some(entry) = self.latest.get(&id).cloned() else { return };
-        self.is_busy = true;
-        let (done, files) = (done.clone(), Arc::clone(&self.files));
-        spawner.spawn_kept(move || {
-            let kind = op.kind();
-            let result = write(&entry, op, files.as_ref());
-            // The editor is gone when nobody listens; the write is on disk either way.
-            let _editor_gone = done.send(Done::Wrote { id, op: kind, result });
-        });
-    }
-}
-
-fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Kept> {
-    let labelled = |entry: &ClipEntry, label: Option<Label>| match label {
-        Some(label) => {
-            files.update_sidecar(entry, &mut |sidecar| sidecar.labels.push(label.clone()))
-        }
-        None => Ok(entry.clone()),
-    };
-    let written = |entry: ClipEntry| Written::Entry(Box::new(entry));
-    let result = match op {
-        Op::Rename(title) => files.rename(entry, &title).map(written),
-        Op::Favourite(is_favourite) => files
-            .update_sidecar(entry, &mut |sidecar| sidecar.favourite = is_favourite)
-            .map(written),
-        // The cut words its own failures: they come from the trim, the check or the swap.
-        Op::Cut(plan) => return files.cut(entry, &plan).map(written),
-        Op::Label(label) => labelled(entry, Some(label)).map(written),
-        Op::Overlay(overlay) => {
-            let given = overlay.as_ref().map(|own| files.give_films(entry, &own.films));
-            given.unwrap_or(Ok(())).and_then(|()| {
-                let change = &mut |sidecar: &mut Sidecar| {
-                    sidecar.overlay = overlay.as_deref().cloned();
-                };
-                files.update_sidecar(entry, change).map(written)
-            })
-        }
-        Op::Films(gone) => files.remove_films(entry, &gone).map(written),
-        Op::RemoveInput => files.remove_input(entry).map(written),
-        Op::Delete(label) => labelled(entry, label)
-            .and_then(|entry| files.delete(std::slice::from_ref(&entry), Trigger::Owner))
-            .map(Written::Deleted),
-    };
-    result.map_err(|error| write_sentence(&error))
 }
 
 /// The plain reason a write to a clip's files failed (UW-03).

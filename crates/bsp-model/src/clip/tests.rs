@@ -122,6 +122,7 @@ fn sidecar_round_trips() {
         }),
         brought_back: true,
         moved_from: vec![crate::addon::AddonId::cloud_s3()],
+        interrupted: Some(super::Interrupted::Before),
         input_removed: true,
         ext: [("league/match".to_owned(), "gaF4AQ==".to_owned())].into(),
         collections: vec![CollectionId::from_u128(9), CollectionId::from_u128(4)],
@@ -162,7 +163,7 @@ fn a_file_without_the_newer_fields_loads_and_names_none_of_them() {
     // What a clip does not have it does not name, so its file keeps the older versions' shape.
     let newer =
         ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "input_removed"];
-    for field in newer.into_iter().chain(["collections", "began", "films"]) {
+    for field in newer.into_iter().chain(["collections", "began", "films", "interrupted"]) {
         assert!(!json.contains(field), "{field}: {json}");
     }
 }

@@ -132,6 +132,7 @@
     "bad_title": "El título no tiene caracteres válidos para un archivo.",
     "no_copy": "No hay una copia que respalde su video, así que se queda.",
     "kept": "Windows conservó sus archivos; puede que otro programa los tenga abiertos.",
+    "changed": "Su video cambió después de que decidieras eliminarlo, así que el archivo se queda.",
     "lost": "La escritura se detuvo de forma inesperada.",
     "other": "Windows informó: {detail}."
   },
@@ -174,7 +175,8 @@
     "length": "Duración",
     "size": "Tamaño",
     "previous": "Clip anterior",
-    "next": "Clip siguiente"
+    "next": "Clip siguiente",
+    "both_versions": "Backspin se interrumpió mientras cambiaba el clip, así que se conservan las dos versiones. Elimina la que no quieras."
   },
   "delete": {
     "one": {

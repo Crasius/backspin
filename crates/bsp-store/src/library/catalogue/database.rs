@@ -10,7 +10,8 @@
 //!   (`crate::AppPaths::catalogue_file`), so a program of an older version that still runs keeps
 //!   its own and neither misreads the other's.
 //! - **The catalogue of 0.8.0** ([`BEFORE`]) held one thing that is nowhere else: the renames that were
-//!   under way. A look ends those whose program died, and then the file goes ([`end_before`]).
+//!   under way. A look ends those whose program died, and then the file goes ([`end_before`]). One with a
+//!   rename that nobody can end, or that is damaged, stays: a drive that is out may have the clip.
 //! - **A damaged file**, or one that is no catalogue, is deleted and made anew, both under the mutex.
 //!   Windows refuses the delete while any process has it open. Then this process does without a
 //!   catalogue for this question ([`super::Catalogue`], Without a catalogue), and whoever asks next
@@ -25,7 +26,7 @@ use std::time::Duration;
 use bsp_model::ids::ClipId;
 use bsp_sqlite::{Access, Database, Error, Row};
 
-use super::super::proven;
+use super::super::{ScanNote, ScanProblem, proven};
 use super::{names, rows};
 use crate::platform::HeldMutex;
 
@@ -154,28 +155,26 @@ fn open_whole(path: &Path) -> Result<Database, Error> {
 }
 
 /// Ends the renames that the catalogue of 0.8.0 beside the one at `path` says are under way, and
-/// deletes it once there is none. A clip whose folder is away, or that a program has, waits for the
-/// next look, and so does a file that somebody has open.
-pub(super) fn end_before(path: &Path) {
+/// deletes it once there is none (module doc). Those that wait for a later look are returned.
+pub(super) fn end_before(path: &Path) -> Vec<ScanNote> {
     let before = path.with_file_name(BEFORE);
     if !before.exists() {
-        return;
+        return Vec::new();
     }
-    match end_renames_in(&before) {
-        Ok(false) => {}
-        Err(error) if !error.is_damaged() => {
-            tracing::warn!("The library's catalogue of before: {error}");
+    let ended = end_renames_in(&before).map_err(io::Error::other).and_then(|left| {
+        if left.is_empty() {
+            remove(&before)?;
         }
-        Ok(true) | Err(_) => {
-            if let Err(error) = remove(&before) {
-                tracing::warn!("The library's catalogue of before stays for now: {error}");
-            }
-        }
-    }
+        Ok(left)
+    });
+    ended.unwrap_or_else(|error| {
+        tracing::warn!("The library's catalogue of before stays for now: {error}");
+        Vec::new()
+    })
 }
 
-/// Ends the renames in the catalogue at `path`; whether none is left.
-fn end_renames_in(path: &Path) -> Result<bool, Error> {
+/// Ends the renames in the catalogue at `path`; those that nobody can end now.
+fn end_renames_in(path: &Path) -> Result<Vec<ScanNote>, Error> {
     let database = Database::open(path, Access::Write, BUSY)?;
     let mut under_way: Vec<(ClipId, PathBuf, PathBuf)> = Vec::new();
     database.prepare("SELECT id, was, becomes FROM renames")?.rows(&[], |row| {
@@ -183,19 +182,20 @@ fn end_renames_in(path: &Path) -> Result<bool, Error> {
         under_way.extend(rows::id(row, 0).map(|clip| (clip, path(1), path(2))));
         Ok::<(), Error>(())
     })?;
-    let mut is_over = true;
+    let mut left = Vec::new();
     for (clip, was, becomes) in under_way {
-        let ended = proven::end_rename_of(clip, &was, &becomes).unwrap_or_else(|error| {
-            tracing::warn!("The rename of clip {clip} waits for the next look: {error}");
-            false
-        });
-        if ended {
-            let own = "DELETE FROM renames WHERE id = ?1";
-            database.prepare(own)?.run(&[rows::blob(clip).as_slice().into()])?;
-        }
-        is_over &= ended;
+        let why = match proven::end_rename_of(clip, &was, &becomes) {
+            Ok(true) => {
+                let own = "DELETE FROM renames WHERE id = ?1";
+                database.prepare(own)?.run(&[rows::blob(clip).as_slice().into()])?;
+                continue;
+            }
+            Ok(false) => format!("the rename to {} waits for its files", becomes.display()),
+            Err(error) => error.to_string(),
+        };
+        left.push(ScanNote { path: was, problem: ScanProblem::Unreadable(why) });
     }
-    Ok(is_over)
+    Ok(left)
 }
 
 /// Deletes the catalogue at `path` with its journal; fails while anybody has it open.

@@ -24,7 +24,8 @@
 //!
 //! **Nobody's step hides another's.** A writer notes the catalogue's last step, reads the disk and
 //! writes the row; when somebody else wrote the row in between, it reads the disk again. So the
-//! last row written was read after every write before it, whoever was faster. **No file is touched
+//! last row written was read after every write before it, whoever was faster. A step of a clip whose files are
+//! as they were counts as well: they may have been others in between, and somebody has read those. **No file is touched
 //! inside a transaction**: a drive that has to wake up holds nobody else up.
 //!
 //! **A picture is no news.** What a clip's picture was made for is in its row, so the one pass that
@@ -39,8 +40,9 @@
 //! ([`Catalogue::look`]) lists the folders and reads the clips whose files are not as their rows
 //! say. The app looks at its start and each time its window gets the focus. What a listing cannot
 //! tell is a file that was replaced by one of the same length and the same time to 100 ns, as a
-//! restored backup may be; deleting the catalogue's file reads everything anew. Every look rings the
-//! bells, also one that found nothing: a writer may have died between its step and its ring.
+//! restored backup may be; deleting the catalogue's file reads everything anew. Every look that comes to
+//! its end rings the bells, also one that found nothing: a writer may have died between its step and its
+//! ring.
 //!
 //! **A folder that is away** (its drive is out) keeps its rows, and none of them is the library's
 //! until it is back (`rows::Shelf`). Another volume under the same letter is another place with rows
@@ -54,8 +56,8 @@
 //! anew because another program has it open, the answer to that question comes from the files
 //! themselves. Nothing is concluded from it: the next question tries the catalogue again. A look or a
 //! step that failed is made up for by a look before the next reading, and as long as that fails too,
-//! each reading is of the files. No process keeps a catalogue of its own, which nobody else would
-//! see.
+//! each reading is of the files. Such a look rings nobody, for who hears it would only fail again. No process
+//! keeps a catalogue of its own, which nobody else would see.
 //!
 //! # Bounds
 //! The file takes about 1.5 KB for a clip, also for those of clips folders and drives of before. In
@@ -228,10 +230,13 @@ impl Catalogue {
 
     /// [`Self::look`] with all it found; `None` when it did not come to its end.
     fn looked(&self) -> Option<look::Look> {
-        database::end_before(&self.file);
-        let look = look::at_folders(self);
+        let mut left = database::end_before(&self.file);
+        let mut look = look::at_folders(self);
         lock(&self.hold).is_behind = look.is_none();
-        bell::ring(&self.file);
+        if let Some(look) = &mut look {
+            look.notes.append(&mut left);
+            bell::ring(&self.file);
+        }
         look
     }
 
@@ -299,14 +304,6 @@ impl Catalogue {
             None => Ok(None),
         };
         self.with(|own| own.read(find))?
-    }
-
-    /// The videos that say they are the clip `id` beside the one at `at`, as far as the catalogue knows
-    /// them: somebody copied its files. None when the one at `at` is not known.
-    pub(super) fn copies(&self, id: ClipId, at: &Path) -> Vec<PathBuf> {
-        let known = self.rows_of(id).unwrap_or_default().into_iter().map(|own| own.video_path);
-        let (own, others): (Vec<_>, Vec<_>) = known.partition(|own| Name::of(own) == Name::of(at));
-        if own.is_empty() { own } else { others }
     }
 
     /// The clip `id` as the disk has it now, which had its video at `at` when somebody said so. `None`
@@ -389,7 +386,7 @@ impl Catalogue {
         let mut stored = Vec::new();
         let roots = self.roots();
         for root in roots.iter() {
-            let place = listing::of_root(root, &roots, notes);
+            let place = listing::of_root(root, &roots, (notes, &mut Vec::new()));
             let Found::Here { folders, .. } = place else { continue };
             let under = Under::of(&root.path);
             for folder in folders {

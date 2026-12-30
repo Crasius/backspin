@@ -26,6 +26,7 @@
 //! The delete is a seam ([`Delete`]): [`delete_for_good`] in the app and the walkthroughs, a
 //! refusal in a shot start (`crate::shot`).
 
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -200,11 +201,9 @@ impl Retention {
             self.run = Run::Done;
             return;
         }
-        let going: Vec<ClipEntry> = entries
-            .iter()
-            .filter(|entry| plan.remove.iter().any(|removal| removal.id == entry.id))
-            .cloned()
-            .collect();
+        let chosen: HashSet<ClipId> = plan.remove.iter().map(|removal| removal.id).collect();
+        let going: Vec<ClipEntry> =
+            entries.iter().filter(|entry| chosen.contains(&entry.id)).cloned().collect();
         let (delete, library) = (self.delete, Arc::clone(library));
         let rule = rule(&plan, storage.max_age_days);
         let limits = Limits { usable: addons.clone(), moving, rule };
@@ -262,8 +261,8 @@ fn report(
         }
     };
     let mut lines = Vec::new();
-    let went = |id: &ClipId| done.deleted.contains(id);
-    let removed = plan.remove.iter().filter(|removal| went(&removal.id));
+    let went: HashSet<ClipId> = done.deleted.iter().copied().collect();
+    let removed = plan.remove.iter().filter(|removal| went.contains(&removal.id));
     let (mut old, mut over, mut freed) = (0_usize, 0_usize, ByteSize::default());
     for removal in removed {
         match removal.reason {

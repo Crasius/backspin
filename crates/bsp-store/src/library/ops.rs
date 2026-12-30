@@ -29,6 +29,7 @@ use bsp_model::clip::{Sidecar, clip_file_stem, file_name_chars, tags};
 use bsp_model::time::WallTime;
 
 pub use name::ClipName;
+pub(super) use name::claim;
 pub use remote::{Beside, add_remote};
 pub use rename::rename;
 

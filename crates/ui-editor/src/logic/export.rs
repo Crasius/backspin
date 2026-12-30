@@ -130,6 +130,7 @@ impl ExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ..source.clone()
         };
@@ -178,6 +179,7 @@ impl ExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ..source.clone()
         };
@@ -235,6 +237,7 @@ impl OverlayExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             // Burnt in (module doc).
             overlay: Some(InputOverlay { on: false, films: Films::default(), ..overlay.clone() }),
@@ -431,6 +434,7 @@ pub(crate) mod tests {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),

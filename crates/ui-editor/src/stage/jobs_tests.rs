@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use bsp_media::test_support::{TempDir, write_clip};
 use bsp_model::clip::overlay::Place;
 use bsp_model::clip::overlay::films::{Entry, Film, FilmId, Films, Source as Kind};
-use bsp_model::clip::{AudioTrackKind, ClipKind};
+use bsp_model::clip::{AudioTrackKind, ClipKind, InputOverlay};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library::films::film_path;

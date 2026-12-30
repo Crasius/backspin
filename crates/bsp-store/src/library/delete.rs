@@ -3,11 +3,11 @@
 //!
 //! A file goes through the handle that proved it ([`super::HeldFile`]), without a dialog, so
 //! retention at start and every delete of the user run the same path, and nothing asks
-//! here; the user's question is the app's. A clip's files go together or not at all: when one of
-//! them cannot be deleted (another program holds it open without sharing the delete, no access) the
-//! clip stays whole and is reported in [`DeleteOutcome::kept`] with the reason; nothing retries it.
-//! On a drive that keeps a file until a player closes it, the check after the delete reports it
-//! the same way.
+//! here; the user's question is the app's. When one of a clip's files cannot be deleted (another
+//! program holds it open without sharing the delete, no access) none of them goes: the clip stays
+//! whole and is reported in [`DeleteOutcome::kept`] with the reason; nothing retries it. Only a program
+//! that dies while it deletes may leave a part of what the user gave up: the video goes first. On a
+//! drive that keeps a file until a player closes it, the check after the delete reports it the same way.
 //!
 //! Its picture ([`super::picture`]) and its input track ([`super::input`]) go with it. One that
 //! somebody holds does not keep the clip, since neither alone is a clip, and the log names it. A film
@@ -27,11 +27,11 @@
 //! clip's lock that the files are the clip's ([`super::HeldClip`]), and what goes is decided from what
 //! they say then. Another clip's stay, and so does everything nobody can tell anything about.
 //!
-//! What the user deletes is the clip, whatever its name is by then: a program may have renamed it since
-//! they saw it. So it is looked for by its id where its files are not, and only one that is nowhere
-//! counts as deleted. Under another name it goes only when it is that one for sure: its video is the
-//! one they saw, by its size and its time, and no copy of its files that somebody made. Else it stays,
-//! for the one they meant may be gone and this one the last there is.
+//! What the user deletes is the very video they saw when they said so ([`Chosen`]): its volume and its
+//! number there, its length and its last write. Path and id only say where to look for it, for a program may
+//! have renamed the clip since, and somebody may have copied its files, id and all. Whatever a look
+//! finds in between, another file stays, and the user hears that the clip changed: the one they meant
+//! may be gone and this one the last there is. Only a clip that is nowhere counts as deleted.
 //!
 //! Whoever deletes on a decision made earlier, over entries in memory, is asked again under the same
 //! lock ([`delete_clips_if`]): the storage limits, an add-on after an upload, a move to a folder.
@@ -56,8 +56,10 @@ use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
 use super::catalogue::Catalogue;
-use super::proven::{HeldClip, HeldFile, NotProven};
+use super::proven::{FileIdentity, HeldClip, HeldFile, NotProven, Noted};
+use super::scan::of_video;
 use super::{ClipEntry, films, input, ops, picture};
+use crate::platform;
 
 /// What [`delete_clips`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -167,37 +169,73 @@ impl Removes {
     }
 }
 
-/// Deletes the entries' files for good, without a dialog (module doc); a clip that stays is in
-/// `kept`.
-pub fn delete_clips(
-    library: &Catalogue,
-    entries: &[ClipEntry],
-    trigger: Trigger<'_>,
-) -> DeleteOutcome {
-    delete_each(library, entries, trigger, |entry, was_at| match find(library, entry)? {
+/// A clip the user chose to delete, and the very file its video was then (module doc, Whose the files
+/// are).
+#[derive(Clone, Debug)]
+pub struct Chosen {
+    entry: ClipEntry,
+    /// `None` when no file was there, or another one than the user saw.
+    video: Option<(FileIdentity, Noted)>,
+}
+
+impl Chosen {
+    /// The clip of `entry` as the user sees it now. Asks the file who it is, so it is called on a worker,
+    /// at once when the user chose and not when the delete's turn comes.
+    pub fn now(entry: ClipEntry) -> Self {
+        let ask = || -> io::Result<Option<(FileIdentity, Noted)>> {
+            let file = platform::open_to_ask(&entry.video_path)?;
+            let is_seen = of_video(&file.metadata()?) == (entry.size, entry.modified);
+            Ok(is_seen.then_some((FileIdentity::of(&file)?, Noted::of(&file)?)))
+        };
+        // The delete says why the clip stays.
+        let video = ask().ok().flatten();
+        Self { entry, video }
+    }
+
+    pub const fn entry(&self) -> &ClipEntry {
+        &self.entry
+    }
+
+    /// Whether `clip` is the one that was chosen, as its files are now.
+    fn is(&self, clip: &HeldClip) -> bool {
+        let is_there = clip.entry.video_path == self.entry.video_path;
+        match (&self.video, &clip.video) {
+            // Only on a copy, then and now.
+            (None, None) => is_there,
+            (Some((identity, noted)), Some(now)) => {
+                // Without a lasting number nobody can tell a renamed file from its copy.
+                let is_sure = is_there || matches!(identity, FileIdentity::Number { .. });
+                is_sure
+                    && now.identity().is_ok_and(|now| now == *identity)
+                    && Noted::of(now.file()).is_ok_and(|now| now == *noted)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Deletes the files of the clips the user `chose` for good, without a dialog (module doc); a clip that
+/// stays is in `kept`.
+pub fn delete_clips(library: &Catalogue, chose: &[Chosen], trigger: Trigger<'_>) -> DeleteOutcome {
+    let delete = |chosen: &Chosen, was_at: &mut PathBuf| match find(library, chosen)? {
         Some(clip) => {
             was_at.clone_from(&clip.entry().video_path);
             delete_clip(clip, trigger)
         }
         None => Ok(Removes::WholeClip),
-    })
+    };
+    delete_each(library, (chose, Chosen::entry), trigger, delete)
 }
 
-/// The clip of `entry` where it is now, held; `None` when it is nowhere (module doc, Whose the files
-/// are).
-fn find(library: &Catalogue, entry: &ClipEntry) -> Result<Option<HeldClip>, KeptReason> {
-    // Before a look forgets the one that was seen.
-    let copies = library.copies(entry.id, &entry.video_path);
+/// The clip that was `chosen` where it is now, held; `None` when it is nowhere (module doc, Whose the
+/// files are).
+fn find(library: &Catalogue, chosen: &Chosen) -> Result<Option<HeldClip>, KeptReason> {
+    let entry = &chosen.entry;
     let mut at = entry.video_path.clone();
     loop {
         let why = match HeldClip::of(entry.id, &at) {
-            Ok(clip) if at == entry.video_path => return Ok(Some(clip)),
-            // Under another name (module doc).
-            Ok(clip) => {
-                let is_it = (clip.entry.size, clip.entry.modified) == (entry.size, entry.modified);
-                let is_a_copy = copies.contains(&at) || !library.copies(entry.id, &at).is_empty();
-                return if is_it && !is_a_copy { Ok(Some(clip)) } else { Err(KeptReason::Changed) };
-            }
+            Ok(clip) if chosen.is(&clip) => return Ok(Some(clip)),
+            Ok(_) => return Err(KeptReason::Changed),
             Err(why @ NotProven::CannotTell(_)) => return Err(why.into()),
             Err(why) => why,
         };
@@ -218,10 +256,11 @@ pub fn delete_clips_if(
     trigger: Trigger<'_>,
     still: &dyn Fn(&ClipEntry, &HeldClip) -> bool,
 ) -> DeleteOutcome {
-    delete_each(library, entries, trigger, |seen, _was_at| {
+    let delete = |seen: &ClipEntry, _: &mut PathBuf| {
         let clip = HeldClip::of(seen.id, &seen.video_path)?;
         if still(seen, &clip) { delete_clip(clip, trigger) } else { Err(KeptReason::Changed) }
-    })
+    };
+    delete_each(library, (entries, |own| own), trigger, delete)
 }
 
 impl From<NotProven> for KeptReason {
@@ -233,22 +272,27 @@ impl From<NotProven> for KeptReason {
     }
 }
 
-/// Deletes each of `entries` through `delete`, which says what it removed and where the clip was, with
-/// the log's lines.
-fn delete_each(
+/// Deletes each of `clips`, whose entry `entry_of` has, through `delete`, which says what it removed and
+/// where the clip was, with the log's lines.
+fn delete_each<C>(
     library: &Catalogue,
-    entries: &[ClipEntry],
+    (clips, entry_of): (&[C], fn(&C) -> &ClipEntry),
     trigger: Trigger<'_>,
-    mut delete: impl FnMut(&ClipEntry, &mut PathBuf) -> Result<Removes, KeptReason>,
+    mut delete: impl FnMut(&C, &mut PathBuf) -> Result<Removes, KeptReason>,
 ) -> DeleteOutcome {
     if trigger != Trigger::OwnerSelection {
-        let size = entries.iter().fold(ByteSize::ZERO, |sum, entry| sum.saturating_add(entry.size));
-        log_delete_summary(entries.len(), size, trigger);
+        let sizes = clips.iter().map(|own| entry_of(own).size);
+        log_delete_summary(
+            clips.len(),
+            sizes.fold(ByteSize::ZERO, ByteSize::saturating_add),
+            trigger,
+        );
     }
     let mut outcome = DeleteOutcome::default();
-    for entry in entries {
+    for clip in clips {
+        let entry = entry_of(clip);
         let mut was_at = entry.video_path.clone();
-        let deleted = delete(entry, &mut was_at);
+        let deleted = delete(clip, &mut was_at);
         library.step(&[&entry.video_path, &was_at]);
         match deleted {
             Ok(Removes::VideoOnly) => {
@@ -384,6 +428,11 @@ mod tests {
         .unwrap()
     }
 
+    /// The user chooses `entry` now.
+    fn chosen(entry: &ClipEntry) -> [Chosen; 1] {
+        [Chosen::now(entry.clone())]
+    }
+
     /// Opens `path` the way a program that shares nothing does: Windows refuses its delete.
     fn held_open(path: &Path) -> fs::File {
         fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
@@ -399,11 +448,8 @@ mod tests {
             (picture::picture_path(&entry.video_path), input::input_path(&entry.video_path));
         fs::write(&picture, b"jpeg").unwrap();
         fs::write(&track, b"BSPI").unwrap();
-        let outcome = delete_clips(
-            &Catalogue::of(&scratch.paths()),
-            std::slice::from_ref(&entry),
-            Trigger::Owner,
-        );
+        let outcome =
+            delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), Trigger::Owner);
         assert_eq!(outcome, DeleteOutcome { deleted: vec![entry.id], kept: vec![] });
         for path in [&entry.video_path, &entry.sidecar_path, &picture, &track] {
             assert!(!path.exists(), "{} is gone", path.display());
@@ -411,11 +457,8 @@ mod tests {
 
         let entry = one_clip(&scratch);
         let held = held_open(&entry.video_path);
-        let outcome = delete_clips(
-            &Catalogue::of(&scratch.paths()),
-            std::slice::from_ref(&entry),
-            Trigger::Owner,
-        );
+        let outcome =
+            delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), Trigger::Owner);
         assert!(matches!(outcome.kept_reason(entry.id), Some(KeptReason::Failed(_))));
         assert!(entry.video_path.exists() && entry.sidecar_path.exists(), "the clip stays whole");
         drop(held);
@@ -433,11 +476,7 @@ mod tests {
             let scratch = Scratch::new("delete-video-only");
             let entry = uploaded_clip(&scratch, true);
             assert_eq!(Removes::of(&entry, trigger), Removes::VideoOnly);
-            let outcome = delete_clips(
-                &Catalogue::of(&scratch.paths()),
-                std::slice::from_ref(&entry),
-                trigger,
-            );
+            let outcome = delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), trigger);
             assert_eq!(outcome.deleted, [entry.id]);
             assert!(!entry.video_path.exists() && entry.sidecar_path.exists(), "{trigger:?}");
             assert!(
@@ -459,8 +498,7 @@ mod tests {
         let entry = uploaded_clip(&scratch, false);
         let keep = Trigger::CopyStays { why: "the user removed it from this PC" };
         assert_eq!(Removes::of(&entry, keep), Removes::Nothing);
-        let outcome =
-            delete_clips(&Catalogue::of(&scratch.paths()), std::slice::from_ref(&entry), keep);
+        let outcome = delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), keep);
         assert!(entry.video_path.exists(), "nothing is touched");
         assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::NoStandingCopy));
         let retention = Trigger::Retention { rule: "" };
@@ -482,11 +520,8 @@ mod tests {
             let scratch = Scratch::new("delete-together");
             let entry = one_clip(&scratch);
             let open = held_open(&entry.video_path.with_extension(held));
-            let outcome = delete_clips(
-                &Catalogue::of(&scratch.paths()),
-                std::slice::from_ref(&entry),
-                Trigger::Owner,
-            );
+            let outcome =
+                delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), Trigger::Owner);
             assert!(matches!(outcome.kept_reason(entry.id), Some(KeptReason::Failed(_))), "{held}");
             drop(open);
             assert_eq!(scan(&Catalogue::of(&scratch.paths())).entries, [entry], "{held}");
@@ -518,11 +553,8 @@ mod tests {
                 .unwrap();
             }
 
-            let outcome = delete_clips(
-                &Catalogue::of(&scratch.paths()),
-                std::slice::from_ref(&entry),
-                Trigger::Owner,
-            );
+            let outcome =
+                delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), Trigger::Owner);
             assert!(
                 matches!(outcome.kept_reason(entry.id), Some(KeptReason::Failed(_))),
                 "the user hears that it stayed: {outcome:?}"
@@ -534,39 +566,70 @@ mod tests {
         }
     }
 
-    /// Regression (Astra, 30 December): a clip was cut and its original had been brought back beside it,
-    /// by hand and so with the same id. The one that was to go went in Explorer first, and the delete
-    /// took the other one: the last there was, and the only one that was whole.
+    /// Regression (Astra, 30 December): a copy of a clip's files, made by hand and so with the same id and
+    /// the same times, lay beside it. The one that was to go went in Explorer first, and the delete took
+    /// the other one, the last there was. A look in between forgot that there had been two.
     #[test]
     fn a_delete_takes_no_other_file_of_the_clip_than_the_one_that_was_chosen() {
-        for (original, has_looked) in
-            [(&b"the whole video"[..], false), (b"the whole video", true), (b"video", false)]
-        {
-            let scratch = Scratch::new("delete-copy");
-            let entry = one_clip(&scratch);
-            let library = Catalogue::of(&scratch.paths());
-            let copy = entry.video_path.with_file_name("b.mp4");
-            // Of the same size it has the same time, too: Explorer copies both.
-            fs::copy(&entry.video_path, &copy).unwrap();
-            fs::copy(&entry.sidecar_path, copy.with_extension("json")).unwrap();
-            if original.len() != 5 {
-                fs::write(&copy, original).unwrap();
-            }
-            assert_eq!(scan(&library).entries, std::slice::from_ref(&entry), "one of the two");
-            fs::remove_file(&entry.video_path).unwrap();
-            fs::remove_file(&entry.sidecar_path).unwrap();
-            if has_looked {
-                library.look();
-            }
+        for original in [&b"the whole video"[..], b"video"] {
+            for has_looked in [false, true] {
+                let scratch = Scratch::new("delete-copy");
+                let entry = one_clip(&scratch);
+                let library = Catalogue::of(&scratch.paths());
+                let copy = entry.video_path.with_file_name("b.mp4");
+                // Explorer copies the time, too.
+                fs::copy(&entry.video_path, &copy).unwrap();
+                fs::copy(&entry.sidecar_path, copy.with_extension("json")).unwrap();
+                if original.len() != 5 {
+                    fs::write(&copy, original).unwrap();
+                }
+                assert_eq!(scan(&library).entries, std::slice::from_ref(&entry), "one of the two");
+                let chose = chosen(&entry);
+                fs::remove_file(&entry.video_path).unwrap();
+                fs::remove_file(&entry.sidecar_path).unwrap();
+                if has_looked {
+                    library.look();
+                }
 
-            let outcome = delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
+                let outcome = delete_clips(&library, &chose, Trigger::Owner);
+                assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::Changed));
+                assert_eq!(fs::read(&copy).unwrap(), original);
+                // The library lists it now, and there it goes.
+                let left = scan(&library).entries;
+                assert_eq!(left.iter().map(|own| &own.video_path).collect::<Vec<_>>(), [&copy]);
+                let outcome = delete_clips(&library, &chosen(&left[0]), Trigger::Owner);
+                assert_eq!((outcome.deleted, copy.exists()), (vec![entry.id], false));
+            }
+        }
+    }
+
+    /// The clip got another name before its delete's turn came: it is the same file. A video that was cut
+    /// or put there since is not the one the user saw, also when it was before they chose.
+    #[test]
+    fn a_delete_follows_the_file_to_another_name_and_takes_no_other_one_in_its_place() {
+        let scratch = Scratch::new("delete-follows");
+        let library = Catalogue::of(&scratch.paths());
+        let entry = one_clip(&scratch);
+        let chose = chosen(&entry);
+        let renamed = rename(&library, &entry, "b").unwrap();
+        assert_eq!(delete_clips(&library, &chose, Trigger::Owner).deleted, [entry.id]);
+        assert!(!renamed.video_path.exists() && !renamed.sidecar_path.exists());
+
+        for is_chosen_first in [true, false] {
+            let entry = one_clip(&scratch);
+            let before = is_chosen_first.then(|| chosen(&entry));
+            let time = fs::metadata(&entry.video_path).unwrap().modified().unwrap();
+            fs::remove_file(&entry.video_path).unwrap();
+            fs::write(&entry.video_path, b"other, longer").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&entry.video_path)
+                .and_then(|own| own.set_modified(time))
+                .unwrap();
+            let chose = before.unwrap_or_else(|| chosen(&entry));
+            let outcome = delete_clips(&library, &chose, Trigger::Owner);
             assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::Changed));
-            assert_eq!(fs::read(&copy).unwrap(), original);
-            // The library lists it now, and there it goes.
-            let left = scan(&library).entries;
-            assert_eq!(left.iter().map(|own| &own.video_path).collect::<Vec<_>>(), [&copy]);
-            assert_eq!(delete_clips(&library, &left, Trigger::Owner).deleted, [entry.id]);
-            assert!(!copy.exists());
+            assert_eq!(fs::read(&entry.video_path).unwrap(), b"other, longer");
         }
     }
 
@@ -582,7 +645,7 @@ mod tests {
             let now = update_sidecar(&Catalogue::of(&scratch.paths()), &seen, |s| s.copies.clear())
                 .unwrap();
             assert_ne!(Removes::of(&seen, trigger), Removes::of(&now, trigger));
-            delete_clips(&Catalogue::of(&scratch.paths()), std::slice::from_ref(&seen), trigger);
+            delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&seen), trigger);
             // An add-on takes no video without a copy; the storage limit takes the clip, not a part.
             assert_eq!(seen.video_path.exists(), seen.sidecar_path.exists(), "{trigger:?}");
         }
@@ -595,11 +658,8 @@ mod tests {
         let picture = picture::picture_path(&entry.video_path);
         fs::write(&picture, b"jpeg").unwrap();
         let held = held_open(&picture);
-        let outcome = delete_clips(
-            &Catalogue::of(&scratch.paths()),
-            std::slice::from_ref(&entry),
-            Trigger::Owner,
-        );
+        let outcome =
+            delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), Trigger::Owner);
         assert_eq!(outcome.deleted, [entry.id], "the clip is gone; only its picture stayed");
         assert!(picture.exists());
         drop(held);
@@ -614,11 +674,8 @@ mod tests {
         let track = input::input_path(&entry.video_path);
         fs::write(&track, b"BSPI").unwrap();
         let held = held_open(&track);
-        let outcome = delete_clips(
-            &Catalogue::of(&scratch.paths()),
-            std::slice::from_ref(&entry),
-            Trigger::Owner,
-        );
+        let outcome =
+            delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), Trigger::Owner);
         assert_eq!(outcome.deleted, [entry.id], "the clip is gone; only its input track stayed");
         drop(held);
         assert!(track.exists());
@@ -627,7 +684,7 @@ mod tests {
         let entry = uploaded_clip(&scratch, true);
         fs::write(&track, b"BSPI").unwrap();
         let retention = Trigger::Retention { rule: "1 older than 30 days" };
-        delete_clips(&Catalogue::of(&scratch.paths()), std::slice::from_ref(&entry), retention);
+        delete_clips(&Catalogue::of(&scratch.paths()), &chosen(&entry), retention);
         assert!(!entry.video_path.exists());
         assert!(track.exists(), "the clip on its copy keeps its input track");
     }
@@ -644,7 +701,8 @@ mod tests {
         let rule = "2 older than 30\u{a0}days";
         let mut outcome = DeleteOutcome::default();
         let lines = captured_log(|| {
-            outcome = delete_clips(&Catalogue::of(&paths), &entries, Trigger::Retention { rule });
+            let chose: Vec<Chosen> = entries.iter().cloned().map(Chosen::now).collect();
+            outcome = delete_clips(&Catalogue::of(&paths), &chose, Trigger::Retention { rule });
         });
         drop(held);
         assert_eq!(outcome.deleted.len(), 1);
@@ -660,7 +718,7 @@ mod tests {
             ]
         );
         let owner = captured_log(|| {
-            delete_clips(&Catalogue::of(&paths), &entries[..1], Trigger::Owner);
+            delete_clips(&Catalogue::of(&paths), &chosen(&entries[0]), Trigger::Owner);
         });
         assert_eq!(owner[0], "INFO Deleting 1 clip (5\u{a0}B) for good: the user deleted them.");
     }
@@ -679,11 +737,7 @@ mod tests {
             // What the Clips page does: the summary once, then each clip on its own.
             log_delete_summary(entries.len(), size, Trigger::Owner);
             for entry in &entries {
-                delete_clips(
-                    &Catalogue::of(&paths),
-                    std::slice::from_ref(entry),
-                    Trigger::OwnerSelection,
-                );
+                delete_clips(&Catalogue::of(&paths), &chosen(entry), Trigger::OwnerSelection);
             }
         });
         assert_eq!(

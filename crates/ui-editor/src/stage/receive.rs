@@ -7,7 +7,7 @@
 use bsp_i18n::{Kept, t};
 use bsp_model::clip::Label;
 use bsp_model::ids::ClipId;
-use bsp_store::library::ClipEntry;
+use bsp_store::library::{ClipEntry, KeptReason};
 use egui::{Context, Id};
 use ui_base::platform::open_folder_action;
 use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
@@ -134,9 +134,12 @@ fn wrote(
             }
             editor.actions.push(EditorAction::Deleted(id));
         }
-        Ok(Written::Deleted(_)) => {
-            // The user's delete keeps a clip only when Windows kept a file of it.
-            let text = t!("changed.kept", open = is_open, title = &title);
+        Ok(Written::Deleted(outcome)) => {
+            let text = if outcome.kept_reason(id) == Some(&KeptReason::Changed) {
+                t!("changed.stayed", open = is_open, title = &title)
+            } else {
+                t!("changed.kept", open = is_open, title = &title)
+            };
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             reopen_unchanged(editor, is_open);
         }

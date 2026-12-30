@@ -73,7 +73,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 pub use delete::{
-    DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
+    Chosen, DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
     delete_clips_if, delete_files, log_delete_summary,
 };
 pub use ops::{
@@ -163,4 +163,7 @@ pub enum ScanProblem {
     VideoMissing,
     /// A second sidecar with an id seen before (a copied clip); the first one by path wins.
     DuplicateId(ClipId),
+    /// Another file has its name in another case, in a folder that tells the two apart. The library shows
+    /// that one.
+    SameName,
 }

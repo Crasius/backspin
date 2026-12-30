@@ -8,7 +8,7 @@ use bsp_i18n::t;
 use super::{ClipName, file_name, file_stem_for, films, is_same_file_name, with_sidecar};
 use crate::at_path;
 use crate::library::catalogue::Catalogue;
-use crate::library::proven::{HeldClip, HeldFile, UnderWay};
+use crate::library::proven::{HeldClip, HeldFile, UnderWay, is_one_file};
 use crate::library::{ClipEntry, input, lock, picture};
 
 /// Sets the title and renames the file pair to it, in the same folder, the input track
@@ -30,8 +30,10 @@ pub fn rename(library: &Catalogue, entry: &ClipEntry, title: &str) -> io::Result
         HeldClip::of(entry.id, &entry.video_path)?;
     // The title is written to it first.
     drop(sidecar);
-    // Windows' names ignore case: the clip has this one already.
-    let has_it = is_same_file_name(&video_path, &now.video_path);
+    // Windows' names ignore case: the clip has this one already. A folder that tells them apart has room
+    // for another clip there.
+    let has_it = is_same_file_name(&video_path, &now.video_path)
+        && is_one_file(&video_path.with_extension("json"), &now.sidecar_path);
     // Held to the end, so no new clip takes the name meanwhile.
     let _name = if has_it {
         None
@@ -46,8 +48,10 @@ pub fn rename(library: &Catalogue, entry: &ClipEntry, title: &str) -> io::Result
         tracing::warn!("The picture does not follow its clip's rename: {error}");
         None
     }));
-    let sidecar =
-        lock::change_file(&now.sidecar_path, now.id, |own| own.title = Some(title.to_owned()))?;
+    let sidecar = lock::change_file(&now.sidecar_path, now.id, |own| {
+        // Under a name of the user's it is a clip like any other.
+        (own.title, own.interrupted) = (Some(title.to_owned()), None);
+    })?;
     let under_way = if has_it {
         None
     } else {

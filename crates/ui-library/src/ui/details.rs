@@ -1,6 +1,7 @@
 //! The details panel: 360 wide at the wall's right, the wall reflowing beside it. "Clip details"
 //! with the clip's favourite star (the toggle every favourite shows, `buttons::favourite`) and the
-//! close button, the clip's picture, its Name (Rename and F2 focus it), what add-ons have to sort it
+//! close button, the clip's picture, a line for one of two versions that both stayed
+//! (`Sidecar::interrupted`), its Name (Rename and F2 focus it), what add-ons have to sort it
 //! by (the group `ORGANISE` in `Place::Details`: its tags), Game, Recorded, Length and Size, what else
 //! add-ons say of it, each part under its title, and at the bottom Previous clip and Next clip.
 //! Every change saves at once through the page's writes; the name when the field is left or Enter is
@@ -134,6 +135,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View
     let mut blocks = |ui: &mut Ui, end: f32| {
         ui.spacing_mut().item_spacing = vec2(0.0, GAP);
         picture_block(ui, page, &entry);
+        if entry.sidecar.interrupted.is_some() {
+            ui.label(
+                egui::RichText::new(t!("details.both_versions"))
+                    .font(TypeRole::Body.font())
+                    .color(theme::palette(ui.ctx()).text_secondary),
+            );
+        }
         name_block(ui, page, &entry);
         added(ui, (page, view), &entry, &sorts);
         facts(ui, end, &entry, (page.offset_minutes, page.today));
@@ -236,7 +244,12 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
         let details = &mut page.state.details;
         let name = t!("details.name");
         let id = ui.make_persistent_id(("text field", name));
-        if details.focus == Some(Focus::Name) {
+        // egui takes the focus from a field in the frame of a click elsewhere, and the click on Rename in
+        // another clip's menu is one: the field has it from the next frame.
+        let is_click = ui.input(|input| input.pointer.any_click());
+        if details.focus == Some(Focus::Name) && is_click {
+            ui.ctx().request_repaint();
+        } else if details.focus == Some(Focus::Name) {
             // Rename and F2 select the whole name, so typing replaces it.
             let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             let all = egui::text::CCursorRange::select_all_str(&details.name);

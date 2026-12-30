@@ -1,6 +1,6 @@
-//! A file's name and its end, changed through the handle that has it open
-//! (`SetFileInformationByHandle`): they happen to the very file that was opened, whatever lies at
-//! its path by then (`crate::library::HeldFile`).
+//! A file's name, changed through the handle that has it open (`SetFileInformationByHandle`), as its end
+//! is ([`set_doomed`]): both happen to the very file that was opened, whatever lies at its path by then
+//! (`crate::library::HeldFile`).
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -10,15 +10,10 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::io::AsRawHandle as _;
 use std::path::{Component, Path, Prefix};
 
-use windows::Win32::Foundation::{
-    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
-};
+pub(crate) use bsp_model::unfinished::set_doomed;
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
-    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_DO_NOT_DELETE,
-    FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
-    FILE_INFO_BY_HANDLE_CLASS, FILE_RENAME_INFO, FileDispositionInfo, FileDispositionInfoEx,
-    FileRenameInfo, SetFileInformationByHandle,
+    FILE_INFO_BY_HANDLE_CLASS, FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
 };
 
 /// Gives the open `file` the name `to` on its own volume, and fails with `AlreadyExists` when
@@ -46,36 +41,6 @@ const _: () = assert!(
     offset_of!(FILE_RENAME_INFO, FileName)
         == offset_of!(FILE_RENAME_INFO, FileNameLength) + size_of::<u32>()
 );
-
-/// Marks the open `file` to go with its last handle, or takes the mark back. Where the file system
-/// can, the name goes with this handle, whoever else has the file open; and a file that is only to
-/// be read goes too, as `std::fs::remove_file` has it.
-pub(crate) fn set_doomed(file: &File, is_doomed: bool) -> io::Result<()> {
-    let flags = if is_doomed {
-        FILE_DISPOSITION_FLAG_DELETE.0
-            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
-            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0
-    } else {
-        FILE_DISPOSITION_FLAG_DO_NOT_DELETE.0
-    };
-    let own = FILE_DISPOSITION_INFO_EX { Flags: FILE_DISPOSITION_INFO_EX_FLAGS(flags) };
-    let done = set(file, FileDispositionInfoEx, (&raw const own).cast(), size_of_val(&own));
-    // A file system that does not know the call, such as FAT or a network share's
-    // [docs: `FILE_DISPOSITION_INFO_EX`].
-    let is_unknown = |error: &io::Error| {
-        let code = error.raw_os_error().map(i32::cast_unsigned);
-        [ERROR_NOT_SUPPORTED, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER]
-            .iter()
-            .any(|own| code == Some(own.0))
-    };
-    match done {
-        Err(error) if is_unknown(&error) => {
-            let own = FILE_DISPOSITION_INFO { DeleteFile: is_doomed };
-            set(file, FileDispositionInfo, (&raw const own).cast(), size_of_val(&own))
-        }
-        done => done,
-    }
-}
 
 /// Sets what `info`, `size` bytes of the kind `class`, says of the open `file`.
 fn set(

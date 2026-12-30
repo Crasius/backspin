@@ -17,11 +17,12 @@
 //! - [`addon`]: an add-on's id and its switch, the only thing the base stores about one.
 //!   A clip's copies on an add-on's targets are in [`clip::copy`].
 //! - [`media_job`]: what is made from clips for an add-on, as the export worker's job.
+//! - [`unfinished`]: a file that is written goes with its program until it is whole.
 //! - `scratch` (feature `test-support`): a test process's word that its files are scratch, which
 //!   the writers that flush to the disk read.
 //!
-//! The crate is platform-neutral except the QPC clock in `platform/`, so its logic tests run
-//! anywhere without a GPU or a display.
+//! The crate is platform-neutral except the QPC clock and [`unfinished`] with their calls in
+//! `platform/`, so its logic tests run anywhere without a GPU or a display.
 
 pub mod addon;
 pub mod clip;
@@ -42,6 +43,8 @@ pub mod scratch;
 pub mod settings;
 pub mod stats;
 pub mod time;
+#[cfg(windows)]
+pub mod unfinished;
 pub mod units;
 
 bsp_i18n::catalog!("en", "de", "es");

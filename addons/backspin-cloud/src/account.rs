@@ -2,10 +2,13 @@
 //!
 //! - **The account is read** (its plan and its space, and the links with it) when Backspin starts,
 //!   when the page opens, when the pointer comes back to the page after a trip to the account's own,
-//!   after what takes or frees space, when a clip's menu opens and the last word is older than
-//!   [`MENU`], every [`ROUND`], and [`SOONEST`] after a read that failed, or as much later as the
-//!   service asks. No read waits for a game: only the uploads that start by themselves do. What
-//!   asks while one is on its way gets one of its own after it.
+//!   when a clip's menu opens and the last word is older than [`MENU`], every [`ROUND`], and
+//!   [`SOONEST`] after a read that failed, or as much later as the service asks. No read waits for a
+//!   game: only the uploads that start by themselves do. What asks while one is on its way gets one of
+//!   its own after it.
+//! - **The space alone is read** after what takes or frees some, at once and then every [`APART`]
+//!   while more follows: thousands of files that go one after another share those reads, because the
+//!   service takes few calls of an account at the same time.
 //! - **The last word is kept** ([`Seen`]): the page shows the plan at once and a clip can be shared
 //!   before any answer. The service still answers each upload and link by the plan as it is. It
 //!   names the user's address, so it goes with the sign-in; whose the copies are stays
@@ -32,6 +35,8 @@ const ROUND: Span = mins(15);
 /// (our own).
 const MENU: Span = mins(1);
 const SOONEST: Span = mins(1);
+/// How far apart the space is read while files come and go (our own).
+const APART: Span = secs(5);
 
 /// What is kept of the account.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -73,6 +78,9 @@ pub struct Visit {
     /// A read is on its way, and another one was asked for since.
     is_reading: bool,
     is_read_due: bool,
+    /// The same for the space alone.
+    is_measuring: bool,
+    is_measure_due: bool,
     /// The reads that failed so far: the next one waits for the last of them.
     failed: u32,
     /// No round reads before this: the last read failed.
@@ -250,9 +258,31 @@ impl Cloud {
         });
     }
 
-    /// What lies there is another size now.
+    /// What lies there is another size now: the space is read again (module doc).
     pub(crate) fn has_changed(&self) {
-        self.look();
+        let is_first = self.visit(|visit| {
+            visit.is_measure_due = true;
+            !std::mem::replace(&mut visit.is_measuring, true)
+        });
+        if is_first {
+            spawn(self.clone().measure());
+        }
+    }
+
+    /// Reads the space as long as it changes.
+    async fn measure(self) -> Result {
+        while self.visit(|visit| std::mem::take(&mut visit.is_measure_due)) {
+            let storage = service::room().await;
+            let account = self.known.read(|known| Some(known.of_user()?.account.clone()));
+            match (account, storage) {
+                (Some(account), Ok(storage)) => self.take(account, storage),
+                // The read of the account says what is wrong, and when to ask again.
+                _ => self.look(),
+            }
+            app::sleep(APART).await?;
+        }
+        self.visit.update(|visit| visit.is_measuring = false);
+        Ok(())
     }
 
     /// A clip's menu opens: it shows what is known, and the service is asked when that is old.

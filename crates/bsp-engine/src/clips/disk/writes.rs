@@ -11,8 +11,8 @@
 //!   ([`Writes::listen`]): the recordings' runs, by numbers no two recordings of the program share.
 //! - **The end** ([`Writes::finish`]). The program waits as long as the disk thread makes a step
 //!   (`super`, A drive that hangs). Nobody hears what is written by then.
-//! - **Bound.** No more results than jobs that were queued ([`DISK_JOBS`], two for each) and
-//!   recordings that ran. At rest none.
+//! - **Bound.** No more results than jobs that were queued ([`DISK_JOBS`](super::DISK_JOBS), two for
+//!   each) and recordings that ran. At rest none.
 
 use std::collections::VecDeque;
 use std::io;

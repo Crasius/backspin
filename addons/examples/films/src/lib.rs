@@ -21,9 +21,9 @@ impl Addon for Films {
 }
 
 /// How long the title stands.
-const TITLE: Span = millis(2_500);
+const TITLE_TIME: Span = millis(2_500);
 /// What is shown around a moment.
-const AROUND: Span = secs(2);
+const AROUND_MOMENT: Span = secs(2);
 
 impl Films {
     /// The clips as they were played, each from two seconds before its first moment to two after
@@ -35,15 +35,13 @@ impl Films {
         let title = stack((picture(first.picture_at(Span(0))), card(display(t!("title")))));
         media::draw("title", (1920, 1080), title.align(Align::Center)).await?;
         let mut film = media::compose(t!("title")).game(&first.game);
-        film = film.cover(media::kept("title"), TITLE);
+        film = film.cover(media::kept("title"), TITLE_TIME);
         for clip in &clips {
-            let at = || clip.moments.iter().map(|moment| moment.at);
-            let from = at().min().map_or(Span(0), |at| (at - AROUND).max(Span(0)));
-            let to = at().max().map_or(clip.length, |at| (at + AROUND).min(clip.length));
-            film = film.part(clip.id, from, to);
+            let (start, end) = played_part(clip);
+            film = film.part(clip.id, start, end);
         }
-        let made = film.progress(&job).make().await?;
-        app::tell_and_open(t!("ready"), Target::Clip { clip: made, at: None });
+        let film_clip = film.progress(&job).make().await?;
+        app::tell_and_open(t!("ready"), Target::Clip { clip: film_clip, at: None });
         Ok(())
     }
 
@@ -65,6 +63,14 @@ impl Films {
         offer.fetched().await?;
         Ok(())
     }
+}
+
+/// From shortly before the clip's first moment to shortly after its last; all of a clip without one.
+fn played_part(clip: &Clip) -> (Span, Span) {
+    let moments = || clip.moments.iter().map(|moment| moment.at);
+    let start = moments().min().map_or(Span(0), |first| (first - AROUND_MOMENT).max(Span(0)));
+    let end = moments().max().map_or(clip.length, |last| (last + AROUND_MOMENT).min(clip.length));
+    (start, end)
 }
 
 backspin::export!(Films);

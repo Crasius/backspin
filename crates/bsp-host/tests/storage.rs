@@ -272,7 +272,9 @@ fn a_yes_to_a_strangers_storage_ends_when_it_may_reach_another_host() {
     let app = place.app(Who::App);
     let to = app.until(|notice| match notice {
         FromHost::AskToSend { to, .. } => Some(to),
-        FromHost::Addons(own) | FromHost::Welcome { addons: own, .. } => {
+        // Its engine runs before the yes too, closed, so the welcome may name it; what waited for a
+        // window is asked right after that.
+        FromHost::Addons(own) => {
             assert!(own.iter().all(|own| own.storage.is_none()), "it goes on without a question");
             None
         }

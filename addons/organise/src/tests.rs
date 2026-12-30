@@ -10,7 +10,7 @@ use backspin::contract::view::{Drop, Kind, On, Value};
 use backspin::test::{Shown, TestApp, clip};
 
 use super::*;
-use crate::tags::MOST;
+use crate::tags::MOST_TAGS;
 
 /// As an earlier Backspin wrote it and the host hands it over: Highlights [Aces, by a rule], Funny.
 const EARLIER: &str = r#"{"version":1,"collections":[
@@ -68,7 +68,7 @@ fn opened(app: &App) -> Id {
 }
 
 fn filed_in(app: &App, clip: ClipId) -> Vec<Id> {
-    app.clip_now(clip).fact::<Filed>().map(|own| own.collections).unwrap_or_default()
+    app.clip_now(clip).fact::<Filed>().map(|filed| filed.collections).unwrap_or_default()
 }
 
 fn ace(tags: &[&str]) -> Clip {
@@ -101,14 +101,14 @@ fn what_the_user_had_is_there_from_the_first_start_on() {
 fn a_file_that_cannot_be_read_says_why_and_nothing_is_written_over_it() {
     let unread = serde_json::json!({ "unread": "access denied" });
     let mut app = App::before(|app| app.saved_before("Shelf", &unread));
-    let one = app.clip(clip("cs2"));
+    let clip_id = app.clip(clip("cs2"));
     let why = "Could not read your collections, so they cannot change now: access denied";
     assert_eq!(app.warned(), [why]);
     rail(&mut app).click("New collection (Ctrl+N)");
     assert_eq!(app.warned()[1], "Your collections cannot change until they are read.");
     // Without a menu the list takes no new line, and "Save as collection" rests with it.
     assert_eq!(rail(&mut app).tree().look.menu, []);
-    app.pick("Add to collection…", [one]);
+    app.pick("Add to collection…", [clip_id]);
     assert!(!app.holds(|op| matches!(op, Op::Sheet { .. } | Op::Save { .. })));
 
     let damaged = serde_json::json!({ "is_damaged": true });
@@ -126,8 +126,8 @@ fn a_new_collection_is_shown_and_asks_for_its_name() {
     let id = opened(&app);
     let mut rail = rail(&mut app);
     let asks = |rail: &Shown<'_, Organise>, key: Id| {
-        let line = rail.tree().children.iter().find(|own| own.key == key.to_string());
-        line.is_some_and(|own| own.look.is_renaming)
+        let line = rail.tree().children.iter().find(|line| line.key == key.to_string());
+        line.is_some_and(|line| line.look.is_renaming)
     };
     assert!(asks(&rail, id));
     rail.does("New collection", On::Rename, Value::Text("Aces".into()));
@@ -157,13 +157,13 @@ fn collections_that_were_not_written_stay_and_the_user_is_warned() {
 #[test]
 fn the_player_opens_with_the_details_of_the_clip_again() {
     let mut app = app();
-    let one = app.clip(clip("cs2"));
-    app.player_details(one).click("Find or create a tag");
-    app.player_details(one).change(On::Submit, Value::Text("ace".into()));
-    assert_eq!(app.clip_now(one).tags, ["ace"]);
+    let clip_id = app.clip(clip("cs2"));
+    app.player_details(clip_id).click("Find or create a tag");
+    app.player_details(clip_id).change(On::Submit, Value::Text("ace".into()));
+    assert_eq!(app.clip_now(clip_id).tags, ["ace"]);
     let stands = |app: &mut App| {
-        let details = app.player_details(one);
-        let has_undo = details.tree().tools.iter().any(|own| own.kind != Kind::Nothing);
+        let details = app.player_details(clip_id);
+        let has_undo = details.tree().tools.iter().any(|tool| tool.kind != Kind::Nothing);
         (details.sees("Done"), has_undo)
     };
     assert_eq!(stands(&mut app), (true, true), "the list and Undo, whatever is drawn again");
@@ -176,24 +176,24 @@ fn the_player_opens_with_the_details_of_the_clip_again() {
 #[test]
 fn what_changes_a_clip_from_its_menu_says_so() {
     let setup = app().setup();
-    let mut entries = setup.contributions.iter().filter(|own| own.place == Place::ClipMenu);
-    assert!(entries.all(|own| own.changes_clip));
+    let mut entries = setup.contributions.iter().filter(|entry| entry.place == Place::ClipMenu);
+    assert!(entries.all(|entry| entry.changes_clip));
 }
 
 #[test]
 fn clips_are_dropped_on_a_collection_and_moved_out_of_another() {
     let mut app = app();
-    let (one, two) = (app.clip(clip("cs2")), app.clip(clip("cs2")));
+    let (first, second) = (app.clip(clip("cs2")), app.clip(clip("cs2")));
     let says = rail(&mut app).node("Aces").look.takes.clone().unwrap();
     assert_eq!(says.clips.one, "Add 1 clip to Highlights / Aces");
     assert_eq!(says.moves.many.replace("{count}", "3"), "Move 3 clips to Highlights / Aces");
-    rail(&mut app).drop_clips("Funny", [one, two]);
+    rail(&mut app).drop_clips("Funny", [first, second]);
     assert_eq!(count(&mut app, "Funny"), both(2));
-    assert_eq!(filed_in(&app, one), [FUNNY]);
+    assert_eq!(filed_in(&app, first), [FUNNY]);
     let writes = app.did().iter().filter(|op| matches!(op, Op::Clips(ClipOp::SetFacts { .. })));
     assert_eq!(writes.count(), 1, "one change for all of them");
 
-    let moved = Drop { clips: vec![one], from: Some(FUNNY.to_string()), ..Drop::default() };
+    let moved = Drop { clips: vec![first], from: Some(FUNNY.to_string()), ..Drop::default() };
     rail(&mut app).does("Highlights", On::Drop, Value::Drop(moved));
     assert_eq!(count(&mut app, "Funny"), both(1));
     assert_eq!(count(&mut app, "Highlights"), both(1));
@@ -221,8 +221,8 @@ fn collections_are_put_in_order_and_into_each_other() {
 #[test]
 fn a_collection_goes_only_when_the_user_says_so_and_its_clips_stay() {
     let mut app = app();
-    let one = app.clip(clip("cs2"));
-    rail(&mut app).drop_clips("Highlights", [one]);
+    let clip_id = app.clip(clip("cs2"));
+    rail(&mut app).drop_clips("Highlights", [clip_id]);
     rail(&mut app).click_in("Highlights", "Delete");
     let asked = app.did().iter().find_map(|op| match op {
         Op::Confirm { title, text, .. } => Some((title.as_str(), text.as_str())),
@@ -233,8 +233,8 @@ fn a_collection_goes_only_when_the_user_says_so_and_its_clips_stay() {
     assert!(!rail(&mut app).sees("Highlights") && !rail(&mut app).sees("Aces"));
 
     // The id of the deleted one leaves the clip when it is filed next.
-    rail(&mut app).drop_clips("Funny", [one]);
-    assert_eq!(filed_in(&app, one), [FUNNY]);
+    rail(&mut app).drop_clips("Funny", [clip_id]);
+    assert_eq!(filed_in(&app, clip_id), [FUNNY]);
 
     app.says_no();
     rail(&mut app).click_in("Funny", "Delete");
@@ -244,15 +244,15 @@ fn a_collection_goes_only_when_the_user_says_so_and_its_clips_stay() {
 #[test]
 fn a_selection_is_added_while_typing() {
     let mut app = app();
-    let (one, two) = (app.clip(ace(&["best"])), app.clip(clip("cs2")));
-    app.fact(two, "test", &Filed { collections: vec![FUNNY] });
-    app.pick("Add to collection…", [one, two]);
+    let (first, second) = (app.clip(ace(&["best"])), app.clip(clip("cs2")));
+    app.fact(second, "test", &Filed { collections: vec![FUNNY] });
+    app.pick("Add to collection…", [first, second]);
     let mut sheet = app.sheet();
     let row = |row: &&PickRow| {
         let label = format!("{}{}", row.path, row.label);
         (label, row.group.clone(), row.is_on, row.detail.clone(), row.hint.clone())
     };
-    let is = |label: &str, group: &str, is_on, detail: &str, hint: &str| {
+    let expected = |label: &str, group: &str, is_on, detail: &str, hint: &str| {
         (label.to_owned(), group.to_owned(), is_on, detail.to_owned(), hint.to_owned())
     };
     let by_rule = "Some of these clips are in it by its rule already";
@@ -260,9 +260,9 @@ fn a_selection_is_added_while_typing() {
     assert_eq!(
         rows,
         [
-            is("Funny", "Recent", None, "1 of 2", ""),
-            is("Highlights / Aces", "", Some(false), "", by_rule),
-            is("Highlights", "", Some(false), "", ""),
+            expected("Funny", "Recent", None, "1 of 2", ""),
+            expected("Highlights / Aces", "", Some(false), "", by_rule),
+            expected("Highlights", "", Some(false), "", ""),
         ]
     );
     sheet.picks("Funny", true);
@@ -281,8 +281,9 @@ fn the_filter_of_the_wall_is_kept_as_rules_and_changed_by_its_words() {
     app.clip(ace(&["best"]));
     app.clip(ace(&[]));
     app.clip(clip("valorant"));
-    let shown = Some(FUNNY.to_string());
-    let filter = WallFilter { game: Some("cs2".into()), shown, ..WallFilter::default() };
+    let shown_collection = Some(FUNNY.to_string());
+    let filter =
+        WallFilter { game: Some("cs2".into()), shown: shown_collection, ..WallFilter::default() };
     app.use_tool("Save as collection", filter, []);
     let id = opened(&app);
     assert_eq!(rail(&mut app).node("Funny").children.len(), 1, "in the one the wall showed");
@@ -322,9 +323,9 @@ fn the_rules_read_as_one_sentence_in_german_too() {
 #[test]
 fn a_collection_can_leave_out_what_is_inside_it() {
     let mut app = app();
-    let one = app.clip(clip("cs2"));
+    let clip_id = app.clip(clip("cs2"));
     app.clip(ace(&["best"]));
-    rail(&mut app).drop_clips("Highlights", [one]);
+    rail(&mut app).drop_clips("Highlights", [clip_id]);
     let include = "Include sub-collections";
     head(&mut app, HIGHLIGHTS).does(include, On::Change, Value::Bool(false));
     let alone = ("2".to_owned(), 1);
@@ -339,32 +340,32 @@ fn a_collection_can_leave_out_what_is_inside_it() {
 #[test]
 fn a_clip_gets_tags_in_one_spelling_and_a_selection_in_one_go() {
     let mut app = App::new();
-    let one = app.clip(clip("cs2"));
-    let two = app.clip(Clip { tags: vec!["funny".into()], ..clip("cs2") });
-    app.pick("Add tag", [one]);
-    assert!(app.did().iter().any(|op| matches!(op, Op::Open(Target::Details(id)) if *id == one)));
-    let mut panel = app.clip_details(one);
+    let first = app.clip(clip("cs2"));
+    let second = app.clip(Clip { tags: vec!["funny".into()], ..clip("cs2") });
+    app.pick("Add tag", [first]);
+    assert!(app.did().iter().any(|op| matches!(op, Op::Open(Target::Details(id)) if *id == first)));
+    let mut panel = app.clip_details(first);
     panel.change(On::Submit, Value::Text("Ace Attempt".into())).click("funny");
-    assert_eq!(app.clip_now(one).tags, ["ace-attempt", "funny"]);
-    app.clip_details(one).change(On::Remove, Value::Text("ace-attempt".into()));
-    assert_eq!(app.clip_now(one).tags, ["funny"]);
+    assert_eq!(app.clip_now(first).tags, ["ace-attempt", "funny"]);
+    app.clip_details(first).change(On::Remove, Value::Text("ace-attempt".into()));
+    assert_eq!(app.clip_now(first).tags, ["funny"]);
 
-    app.pick("Add tag", [one, two]);
+    app.pick("Add tag", [first, second]);
     assert!(app.sheet().rows().is_empty(), "both have the only one");
     app.sheet().does("", On::Submit, Value::Text("For Video".into()));
-    assert_eq!(app.clip_now(two).tags, ["funny", "for-video"]);
+    assert_eq!(app.clip_now(second).tags, ["funny", "for-video"]);
     assert!(!app.holds(|op| matches!(op, Op::Sheet { .. })), "Enter closes it");
 }
 
 #[test]
 fn a_full_clip_takes_no_more_tags_and_the_others_do() {
     let mut app = App::new();
-    let many = (0..MOST).map(|at| format!("tag{at}")).collect();
+    let many = (0..MOST_TAGS).map(|number| format!("tag{number}")).collect();
     let full = app.clip(Clip { tags: many, ..clip("cs2") });
     let free = app.clip(clip("cs2"));
     app.pick("Add tag", [full, free]);
     app.sheet().does("", On::Submit, Value::Text("Ace".into()));
-    assert_eq!(app.clip_now(full).tags.len(), MOST);
+    assert_eq!(app.clip_now(full).tags.len(), MOST_TAGS);
     assert_eq!(app.clip_now(free).tags, ["ace"]);
     assert!(app.failed().is_empty());
 }
@@ -383,11 +384,11 @@ fn a_tag_has_one_spelling_whatever_was_typed() {
         ("", None),
     ];
     for (raw, tag) in cases {
-        assert_eq!(tags::spelled(raw).as_deref(), tag, "{raw:?}");
+        assert_eq!(tags::normalized(raw).as_deref(), tag, "{raw:?}");
     }
-    let y = |count: usize| "y".repeat(count);
-    let cut = tags::spelled(&format!("{} tail", y(tags::MOST_CHARS - 1))).unwrap();
-    assert_eq!(cut, y(tags::MOST_CHARS - 1), "a cut leaves no hyphen at the end");
+    let letters = |count: usize| "y".repeat(count);
+    let cut = tags::normalized(&format!("{} tail", letters(tags::MOST_CHARS - 1))).unwrap();
+    assert_eq!(cut, letters(tags::MOST_CHARS - 1), "a cut leaves no hyphen at the end");
 }
 
 /// Prints how long a change of a large library takes until every view of it is there again.
@@ -398,13 +399,13 @@ fn measure_the_rail() {
     const TIMES: u32 = 20;
     let mut app = App::new();
     let ids: Vec<ClipId> = (0..10_000).map(|_| app.clip(ace(&["best"]))).collect();
-    for at in 0..200_usize {
-        app.pick("Add to collection…", ids.iter().copied().skip(at * 50).take(50));
-        app.sheet().change(On::Create, Value::Text(format!("Collection {at}")));
+    for number in 0..200_usize {
+        app.pick("Add to collection…", ids.iter().copied().skip(number * 50).take(50));
+        app.sheet().change(On::Create, Value::Text(format!("Collection {number}")));
     }
     let start = std::time::Instant::now();
-    for at in 0..TIMES {
-        app.edit(ids[at as usize], |clip| clip.favourite = !clip.favourite);
+    for turn in 0..TIMES {
+        app.edit(ids[turn as usize], |clip| clip.favourite = !clip.favourite);
         rail(&mut app);
     }
     let took = start.elapsed() / TIMES;

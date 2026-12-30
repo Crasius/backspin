@@ -34,23 +34,34 @@ impl Addon for KeyboardOverlay {
 impl KeyboardOverlay {
     #[expect(clippy::unused_self, reason = "a painter is a method, as in any add-on")]
     fn paint(&self, clip: &Clip, frame: &Frame) -> Drawing {
-        let drawn = &frame.drawn;
+        let layer = &frame.drawn;
         let caps: Vec<Option<Cap>> =
-            drawn.pieces.iter().map(|piece| board::cap_of(&piece.id)).collect();
-        let has_mouse_cap = caps.iter().flatten().any(|cap| !matches!(cap, Cap::Key(_)));
-        let has_data = |about: &input::About| about.has_keys || (about.has_mouse && has_mouse_cap);
-        if !input::about(clip).is_some_and(|about| has_data(&about)) {
+            layer.pieces.iter().map(|piece| board::cap_of(&piece.id)).collect();
+        if !has_input_for(&caps, clip) {
             return Drawing::default();
         }
-        let from = frame.at - millis(keys::SETTLED_MS.into());
-        let Some(input) = input::between(clip, from, frame.at) else { return Drawing::default() };
-        let ramp = if drawn.is_still { 0 } else { keys::RAMP_MS };
-        let states = keys::state(&input, &caps, ramp, frame.at.0);
+
+        // Far enough back that every press before it has faded.
+        let start = frame.at - millis(keys::SETTLED_MS.into());
+        let Some(input) = input::between(clip, start, frame.at) else {
+            return Drawing::default();
+        };
+        let ramp_ms = if layer.is_still { 0 } else { keys::RAMP_MS };
+        let cap_states = keys::state(&input, &caps, ramp_ms, frame.at.0);
+
         let look = frame.look::<KeysLook>().normalized();
-        let units = f32::from(drawn.grid[1].max(1)) / 4.0;
+        let rows = f32::from(layer.grid[1].max(1)) / board::CELLS_PER_KEY;
+        let key_height = frame.height / rows;
         let size = [frame.width, frame.height];
-        caps::draw(&drawn.pieces, &states, &look, (size, frame.height / units))
+        caps::draw(&layer.pieces, &cap_states, &look, (size, key_height))
     }
+}
+
+/// Whether the clip knows what one of these caps did: its keys, or its mouse where a cap is a
+/// button or the wheel.
+fn has_input_for(caps: &[Option<Cap>], clip: &Clip) -> bool {
+    let shows_mouse = caps.iter().flatten().any(|cap| !matches!(cap, Cap::Key(_)));
+    input::about(clip).is_some_and(|about| about.has_keys || (about.has_mouse && shows_mouse))
 }
 
 backspin::export!(KeyboardOverlay);

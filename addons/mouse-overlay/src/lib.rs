@@ -41,11 +41,13 @@ impl MouseOverlay {
             return Drawing::default();
         };
         let look = frame.look::<Look>().normalized();
-        let from = Span(frame.at.0 - trail::HISTORY_MS);
-        let Some(input) = input::between(clip, from, frame.at) else { return Drawing::default() };
+        let start = Span(frame.at.0 - trail::HISTORY_MS);
+        let Some(input) = input::between(clip, start, frame.at) else {
+            return Drawing::default();
+        };
         let mut trail = Trail::default();
-        let counts = look::counts_per_pad(&look, about.reach);
-        trail::build(&mut trail, &input, &look, counts, frame.at.0);
+        let counts_per_pad = look::counts_per_pad(&look, about.reach);
+        trail::build(&mut trail, &input, &look, counts_per_pad, frame.at.0);
         if frame.drawn.is_still {
             for ring in &mut trail.rings {
                 ring.age = STILL_RING;

@@ -44,11 +44,11 @@ pub struct Rules {
 pub struct MomentRule {
     pub kind: String,
     /// Zero reads as one.
-    #[serde(default = "one")]
+    #[serde(default = "at_least_one")]
     pub at_least: u32,
 }
 
-const fn one() -> u32 {
+const fn at_least_one() -> u32 {
     1
 }
 
@@ -111,24 +111,26 @@ pub enum Kept {
 
 const DAY: i64 = mins(24 * 60).0;
 const TICKS_IN_A_MILLISECOND: i64 = 10_000;
+const TICKS_IN_A_SECOND: f64 = 1e7;
 
 impl Rules {
     /// What the user narrowed the wall by.
     pub fn of_wall(filter: WallFilter) -> Self {
-        let kept = filter.kept.and_then(|kept| kept_where(kept.is_here, kept.has_copy));
+        let place = filter.kept.and_then(|kept| kept_where(kept.is_here, kept.has_copy));
         let facets = filter.session.into_iter().map(|(kind, value)| Facet { kind, value });
-        let moment = filter.moment.map(|own| MomentRule { kind: own.kind, at_least: own.at_least });
-        let own = Self {
+        let moment =
+            filter.moment.map(|moment| MomentRule { kind: moment.kind, at_least: moment.at_least });
+        let rules = Self {
             games: filter.game.into_iter().collect(),
             events: moment.into_iter().collect(),
             tags: filter.tag.map(|tag| TagRule::AnyOf(vec![tag])),
             saved_as: filter.origin.and_then(saved_as).into_iter().collect(),
             favourite: filter.only_favourites.then_some(true),
             facets: facets.collect(),
-            places: kept.into_iter().collect(),
+            places: place.into_iter().collect(),
             ..Self::default()
         };
-        own.cleaned()
+        rules.cleaned()
     }
 
     /// Whether they narrow nothing: such rules would show every clip.
@@ -140,31 +142,23 @@ impl Rules {
     /// value once, and nothing left of a field that narrows nothing.
     #[must_use]
     pub fn cleaned(mut self) -> Self {
-        once(&mut self.games);
-        once(&mut self.saved_as);
-        once(&mut self.places);
-        once(&mut self.facets);
+        remove_repeats(&mut self.games);
+        remove_repeats(&mut self.saved_as);
+        remove_repeats(&mut self.places);
+        remove_repeats(&mut self.facets);
         self.events.retain(|rule| !rule.kind.is_empty());
-        self.tags = self.tags.and_then(|rule| {
-            let mut own: Vec<String> =
-                rule.tags().iter().filter_map(|tag| tags::spelled(tag)).collect();
-            once(&mut own);
-            TagRule::new(own, rule.asks_all())
-        });
-        self.title = self.title.map(|own| own.trim().to_lowercase()).filter(|own| !own.is_empty());
-        self.duration = self.duration.filter(|own| *own != Length::default());
+        self.tags = self.tags.and_then(TagRule::cleaned);
+        self.title =
+            self.title.map(|text| text.trim().to_lowercase()).filter(|text| !text.is_empty());
+        self.duration = self.duration.filter(|length| *length != Length::default());
         self
     }
 
     pub fn fits(&self, clip: &Clip, now: Time) -> bool {
-        let saved = || saved_as(clip.origin).is_some_and(|own| self.saved_as.contains(&own));
-        let kept = || {
-            kept_where(clip.is_here, clip.has_copy).is_some_and(|own| self.places.contains(&own))
-        };
         (self.games.is_empty() || self.games.contains(&clip.game))
-            && (self.saved_as.is_empty() || saved())
+            && self.saved_as_fits(clip)
             && self.favourite.is_none_or(|wanted| wanted == clip.favourite)
-            && (self.places.is_empty() || kept())
+            && self.places_fit(clip)
             && self.tags.as_ref().is_none_or(|rule| rule.fits(&clip.tags))
             && self.created.is_none_or(|rule| rule.fits(saved_at(clip), now))
             && self.duration.is_none_or(|rule| rule.fits(clip.length))
@@ -173,29 +167,45 @@ impl Rules {
             && (self.events.is_empty() || self.events.iter().any(|rule| rule.fits(clip)))
     }
 
+    fn saved_as_fits(&self, clip: &Clip) -> bool {
+        self.saved_as.is_empty()
+            || saved_as(clip.origin).is_some_and(|saved_as| self.saved_as.contains(&saved_as))
+    }
+
+    fn places_fit(&self, clip: &Clip) -> bool {
+        self.places.is_empty()
+            || kept_where(clip.is_here, clip.has_copy)
+                .is_some_and(|place| self.places.contains(&place))
+    }
+
     /// Every kind they name has one of its values.
     fn facets_fit(&self, clip: &Clip) -> bool {
         self.facets.iter().all(|asked| {
-            let held = clip.session.get(&asked.kind);
-            let mut same_kind = self.facets.iter().filter(|own| own.kind == asked.kind);
-            same_kind.any(|own| held == Some(&own.value))
+            let played = clip.session.get(&asked.kind);
+            let mut same_kind = self.facets.iter().filter(|facet| facet.kind == asked.kind);
+            same_kind.any(|facet| played == Some(&facet.value))
         })
     }
 }
 
 impl MomentRule {
     fn fits(&self, clip: &Clip) -> bool {
-        count(clip, &self.kind) >= self.at_least.max(1) as usize
+        count_moments(clip, &self.kind) >= self.at_least.max(1) as usize
     }
 }
 
 /// How many moments of `kind` a clip has: those that are it or count as it, or as many as a streak
 /// of them says where that is more. A streak itself is none.
-fn count(clip: &Clip, kind: &str) -> usize {
-    let is_one = |own: &&Moment| own.count == 0 && own.is(kind);
-    let sums_it = |own: &&Moment| own.count > 0 && own.counts_as.first().is_some_and(|k| k == kind);
-    let most = clip.moments.iter().filter(sums_it).map(|own| own.count as usize).max();
-    clip.moments.iter().filter(is_one).count().max(most.unwrap_or(0))
+fn count_moments(clip: &Clip, kind: &str) -> usize {
+    let (streaks, moments): (Vec<&Moment>, Vec<&Moment>) =
+        clip.moments.iter().partition(|moment| moment.count > 0);
+    let single = moments.iter().filter(|moment| moment.is(kind)).count();
+    let longest_streak = streaks
+        .iter()
+        .filter(|streak| streak.counts_as.first().is_some_and(|counted| counted == kind))
+        .map(|streak| streak.count as usize)
+        .max();
+    single.max(longest_streak.unwrap_or(0))
 }
 
 /// When a clip was saved: one made while playing at its end, any other is dated like that.
@@ -222,6 +232,14 @@ impl TagRule {
 
     pub fn asks_all(&self) -> bool {
         matches!(self, Self::AllOf(_))
+    }
+
+    /// Each tag once in its one spelling; nothing when no tag is left.
+    fn cleaned(self) -> Option<Self> {
+        let mut tags: Vec<String> =
+            self.tags().iter().filter_map(|tag| tags::normalized(tag)).collect();
+        remove_repeats(&mut tags);
+        Self::new(tags, self.asks_all())
     }
 
     fn fits(&self, held: &[String]) -> bool {
@@ -254,7 +272,7 @@ impl Length {
     /// Its ends in seconds.
     #[expect(clippy::cast_precision_loss, reason = "no clip is 2^52 ticks long")]
     pub fn secs(self) -> [Option<f64>; 2] {
-        [self.min, self.max].map(|end| end.map(|ticks| ticks as f64 / 1e7))
+        [self.min, self.max].map(|end| end.map(|ticks| ticks as f64 / TICKS_IN_A_SECOND))
     }
 }
 
@@ -279,11 +297,11 @@ fn kept_where(is_here: bool, has_copy: bool) -> Option<Kept> {
 }
 
 /// Leaves each value once, where it came first.
-pub fn once<T: PartialEq>(list: &mut Vec<T>) {
+pub fn remove_repeats<T: PartialEq>(list: &mut Vec<T>) {
     let mut kept: Vec<T> = Vec::with_capacity(list.len());
-    for own in list.drain(..) {
-        if !kept.contains(&own) {
-            kept.push(own);
+    for value in list.drain(..) {
+        if !kept.contains(&value) {
+            kept.push(value);
         }
     }
     *list = kept;

@@ -1,5 +1,5 @@
 //! The WGC callback (crate doc, Threads): each frame is copied on the GPU into a pooled capture
-//! texture and handed to the conversion thread with its QPC stamp. Nothing here waits; a frame
+//! texture and handed to the video thread with its QPC stamp. Nothing here waits; a frame
 //! that finds no free texture, fails to copy or pushes out an older one is counted as dropped.
 //!
 //! The copy is kept, though converting straight from the WGC surface would skip it: it costs 4 to
@@ -17,7 +17,7 @@
 //! pool carries over; a rebuild that finds the display's colour mode changed (HDR switched, the
 //! window on another display, another SDR white level: `bsp_capture` module `session`, Colour)
 //! delivers frames of another format, and the first of them replaces the pool with one of that
-//! format. Each texture carries its format with the display's levels to the conversion thread,
+//! format. Each texture carries its format with the display's levels to the video thread,
 //! whose passes tone-map an HDR frame to SDR.
 
 use std::sync::Arc;
@@ -36,7 +36,9 @@ pub(crate) const CAPTURE_POOL: usize = 4;
 pub(crate) const CAPTURE_DEPTH: usize = 2;
 
 pub(crate) type CaptureLease = Lease<CaptureTexture>;
-pub(crate) type CaptureHandOff = HandOff<(CaptureLease, Timestamp), CAPTURE_DEPTH>;
+/// A frame as the capture hands it on, and when it was captured.
+pub(crate) type Arrival = (CaptureLease, Timestamp);
+pub(crate) type CaptureHandOff = HandOff<Arrival, CAPTURE_DEPTH>;
 
 /// The state the WGC callback owns.
 pub(crate) struct CaptureSink {

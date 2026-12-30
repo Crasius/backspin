@@ -7,7 +7,7 @@
 //!
 //! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or `11_0`
 //! (`cs_5_0`) and multithread protection on (the capture callback copies on the WGC thread while
-//! the conversion thread dispatches, both on the immediate context). Before the device the process
+//! the video thread dispatches, both on the immediate context). Before the device the process
 //! takes the GPU class [`GPU_CLASS`] here, not in the recorder's process tuning: the
 //! class is the process's ("sets the scheduling priority for a process" \[docs:
 //! `D3DKMTSetProcessSchedulingPriorityClass`\]), the encoder's contexts included \[untested\], and
@@ -169,7 +169,7 @@ impl GpuDevice {
         &self.device
     }
 
-    /// The immediate context; one thread binds compute state on it (the conversion thread).
+    /// The immediate context; one thread binds compute state on it (the video thread).
     pub fn context(&self) -> &ID3D11DeviceContext {
         &self.context
     }

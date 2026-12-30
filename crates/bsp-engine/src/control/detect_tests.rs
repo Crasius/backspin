@@ -2,7 +2,7 @@
 //! save an auto clip by the trigger policy's rules (pre-roll, post-roll, the fight span and the
 //! watch, the minimum of kills, the replay buffer's limit), with its markers, through the real
 //! control and disk paths on a session without threads (a ring the test fills, a manual clock).
-//! The events come as the conversion thread sends them, `ControlMessage::Detected` with their
+//! The events come as the video thread sends them, `ControlMessage::Detected` with their
 //! game and stamped with their frame's time.
 
 use std::path::PathBuf;

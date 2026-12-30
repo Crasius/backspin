@@ -20,7 +20,7 @@
 //!   hand the [`Lease`] with its `Timestamp` to the engine. `None` from `acquire` means the
 //!   converter is behind: drop the frame and count it (the pacer repeats the last one, PL-05).
 //! - **`bsp-engine`** owns an `Arc<GpuDevice>`, the pools, one [`Converter`] and one
-//!   [`RegionStats`] on its conversion thread. It sizes the output with [`output_size`] from the
+//!   [`RegionStats`] on its video thread. It sizes the output with [`output_size`] from the
 //!   content size and the setting, builds the pools with [`TexturePool::new`] and calls
 //!   [`TexturePool::resize`] when the content size changes. Per frame: an output lease,
 //!   [`Converter::convert`], the output lease to the encoder queue, and
@@ -40,8 +40,8 @@
 //! # Threads, waits and memory
 //!
 //! - [`GpuDevice`] is `Send + Sync` and shared through an `Arc`. Multithread protection serialises
-//!   the immediate context, so the capture thread's copies and the conversion thread's dispatches
-//!   may interleave; only the conversion thread binds compute state.
+//!   the immediate context, so the capture thread's copies and the video thread's dispatches
+//!   may interleave; only the video thread binds compute state.
 //! - Leases move between threads; a slot returns on the thread that drops it.
 //! - Nothing here waits for the GPU: maps use `DO_NOT_WAIT`, queries `DONOTFLUSH`, and both report
 //!   "not yet" as `None` (PL-01). The only read-backs are the region masks (a few KB per tick),
@@ -62,7 +62,7 @@
 //!
 //! **`bsp-engine`**'s black-capture check (PL-09) runs [`Thumbnails`] at most twice a second: one
 //! more read-back of a few KB besides the region masks and the timers. The pass is a dispatch,
-//! so it runs on the conversion thread, the only one that binds compute state (module
+//! so it runs on the video thread, the only one that binds compute state (module
 //! `thumbnail`).
 
 mod convert;

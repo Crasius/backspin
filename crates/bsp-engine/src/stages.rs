@@ -10,7 +10,7 @@ pub(crate) static CAPTURE_SINK: Stage = Stage::new("capture: sink");
 pub(crate) static CAPTURE_COPY: Stage = Stage::new("capture: copy");
 /// The black-capture check's read and submit (`ContentCheck::on_frame`).
 pub(crate) static CONVERT_CONTENT: Stage = Stage::new("convert: content check");
-/// The detector's frame step on the conversion thread: region pass, poll and tick.
+/// The detector's frame step on the video thread: region pass, poll and tick.
 pub(crate) static CONVERT_DETECTOR: Stage = Stage::new("convert: detector");
 /// An arrival into the pacer, the conversions and hand-overs it decides included.
 pub(crate) static CONVERT_ARRIVE: Stage = Stage::new("convert: arrival");

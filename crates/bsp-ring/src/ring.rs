@@ -513,7 +513,7 @@ impl ReplayRing {
     }
 
     /// The pts of the newest video packet; `None` in an empty ring.
-    fn newest_video(&self) -> Option<Timestamp> {
+    pub fn newest_video(&self) -> Option<Timestamp> {
         Some(self.arena.newest_of(VIDEO)).filter(|newest| *newest != NEVER)
     }
 

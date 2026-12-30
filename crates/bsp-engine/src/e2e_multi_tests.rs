@@ -10,7 +10,7 @@
 //! The run asserts, in this order: the engine reports two runs; the first packet of every
 //! resumed stretch is a keyframe whose AV1 sequence header is byte-equal to the ring's kept
 //! header (no generation began); after the 20 switches a clip of A's first stretch still cuts,
-//! A's video spec is the one of its first open and the encoder threads opened again (the kept
+//! A's video spec is the one of its first open and the video threads opened again (the kept
 //! level, after a live bitrate change of A from 20 to 5 Mbit/s whose fresh open would pick
 //! another level, which game B shows: it opens fresh at 5 Mbit/s); the 20 switches started no
 //! capture session beyond one per game (`control::live::capture`: a parked run keeps its WGC
@@ -383,7 +383,7 @@ fn outside_gaps(holds: &[Hold]) {
 }
 
 /// After the switches: A's first stretch still cuts from the ring and as a clip, A's video spec
-/// is its first open's, the encoder threads opened again, and a recording runs 3 s.
+/// is its first open's, the video threads opened again, and a recording runs 3 s.
 fn after_switches(multi: &mut Multi, first: &FirstHold, buffers: &Buffers, opens: u32) {
     let a = &buffers.0[0];
     let head = head(a, (first.from, first.end - TimeSpan::from_secs(1)));

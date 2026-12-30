@@ -1,5 +1,5 @@
 //! A recording's feeds on a run's buffer (`super`, module doc, Device loss and A recording
-//! waits): handed to the encoder and audio threads that run, kept here while no encoder thread
+//! waits): handed to the video and audio threads that run, kept here while no video thread
 //! runs (a device rebuild) or while the buffer waits for its resume, then handed on or cut.
 
 use super::Live;
@@ -10,7 +10,7 @@ use crate::frame::encode::EncoderCommand;
 use crate::recording::Feeds;
 use crate::recording::feed::{Cut, FeedProducer};
 
-/// Hands a recording's feeds to the encoder and audio threads; during a rebuild the video feed
+/// Hands a recording's feeds to the video and audio threads; during a rebuild the video feed
 /// waits in the buffer (`super`, module doc, Device loss), and while the buffer is parked both
 /// wait for its resume (`super`, module doc, A recording waits). A feed a thread does not take
 /// is dropped, which the writer sees as that stream's end.
@@ -55,19 +55,16 @@ pub(super) fn cut_waiting(live: &mut Live) {
     live.audio_feed = None;
 }
 
-/// Hands a recording's video feed to the running encoder thread.
+/// Hands a recording's video feed to the running video thread.
 pub(super) fn send(live: &mut Live, video: FeedProducer) {
     #[cfg(test)]
     if let Some(took) = live.threadless.as_mut() {
         took.video = Some(video);
         return;
     }
-    let sent = live
-        .encode
-        .as_ref()
-        .is_some_and(|(_, c)| c.try_send(EncoderCommand::StartFeed(video)).is_ok());
-    if !sent {
-        tracing::error!("the encoder thread did not take the recording's feed");
+    let running = live.video.as_ref();
+    if !running.is_some_and(|stage| stage.send(EncoderCommand::StartFeed(video))) {
+        tracing::error!("the video thread did not take the recording's feed");
     }
 }
 
@@ -97,10 +94,9 @@ pub(crate) fn stop(live: &mut Live) {
         return;
     }
     if live.feed.take().is_none() {
-        let sent =
-            live.encode.as_ref().is_some_and(|(_, c)| c.try_send(EncoderCommand::StopFeed).is_ok());
-        if !sent {
-            tracing::error!("the encoder thread did not take the recording's stop");
+        let running = live.video.as_ref();
+        if !running.is_some_and(|stage| stage.send(EncoderCommand::StopFeed)) {
+            tracing::error!("the video thread did not take the recording's stop");
         }
     }
     let _audio_taken = live.audio.as_ref().is_some_and(|a| a.command(AudioCommand::StopFeed));

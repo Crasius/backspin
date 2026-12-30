@@ -37,7 +37,7 @@ fn gpu_load_alone(gpu: Option<&mut ChildProcess>) {
 }
 
 /// The command buffers and fence packets the frame path submits per frame without WGC: the
-/// conversion and encoder threads fed at 60 fps from two pattern surfaces, each copied into a
+/// video thread fed at 60 fps from two pattern surfaces, each copied into a
 /// capture lease as the WGC callback copies a frame, for 5 s after 1 s to settle. The engine's
 /// end-to-end check prints the same counts with WGC (`e2e_tests`, module doc); the difference is
 /// WGC's own. With `BSP_E2E_GPU_LOAD` the GPU load runs beside it, its phase `recording` over the

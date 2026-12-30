@@ -1,6 +1,6 @@
 //! The HUD detector of a session (rule `detect`; crate doc, Detector): the game profile's region
 //! pass on the GPU at most 10 times a second, and the detector's tick on the masks it reads back,
-//! both on the conversion thread; the events go to the control thread like push events.
+//! both on the video thread; the events go to the control thread like push events.
 //!
 //! - **When.** A session whose game has the source `GameSource::ScreenRules` and a shipped
 //!   profile ([`Hud`]: the profile of the game's integration crate in the user's HUD language,
@@ -49,7 +49,7 @@
 //!   the conversion goes on. No health issue names it: PL-09 asks for none and `HealthIssue` has
 //!   no variant for it.
 //! - **Report** ([`DetectorReport`], for the integration status, `control::sources::integrations`): the
-//!   conversion thread counts the passes the detector ticked on (one relaxed atomic add) and keeps
+//!   video thread counts the passes the detector ticked on (one relaxed atomic add) and keeps
 //!   why it stopped (set once, at the stop); the control thread reads both once a second through
 //!   a [`DetectorWatch`], which also holds why a session's detector did not set up.
 //! - **Cost**, published once a second with the conversion's counters: the passes' mean GPU time
@@ -282,7 +282,7 @@ impl DetectorWatch {
     }
 }
 
-/// A session's detector on the conversion thread (module doc).
+/// A session's detector on the video thread (module doc).
 pub(crate) struct LiveDetector<P: RegionPass> {
     pass: P,
     /// The masks every poll writes into, from [`RegionPass::masks`].

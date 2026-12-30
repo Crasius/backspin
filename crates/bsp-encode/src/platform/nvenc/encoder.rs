@@ -31,7 +31,7 @@
 //!   borrows the locked buffer (PL-03, checked by the GPU allocation test).
 //! - Thread: NVENC wants the sequence-header query on the thread that encodes, and the raw
 //!   pointers make the session neither `Send` nor `Sync`, so it is created and used on the
-//!   encoder thread only.
+//!   engine's video thread only.
 //! - Typed refusals: a refused named level is `EncodeError::LevelRefused`, a rate control the
 //!   session takes neither in the stream nor with a reset `EncodeError::RateChangeNeedsReopen`.
 
@@ -271,7 +271,7 @@ impl Backend for NvencSession {
         self.flushed = true;
     }
 
-    /// NVENC wants this query on the encoder thread.
+    /// NVENC wants this query on the thread that encodes.
     fn sequence_header(&self) -> Result<Vec<u8>, EncodeError> {
         let mut buffer = [0_u8; NV_MAX_SEQ_HDR_LEN];
         let len = self.session.sequence_params(&mut buffer)?;

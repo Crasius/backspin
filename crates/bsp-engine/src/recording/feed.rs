@@ -1,5 +1,5 @@
 //! The recording feeds: lock-free byte rings (rtrb, single producer, single consumer) from the
-//! encoder thread and the audio encoder thread to the recording writer (crate doc, Queues).
+//! video thread and the audio encoder thread to the recording writer (crate doc, Queues).
 //!
 //! - **Records.** A [`HEADER`]-byte header (stream, flags, payload length, pts in 100 ns) and the
 //!   packet. A record is committed in one piece, so the writer never sees half of one.

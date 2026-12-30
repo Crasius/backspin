@@ -1,45 +1,45 @@
-//! The encoder thread (crate doc, Threads): converted frames from the conversion thread into the
-//! hardware encoder (`bsp_encode::Encoder`, the backend the session's GPU records through),
-//! packets into the ring and a running recording's feed. Its log lines and health texts name the
-//! backend ("the encoder (NVENC) failed 3 times within a minute").
+//! The encoder of the video thread (`frame::video`): converted frames into the hardware encoder
+//! (`bsp_encode::Encoder`, the backend the session's GPU records through), packets into the ring
+//! and a running recording's feed. Its log lines and health texts name the backend ("the encoder
+//! (NVENC) failed 3 times within a minute").
 //!
 //! - **Open.** Lazily, at the first frame's size, with the session's codec, the backend the
 //!   control thread's query named (`EncodeSupport::backend`) and the settings' rate and rate
 //!   control (NV12, or AYUV for 4:4:4; an HDR capture arrives tone-mapped to SDR, and no
 //!   HDR clip is built). The sequence header or the parameter sets
 //!   become the session's `VideoSpec` through the route (`crate::ring`, Generations). `Encoder`
-//!   is not `Send`, so it is created and dropped on this thread.
+//!   is not `Send`, so it is created and dropped on the video thread.
 //! - **The kept level**. An open that continues the stream the ring holds (the session
-//!   published a video spec of the same codec, size and frame rate: this thread after a device-loss
-//!   rebuild, later a game's replay buffer coming back to the capture) names that header's
-//!   level and tier (`bsp_encode::EncoderConfig::level`). Left to NVENC, the open would pick them
-//!   from the bitrate in force, which a live change may have moved across a tier since the
-//!   ring's first open, and the other header would begin a generation: the replay buffer would
+//!   published a video spec of the same codec, size and frame rate: a new thread after a
+//!   device-loss rebuild, later a game's replay buffer coming back to the capture) names that
+//!   header's level and tier (`bsp_encode::EncoderConfig::level`). Left to NVENC, the open would
+//!   pick them from the bitrate in force, which a live change may have moved across a tier since
+//!   the ring's first open, and the other header would begin a generation: the replay buffer would
 //!   start over. Where the encoder refuses the open at that level
 //!   (`bsp_encode::EncodeError::LevelRefused`, which NVENC answers for its initialize's invalid
-//!   parameter without trying the session again without its QP delta map), this thread opens a
-//!   second session at the encoder's own choice and says so in one warning; the generation then
+//!   parameter without trying the session again without its QP delta map), a
+//!   second session opens at the encoder's own choice, with one warning; the generation then
 //!   begins, as before. Any other failure of the open is the open's error (Failure, Device
 //!   loss).
 //! - **Codec**. The control thread asks NVENC which codecs the session's GPU encodes
-//!   before it starts this thread ([`EncoderHealth::choose`]): the settings' codec where the GPU
-//!   has it, else the next in the order AV1, HEVC, H.264, which health reports as
+//!   before it starts the video thread ([`EncoderHealth::choose`]): the settings' codec where the
+//!   GPU has it, else the next in the order AV1, HEVC, H.264, which health reports as
 //!   `CodecFallback`. A codec the recorder's test found broken on this GPU with this driver
-//!   (`bsp_model::control::codec_test`) counts as one the GPU lacks. A GPU whose answer names no codec keeps the settings' codec, and the open
-//!   then fails as it would for any codec.
+//!   (`bsp_model::control::codec_test`) counts as one the GPU lacks. A GPU whose answer names no
+//!   codec keeps the settings' codec, and the open then fails as it would for any codec.
 //! - **4:4:4**. The settings' 4:4:4 is a wish. The control thread decides it with the
 //!   codec, before the stages start ([`EncoderHealth::choose_chroma`]): the session records
 //!   4:4:4 only when its codec is one this GPU encodes in 4:4:4 and the app's player said it
 //!   plays that in hardware on this GPU with this driver
 //!   (`bsp_model::control::PlaybackSupport::offered`), and the device writes the AYUV picture.
 //!   Otherwise it records 4:2:0, which health reports as `FullChromaOff` with the reason. The
-//!   decision is the session's: the conversion thread and this one are built on it, and it
+//!   decision is the session's: the conversion and the encoder are built on it, and it
 //!   changes only with a restart.
 //! - **Reopen for a larger output** (`frame::pacing`, Output size). While no recording's feed is
-//!   installed, this thread takes a larger size the conversion thread asks for
+//!   installed, the encoder takes a larger size the conversion asks for
 //!   ([`OutputSize::accept`]). The first frame of another size ends the encoder's stream into
 //!   the route (the end-of-stream flush) and opens a new one at that size with a keyframe; NVENC's
-//!   largest frame goes back to the conversion thread. A reopen is no failure and takes nothing
+//!   largest frame goes back to the conversion. A reopen is no failure and takes nothing
 //!   from the [`RestartBudget`].
 //! - **A new rate control** ([`EncoderCommand::Rate`], `control::live`, Live changes). The running
 //!   session takes another bitrate, another quality level or the switch between the two
@@ -66,9 +66,12 @@
 //! - **Submit.** A fresh frame is registered once and submitted; a repeat submits the current
 //!   frame again with the repeat's pts. `Busy` drains the oldest frame (waiting up to a period)
 //!   and retries once; still busy, the frame is dropped and counted (PL-02, the oldest unencoded
-//!   frame: every frame behind it in the hand-off is newer).
-//! - **Drain.** Without waiting after each submit, waiting up to a period for the oldest frame
-//!   while frames are in flight and nothing new came; each packet goes to the [`VideoRoute`].
+//!   frame: every frame that waits behind it is newer).
+//! - **Drain** ([`Drain`]). When the next frame comes, the packets that are done, without waiting
+//!   ([`Encoding::take_done`]); AMD's encoder has no such look, so it is asked with its own bound
+//!   (`bsp_encode::CompletionMode::Timed`). When none comes, after a repeat, and before a cut and
+//!   a recording's end, every frame in flight, each waited for up to a period
+//!   ([`Encoding::take_all`]). Each packet goes to the [`VideoRoute`].
 //! - **Keyframes.** NVENC's own GOP (1 s, closed) plus a forced keyframe whenever a recording's
 //!   feed is installed, so the recording starts at once.
 //! - **Failure.** A runtime error drops the encoder and its inputs; the next frame reopens it
@@ -77,15 +80,15 @@
 //!   dropped and counted.
 //! - **Device loss** (PL-09). A removed or reset device fails every call on it, and no reopen on
 //!   it can succeed. Each video stage asks the device after a failure ([`DeviceLoss::lost`]):
-//!   the conversion thread after a failed conversion and once a second (for the capture, whose
-//!   callback has no error path), this thread after a failed NVENC call. The first answer is
+//!   the conversion after a failed one and once a second (for the capture, whose
+//!   callback has no error path), the encoder after a failed NVENC call. The first answer is
 //!   kept for the session's control thread, which stops the stages and rebuilds them on a new
-//!   device (`control::live`, Device loss). Until then this thread abandons its encoder without
+//!   device (`control::live`, Device loss). Until then the thread abandons its encoder without
 //!   the end-of-stream flush, drops what arrives (counted) and keeps the recording's feed, which
 //!   it hands back when it ends, so the recording goes on in the same file after the rebuild,
 //!   whose encoder opens at the ring's level (The kept level).
 //!   The device cannot be removed on purpose (`bsp_gpu::DeviceRemoval`), so tests inject the
-//!   removal per stage through `seam`, which also counts this thread's encoder opens for the
+//!   removal per stage through `seam`, which also counts the encoder opens for the
 //!   end-to-end check of a live change.
 //! - **Statistics.** `frames_encoded`, `encoder_queue_max` (frames in flight), and once a second
 //!   the mean time from submit to packet (`encode_latency_us`).
@@ -97,13 +100,12 @@ mod stream;
 pub(crate) use chroma::ChromaGpu;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use bsp_encode::{
-    DrainWait, EncodeError, Encoder, EncoderConfig, InputId, KeyframeRequest, SubmitOutcome,
+    CompletionMode, DrainWait, EncodeError, Encoder, EncoderConfig, InputId, KeyframeRequest,
+    SubmitOutcome,
 };
 use bsp_gpu::{DeviceRemoval, GpuDevice};
 use bsp_i18n::t;
@@ -120,20 +122,22 @@ use crate::clock::SharedClock;
 use crate::config;
 use crate::frame::convert::OutputLease;
 use crate::frame::inputs::Inputs;
-use crate::frame::pacing::{EncodeHandOff, EncodeItem, OutputSize};
+use crate::frame::pacing::{EncodeItem, OutputSize};
 use crate::health::{MAX_RESTARTS, RestartBudget};
 use crate::recording::feed::FeedProducer;
 use crate::ring::{SharedRing, VideoRoute};
 use crate::stats::StageCounters;
 use latency::Latency;
 
-const PUBLISH_EVERY: TimeSpan = TimeSpan::from_secs(1);
-
-/// What the control thread tells the encoder thread.
+/// What the control thread tells the encoder.
 pub(crate) enum EncoderCommand {
     /// A recording starts: route packets into this feed from a forced keyframe on.
     StartFeed(FeedProducer),
+    /// The recording ends with the frames the encoder was handed so far.
     StopFeed,
+    /// The frames the encoder was handed so far belong into the ring before a cut; the answer
+    /// says that they are there.
+    Drain(SyncSender<()>),
     /// The run's game runs on another rate control (module doc, A new rate control).
     Rate(RateControl),
     /// The run's game runs on other sharper regions (module doc, Sharper regions).
@@ -175,7 +179,7 @@ impl EncoderHealth {
         self.failure.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// The control thread, before the encoder thread starts: the codec the session records for
+    /// The control thread, before the video thread starts: the codec the session records for
     /// the settings' `wanted`, given what its GPU encodes (module doc, Codec).
     pub(crate) fn choose(&self, wanted: VideoCodec, support: EncodeSupport) -> VideoCodec {
         let used = support.resolve(wanted).unwrap_or(wanted);
@@ -229,7 +233,7 @@ impl EncoderHealth {
         self.codecs.lock().unwrap_or_else(PoisonError::into_inner).fallback
     }
 
-    /// The encoder thread, at an open and at a change of the regions: the codec of an encoder
+    /// The encoder, at an open and at a change of the regions: the codec of an encoder
     /// that ignores regions the settings mark, `None` when it takes them or none is marked.
     pub(crate) fn set_regions_off(&self, codec: Option<VideoCodec>) {
         *self.regions_off.lock().unwrap_or_else(PoisonError::into_inner) = codec;
@@ -240,7 +244,7 @@ impl EncoderHealth {
         *self.regions_off.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The encoder thread: the encoder did not take the new rate control in its session.
+    /// The encoder did not take the new rate control in its session.
     pub(crate) fn refuse_rate(&self) {
         self.rate_refused.store(true, Ordering::Relaxed);
     }
@@ -259,7 +263,7 @@ impl EncoderHealth {
 /// The stage that saw a device loss first (module doc, Device loss).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LossStage {
-    /// The conversion thread's check once a second, which stands for the capture.
+    /// The conversion's check once a second, which stands for the capture.
     Capture,
     Convert,
     Encode,
@@ -310,34 +314,24 @@ impl DeviceLoss {
     }
 }
 
-/// What the encoder thread is built from.
+/// What the encoder is built from.
 pub(crate) struct EncodeParts {
     pub(crate) device: Arc<GpuDevice>,
     /// The session's recording settings: the codec and 4:4:4 as the control thread decided them.
     pub(crate) recording: RecordingSettings,
-    pub(crate) input: Arc<EncodeHandOff<OutputLease>>,
     pub(crate) commands: Receiver<EncoderCommand>,
-    pub(crate) stop: Arc<AtomicBool>,
     pub(crate) clock: SharedClock,
     pub(crate) counters: Arc<StageCounters>,
     pub(crate) specs: Arc<SessionSpecs>,
     pub(crate) ring: Arc<SharedRing>,
     pub(crate) health: Arc<EncoderHealth>,
     pub(crate) loss: Arc<DeviceLoss>,
-    /// The session's output size, shared with the conversion thread.
+    /// The session's output size, shared with the conversion.
     pub(crate) size: Arc<OutputSize>,
 }
 
-/// Starts the encoder thread; it ends with the recording's feed it still holds (module doc,
-/// Device loss).
-pub(crate) fn spawn(parts: EncodeParts) -> Result<JoinHandle<Option<FeedProducer>>, String> {
-    thread::Builder::new()
-        .name("bsp-engine encode".to_owned())
-        .spawn(move || EncodeThread::new(parts).run())
-        .map_err(|e| e.to_string())
-}
-
-struct EncodeThread {
+/// The encoder half of the video thread (module doc).
+pub(crate) struct Encoding {
     rate: FrameRate,
     period: TimeSpan,
     encoder: Option<Encoder>,
@@ -350,8 +344,8 @@ struct EncodeThread {
     parts: EncodeParts,
 }
 
-impl EncodeThread {
-    fn new(parts: EncodeParts) -> Self {
+impl Encoding {
+    pub(crate) fn new(parts: EncodeParts) -> Self {
         let rate = config::frame_rate(&parts.recording);
         Self {
             rate,
@@ -367,52 +361,60 @@ impl EncodeThread {
         }
     }
 
-    fn run(mut self) -> Option<FeedProducer> {
-        self.parts.input.register_consumer();
-        let idle = Duration::from_nanos(
-            u64::try_from(self.period.as_hns()).unwrap_or(1).saturating_mul(100),
-        );
-        let mut published = self.parts.clock.now();
-        loop {
-            self.commands();
-            self.follow_size();
-            let mut worked = false;
-            while let Some(item) = self.parts.input.pop() {
-                self.encode(item);
-                seam::handled();
-                worked = true;
-            }
-            if self.parts.stop.load(Ordering::Acquire) {
-                break;
-            }
-            if self.encoder.as_ref().is_some_and(|e| e.in_flight() > 0) {
-                self.drain(DrainWait::Oldest(self.period));
-            } else if !worked {
-                thread::park_timeout(idle);
-            }
-            self.release();
-            let now = self.parts.clock.now();
-            if now.since(published) >= PUBLISH_EVERY {
-                published = now;
-                if let Some(us) = self.latency.take_mean_us() {
-                    StageCounters::set(&self.parts.counters.encode_latency_us, us);
-                }
-            }
-        }
-        self.finish()
-    }
-
-    fn commands(&mut self) {
+    /// Takes what the control thread asked for, in its order.
+    pub(crate) fn commands(&mut self) {
         while let Ok(command) = self.parts.commands.try_recv() {
             match command {
                 EncoderCommand::StartFeed(feed) => {
                     self.route.set_feed(Some(feed));
                     self.force_key = true;
                 }
-                EncoderCommand::StopFeed => self.route.set_feed(None),
+                EncoderCommand::StopFeed => {
+                    self.take_all();
+                    self.route.set_feed(None);
+                }
+                EncoderCommand::Drain(done) => {
+                    self.take_all();
+                    // A cut that gave up waiting hears nothing (`control::live`).
+                    let _heard = done.try_send(());
+                }
                 EncoderCommand::Rate(rate) => self.set_rate(rate),
                 EncoderCommand::Regions(regions) => self.set_regions(regions),
             }
+        }
+    }
+
+    /// The packets that are done, before the next frame is converted (module doc, Drain); their
+    /// textures return to the pool.
+    pub(crate) fn take_done(&mut self) {
+        let Some(encoder) = self.encoder.as_ref() else { return };
+        if encoder.in_flight() > 0 {
+            let look = match encoder.completion_mode() {
+                CompletionMode::Timed => DrainWait::Oldest(self.period),
+                CompletionMode::Events | CompletionMode::Blocking | CompletionMode::Waited => {
+                    DrainWait::Never
+                }
+            };
+            self.drain(look);
+        }
+        self.release();
+    }
+
+    /// The packets of every frame in flight, each waited for up to a period (module doc, Drain).
+    pub(crate) fn take_all(&mut self) {
+        let in_flight = self.encoder.as_ref().map_or(0, Encoder::in_flight);
+        for _ in 0..in_flight {
+            if self.encoder.as_ref().is_some_and(|encoder| encoder.in_flight() > 0) {
+                self.drain(DrainWait::Oldest(self.period));
+            }
+        }
+        self.release();
+    }
+
+    /// The statistics of the time since the last call.
+    pub(crate) fn publish(&mut self) {
+        if let Some(us) = self.latency.take_mean_us() {
+            StageCounters::set(&self.parts.counters.encode_latency_us, us);
         }
     }
 
@@ -468,9 +470,9 @@ impl EncodeThread {
         self.parts.health.set_regions_off(ignoring.map(|encoder| encoder.config().codec));
     }
 
-    /// Takes a larger size the conversion thread asks for, unless a recording runs (module doc,
+    /// Takes a larger size the conversion asks for, unless a recording runs (module doc,
     /// Reopen for a larger output).
-    fn follow_size(&mut self) {
+    pub(crate) fn follow_size(&mut self) {
         if self.route.has_feed() || self.parts.size.proposal().is_none() {
             return;
         }
@@ -480,7 +482,8 @@ impl EncodeThread {
         }
     }
 
-    fn encode(&mut self, item: EncodeItem<OutputLease>) {
+    pub(crate) fn encode(&mut self, item: EncodeItem<OutputLease>) {
+        seam::handled();
         if self.device_lost(false) {
             StageCounters::bump(&self.parts.counters.dropped);
             return;
@@ -632,7 +635,7 @@ impl EncodeThread {
 
     /// Whether the device is lost (module doc, Device loss); the first time, the encoder is
     /// abandoned and its inputs returned.
-    fn device_lost(&mut self, query: bool) -> bool {
+    pub(crate) fn device_lost(&mut self, query: bool) -> bool {
         if !self.parts.loss.lost(&self.parts.device, LossStage::Encode, query) {
             return false;
         }
@@ -661,13 +664,13 @@ impl EncodeThread {
     }
 
     /// Drains the encoder into the route and hands back the recording's feed.
-    fn finish(mut self) -> Option<FeedProducer> {
+    pub(crate) fn finish(mut self) -> Option<FeedProducer> {
         self.drain_out();
         self.route.take_feed()
     }
 }
 
-/// The test seam of the encoder threads. A removal injected for one stage (module doc, Device
+/// The test seam of the video threads. A removal injected for one stage (module doc, Device
 /// loss) is taken by the next check of that stage in this process, and every packet the threads
 /// route is told, so an end-to-end test counts the frames that came through instead of the time
 /// that passed. Process-wide, so the tests that use it run one at a time (`--test-threads=1`, as
@@ -736,7 +739,7 @@ pub(crate) mod seam {
     static BEFORE_PACKET: Mutex<Option<BeforePacket>> = Mutex::new(None);
 
     /// Calls `before` with each packet's pts before it reaches the ring and the recording, on the
-    /// encoder thread; `None` ends it.
+    /// video thread; `None` ends it.
     pub(crate) fn before_each_packet(before: Option<BeforePacket>) {
         *BEFORE_PACKET.lock().unwrap_or_else(PoisonError::into_inner) = before;
     }
@@ -755,7 +758,7 @@ pub(crate) mod seam {
         changed();
     }
 
-    /// The items the encoder threads of this process took from the conversion so far.
+    /// The items the encoders of this process took from the conversion so far.
     pub(crate) fn items_handled() -> u64 {
         HANDLED.load(Ordering::Acquire)
     }
@@ -805,7 +808,7 @@ pub(crate) mod seam {
         OPENS.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// The encoders the encoder threads of this process opened so far.
+    /// The encoders the video threads of this process opened so far.
     pub(crate) fn encoder_opens() -> u32 {
         OPENS.load(Ordering::Relaxed)
     }

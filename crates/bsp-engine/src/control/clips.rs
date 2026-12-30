@@ -500,6 +500,8 @@ fn save(
     };
     let ClipPlan { start, end, kind, events, labels, title } =
         plan_clip(source, &settings.recording, &held.events);
+    // The clip's last frames may still be in the encoder.
+    live.settle(end);
     // One read of the tracks and the packets, so a size change between them cannot pair the
     // old video spec with the new packets (`crate::ring`, Generations).
     let (tracks, snapshot) = match live.ring().clip(live.specs(), start, end, cut.anchor) {

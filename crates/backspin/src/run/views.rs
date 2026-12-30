@@ -11,7 +11,7 @@ use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
 use super::components::{self, Instance};
-use super::held::{self, Local};
+use super::held::{self, Local, Rows};
 use super::{Draw, Owners, Program, owned, passed_over, points, reads, subject, with};
 use crate::action::Handler;
 
@@ -35,8 +35,8 @@ pub(super) struct Live {
     pub(super) handlers: VecDeque<(u64, Vec<Handler>)>,
     /// What was sent last, so an unchanged view is not sent again.
     pub(super) last: Vec<u8>,
-    /// The rows a list was asked for, by its key.
-    pub(super) rows: BTreeMap<String, (u32, u32)>,
+    /// The rows the lists in it were asked for, by their names.
+    pub(super) rows: BTreeMap<String, Rows>,
     /// What the components in it remember, by its name.
     pub(super) locals: BTreeMap<String, Local>,
     /// The components in it, by their names.
@@ -247,4 +247,20 @@ pub(super) fn draw(view: ViewId) {
         let revision = live.revision;
         own.out.borrow_mut().push(FromAddon::Shown { view, revision, content });
     });
+}
+
+/// How many lists the open views have been asked for other rows of than the first ones.
+#[cfg(test)]
+pub(crate) fn ranges() -> usize {
+    with(|own| own.views.borrow().values().map(|live| live.rows.len()).sum())
+}
+
+/// How long the longest name of a component in the open views is.
+#[cfg(test)]
+pub(crate) fn longest_name() -> usize {
+    with(|own| {
+        let views = own.views.borrow();
+        let names = views.values().flat_map(|live| live.instances.keys());
+        names.map(String::len).max().unwrap_or_default()
+    })
 }

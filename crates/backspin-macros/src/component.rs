@@ -2,11 +2,12 @@
 //! a method for everything that can be left out.
 
 use proc_macro2::{TokenStream, TokenTree};
-use quote::{ToTokens, quote, quote_spanned};
+use quote::{quote, quote_spanned};
 use syn::spanned::Spanned;
+use syn::visit::Visit;
 use syn::{
-    Attribute, Expr, Field, Fields, FieldsNamed, GenericArgument, Ident, ItemStruct, Meta,
-    PathArguments, Type, Visibility, parse_quote,
+    Attribute, Expr, ExprPath, Field, Fields, FieldsNamed, GenericArgument, Ident, ItemStruct,
+    Macro, Meta, PathArguments, Type, Visibility, parse_quote,
 };
 
 /// What a field is, by the name of its type.
@@ -51,7 +52,7 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
     let (name, visibility) = (&input.ident, &input.vis);
     let (impls, types, wheres) = input.generics.split_for_impl();
     let (new, methods) = (new(name, visibility, &parts), methods(visibility, &parts));
-    let another = another(&parts);
+    let (another, begun) = (another(&parts), begun(&parts));
     let states: Vec<_> = parts.iter().filter(|part| part.is_remembered()).collect();
     let (names, kinds): (Vec<_>, Vec<_>) = states.iter().map(|own| (&own.name, &own.kind)).unzip();
     let places = (0..names.len()).map(syn::Index::from);
@@ -59,13 +60,23 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
     Ok(quote! {
         #input
 
-        #[allow(dead_code, reason = "nobody has to use all that a component offers")]
+        #[allow(
+            dead_code,
+            unused_variables,
+            clippy::redundant_clone,
+            reason = "nobody has to use all that it offers, and what a default names is a copy already"
+        )]
         impl #impls #name #types #wheres {
             #new
             #(#methods)*
         }
 
-        #[allow(unused_variables, clippy::unused_unit, reason = "it may remember nothing")]
+        #[allow(
+            unused_variables,
+            clippy::unused_unit,
+            clippy::redundant_clone,
+            reason = "it may remember nothing, and what a default names is a copy already"
+        )]
         impl #impls ::backspin::component::Made for #name #types #wheres {
             type States = (#(#kinds,)*);
 
@@ -83,6 +94,10 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
 
             fn go_on_with(&mut self, states: &Self::States) {
                 #(self.#names = ::core::clone::Clone::clone(&states.#places);)*
+            }
+
+            fn begin_anew(&mut self) {
+                #(#begun)*
             }
 
             fn forget_memos(&self) {
@@ -221,13 +236,15 @@ fn new(name: &Ident, visibility: &Visibility, parts: &[Part]) -> TokenStream {
         quote! { let #name: #kind = #start; }
     });
     let names = parts.iter().map(|part| &part.name);
+    let remembers = parts.iter().any(Part::is_remembered);
+    let remembers = remembers.then(|| quote! { .of_one_that_remembers::<Self>() });
     let doc = format!("A `{name}`, to stand in a view.");
     quote! {
         #[doc = #doc]
         #[must_use]
         #[track_caller]
         #visibility fn new(#(#asked),*) -> Self {
-            let place_in_view = ::backspin::component::Place::here();
+            let place_in_view = ::backspin::component::Place::here() #remembers;
             #(#taken)*
             #(#begun)*
             Self { #(#names,)* place_in_view }
@@ -241,7 +258,7 @@ fn start(part: &Part, parts: &[Part], this: &TokenStream) -> TokenStream {
     let value = match &part.default {
         Start::Unsaid | Start::Default => quote! { ::core::default::Default::default() },
         Start::Is(value) => {
-            let named = named(value, parts).into_iter();
+            let named = named(value, part, parts).into_iter();
             let is_text = matches!(inside(&part.kind), Some(("String", None)));
             let value = if is_text {
                 quote! { ::core::convert::Into::into(#value) }
@@ -260,20 +277,57 @@ fn start(part: &Part, parts: &[Part], this: &TokenStream) -> TokenStream {
     }
 }
 
-/// The fields that `value` names.
-fn named<'a>(value: &Expr, parts: &'a [Part]) -> Vec<&'a Ident> {
-    fn names(tokens: TokenStream, found: &mut Vec<Ident>) {
+/// The fields that `value`, the default of `part`, names: an input, or one that stands before it.
+fn named<'a>(value: &Expr, part: &Part, parts: &'a [Part]) -> Vec<&'a Ident> {
+    let mut found = Names::default();
+    found.visit_expr(value);
+    let at = parts.iter().position(|own| own.name == part.name).unwrap_or_default();
+    let is_there = |(own, input): &(usize, &Part)| *own < at || matches!(input.role, Role::Input);
+    let there = parts.iter().enumerate().filter(is_there).map(|(_, own)| &own.name);
+    there.filter(|name| found.0.iter().any(|own| *name == own)).collect()
+}
+
+/// The variables an expression names. `body` is none in `note.body`, and nor is `clone` in
+/// `note.clone()`.
+#[derive(Default)]
+struct Names(Vec<String>);
+
+impl<'ast> Visit<'ast> for Names {
+    fn visit_expr_path(&mut self, own: &'ast ExprPath) {
+        self.0.extend(own.path.get_ident().map(Ident::to_string));
+    }
+
+    /// Only the macro knows what its words are, so each may be one: `format!("{title}, {}", note.id)`.
+    fn visit_macro(&mut self, own: &'ast Macro) {
+        self.words(own.tokens.clone());
+    }
+}
+
+impl Names {
+    fn words(&mut self, tokens: TokenStream) {
         for token in tokens {
             match token {
-                TokenTree::Ident(name) => found.push(name),
-                TokenTree::Group(group) => names(group.stream(), found),
-                TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+                TokenTree::Ident(name) => self.0.push(name.to_string()),
+                TokenTree::Group(group) => self.words(group.stream()),
+                TokenTree::Literal(text) => {
+                    let is_apart = |letter: char| !letter.is_alphanumeric() && letter != '_';
+                    self.0.extend(text.to_string().split(is_apart).map(str::to_owned));
+                }
+                TokenTree::Punct(_) => {}
             }
         }
     }
-    let mut found = Vec::new();
-    names(value.to_token_stream(), &mut found);
-    parts.iter().map(|part| &part.name).filter(|name| found.contains(name)).collect()
+}
+
+/// The states and memos of `self` begin once more.
+fn begun(parts: &[Part]) -> Vec<TokenStream> {
+    parts.iter().filter(|part| part.is_remembered()).map(|part| begin(part, parts)).collect()
+}
+
+/// The field of `self` is what it begins with.
+fn begin(part: &Part, parts: &[Part]) -> TokenStream {
+    let (name, start) = (&part.name, start(part, parts, &quote! { self. }));
+    quote! { self.#name = #start; }
 }
 
 /// Another one with the same inputs. Each has to be `Clone`, which the compiler says by its name.
@@ -307,16 +361,15 @@ fn another(parts: &[Part]) -> TokenStream {
             };
         }
     });
-    let begun = parts.iter().filter(|part| part.is_remembered()).map(|part| {
-        let (Part { name, kind, .. }, start) = (part, start(part, parts, &quote! {}));
-        quote! { let #name: #kind = #start; }
+    let states = parts.iter().filter(|part| part.is_remembered()).map(|Part { name, .. }| {
+        quote! { let #name = ::core::clone::Clone::clone(&self.#name); }
     });
     let names = parts.iter().map(|part| &part.name);
     quote! {
         fn another(&self) -> Self {
             let place_in_view = ::core::clone::Clone::clone(&self.place_in_view);
             #(#copied)*
-            #(#begun)*
+            #(#states)*
             Self { #(#names,)* place_in_view }
         }
     }
@@ -367,12 +420,8 @@ fn methods(visibility: &Visibility, parts: &[Part]) -> Vec<TokenStream> {
 /// The states that begin with the field `input`, once that has another value.
 fn again(input: &Ident, parts: &[Part]) -> Vec<TokenStream> {
     let begins_with_it = |part: &&Part| match (&part.role, &part.default) {
-        (Role::State, Start::Is(value)) => named(value, parts).contains(&input),
+        (Role::State, Start::Is(value)) => named(value, part, parts).contains(&input),
         _ => false,
     };
-    let begin = |part: &Part| {
-        let (name, start) = (&part.name, start(part, parts, &quote! { self. }));
-        quote! { self.#name = #start; }
-    };
-    parts.iter().filter(begins_with_it).map(begin).collect()
+    parts.iter().filter(begins_with_it).map(|part| begin(part, parts)).collect()
 }

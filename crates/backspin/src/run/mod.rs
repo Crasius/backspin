@@ -45,7 +45,8 @@ use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
 pub(crate) use components::{
-    Described, appear, begin_row, end_row, name_here, scoped, stand, stood,
+    Described, Standing, appear, begin_anew, go_to_row, in_row, leave_row, name_here, remembers,
+    scoped, stand, stood,
 };
 pub(crate) use held::{
     close_sheet, injected, keep_instance, live, local, only_reads, open_sheet, rows_handler,
@@ -62,6 +63,8 @@ use tasks::is_at_work;
 use tasks::{Awake, Job, Waiting, done, poll, progress};
 pub(crate) use tasks::{cancel, spawn, watch};
 use views::{Live, act, draw, hide, show};
+#[cfg(test)]
+use views::{longest_name, ranges};
 pub(crate) use views::{redraw_lines, stands_beside};
 pub(crate) use words::words;
 
@@ -403,7 +406,7 @@ pub(crate) fn work_out<T>(
         own.drawing.replace(Some(id))
     });
     let read_before = reads::begin();
-    let result = work();
+    let result = components::by_nobody(work);
     reads::end(id, read_before);
     with(|own| own.drawing.set(before));
     (id, result)

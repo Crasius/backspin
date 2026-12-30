@@ -1,5 +1,6 @@
 //! Which view read what, so a change draws anew whoever showed it. What a view read is the view's: it is
-//! collected anew each time it is drawn and goes with it.
+//! collected anew each time it is drawn and goes with it. A change finds its readers without a look at
+//! everybody else, for thousands of [`Memo`](crate::Memo)s can read one value.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,13 +28,38 @@ pub(crate) enum Source {
 pub(super) struct Reads {
     /// What the view that is being drawn has read so far.
     now: BTreeSet<Source>,
+    /// What each has read, and the same the other way round.
     all: BTreeMap<ViewId, BTreeSet<Source>>,
+    readers: BTreeMap<Source, BTreeSet<ViewId>>,
 }
 
 impl Reads {
+    /// `view` has read this, and nothing of what it read before.
+    fn put(&mut self, view: ViewId, read: BTreeSet<Source>) {
+        let before = self.all.remove(&view).unwrap_or_default();
+        for source in read.difference(&before) {
+            self.readers.entry(source.clone()).or_default().insert(view);
+        }
+        for source in before.difference(&read) {
+            self.reads_no_more(view, source);
+        }
+        self.all.insert(view, read);
+    }
+
     /// `view` is gone.
     pub(super) fn forget(&mut self, view: ViewId) {
-        self.all.remove(&view);
+        for source in self.all.remove(&view).unwrap_or_default() {
+            self.reads_no_more(view, &source);
+        }
+    }
+
+    fn reads_no_more(&mut self, view: ViewId, source: &Source) {
+        if let Some(readers) = self.readers.get_mut(source) {
+            readers.remove(&view);
+            if readers.is_empty() {
+                self.readers.remove(source);
+            }
+        }
     }
 }
 
@@ -50,7 +76,7 @@ pub(super) fn end(view: ViewId, Before(before): Before) {
     with(|own| {
         let mut reads = own.reads.borrow_mut();
         let read = std::mem::replace(&mut reads.now, before);
-        reads.all.insert(view, read);
+        reads.put(view, read);
     });
 }
 
@@ -69,16 +95,14 @@ pub(crate) fn reads(source: Source) {
 
 /// Has everybody drawn again who read `source`.
 pub(crate) fn changed(source: &Source) {
-    let readers: Vec<ViewId> = with(|own| {
-        let reads = own.reads.borrow();
-        let all = reads.all.iter().filter(|(_, read)| read.contains(source));
-        all.map(|(view, _)| *view).collect()
-    });
-    redraw(readers);
+    redraw(with(|own| own.reads.borrow().readers.get(source).cloned()).unwrap_or_default());
 }
 
-/// How many views and memos are known to have read something.
+/// How many views and memos are known to have read something, and how many things they have read.
 #[cfg(test)]
-pub(crate) fn readers() -> usize {
-    with(|own| own.reads.borrow().all.len())
+pub(crate) fn readers() -> (usize, usize) {
+    with(|own| {
+        let reads = own.reads.borrow();
+        (reads.all.len(), reads.readers.len())
+    })
 }

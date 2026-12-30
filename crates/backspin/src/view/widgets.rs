@@ -7,7 +7,7 @@ use backspin_contract::view::{
 };
 
 use super::rich::styled;
-use super::{Children, Entry, IntoView, Picked, Placed, View, Words, scope};
+use super::{Children, Entry, IntoView, Picked, Placed, View, Words};
 use crate::action::{Action, Handler, erase};
 use crate::run;
 use crate::settings::Secret;
@@ -432,14 +432,19 @@ pub fn keyed_list<I: IntoView>(
     let (first, wanted) = run::rows_of(&asked);
     let first = (first as usize).min(count);
     let rows = first..count.min(first + wanted as usize);
-    let row = |at| {
-        scope(at, || {
-            let mut row = make(at).into_view();
-            row.row = run::name_here("");
-            row
-        })
+    let row = |at: usize| {
+        let mut row = run::in_row(&at.to_string(), || make(at).into_view());
+        // Its number is another one when a row comes before it, so what is known by a key or an id goes
+        // by that.
+        let which = match &row.component {
+            _ if !row.key.is_empty() => format!("={}/", row.key),
+            Some(component) if component.has_id() => String::new(),
+            _ => format!("{at}/"),
+        };
+        row.rows = format!("{key}/{which}{}", row.rows);
+        row
     };
-    let rows: Vec<View> = scope(key, || rows.map(row).collect());
+    let rows: Vec<View> = run::in_row(key, || rows.map(row).collect());
     let kind = Kind::List {
         count: place(count),
         row_height,

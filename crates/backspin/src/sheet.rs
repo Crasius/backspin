@@ -31,6 +31,9 @@ use crate::run::{self, Draw, Owners};
 ///
 /// Closing ends its `run` where it waits. An error there closes the sheet, and the user reads its
 /// line.
+///
+/// One with `#[component]` begins anew each time it opens, also as a copy of one that is open. So what it
+/// begins with is an input of it or stands in a `#[default(..)]`.
 pub trait Sheet: Component {}
 
 /// How the names of sheets begin; no contribution is called so.
@@ -53,10 +56,11 @@ pub fn popup<S: Sheet>(title: impl Into<String>, sheet: S) {
     show(title.into(), sheet, true);
 }
 
-fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
+fn show<S: Sheet>(title: String, mut sheet: S, is_popup: bool) {
     if run::only_reads("opened a sheet") {
         return;
     }
+    run::begin_anew(&mut sheet);
     let sheet = Rc::new(sheet);
     let id = format!("{SHEET}{}", run::next());
     let owners = put_up(&id, &sheet);

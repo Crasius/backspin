@@ -120,9 +120,12 @@ pub trait Made: Component + Sized {
     fn states(&self) -> Self::States;
     /// Goes on with what another one of its kind remembers.
     fn go_on_with(&mut self, states: &Self::States);
+    /// Its states and memos begin as if it had just been made of its inputs.
+    fn begin_anew(&mut self);
     /// What it worked out goes; it is worked out again when it is asked for.
     fn forget_memos(&self);
-    /// Another one with the same inputs, whose states begin anew.
+    /// Another one with the same inputs. It has the states of this one until it gets some of its own,
+    /// by [`Made::go_on_with`] or [`Made::begin_anew`].
     #[must_use]
     fn another(&self) -> Self;
 }
@@ -141,6 +144,13 @@ impl Place {
     #[must_use]
     pub const fn here() -> Self {
         Self { line: Location::caller(), id: None }
+    }
+
+    /// The place of a `C`, which has a [`State`](crate::State) or a [`Memo`](crate::Memo).
+    #[must_use]
+    pub fn of_one_that_remembers<C: Made>(self) -> Self {
+        run::remembers::<C>();
+        self
     }
 }
 

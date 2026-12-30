@@ -44,6 +44,12 @@ pub(super) struct Local {
     line: &'static Location<'static>,
 }
 
+/// The rows the app wants of a list, and whether the view still had the list when it was drawn last.
+pub(super) struct Rows {
+    wanted: (u32, u32),
+    is_asked: bool,
+}
+
 /// The view begins to be drawn: what it names from here on is its own.
 pub(super) fn begin_names(view: ViewId) {
     with(|own| {
@@ -51,6 +57,7 @@ pub(super) fn begin_names(view: ViewId) {
         own.names.borrow_mut().begin();
         if let Some(live) = own.views.borrow_mut().get_mut(&view) {
             live.locals.values_mut().for_each(|own| own.is_asked = false);
+            live.rows.values_mut().for_each(|own| own.is_asked = false);
             components::begin_components(&mut live.instances);
         }
     });
@@ -63,6 +70,7 @@ pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<
     let gone = with(|own| {
         let mut views = own.views.borrow_mut();
         let live = views.get_mut(&view)?;
+        live.rows.retain(|_, own| own.is_asked);
         let locals = live.locals.extract_if(.., |_, own| !own.is_asked).collect::<Vec<_>>();
         Some((locals, components::not_asked(&mut live.instances)))
     });
@@ -138,11 +146,30 @@ pub(crate) fn local<T: 'static>(
     value
 }
 
-/// The rows a list is asked for; the first ones until the app said.
+/// The first row and the count of those a list is asked for, until the app says which it wants.
+const FIRST_ROWS: (u32, u32) = (0, 40);
+
+/// The rows a list is asked for.
 pub(crate) fn rows_of(key: &str) -> (u32, u32) {
-    const FIRST: (u32, u32) = (0, 40);
-    let Some(view) = drawing() else { return FIRST };
-    with(|own| own.views.borrow().get(&view)?.rows.get(key).copied()).unwrap_or(FIRST)
+    let rows = with(|own| {
+        let mut views = own.views.borrow_mut();
+        let Some(rows) = views.get_mut(&drawing()?)?.rows.get_mut(key) else {
+            return Some(FIRST_ROWS);
+        };
+        rows.is_asked = true;
+        Some(rows.wanted)
+    });
+    rows.unwrap_or_else(|| {
+        let (_, count) = FIRST_ROWS;
+        warn_once(
+            "list(..)",
+            &format!(
+                "is made in a `Memo` or a handler, where the app cannot ask for more than its first \
+                 {count} rows: keep a component there that makes the list in its `view`"
+            ),
+        );
+        FIRST_ROWS
+    })
 }
 
 /// A handler that takes the rows the app wants of the list `key`.
@@ -152,7 +179,8 @@ pub(crate) fn rows_handler(key: String) -> Handler {
         if let (Some(view), Value::Range { first, count }) = (view, value) {
             with(|own| {
                 if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                    live.rows.insert(key.clone(), (first, count));
+                    let rows = Rows { wanted: (first, count), is_asked: true };
+                    live.rows.insert(key.clone(), rows);
                 }
             });
             redraw([view]);
@@ -190,5 +218,7 @@ pub(crate) fn open_sheet(id: String, sheet: Rc<OpenSheet>) {
 pub(crate) fn close_sheet(id: &str) {
     let sheet = with(|own| own.sheets.borrow_mut().remove(id));
     views::close_all(id);
-    drop(sheet);
+    if let Some(sheet) = sheet {
+        components::forget_memos(sheet.owners.this());
+    }
 }

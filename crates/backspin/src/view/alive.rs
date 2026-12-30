@@ -297,20 +297,22 @@ fn react(
     does: Option<Effect>,
 ) {
     let parts = own.parts();
-    // One that says the same runs after the one before.
-    if let Some(same) = parts.look.hands.iter_mut().find(|own| own.what == what && own.held == held)
-    {
-        same.does.extend(does);
-        if let Some(handler) = handler {
-            match same.action.and_then(|at| parts.handlers.get_mut(at as usize)) {
-                Some(before) => *before = both(before.clone(), handler),
-                None => same.action = Some(keep(parts.handlers, handler)),
-            }
-        }
-        return;
-    }
     let action = handler.map(|own| keep(parts.handlers, own));
-    parts.look.hands.push(Hand { what, held, action, does: does.into_iter().collect() });
+    take_on(parts, Hand { what, held, action, does: does.into_iter().collect() });
+}
+
+/// One more thing a hand does. One that says the same as one before runs after it.
+pub(super) fn take_on(Parts { look, handlers }: Parts<'_>, hand: Hand) {
+    let is_same = |own: &&mut Hand| own.what == hand.what && own.held == hand.held;
+    let Some(same) = look.hands.iter_mut().find(is_same) else { return look.hands.push(hand) };
+    same.does.extend(hand.does);
+    let Some(second) = hand.action.and_then(|own| handlers.get(own as usize)).cloned() else {
+        return;
+    };
+    match same.action.and_then(|own| handlers.get_mut(own as usize)) {
+        Some(first) => *first = both(first.clone(), second),
+        None => same.action = hand.action,
+    }
 }
 
 fn opens_over<A: Alive>(mut own: A, above: Above, what: impl IntoView) -> A {

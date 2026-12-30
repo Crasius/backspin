@@ -25,6 +25,11 @@ impl Owners {
     pub(crate) fn of(this: Rc<dyn Any>, around: Option<Self>) -> Self {
         Self(Rc::new(Owner { this, around }))
     }
+
+    /// The innermost of them.
+    pub(super) fn this(&self) -> &dyn Any {
+        &*self.0.this
+    }
 }
 
 /// Those for whom something is made right now.

@@ -166,10 +166,20 @@ pub fn children(node: &Node, id: Id) -> impl DoubleEndedIterator<Item = (&Node, 
         .map(move |(index, child)| (child, child_id((node, id), child, index)))
 }
 
-/// Where the state of the child at `index` of a node hangs: on its key, or on its place. For a row
-/// of a long list that is its number in the list, which stays while other rows are made around it.
+/// Where the state of the child at `index` of a node hangs: on what it is called, or on its place. For a
+/// row of a long list that is its number in the list, which stays while other rows are made around it.
 pub fn child_id((node, id): (&Node, Id), child: &Node, index: usize) -> Id {
-    if child.key.is_empty() { id.with(list::number(node, index)) } else { id.with(&child.key) }
+    named_id(id, child).unwrap_or_else(|| id.with(list::number(node, index)))
+}
+
+/// The id in `id` of a node that is called something: by its key, by the components that drew it, or by
+/// both.
+pub fn named_id(id: Id, node: &Node) -> Option<Id> {
+    match (&*node.key, &*node.drawn_by) {
+        ("", "") => None,
+        (key, "") => Some(id.with(key)),
+        name => Some(id.with(name)),
+    }
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a view's children")]

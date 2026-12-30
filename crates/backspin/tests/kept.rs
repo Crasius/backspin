@@ -1,6 +1,7 @@
 //! What is still there when the user comes back to a place: all that a component remembers which
 //! `setup` names, nothing of what one in a view does.
 
+use backspin::contract::limits::ANSWERS;
 use backspin::contract::place::Place;
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
@@ -239,5 +240,81 @@ mod what_a_closed_page_holds {
         assert!(app.addon(|game| game.given.borrow().upgrade().is_none()));
         assert!(app.page("rounds").sees("Round 1 of 3, second half"));
         assert_eq!(app.addon(|game| game.worked.get()), 3);
+    }
+}
+
+/// Regression: a component that kept a view it had made was kept by that view in turn, so each one that
+/// was ever shown stayed with all it was given.
+mod what_a_component_that_is_gone_holds {
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+
+    use super::*;
+
+    type Scenes = Vec<u8>;
+
+    /// A card that keeps the small picture it made of its scenes.
+    #[component]
+    struct Card {
+        scenes: Rc<Scenes>,
+        preview: Memo<View>,
+    }
+
+    impl Component for Card {
+        fn view(&self) -> View {
+            let preview = self.preview.get(|| Entry::new().into_view());
+            column((text(format!("{} scenes", self.scenes.len())), &*preview))
+        }
+    }
+
+    impl Sheet for Card {}
+
+    #[derive(Default)]
+    struct Album {
+        chosen: State<u32>,
+        given: RefCell<Vec<Weak<Scenes>>>,
+    }
+
+    impl Addon for Album {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("card", "Card", |album: &Self| column(album.card().id(album.chosen.get())));
+            app.command("Open", |album: &Self| sheet::open("Card", album.card()));
+        }
+    }
+
+    impl Album {
+        fn card(&self) -> Card {
+            let scenes = Rc::new(vec![1, 2, 3]);
+            self.given.borrow_mut().push(Rc::downgrade(&scenes));
+            Card::new(scenes)
+        }
+
+        /// How many cards still hold what they were given.
+        fn held(&self) -> usize {
+            self.given.borrow().iter().filter(|scenes| scenes.upgrade().is_some()).count()
+        }
+    }
+
+    #[test]
+    fn is_nothing_once_no_click_can_be_for_it() {
+        let mut app = TestApp::<Album>::new();
+        for chosen in 0..20 {
+            app.addon(|album| album.chosen.set(chosen));
+            assert!(app.page("card").sees("3 scenes"));
+        }
+        assert!(app.addon(|album| album.given.borrow()[0].upgrade().is_none()));
+        assert!(app.addon(Album::held) <= ANSWERS);
+        app.leaves(&Place::Page);
+        assert_eq!(app.addon(Album::held), 0);
+    }
+
+    #[test]
+    fn is_nothing_once_its_dialog_is_closed() {
+        let mut app = TestApp::<Album>::new();
+        app.pick("Open", []);
+        app.sheet().click("Unfold");
+        assert_eq!(app.addon(Album::held), 1);
+        app.close_sheet();
+        assert_eq!(app.addon(Album::held), 0);
     }
 }

@@ -289,7 +289,8 @@ impl Look {
         Some((item, others))
     }
 
-    pub(crate) fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
+    /// Every number of an action in it, as [`Node::each_action`].
+    pub fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
         entries(&mut self.menu, change);
         let hands = self.hands.iter_mut().filter_map(|own| own.action.as_mut());
         let lives = self.lives.iter_mut().filter_map(|own| own.action.as_mut());
@@ -337,6 +338,14 @@ pub struct Node {
     /// Keeps its state (a field's text, a scroll position) when its neighbours change.
     #[serde(skip_serializing_if = "is_default")]
     pub key: String,
+    /// The components of the add-on that drew it, the outer one first, as the one around it tells them
+    /// from others it shows. The SDK writes it when it sends a view. The app reads it together with
+    /// `key`: a node that other components drew is another one, and its state begins anew.
+    ///
+    /// It is no part of `key`, for that is the add-on's own word, which it gets back as it said it
+    /// ([`HandAt::over`]).
+    #[serde(skip_serializing_if = "is_default")]
+    pub drawn_by: String,
     /// The actions, by what the user does.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on: Vec<Reaction>,

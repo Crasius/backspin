@@ -623,7 +623,8 @@ pub fn each<T, V: IntoView, K: ToString>(
 ) -> Vec<View> {
     let one = |item: T| {
         let id = id(&item).to_string();
-        let mut view = run::scoped(&id, || make(item).into_view());
+        let mut view = run::in_row(&id, || make(item).into_view());
+        view.rows = format!("{id}/{}", view.rows);
         if view.key.is_empty() {
             view.key = id;
         }

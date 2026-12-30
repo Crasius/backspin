@@ -476,7 +476,7 @@ fn delete_note(&self, id: NoteId) {
 | `#[default(3)] lines: u32` | the same, with a value to begin with | `.lines(5)`, or nothing |
 | `on_save: Output<String>` | something it tells | `.on_save(Self::change_note)`, or nothing |
 | `is_editing: State<bool>` | something it remembers; `#[default(true)]` says how it begins, and can name an input: `#[default(note.text.clone())]` | nothing |
-| `counts: Memo<Counts>` | something it worked out from what it remembers | nothing |
+| `counts: Memo<Counts>` | something it worked out from what it remembers, [not from an input](#good-to-know) | nothing |
 | `volume: Binding<f64>` | a value of somebody else that it changes | `&self.volume` |
 | `children: Vec<View>` | what stands in it | what `column(..)` takes too |
 | `names: Vec<String>` | several words | `["Mon", "Tue"]`, or an iterator |
@@ -513,15 +513,17 @@ fn tags(&self) -> View {
 
 Let the output bring it when every user of the component would add the same `.with(..)`. Leave it out when they want to know different things.
 
-A few things to know:
+#### Good to know
 
 - **Which is which.** A component is known by the line that makes it, so what comes and goes before it changes nothing. In a list `each(..)` tells them apart. Where one line makes several without it, as in a long `list(..)`, say `.id(..)`; the log names the line if you forget. What the user typed goes with the id too. What is no longer shown forgets everything, such as a row that scrolls out of a `list(..)`.
 - **When it begins.** `NoteRow::new(..)` only says what is to stand there. It is drawn, remembers and works from the moment a view shows it: a clock in a closed folder stands still, and one that you make for a dialog starts with the dialog.
 - **What you give it is `Clone`.** The same row can stand in two views, each with a state of its own, so each needs its inputs. Write `#[derive(Clone)]` over `Note`; the compiler names the field if you forget.
+- **A `Memo` does not notice another input.** It is worked out again when a value it read changes, such as a `State` or a `Binding`. An input is no such value. So say which one the component is about, `Summary::new(played).id(played.id)`, or take a `Binding`.
+- **Keep the data in a `State`, not a view.** `view` makes the view of it each time. One that is kept can hold on to the component that made it, and then neither ever goes.
 - **Work of its own.** `async fn run(&self) -> Result` in `impl Component` begins when the component appears and ends when it is gone: a picture to load, a number to count up.
 - **When nobody listens.** Telling does no harm then. `self.on_delete.is_heard()` says it, for a button that is better left out.
 - **What the user did arrives.** They open a dialog from a row, the row goes meanwhile, they save: the row's handler still runs and hands on what they saved. Only what the row remembered itself changes nothing any more.
-- **In a dialog.** `impl Sheet for NoteRow {}` makes it the content of one: `sheet::open("Note", NoteRow::new(note).on_save(Self::change_note.with(id)))`.
+- **In a dialog.** `impl Sheet for NoteRow {}` makes it the content of one: `sheet::open("Note", NoteRow::new(note).on_save(Self::change_note.with(id)))`. It begins anew each time it opens, so what it begins with goes into its inputs or a `#[default(..)]`.
 
 A place of the app can be a component as a whole. Name it in `setup`, or a method that returns it when it has inputs:
 

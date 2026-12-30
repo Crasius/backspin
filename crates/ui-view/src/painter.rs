@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::Node;
-use bsp_view::{Id, View};
+use bsp_view::{Id, View, named_id};
 use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
@@ -550,9 +550,8 @@ fn view_id(at: egui::Id, (added, about): (&Added, &About), node: Option<&Node>) 
     root_id(Id::of(at.with((&added.addon, &added.contribution.id, about))), node)
 }
 
-/// The id of `node`, which is all that a view with this id shows. With another key it is another one:
-/// the page of another player begins where nobody typed or scrolled.
+/// The id of `node`, which is all that a view with this id shows. Called something else it is another
+/// one: the page of another player begins where nobody typed or scrolled.
 pub(crate) fn root_id(id: Id, node: Option<&Node>) -> Id {
-    let key = node.map(|node| node.key.as_str()).filter(|key| !key.is_empty());
-    key.map_or(id, |key| id.with(key))
+    node.and_then(|node| named_id(id, node)).unwrap_or(id)
 }

@@ -61,6 +61,9 @@ impl Component for Loader {
 #[component]
 struct Folder {
     children: Vec<View>,
+    #[default(false)]
+    begins_open: bool,
+    #[default(begins_open)]
     is_open: State<bool>,
 }
 
@@ -150,9 +153,7 @@ impl Match {
     }
 
     fn open_clock(&self) {
-        let folder = Folder::new(Clock::new(&self.seconds));
-        folder.flip();
-        sheet::open("Clock", folder);
+        sheet::open("Clock", Folder::new(Clock::new(&self.seconds)).begins_open(true));
     }
 
     fn list(&self) -> View {
@@ -353,6 +354,21 @@ mod pages {
         app.leaves(&Place::Page);
         app.addon(|league| league.player.set("Ana".into()));
         assert!(!app.page("notes").sees("Good call"), "{}", app.page("notes").text());
+    }
+
+    /// Regression: what was kept waited on, and came back when the user turned to the same player again,
+    /// long after they had opened the page for another one.
+    #[test]
+    fn what_was_kept_of_a_page_is_for_the_first_one_that_opens_there() {
+        let mut app = TestApp::<League>::new();
+        app.addon(|league| league.player.set("Ana".into()));
+        app.page("notes").types("Hold the ramp");
+        app.leaves(&Place::Page);
+        for player in ["Ben", "Ana"] {
+            app.addon(|league| league.player.set(player.into()));
+            let page = app.page("notes");
+            assert!(page.sees(player) && !page.sees("Hold the ramp"), "{}", page.text());
+        }
     }
 }
 

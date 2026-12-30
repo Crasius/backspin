@@ -36,7 +36,7 @@ use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::place::Subject;
 use backspin_contract::view::{Counted, EmptyWall, Icon, Kind, Look, On, Paint, Room, Shows};
 
-use crate::action::{Action, Handler, Hears, Listed, Lists, both, erase, erase_if, listed};
+use crate::action::{Action, Handler, Hears, Listed, Lists, erase, erase_if, listed};
 use crate::run;
 pub use alive::Alive;
 use alive::keep;
@@ -91,6 +91,8 @@ pub struct Inside {
     look: Look,
     children: Vec<View>,
     key: String,
+    /// The components that drew it, once they did ([`Node::drawn_by`]).
+    drawn_by: String,
     on: Vec<(On, Handler)>,
     menu: Vec<Entry>,
     tools: Vec<View>,
@@ -103,8 +105,8 @@ pub struct Inside {
     arranges: Option<arrange::Arranging>,
     /// It is what this one draws, once it is sent; the rest is what whoever uses it said of it.
     component: Option<run::Described>,
-    /// The room its names stand in, for a row of a long list; else empty.
-    row: String,
+    /// The rows it stands in, each with a `/` behind it: those of an [`each`] or a [`list`] around it.
+    rows: String,
     made: &'static Location<'static>,
 }
 
@@ -143,6 +145,7 @@ impl<V> View<V> {
             look: Look::default(),
             children: Vec::new(),
             key: String::new(),
+            drawn_by: String::new(),
             on: Vec::new(),
             menu: Vec::new(),
             tools: Vec::new(),
@@ -150,7 +153,7 @@ impl<V> View<V> {
             lists: None,
             arranges: None,
             component: None,
-            row: String::new(),
+            rows: String::new(),
             made: Location::caller(),
         };
         Self { inside: Box::new(inside), value: PhantomData }
@@ -385,10 +388,7 @@ impl<V> Alive for View<V> {
     }
 
     fn answers(&mut self, on: On, handler: Handler) {
-        match self.on.iter_mut().find(|(own, _)| *own == on) {
-            Some((_, own)) => *own = both(own.clone(), handler),
-            None => self.on.push((on, handler)),
-        }
+        self.inside.answers(on, handler);
     }
 }
 

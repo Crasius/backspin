@@ -22,11 +22,26 @@ impl Component for Player {
     }
 }
 
+/// Whoever is looked at, and nothing else: all it shows is another component.
+#[component]
+struct Chosen {
+    name: &'static str,
+    on_change: Output,
+}
+
+impl Component for Chosen {
+    fn view(&self) -> View {
+        Player::new(self.name).on_change(&self.on_change).id(self.name).into_view()
+    }
+}
+
 /// How the players of a team stand on its page.
 type Way = u8;
 const COLUMN: Way = 0;
 const LIST: Way = 1;
 const PAGE: Way = 2;
+const CHOSEN: Way = 3;
+const CHOSEN_PAGE: Way = 4;
 
 #[derive(Default)]
 struct Team<const WAY: Way> {
@@ -55,6 +70,8 @@ impl<const WAY: Way> Team<WAY> {
                 let players = list(names.len(), 40.0, |at| self.player(names[at]));
                 column((self.buttons(), players.height(200.0)))
             }
+            CHOSEN => column((self.buttons(), Chosen::new(names[0]).on_change(Self::change))),
+            CHOSEN_PAGE => Chosen::new(names[0]).on_change(Self::change).into_view(),
             _ => self.player(names[0]).into_view(),
         }
     }
@@ -119,4 +136,12 @@ fn a_row_in_the_place_of_another_is_new() {
         assert!(page.says("Seen: Ana, Ben, Cem"));
     }
     is_new(&mut page::<PAGE>());
+}
+
+/// Regression: a component that shows another one and nothing else hid from the app which one that is, so
+/// the words for the one player were there for the next.
+#[test]
+fn whom_a_component_hands_the_place_to_is_new_too() {
+    is_new(&mut page::<CHOSEN>());
+    is_new(&mut page::<CHOSEN_PAGE>());
 }

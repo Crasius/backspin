@@ -1,22 +1,26 @@
 //! The components in a view.
 //!
-//! - **In a view a component is a description** ([`Described`]): what its author wrote, with the room
-//!   it was made in and those it was made for. It is drawn, finds what it remembers and starts its
+//! - **In a view a component is a description** ([`Described`]): what its author wrote, with where it
+//!   was made and those it was made for. It is drawn, finds what it remembers and starts its
 //!   `run` where the view is sent to the app ([`stand`]). So one in a folder that is closed does
 //!   nothing, one that was made for a dialog begins with it, and a [`Memo`](crate::Memo) holds no more
 //!   than the description.
-//! - **What it remembers goes from the one before to the one after.** That is found by its type and
-//!   the line that made it, or by its id; what is not made again is gone, and its `run` ends. Several
-//!   of one line are told apart by their order, which their author hears of if there is anything to
-//!   mix up. The app gets the same name, so what is typed in it stays with it too.
-//! - **Each place a description stands in has one of its own** ([`AnyComponent::begin`]).
+//! - **What it remembers goes from the one before to the one after.** That is found by where it is
+//!   shown, its type and its id or the line that made it (`names`); what is not made again is gone.
+//!   Several of one line are told apart by their order, which their author hears of if there is anything
+//!   to mix up. The app gets the same name, so what is typed in it stays with it too.
+//! - **Each place a description stands in has one of its own**, whoever else has a copy of the
+//!   description ([`AnyComponent::begin`]).
+//! - **One that is gone is gone as a whole** ([`leave`]): its `run` ends, and so does what it worked out,
+//!   which can hold the component itself. Handlers that are on their way still find it.
 //! - **One that is all a place of the add-on shows is the add-on's**: when the view is gone its `run`
-//!   ends, and what it remembers is put away until the place shows the same thing again. At most one
-//!   is put away for each place, the last.
+//!   ends, and what it remembers is put away for the next one that opens there. If that is another one
+//!   it is forgotten. At most one is put away for each place, the last.
 
 mod names;
 
 use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::Path;
@@ -28,16 +32,16 @@ use super::subject::{is_about_the_same, only_which};
 use super::{Owners, cancel, drawing, is_at_work, owned, owners, spawn, warn_once, with};
 use crate::component::{Component, Made, Place};
 use crate::view::View;
-pub(super) use names::Names;
-pub(crate) use names::{begin_row, end_row, name_here, scoped};
-use names::{go_back, go_into, name_of, number_of};
+use names::{Here, Name, Origin, go_back, go_into, name_of, number_of, origin};
+pub(super) use names::{Names, by_nobody};
+pub(crate) use names::{go_to_row, in_row, leave_row, name_here, scoped};
 
 /// A component as somebody put it into a view (module doc).
 #[derive(Clone)]
 pub(crate) struct Described {
     component: Rc<dyn AnyComponent>,
-    /// The room it was made in, and for whom.
-    room: String,
+    /// Where it was made, and for whom.
+    origin: Origin,
     around: Option<Owners>,
     /// It is all its place shows, and so the add-on's.
     is_whole: bool,
@@ -45,14 +49,13 @@ pub(crate) struct Described {
 
 impl Described {
     pub(crate) fn new<C: Made>(component: C, is_whole: bool) -> Self {
-        let (room, around) = (name_here(""), owners());
-        Self { component: Rc::new(component), room, around, is_whole }
+        let (origin, around) = (origin(), owners());
+        Self { component: Rc::new(component), origin, around, is_whole }
     }
 
-    /// `NoteRow=7`: what tells it from others of its kind; nothing where its author gave it no id.
-    pub(crate) fn key(&self) -> Option<String> {
-        let id = self.component.place().id.as_ref()?;
-        Some(format!("{}={id}", self.component.name()))
+    /// Whether its author said which one it is.
+    pub(crate) fn has_id(&self) -> bool {
+        self.component.place().id.is_some()
     }
 
     /// `NoteRow::new(..)`, for a message to its author.
@@ -61,14 +64,14 @@ impl Described {
     }
 
     /// Its name in the view.
-    fn name(&self) -> String {
-        let (own, name) = (&self.component, self.component.name());
-        let name = match self.key() {
-            Some(key) => key,
+    fn name(&self) -> Name {
+        let (place, name) = (self.component.place(), self.component.name());
+        let name = match &place.id {
+            Some(id) => format!("{name}={id}"),
             None if self.is_whole => name.to_owned(),
-            None => format!("{name}{}", number_of(own.place().line)),
+            None => format!("{name}{}", number_of(place.line)),
         };
-        name_of(&self.room, &name)
+        name_of(&self.origin, &name)
     }
 }
 
@@ -80,10 +83,8 @@ trait AnyComponent: Any {
     fn has_state(&self) -> bool;
     /// What it remembers, without its inputs.
     fn remembered(&self) -> Rc<dyn Any>;
-    /// What it worked out goes; it is worked out again when it is asked for.
-    fn forget_memos(&self);
-    /// One to show: this one itself where nobody else holds it, else another with the same inputs. It
-    /// goes on with what one of its kind `remembered`.
+    /// One to show, with these inputs. It goes on with what one of its kind `remembered`, or it begins
+    /// anew: a copy its author made of it has the states of the first one until then.
     fn begin(self: Rc<Self>, remembered: Option<&dyn Any>) -> Rc<dyn AnyComponent>;
     fn draw(&self) -> View;
     fn start(self: Rc<Self>) -> Option<u64>;
@@ -111,14 +112,11 @@ impl<C: Made> AnyComponent for C {
         Rc::new(self.states())
     }
 
-    fn forget_memos(&self) {
-        Made::forget_memos(self);
-    }
-
     fn begin(self: Rc<Self>, remembered: Option<&dyn Any>) -> Rc<dyn AnyComponent> {
         let mut own = Rc::try_unwrap(self).unwrap_or_else(|shared| shared.another());
-        if let Some(states) = remembered.and_then(|own| own.downcast_ref()) {
-            own.go_on_with(states);
+        match remembered.and_then(|own| own.downcast_ref()) {
+            Some(states) => own.go_on_with(states),
+            None => own.begin_anew(),
         }
         Rc::new(own)
     }
@@ -165,25 +163,32 @@ pub(super) struct PutAway {
 
 /// A component that was drawn, while what it is made of is sent.
 pub(crate) struct Standing {
-    name: String,
-    /// The room names stood in before.
-    room: String,
+    name: Name,
+    /// Where names stood before.
+    before: Here,
     /// It was not there when the view was drawn last: for whom it starts.
     new: Option<(Rc<dyn AnyComponent>, Owners)>,
     /// Others have its name too; whether there is anything to mix up already.
     twice: Option<(Rc<dyn AnyComponent>, bool)>,
 }
 
+impl Standing {
+    /// Which component it is among those that the one around it shows.
+    pub(crate) fn step(&self) -> &str {
+        self.name.step()
+    }
+}
+
 /// Draws a component where its view is sent. Until [`stood`] names stand in its room.
 pub(crate) fn stand(described: Described) -> (Standing, View) {
     let mut name = described.name();
     let Described { component, around, is_whole, .. } = described;
-    let mut before = instance(&name);
+    let mut before = instance(&name.whole);
     let is_again = before.as_ref().is_some_and(|own| own.is_asked);
     if is_again {
-        let count = with(|own| own.names.borrow_mut().again(&name));
-        name = format!("{name}.{count}");
-        before = instance(&name);
+        let count = with(|own| own.names.borrow_mut().again(&name.whole));
+        name.whole = format!("{}.{count}", name.whole);
+        before = instance(&name.whole);
     }
     let made_of = (Rc::strong_count(&component) > 1).then(|| Rc::clone(&component));
     let runs_on = before.as_ref().and_then(|own| own.run).is_some_and(is_at_work);
@@ -197,29 +202,29 @@ pub(crate) fn stand(described: Described) -> (Standing, View) {
         }
         // One of another type with the same name and id stood there.
         Some(before) => {
-            before.run.into_iter().for_each(cancel);
+            leave([before]);
             (component.begin(None), None, true)
         }
         None => {
-            let remembered = if is_whole { take_back(&name) } else { None };
+            let remembered = if is_whole { take_back(&name.whole) } else { None };
             (component.begin(remembered.as_deref()), None, true)
         }
     };
     let shown = Rc::clone(&component);
-    keep(&name, Instance { component: shown, made_of, is_asked: true, is_kept: is_whole, run });
+    let own = Instance { component: shown, made_of, is_asked: true, is_kept: is_whole, run };
+    keep(&name.whole, own);
     let twice = is_again.then(|| (Rc::clone(&component), runs_on || component.has_state()));
     let owners = Owners::of(Rc::clone(&component).this(), around);
-    let room = go_into(&name);
+    let before = go_into(&name);
     let view = owned(Some(owners.clone()), || component.draw());
     let new = (is_new && drawing().is_some()).then_some((component, owners));
-    (Standing { name, room, new, twice }, view)
+    (Standing { name, before, new, twice }, view)
 }
 
-/// All of a component is sent. What it does begins if it was not there before and `is_shown`. Says its
-/// whole name in the view.
-pub(crate) fn stood(standing: Standing, is_shown: bool) -> String {
-    let Standing { name, room, new, twice } = standing;
-    go_back(room);
+/// All of a component is sent. What it does begins if it was not there before and `is_shown`.
+pub(crate) fn stood(standing: Standing, is_shown: bool) {
+    let Standing { name: Name { whole: name, .. }, before, new, twice } = standing;
+    go_back(before);
     if let Some((component, owners)) = new.filter(|_| is_shown) {
         let run = owned(Some(owners), || component.start());
         change(&name, |own| own.run = run);
@@ -228,11 +233,10 @@ pub(crate) fn stood(standing: Standing, is_shown: bool) -> String {
     if let Some((component, _)) = twice.filter(is_mixed_up) {
         stands_twice(&*component);
     }
-    name
 }
 
 fn is_same(before: Option<&Rc<dyn AnyComponent>>, now: Option<&Rc<dyn AnyComponent>>) -> bool {
-    matches!((before, now), (Some(before), Some(now)) 
+    matches!((before, now), (Some(before), Some(now))
         if std::ptr::addr_eq(Rc::as_ptr(before), Rc::as_ptr(now)))
 }
 
@@ -271,16 +275,17 @@ fn has_others(name: &str) -> bool {
 }
 
 /// What was put away for the place that is being drawn, if it was the same one about the same thing.
+/// If not, the user has seen another one there since, and it is forgotten.
 fn take_back(name: &str) -> Option<Rc<dyn Any>> {
-    with(|own| {
+    let away = with(|own| {
         let views = own.views.borrow();
         let live = views.get(&drawing()?)?;
-        let mut all = own.put_away.borrow_mut();
-        let is_it =
-            |away: &PutAway| away.name == name && is_about_the_same(&away.about, &live.subject);
-        all.get(&live.name).filter(|away| is_it(away))?;
-        all.remove(&live.name).map(|away| away.remembered)
-    })
+        let away = own.put_away.borrow_mut().remove(&live.name)?;
+        let is_it = away.name == name && is_about_the_same(&away.about, &live.subject);
+        Some((away, is_it))
+    });
+    // What it holds may do something when it goes, so nothing is borrowed here.
+    away.filter(|(_, is_it)| *is_it).map(|(away, _)| away.remembered)
 }
 
 /// The view of `place` about `subject` is gone. What the add-on keeps of it does nothing until it is
@@ -290,12 +295,11 @@ pub(super) fn put_away(
     subject: &Rc<Subject>,
     instances: &mut BTreeMap<String, Instance>,
 ) {
-    for (name, Instance { component, run, .. }) in instances.extract_if(.., |_, own| own.is_kept) {
-        run.into_iter().for_each(cancel);
-        if component.has_state() {
-            component.forget_memos();
-            let (remembered, about) = (component.remembered(), only_which(subject));
-            let away = PutAway { name, remembered, about };
+    for (name, own) in instances.extract_if(.., |_, own| own.is_kept) {
+        let remembered = own.component.has_state().then(|| own.component.remembered());
+        leave([own]);
+        if let Some(remembered) = remembered {
+            let away = PutAway { name, remembered, about: only_which(subject) };
             let before = with(|own| own.put_away.borrow_mut().insert(place.to_owned(), away));
             // What it holds may do something when it goes, so nothing is borrowed here.
             drop(before);
@@ -337,11 +341,64 @@ pub(super) fn not_asked(instances: &mut BTreeMap<String, Instance>) -> Vec<Insta
     instances.extract_if(.., |_, own| !own.is_asked).map(|(_, own)| own).collect()
 }
 
-/// They are no longer shown: what they do ends where it waits.
+/// They are gone. This is all that ends with a component: what it does stops where it waits, and what it
+/// worked out is forgotten.
 pub(super) fn leave(gone: impl IntoIterator<Item = Instance>) {
     for Instance { run, component, .. } in gone {
         run.into_iter().for_each(cancel);
-        drop(component);
+        forget_memos(&*component.this());
+    }
+}
+
+/// What can be done with a component that remembers something, for whoever has one with its type put
+/// away.
+#[derive(Clone, Copy)]
+struct Remembers {
+    begin_anew: fn(&mut dyn Any),
+    forget_memos: fn(&dyn Any),
+}
+
+thread_local! {
+    /// The components that have a [`State`](crate::State) or a [`Memo`](crate::Memo), by their types.
+    /// **Bound**: one for each such type of the add-on.
+    static REMEMBERS: RefCell<BTreeMap<TypeId, Remembers>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// A `C` was made, which remembers something.
+pub(crate) fn remembers<C: Made>() {
+    let own = || Remembers {
+        begin_anew: |this| {
+            if let Some(this) = this.downcast_mut::<C>() {
+                this.begin_anew();
+            }
+        },
+        forget_memos: |this| {
+            if let Some(this) = this.downcast_ref::<C>() {
+                this.forget_memos();
+            }
+        },
+    };
+    REMEMBERS.with_borrow_mut(|all| {
+        all.entry(TypeId::of::<C>()).or_insert_with(own);
+    });
+}
+
+fn known(this: &dyn Any) -> Option<Remembers> {
+    REMEMBERS.with_borrow(|all| all.get(&this.type_id()).copied())
+}
+
+/// `this` opens in a place of its own: what it remembers is not what the one it was copied from does.
+pub(crate) fn begin_anew(this: &mut dyn Any) {
+    if let Some(own) = known(this) {
+        (own.begin_anew)(this);
+    }
+}
+
+/// What `this` worked out goes. It can hold the views `this` made, and with them `this` itself, which
+/// would then stay for good.
+pub(super) fn forget_memos(this: &dyn Any) {
+    if let Some(own) = known(this) {
+        (own.forget_memos)(this);
     }
 }
 

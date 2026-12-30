@@ -1,13 +1,18 @@
 //! A view on its way to the app: its components are drawn, its handlers get their numbers.
+//!
+//! What whoever uses a component says of it (`NoteRow::new(note).tip(..)`) and what the component drew are
+//! one view before either is sent ([`Inside::take_on`]). So a word means there what it means anywhere: of
+//! two tips the later one opens and nothing of the other begins, of two clicks both are heard.
 
 use std::collections::BTreeMap;
 
 use backspin_contract::drawing::Shape;
 use backspin_contract::view::{Kind, Look, Node, On, Reaction};
 
+use super::alive::{self, Parts};
 use super::{Inside, View};
 use crate::action::{Handler, Listed, both};
-use crate::run::{self, Described};
+use crate::run::{self, Described, Standing};
 use crate::view::entries;
 
 /// What is collected while a view is sent.
@@ -24,7 +29,7 @@ struct Sending<'a> {
 impl View {
     /// The tree as the app gets it, its handlers put into the list.
     pub(crate) fn into_node(self, handlers: &mut Vec<Handler>) -> Node {
-        self.sent(&mut Sending { handlers, lists: None, is_shown: true })
+        *self.sent(&mut Sending { handlers, lists: None, is_shown: true })
     }
 
     /// The same, and apart from it what says the clips of its lines, by their keys.
@@ -33,7 +38,7 @@ impl View {
         handlers: &mut Vec<Handler>,
     ) -> (Node, BTreeMap<String, Listed>) {
         let mut to = Sending { handlers, lists: Some(BTreeMap::new()), is_shown: true };
-        let node = self.sent(&mut to);
+        let node = *self.sent(&mut to);
         (node, to.lists.unwrap_or_default())
     }
 
@@ -45,35 +50,68 @@ impl View {
         to.lists.unwrap_or_default()
     }
 
-    fn sent(mut self, to: &mut Sending<'_>) -> Node {
-        let row = std::mem::take(&mut self.row);
-        let id = self.component.as_ref().filter(|_| self.key.is_empty()).and_then(Described::key);
-        let key = id.as_ref().unwrap_or(&self.key);
-        let is_known = !row.is_empty() && !key.is_empty();
-        if is_known {
-            run::begin_row(row, key);
-        }
+    /// Views in each other are sent in each other, and an add-on has little stack. So this and
+    /// [`Inside::sent`] hold no more than they need meanwhile: what takes room is done in a function
+    /// that has ended by then ([`drawn`], [`Inside::begun`]), and the node lies on the heap.
+    fn sent(mut self, to: &mut Sending<'_>) -> Box<Node> {
+        let before = (!self.rows.is_empty()).then(|| run::go_to_row(&self.rows));
         let node = match self.component.take() {
             None => self.inside.sent(to),
             Some(component) => {
-                let (standing, view) = run::stand(component);
-                let mut node = view.sent(to);
-                let name = run::stood(standing, to.is_shown);
-                self.inside.lay_over(&mut node, name, to);
+                let (standing, view) = drawn(component, self.inside);
+                let node = view.sent(to);
+                run::stood(standing, to.is_shown);
                 node
             }
         };
-        if is_known {
-            run::end_row();
-        }
+        before.into_iter().for_each(run::leave_row);
         node
     }
 }
 
+/// What a component drew, with what whoever uses it `said` of it.
+#[inline(never)]
+fn drawn(component: Described, said: Box<Inside>) -> (Standing, View) {
+    let (standing, mut view) = run::stand(component);
+    view.take_on(said, &standing);
+    (standing, view)
+}
+
 impl Inside {
-    fn sent(self: Box<Self>, to: &mut Sending<'_>) -> Node {
-        let Self { kind, look, children, key, on, menu, tools, handlers, lists, made, .. } = *self;
-        let mut own = Node { kind, look: Box::new(look), key, ..Node::default() };
+    fn sent(self: Box<Self>, to: &mut Sending<'_>) -> Box<Node> {
+        let (mut own, children, tools) = self.begun(to);
+        for child in children {
+            add(&mut own.children, child.sent(to));
+        }
+        for tool in tools {
+            add(&mut own.tools, tool.sent(to));
+        }
+        if let Kind::List { row_height, heights, has_head: true, .. } = &mut own.kind
+            && let (Some((_, height)), Some(head)) = (heights.first_mut(), own.children.first())
+        {
+            *height = head.look.height.unwrap_or(*row_height);
+        }
+        own
+    }
+
+    /// The node without those in it, and the views that make them.
+    #[inline(never)]
+    fn begun(self: Box<Self>, to: &mut Sending<'_>) -> (Box<Node>, Vec<View>, Vec<View>) {
+        let Self {
+            kind,
+            look,
+            children,
+            key,
+            drawn_by,
+            on,
+            menu,
+            tools,
+            handlers,
+            lists,
+            made,
+            ..
+        } = *self;
+        let mut own = Node { kind, look: Box::new(look), key, drawn_by, ..Node::default() };
         if let (Some(shows), Some(lists)) = (&mut own.look.shows, lists) {
             match &mut to.lists {
                 Some(all) if !shows.key.is_empty() => {
@@ -100,37 +138,60 @@ impl Inside {
         }
         let on = on.into_iter();
         own.on = on.map(|(on, one)| to.reaction(on, one)).collect();
-        own.children = children.into_iter().map(|child| child.sent(to)).collect();
-        own.tools = tools.into_iter().map(|tool| tool.sent(to)).collect();
-        if let Kind::List { row_height, heights, has_head: true, .. } = &mut own.kind
-            && let (Some((_, height)), Some(head)) = (heights.first_mut(), own.children.first())
-        {
-            *height = head.look.height.unwrap_or(*row_height);
-        }
+        own.children.reserve_exact(children.len());
+        own.tools.reserve_exact(tools.len());
         if cfg!(debug_assertions) {
             own.source = format!("{}:{}", made.file(), made.line());
         }
-        own
+        (Box::new(own), children, tools)
     }
 
-    /// Lays what whoever uses a component said of it over what the component drew, `name` in the view.
-    fn lay_over(self: Box<Self>, node: &mut Node, name: String, to: &mut Sending<'_>) {
-        let Node { look, on, children, tools, key, .. } = self.sent(to);
-        node.key = if key.is_empty() { name } else { key };
-        if *look != Look::default() {
-            node.look.lay(*look);
+    pub(super) fn answers(&mut self, on: On, handler: Handler) {
+        match self.on.iter_mut().find(|(own, _)| *own == on) {
+            Some((_, own)) => *own = both(own.clone(), handler),
+            None => self.on.push((on, handler)),
         }
-        node.children.extend(children);
-        node.tools.extend(tools);
-        for Reaction { on, action } in on {
-            let Some(own) = node.on.iter_mut().find(|own| own.on == on) else {
-                node.on.push(Reaction { on, action });
-                continue;
-            };
-            // One view has one handler for each thing a user does.
-            let handler = |action: u32| to.handlers.get(action as usize).cloned();
-            if let (Some(first), Some(second)) = (handler(own.action), handler(action)) {
-                own.action = to.reaction(on, both(first, second)).action;
+    }
+
+    /// Takes on what whoever uses a component said of it, where this is what the component drew. What is
+    /// said there counts as if it stood behind the words of the component itself.
+    fn take_on(&mut self, said: Box<Self>, standing: &Standing) {
+        let Self { mut look, children, key, drawn_by, on, menu, tools, handlers, lists, .. } =
+            *said;
+        // The app tells two apart if any of the components they come from is another one, or was told
+        // apart by its author.
+        let steps = [&*drawn_by, standing.step(), &*self.key];
+        let steps = steps.into_iter().filter(|step| !step.is_empty());
+        self.drawn_by = steps.collect::<Vec<_>>().join("/");
+        if !key.is_empty() {
+            self.key = key;
+        }
+        // Its numbers go on behind those of the handlers that are there.
+        let first = u32::try_from(self.handlers.len()).unwrap_or(u32::MAX);
+        self.handlers.extend(handlers);
+        look.each_action(&mut |action| *action += first);
+        let hands = std::mem::take(&mut look.hands);
+        self.make_way(&look);
+        self.look.lay(look);
+        for hand in hands {
+            alive::take_on(Parts { look: &mut self.look, handlers: &mut self.handlers }, hand);
+        }
+        for (on, handler) in on {
+            self.answers(on, handler);
+        }
+        self.children.extend(children);
+        self.menu.extend(menu);
+        self.tools.extend(tools);
+        self.lists = lists.or_else(|| self.lists.take());
+    }
+
+    /// Forgets the views that wait to be sent ([`waits`]) where `look` brings others.
+    fn make_way(&mut self, look: &Look) {
+        let above = self.look.above.as_ref().filter(|_| look.above.is_some()).map(|own| &own.node);
+        let in_hand = self.look.drags_as.as_deref().filter(|_| look.drags_as.is_some());
+        for node in above.into_iter().chain(in_hand) {
+            if let Some(handler) = waiting(node).and_then(|at| self.handlers.get_mut(at)) {
+                drop(handler.take_view());
             }
         }
     }
@@ -143,18 +204,29 @@ impl Sending<'_> {
 
     /// Sends the view that waits in the place of `node` ([`waits`]).
     fn fill(&mut self, node: &mut Node) {
-        let [Reaction { action, .. }] = node.on[..] else { return };
-        let view = self.handlers.get_mut(action as usize).and_then(Handler::take_view);
-        if let Some(view) = view {
-            *node = view.sent(self);
+        let handler = waiting(node).and_then(|at| self.handlers.get_mut(at));
+        if let Some(view) = handler.and_then(Handler::take_view) {
+            *node = *view.sent(self);
         }
     }
+}
+
+/// Has room for a node on its own stack and not on that of whoever sends it.
+#[inline(never)]
+fn add(all: &mut Vec<Node>, node: Box<Node>) {
+    all.push(*node);
 }
 
 /// Stands for `view` in something that is made before the view it is in is sent: it is drawn then.
 pub(super) fn waits(view: View, handlers: &mut Vec<Handler>) -> Node {
     let action = super::keep(handlers, Handler::for_view(view));
     Node { on: vec![Reaction { on: On::Arrive, action }], ..Node::default() }
+}
+
+/// The place among the handlers of the view that waits in the place of `node`.
+fn waiting(node: &Node) -> Option<usize> {
+    let [Reaction { action, .. }] = node.on[..] else { return None };
+    usize::try_from(action).ok()
 }
 
 fn fill(look: &mut Look, to: &mut Sending<'_>) {

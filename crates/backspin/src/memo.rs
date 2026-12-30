@@ -26,6 +26,9 @@ use crate::state::Readers;
 /// what is worked out from one stays when whoever uses the component gives another. Say then which
 /// one it is about, `Summary::new(played).id(id)`, or take a [`Binding`](crate::component::Binding).
 ///
+/// A view can be kept in it too, but no [`list`](crate::view::list) by itself, which would stay at its
+/// first rows: keep a component that makes the list.
+///
 /// **Bound**: it holds one value.
 pub struct Memo<T>(Rc<Kept<T>>);
 

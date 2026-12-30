@@ -1,11 +1,12 @@
 //! Moving clips from the page of a storage add-on. The move itself is the add-on host's
 //! (`bsp_storage::carry`, with tests of its own); here is what the app orders of it and what it shows
 //! of what the host says ([`yard`]). `goals` has the moves to this PC and to a folder, `window` the
-//! choice before a move, `hard` whether everything fits. With `BSP_SHOTS` set, `shots` has the page and
-//! the window in their states.
+//! choice before a move, `pictures` the clips on their way, `hard` whether everything fits. With
+//! `BSP_SHOTS` set, `shots` has the page and the window in their states.
 
 mod goals;
 mod hard;
+mod pictures;
 mod shots;
 mod window;
 pub(super) mod yard;
@@ -19,7 +20,7 @@ use bsp_ipc::storage::message::FromStorage;
 use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use self::yard::*;
 use super::Stage;
@@ -71,7 +72,7 @@ fn a_move_is_ordered_after_the_question_and_shown_as_the_host_says() {
     let order = vec![(TheirId(2), SIZE), (TheirId(1), SIZE)];
     let start = MoveAsk::Start(way(S3, to_storage(CLOUD), true), order);
     assert_eq!(asked(&host), [start], "the oldest first");
-    assert!(has(&stage, "0 of 2 clips") && has(&stage, "Starting"), "before the host's word");
+    assert!(has(&stage, "0 of 2 clips") && has(&stage, "0 of 32\u{a0}B"), "before the host's word");
 
     let going = MoveState {
         done: 1,
@@ -82,22 +83,26 @@ fn a_move_is_ordered_after_the_question_and_shown_as_the_host_says() {
         ..to_cloud(true, MoveStand::Goes)
     };
     says(&mut stage, &host, Some(going.clone()));
-    for words in [
-        "1 of 2 clips",
-        "24\u{a0}B of 32\u{a0}B, 290\u{a0}MB/s, about 31 min left",
-        "1 clip on its way",
-    ] {
+    for words in
+        ["1 of 2 clips", "24 of 32\u{a0}B \u{b7} 290\u{a0}MB/s \u{b7} about 31 min left", "Round 1"]
+    {
         assert!(has(&stage, words), "{words}");
     }
     stage.audit("a move under way");
-    let waits = MoveState { waits: Some("The line is down.".to_owned()), rate: 0, ..going };
+    let waits = Some("The line is down.".to_owned());
+    let waits = MoveState { waits, rate: 0, under_way: Vec::new(), ..going };
     says(&mut stage, &host, Some(waits));
     assert!(has(&stage, "The line is down."));
 
-    let done = MoveState { done: 2, done_bytes: 32, ..to_cloud(true, MoveStand::Ended) };
+    let done = MoveState {
+        done: 2,
+        done_bytes: 32,
+        took_s: Some(1080),
+        ..to_cloud(true, MoveStand::Ended)
+    };
     says(&mut stage, &host, Some(done));
     assert!(has(&stage, "Moved 2 clips to Backspin Cloud."), "the toast");
-    assert!(has(&stage, MOVED) && has(&stage, "2 of 2 clips"));
+    assert!(has(&stage, MOVED) && has(&stage, "32\u{a0}B in 18 min"));
     stage.audit("a move that ended");
     // The end stands on both places' pages until the user closes it.
     open_page(&mut stage, CLOUD);
@@ -112,23 +117,34 @@ fn a_move_is_ordered_after_the_question_and_shown_as_the_host_says() {
 fn stop_continue_and_try_again_go_to_the_host() {
     let (_yard, mut stage, _dials, host) = two_clips("moving-stop");
     says(&mut stage, &host, Some(to_cloud(true, MoveStand::Goes)));
-    press(&mut stage, STOP);
+    press(&mut stage, PAUSE);
     stage.settle();
     assert_eq!(asked(&host), [MoveAsk::Stop]);
-    assert!(has(&stage, "Stopping"));
-    assert!(stage.harness.query_by_role_and_label(Role::Button, STOP).is_none(), "once");
+    let button = stage.harness.get_by_role_and_label(Role::Button, PAUSE);
+    assert!(button.accesskit_node().is_disabled(), "once");
     says(&mut stage, &host, Some(to_cloud(true, MoveStand::Stopped)));
-    assert!(has(&stage, STOPPED));
+    assert!(has(&stage, "0 of 32\u{a0}B \u{b7} paused"));
     press(&mut stage, GO_ON);
     stage.settle();
     assert_eq!(asked(&host), [MoveAsk::GoOn]);
 
     let why = vec![(TheirId(2), "Backspin Cloud refused the file.".to_owned())];
-    let failed = MoveState { done: 1, failed: 1, why, ..to_cloud(true, MoveStand::Ended) };
-    says(&mut stage, &host, Some(failed));
-    assert!(has(&stage, "1 clip was not moved."));
-    assert!(has(&stage, "\u{201c}Round 2\u{201d}: Backspin Cloud refused the file."));
+    let failed =
+        |stand| MoveState { done: 1, failed: 1, why: why.clone(), ..to_cloud(true, stand) };
+    says(&mut stage, &host, Some(failed(MoveStand::Goes)));
+    let (count, which) = ("1 failed", "\u{201c}Round 2\u{201d}: Backspin Cloud refused the file.");
+    assert!(has(&stage, count) && !has(&stage, which));
+    let over = stage.harness.get_by_label(count).rect().center();
+    stage.move_to(over);
+    until_says(&mut stage, which);
+    says(&mut stage, &host, Some(failed(MoveStand::Ended)));
+    assert!(has(&stage, "1 of 2 clips moved"));
+    let stayed = "1 clip stayed in Private Cloud: Backspin Cloud refused the file.";
+    assert!(has(&stage, stayed), "how many and why");
     stage.audit("a move with a failed clip");
+    let over = stage.harness.get_by_label(stayed).rect().center();
+    stage.move_to(over);
+    until_says(&mut stage, which);
     press(&mut stage, "Try again: move clips");
     stage.settle();
     assert_eq!(asked(&host), [MoveAsk::GoOn]);
@@ -142,10 +158,10 @@ fn a_move_that_holds_says_why_wherever_the_user_is() {
     stage.open(Page::Library);
     let why = "Backspin Cloud is full.".to_owned();
     says(&mut stage, &host, Some(to_cloud(false, MoveStand::Holds(why))));
-    let words = "Copying your clips stopped. Backspin Cloud is full.";
-    assert!(has(&stage, words), "the toast");
+    assert!(has(&stage, "Copying your clips stopped. Backspin Cloud is full."), "the toast");
     open_page(&mut stage, S3);
-    assert!(has(&stage, words) && has(&stage, "0 of 2 clips"));
+    let card = stage.harness.query_by_label("Backspin Cloud is full.");
+    assert!(card.is_some() && has(&stage, "0 of 2 clips"));
     stage.audit("a move that holds");
     press(&mut stage, GO_ON_COPY);
     stage.settle();

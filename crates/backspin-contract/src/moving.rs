@@ -56,6 +56,9 @@ pub struct MoveState {
     /// Seconds the rest takes at the pace so far; none while nobody can tell.
     #[serde(default, skip_serializing_if = "is_default")]
     pub left_s: Option<u64>,
+    /// Seconds the whole took, once it ended; none where nobody can tell.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub took_s: Option<u64>,
     /// The clips on their way.
     #[serde(default, skip_serializing_if = "is_default")]
     pub under_way: Vec<ClipUnderWay>,
@@ -65,7 +68,7 @@ pub struct MoveState {
     #[serde(default, skip_serializing_if = "is_default")]
     pub why: Vec<(ClipId, String)>,
     pub stand: MoveStand,
-    /// What it waits for by itself, as a storage that is off or a line that is down.
+    /// What it waits for by itself while nothing goes, as a storage that is off or a line that is down.
     #[serde(default, skip_serializing_if = "is_default")]
     pub waits: Option<String>,
     /// It was told to stop, and what is under way ends.

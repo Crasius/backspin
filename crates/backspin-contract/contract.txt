@@ -500,6 +500,7 @@ MoveState
   done_bytes: u64
   rate?: u64
   left_s?: Option<u64>
+  took_s?: Option<u64>
   under_way?: Vec<ClipUnderWay>
   failed?: u64
   why?: Vec<(ClipId, String)>

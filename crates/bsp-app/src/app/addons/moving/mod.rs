@@ -28,6 +28,7 @@ use egui::Context;
 use ui_settings::FreeSpace;
 use ui_view::MoveSaid;
 
+use super::ui::move_pictures::Slots;
 use crate::app::App;
 use crate::app::host::{contract_id, library_id};
 use crate::app::parts::Parts;
@@ -41,13 +42,16 @@ pub struct Moves {
     free: FreeSpace,
     /// The window for the next move, while it is open.
     pub window: Option<plan::Window>,
+    /// The clips on their way whose pictures its card shows.
+    pub pictures: Slots,
 }
 
 impl Moves {
     /// From now on the writes of `parts` leave the clips on their way alone (`writes`).
     pub fn new(parts: &mut Parts) -> Self {
         let free = parts.free_space;
-        Self { state: None, held: writes::Held::guarding(parts), free, window: None }
+        let (held, pictures) = (writes::Held::guarding(parts), Slots::default());
+        Self { state: None, held, free, window: None, pictures }
     }
 
     fn heard(&mut self, state: Option<MoveState>) {
@@ -101,6 +105,7 @@ fn order(app: &mut App, (from, to, deletes): (AddonId, Goes, bool), clips: &[(Cl
         done_bytes: 0,
         rate: 0,
         left_s: None,
+        took_s: None,
         under_way: Vec::new(),
         failed: 0,
         why: Vec::new(),

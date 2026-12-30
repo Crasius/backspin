@@ -15,6 +15,7 @@ use backspin_contract::moving::{
 use bsp_i18n::{Kept, t};
 use bsp_ipc::ClientId;
 use bsp_model::addon::AddonId;
+use bsp_model::time::TimeSpan;
 use bsp_storage::carry::{Carrier, Shown, Tools};
 use bsp_store::library::clip_move::order::{Goes, Order, Out, Stand};
 
@@ -123,6 +124,7 @@ fn told(shown: Shown) -> MoveState {
         bytes: own.bytes,
         done: own.done,
     });
+    let seconds = |span: TimeSpan| u64::try_from(span.as_millis() / 1000).unwrap_or(0);
     let why = shown.failed.iter().rev().take(FAILED_SHOWN);
     MoveState {
         way: MoveWay { from: shown.from.to_string(), to, deletes: shown.delete },
@@ -131,7 +133,8 @@ fn told(shown: Shown) -> MoveState {
         done: shown.done,
         done_bytes: shown.done_bytes,
         rate: shown.rate,
-        left_s: shown.left.map(|left| u64::try_from(left.as_millis() / 1000).unwrap_or(0)),
+        left_s: shown.left.map(seconds),
+        took_s: shown.took.map(seconds),
         under_way: under_way.collect(),
         failed: u64::try_from(shown.failed.len()).unwrap_or(u64::MAX),
         why: why.map(|(own, why)| (clip(*own), why.said())).collect(),

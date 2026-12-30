@@ -35,7 +35,7 @@ const VALUE_GAP: f32 = tokens::GAP_10;
 /// Width of the transport's volume (`.vt`: 120).
 pub const VOLUME_WIDTH: f32 = tokens::VOLUME_WIDTH;
 /// A level or progress bar's thickness.
-const BAR: f32 = 6.0;
+pub const BAR: f32 = 6.0;
 /// The indeterminate sweep: its cycle and how long it runs before it stands still.
 const SWEEP: motion::Loop = motion::Loop { period: 1.4, bound: 30.0 };
 

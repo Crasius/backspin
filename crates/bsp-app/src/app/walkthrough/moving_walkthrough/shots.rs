@@ -1,16 +1,19 @@
 //! The page and the window of a move in their states, in German, dark and light, in a normal and the
-//! smallest window (`BSP_SHOTS`).
+//! smallest window (`BSP_SHOTS`). `BSP_STILLS` names a folder of JPEGs, which are the clips' pictures
+//! then in place of plain ones.
 
 use std::io;
 use std::path::Path;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::moving::{MoveStand, MoveState};
+use backspin_contract::moving::{ClipUnderWay, MoveStand, MoveState};
 use bsp_ipc::storage::message::FromStorage;
 use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::settings::Theme;
 use bsp_model::units::ByteSize;
+use bsp_store::library::picture::picture_path;
 use egui::accesskit::Role;
+use egui::{Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
@@ -19,10 +22,20 @@ use super::yard::*;
 use crate::app::host::fake::FakeHost;
 use crate::app::walkthrough::{Clip, Stage, World, shots_on};
 
+const WIDTHS: [(Vec2, &str); 4] = [
+    (MINIMUM, "small"),
+    (vec2(720.0, 900.0), "narrow"),
+    (vec2(1000.0, 800.0), "middle"),
+    (NORMAL, "normal"),
+];
 const LOOKS: [(Theme, &str); 2] = [(Theme::Dark, "dark"), (Theme::Light, "light")];
 
 fn shoot(stage: &mut Stage, name: &str) {
-    for (size, window) in [(MINIMUM, "small"), (NORMAL, "normal")] {
+    shoot_in(stage, name, &[(MINIMUM, "small"), (NORMAL, "normal")]);
+}
+
+fn shoot_in(stage: &mut Stage, name: &str, windows: &[(Vec2, &str)]) {
+    for &(size, window) in windows {
         stage.harness.set_size(size);
         for (theme, look) in LOOKS {
             ui_theme::theme::activate(&stage.harness.ctx, theme);
@@ -38,6 +51,13 @@ fn clips(world: &World, yard: &Yard, bytes: u64) {
     for n in 1..=24 {
         let clip = Clip::new(n).sized(bytes + u64::try_from(n).unwrap() * bytes / 20);
         yard.put(world, n, &clip, S3, n > 18);
+    }
+    let Some(stills) = std::env::var_os("BSP_STILLS") else { return };
+    let stills = std::fs::read_dir(stills).unwrap().map(|file| file.unwrap().path());
+    let mut stills: Vec<_> = stills.collect();
+    stills.sort();
+    for (n, still) in (1..=24).zip(stills.iter().cycle()) {
+        std::fs::copy(still, picture_path(&yard.entry(n).video_path)).unwrap();
     }
 }
 
@@ -148,31 +168,63 @@ fn the_progress_shots() {
         return;
     }
     let (mut stage, kept) = german("shots-progress", LARGE, plenty);
+    let part = |(clip, done)| ClipUnderWay { clip: ClipId(clip), bytes: GB, done: done * GB / 100 };
     let going = MoveState {
-        bytes: 10 * GB,
-        done: 9,
-        done_bytes: 4 * GB,
+        bytes: 312 * GB,
+        done: 640,
+        done_bytes: 137 * GB,
         rate: 290_000_000,
-        left_s: Some(21),
-        under_way: on_their_way(&[10, 11, 12, 13]),
-        ..state(way(S3, to_storage(CLOUD), true), 24, MoveStand::Goes)
+        left_s: Some(600),
+        under_way: [(10, 82), (11, 55), (12, 31), (13, 8)].map(part).to_vec(),
+        ..state(way(S3, to_storage(CLOUD), true), 1461, MoveStand::Goes)
     };
     let failed = |stand| MoveState {
-        failed: 1,
-        why: vec![(ClipId(14), "Die Leitung ist abgerissen.".to_owned())],
+        failed: 3,
+        why: (14..17)
+            .map(|clip| (ClipId(clip), "Das Video dort ist beschädigt.".to_owned()))
+            .collect(),
         under_way: Vec::new(),
+        rate: 0,
+        left_s: None,
         stand,
         ..going.clone()
     };
-    let end = MoveState { done: 24, done_bytes: 10 * GB, failed: 0, ..failed(MoveStand::Ended) };
+    let full = MoveStand::Holds("Backspin Cloud ist voll.".to_owned());
+    let end = MoveState {
+        done: 1458,
+        done_bytes: 312 * GB,
+        took_s: Some(1080),
+        ..failed(MoveStand::Ended)
+    };
+    let few = MoveState { under_way: going.under_way[..1].to_vec(), failed: 3, ..going.clone() };
+    let waits = MoveState {
+        waits: Some("Es gibt gerade keine Verbindung.".to_owned()),
+        ..failed(MoveStand::Goes)
+    };
     for (name, state) in [
         ("progress", going.clone()),
+        ("progress-few", few),
+        ("progress-waits", MoveState { failed: 0, why: Vec::new(), ..waits }),
+        (
+            "held",
+            MoveState {
+                failed: 0,
+                why: Vec::new(),
+                done: 1204,
+                done_bytes: 258 * GB,
+                ..failed(full)
+            },
+        ),
         ("stopped", failed(MoveStand::Stopped)),
-        ("end-failed", MoveState { done: 23, ..failed(MoveStand::Ended) }),
-        ("end", MoveState { why: Vec::new(), ..end }),
+        ("end-failed", end.clone()),
+        ("end", MoveState { done: 1461, failed: 0, why: Vec::new(), ..end }),
     ] {
         says(&mut stage, &kept.host, Some(state));
-        shoot(&mut stage, name);
+        for _ in 0..4 {
+            stage.harness.run_steps(4);
+            stage.settle();
+        }
+        shoot_in(&mut stage, name, &WIDTHS);
     }
     says(&mut stage, &kept.host, Some(going));
     let page = page(&mut stage, CLOUD);

@@ -6,16 +6,19 @@
 //!   also with no other place on. A storage with copies in several targets has a row for each. With
 //!   none that a move takes, one quiet line.
 //! - **A move** from or to the place stands there instead, until the user closes it
-//!   (`super::super::moving::view`): from where to where, how far, its buttons, what it does now, and
-//!   the clips that failed.
+//!   (`super::super::moving::view`): from where to where, its buttons, how far it is, the clips on
+//!   their way (`super::move_pictures`), and one line when something is in the way.
 //!
 //! The card takes at most [`SHARE`] of the page and scrolls in it, so the storage's view keeps room
-//! on a small window. Its lines have the columns of `super::move_rows`.
+//! on a small window. A page narrower than [`WIDE`] has the names of the places and the figures in
+//! rows of their own, and a low one leaves the pictures out. Which of them it is follows from the
+//! window alone, so the card of a move keeps its height while the move goes.
 
 use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
-    Align, Frame, Layout, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Align, Color32, Frame, Layout, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
+    vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::icons::{self, Icon};
@@ -25,6 +28,7 @@ use ui_widgets::controls::slider;
 use ui_widgets::layout::{page as frame, panel};
 
 use super::super::moving::view;
+use super::move_pictures::{self as pictures, Slots, Sources};
 use super::move_rows::{Ink, TEXT, fit, line, words};
 use super::places::storage_on;
 use super::storage::{Figures, Held, NONE_YET, Stored};
@@ -33,6 +37,9 @@ use crate::app::nav::Page;
 
 /// The most of the page the card takes (our own).
 const SHARE: f32 = 0.62;
+/// The least width of a card with the two places beside the buttons, and with all figures in one row
+/// (our own).
+const WIDE: f32 = 640.0;
 
 /// What the card shows, taken from the app before the page draws.
 pub enum Card {
@@ -42,7 +49,7 @@ pub enum Card {
         held: Held,
         targets: Vec<Stored>,
     },
-    Move(view::Shown),
+    Move(Box<view::Shown>),
 }
 
 /// What the user asked of the card.
@@ -60,7 +67,7 @@ pub fn of(app: &App, page: Page) -> Option<Card> {
 
 fn card(app: &App, addon: &str) -> Card {
     if let Some(shown) = view::of(app, addon) {
-        return Card::Move(shown);
+        return Card::Move(Box::new(shown));
     }
     let figures: &Figures = &app.addons_kept.storage;
     let its = figures.lines().iter().filter(|line| line.addon.as_str() == addon).cloned();
@@ -71,9 +78,15 @@ fn card(app: &App, addon: &str) -> Card {
     }
 }
 
-/// Draws `card` at the top of `rect`, the page's body, in the page frame's padding; the rect under
-/// it, where the storage's view goes with its own padding, and what the user asked.
-pub fn show(ui: &mut Ui, rect: Rect, card: &Card) -> (Rect, Option<Asked>) {
+/// Draws `card` at the top of `rect`, the page's body, in the page frame's padding, a move with the
+/// `pictures` of its clips; the rect under it, where the storage's view goes with its own padding, and
+/// what the user asked.
+pub fn show(
+    ui: &mut Ui,
+    rect: Rect,
+    card: &Card,
+    pictures: (&mut Slots, Sources<'_>),
+) -> (Rect, Option<Asked>) {
     let side = f32::from(frame::PAD_SIDE);
     let top = rect.top() + f32::from(frame::PAD_TOP);
     let place = Rect::from_min_max(
@@ -83,21 +96,23 @@ pub fn show(ui: &mut Ui, rect: Rect, card: &Card) -> (Rect, Option<Asked>) {
     let mut child = ui.new_child(UiBuilder::new().id_salt("stored clips").max_rect(place));
     child.spacing_mut().item_spacing = Vec2::ZERO;
     let area = ScrollArea::vertical().id_salt("stored clips area").auto_shrink([false, true]);
-    let shown =
-        area.max_height((rect.height() * SHARE).max(0.0)).show(&mut child, |ui| match card {
-            Card::Empty(lines) if lines.is_empty() => {
-                words(ui, NONE_YET.get(), (TypeRole::Body.font(), Ink::Quiet));
-                None
+    let most = (rect.height() * SHARE).max(0.0);
+    let shown = area.max_height(most).show(&mut child, |ui| match card {
+        Card::Empty(lines) if lines.is_empty() => {
+            words(ui, NONE_YET.get(), (TypeRole::Body.font(), Ink::Quiet));
+            None
+        }
+        Card::Empty(lines) => {
+            for line in lines {
+                words(ui, &line.said, (TypeRole::Body.font(), Ink::Quiet));
             }
-            Card::Empty(lines) => {
-                for line in lines {
-                    words(ui, &line.said, (TypeRole::Body.font(), Ink::Quiet));
-                }
-                None
-            }
-            Card::Clips { held, targets } => clips(ui, held, targets),
-            Card::Move(shown) => panel::card(ui, None, |ui, _| running(ui, shown)).map(Asked::Move),
-        });
+            None
+        }
+        Card::Clips { held, targets } => clips(ui, held, targets),
+        Card::Move(shown) => {
+            panel::card(ui, None, |ui, _| running(ui, shown, (most, pictures))).map(Asked::Move)
+        }
+    });
     // The area's own `inner_rect` is the room it had, not what it took.
     let bottom = child.min_rect().bottom().min(rect.bottom());
     (Rect::from_min_max(pos2(rect.left(), bottom), rect.max), shown.inner)
@@ -118,25 +133,97 @@ fn clips(ui: &mut Ui, held: &Held, targets: &[Stored]) -> Option<Asked> {
     })
 }
 
-fn running(ui: &mut Ui, shown: &view::Shown) -> Option<view::Asked> {
+/// A move on a card that is at most so high.
+fn running(
+    ui: &mut Ui,
+    shown: &view::Shown,
+    (most, (slots, mut sources)): (f32, (&mut Slots, Sources<'_>)),
+) -> Option<view::Asked> {
     let inner = Frame::new().inner_margin(panel::ROW_PAD_X);
     inner
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            way(ui, shown);
-            ui.add_space(tokens::SPACE_S);
-            let asked = title(ui, shown);
-            ui.add_space(tokens::SPACE_S);
-            slider::progress_bar(ui, Some(shown.fraction), ui.available_width(), &shown.bar);
-            ui.add_space(tokens::SPACE_M);
-            line(ui, &shown.amount, view::Tone::Quiet);
-            for said in &shown.lines {
+            let top = ui.cursor().top();
+            let width = ui.available_width();
+            let asked = if width >= WIDE {
+                let asked = with_buttons(ui, shown, |ui| way(ui, shown));
+                ui.add_space(tokens::SPACE_M);
+                bar(ui, shown);
+                ui.add_space(tokens::SPACE_M);
+                figures(ui, shown);
+                asked
+            } else {
+                way(ui, shown);
                 ui.add_space(tokens::SPACE_S);
-                line(ui, &said.words, said.tone);
+                let title = (TypeRole::Label.font(), Ink::Strong);
+                let asked = with_buttons(ui, shown, |ui| {
+                    words(ui, &shown.title, title);
+                });
+                ui.add_space(tokens::SPACE_M);
+                bar(ui, shown);
+                ui.add_space(tokens::SPACE_M);
+                words(ui, &shown.amount, (TypeRole::Body.font(), Ink::Quiet));
+                asked
+            };
+            let has = ui.cursor().top() - top + 2.0 * panel::ROW_PAD_X;
+            let size = pictures::fits(width);
+            let size = size.filter(|(_, size)| has + tokens::SPACE_M + size.y <= most);
+            if let (Some(clips), Some(size)) = (&shown.clips, size) {
+                ui.add_space(tokens::SPACE_M);
+                pictures::show(ui, (slots, clips), size, &mut sources);
+            }
+            if let Some(own) = &shown.line {
+                ui.add_space(tokens::SPACE_M);
+                line(ui, own);
+            }
+            if width < WIDE {
+                failed(ui, shown, tokens::SPACE_M);
             }
             asked
         })
         .inner
+}
+
+fn bar(ui: &mut Ui, shown: &view::Shown) {
+    let (looks, name) = &shown.bar;
+    let palette = theme::palette(ui.ctx());
+    let ink: Color32 = match looks {
+        view::Bar::Goes => palette.accent,
+        view::Bar::Rests => palette.text_faint,
+        view::Bar::Holds => palette.warning,
+        view::Bar::Ended => palette.success,
+    };
+    let size = vec2(ui.available_width(), slider::BAR);
+    slider::progress_bar_in(ui, Some(shown.fraction), size, (name, ink));
+}
+
+/// How many clips went and how many did not, and at the right end how much and how fast.
+fn figures(ui: &mut Ui, shown: &view::Shown) {
+    let title = (TypeRole::Label.font(), Ink::Strong);
+    let height = text::normal_line_height(ui.ctx(), &title.0).max(tokens::ICON);
+    let size = vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        words(ui, &shown.amount, (TypeRole::Body.font(), Ink::Quiet));
+        ui.add_space(tokens::SPACE_L);
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            words(ui, shown.came_to.as_ref().unwrap_or(&shown.title), title);
+            failed(ui, shown, tokens::SPACE_L);
+        });
+    });
+}
+
+/// How many clips did not go while the others do, `after` what stands before it; its tooltip says which
+/// and why.
+fn failed(ui: &mut Ui, shown: &view::Shown, after: f32) {
+    let Some((count, which)) = &shown.failed else { return };
+    ui.add_space(after);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
+        let ink = theme::palette(ui.ctx()).warning;
+        let sign = ui_widgets::glyph::decorative(ui, icons::WARNING, tokens::ICON, ink);
+        let said = words(ui, count, (TypeRole::Body.font(), Ink::Warning));
+        (sign | said).on_hover_text(which);
+    });
 }
 
 /// From where to where: the two places with their icons and an arrow between them, one label for
@@ -173,27 +260,30 @@ fn way(ui: &mut Ui, shown: &view::Shown) {
     }
 }
 
-/// How many clips went, on the text column, and the move's buttons at the right end.
-fn title(ui: &mut Ui, shown: &view::Shown) -> Option<view::Asked> {
+/// What `leads` draws, and the move's buttons at the right end of its row.
+fn with_buttons(
+    ui: &mut Ui,
+    shown: &view::Shown,
+    leads: impl FnOnce(&mut Ui),
+) -> Option<view::Asked> {
     let size = vec2(ui.available_width(), tokens::ROW_CONTROL);
     let row = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
         let mut asked = None;
         // The first one stands first from the left, and the row fills from the right end.
-        for (label, name, asks) in shown.buttons.iter().rev() {
-            let button = if *asks == view::Asked::Continue {
-                Button::primary(label)
+        for own in shown.buttons.iter().rev() {
+            let button = if own.asks == view::Asked::Continue {
+                Button::primary(own.label)
             } else {
-                Button::secondary(label)
+                Button::secondary(own.label)
             };
-            if button.named(name).show(ui).clicked() {
-                asked = Some(asks.clone());
+            let button = button.named(&own.name);
+            if ui.add_enabled_ui(!own.is_off, |ui| button.show(ui)).inner.clicked() {
+                asked = Some(own.asks.clone());
             }
         }
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.add_space(TEXT);
-            words(ui, &shown.title, (TypeRole::Label.font(), Ink::Strong));
-        });
+        ui.add_space(tokens::SPACE_S);
+        ui.with_layout(Layout::left_to_right(Align::Center), leads);
         asked
     };
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), row).inner

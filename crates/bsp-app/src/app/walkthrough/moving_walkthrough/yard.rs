@@ -34,11 +34,10 @@ pub const CLOUD_NAME: &str = "Backspin Cloud";
 pub const SHARE_NAME: &str = "Network (NAS)";
 pub const THIS_PC: &str = "This PC";
 pub const OPEN: &str = "Move clips\u{2026}";
-pub const STOP: &str = "Stop moving clips";
+pub const PAUSE: &str = "Pause: move clips";
 pub const GO_ON: &str = "Continue: move clips";
 pub const GO_ON_COPY: &str = "Continue: copy clips";
-pub const MOVED: &str = "All clips are moved.";
-pub const STOPPED: &str = "Stopped. The clips that are left stay where they are.";
+pub const MOVED: &str = "2 clips moved";
 pub const GB: u64 = 1_000_000_000;
 /// The bytes of a clip here.
 pub const SIZE: u64 = 16;
@@ -293,6 +292,7 @@ pub fn state(way: MoveWay, clips: u64, stand: MoveStand) -> MoveState {
         done_bytes: 0,
         rate: 0,
         left_s: None,
+        took_s: None,
         under_way: Vec::new(),
         failed: 0,
         why: Vec::new(),

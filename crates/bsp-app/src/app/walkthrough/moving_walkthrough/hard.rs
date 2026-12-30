@@ -195,11 +195,13 @@ pub fn card_states(
     let running = MoveState {
         rate: 312_500_000,
         left_s: Some(89 * 60),
-        under_way: vec![ClipUnderWay { clip: ClipId(1), bytes: 9 * GB, done: 4 * GB }; 48],
+        under_way: (1..=48)
+            .map(|clip| ClipUnderWay { clip: ClipId(clip), bytes: 9 * GB, done: 4 * GB })
+            .collect(),
         ..base(&nas, MoveStand::Goes)
     };
     let states = [
-        ("ended", all(base(&folder, MoveStand::Ended))),
+        ("ended", MoveState { took_s: Some(89 * 60), ..all(base(&folder, MoveStand::Ended)) }),
         ("ended-moved", all(base(&nas, MoveStand::Ended))),
         ("failed", failed(base(&folder, MoveStand::Ended), 7)),
         ("one-failed", failed(base(&folder, MoveStand::Ended), 1)),
@@ -324,7 +326,7 @@ fn window_fits(stage: &mut Stage, name: &str) -> Places {
 }
 
 /// Where the add-on's own view stands on its page, once it is there.
-fn own_view(stage: &Stage) -> Option<Rect> {
+pub fn own_view(stage: &Stage) -> Option<Rect> {
     let title = stage.harness.query_by_role_and_label(Role::Heading, "Upload a copy (stand-in)")?;
     let title = title.rect();
     Some(title.with_min_y(title.top() - f32::from(ui_widgets::layout::page::PAD_TOP)))
@@ -351,19 +353,22 @@ fn card_fits(stage: &mut Stage, name: &str) {
     let first = layer.icons.iter().filter(|icon| card.contains_rect(**icon));
     let way = first.min_by(|a, b| a.top().total_cmp(&b.top())).expect("the first place's icon");
     for icon in layer.icons.iter().filter(|icon| card.contains_rect(**icon)) {
-        let is_way = near(icon.top(), way.top());
-        assert!(is_way || near(icon.left(), left), "{name}: the sign {icon:?}, not at {left}");
         assert!(near(icon.width(), tokens::ICON), "{name}: the sign {icon:?}");
     }
-    let column = left + TEXT;
+    let starts = |ink: f32, at: f32| (at - PIXEL..=at + BEARING).contains(&ink);
     for text in layer.within(card) {
         let is_in_button = buttons.iter().any(|button| button.contains_rect(text.ink));
         let is_way = text.ink.top() < way.bottom();
         if !is_in_button && !is_way {
-            let ink = text.ink.left();
             assert!(!text.is_elided, "{name}: {:?} is cut", text.text);
-            let is_on = (column - PIXEL..=column + BEARING).contains(&ink);
-            assert!(is_on, "{name}: {:?} starts at {ink}, not at {column}", text.text);
+            // At the card's left edge, behind a sign, or up to its right edge.
+            let row = text.rows[0];
+            let signs = layer.icons.iter().filter(|icon| row.y_range().contains(icon.center().y));
+            let mut signs = signs.map(|icon| icon.left() + TEXT);
+            let is_on = starts(text.ink.left(), left)
+                || signs.any(|at| starts(text.ink.left(), at))
+                || (right - BEARING..=right + PIXEL).contains(&text.ink.right());
+            assert!(is_on, "{name}: {:?} at {:?} in {left} to {right}", text.text, text.ink);
         }
     }
     let path = layer.within(card).find(|text| text.text.contains('\\'));

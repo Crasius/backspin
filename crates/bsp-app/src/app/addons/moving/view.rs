@@ -2,14 +2,16 @@
 //! what the user asks of it ([`run`]). `plan` has the window that starts one.
 //!
 //! - **How far it is**: the clips of all, one bar over the bytes, the parts of the clips on their way
-//!   among them, how fast it goes and about how long the rest takes, as the host says them.
-//! - **One line** says why it holds or waits, else how many clips are on their way. The clips that
-//!   failed follow, the latest [`FAILED_SHOWN`] with their reasons.
+//!   among them, how fast it goes and about how long the rest takes, as the host says them. The bar
+//!   says by its colour whether the move goes, rests, holds or is over.
+//! - **The clips on their way**, which the card shows by their pictures while the move goes.
+//! - **One line** there is only when something is in the way: a storage that stopped, what the move
+//!   waits for, why it holds, or which clips stayed where they were and why.
 //! - **The end** stays until the user closes it, with "Open folder" for a folder.
 
 use std::path::PathBuf;
 
-use backspin_contract::moving::{MoveAsk, MoveStand, MoveState, MoveTo};
+use backspin_contract::moving::{ClipUnderWay, MoveAsk, MoveStand, MoveState, MoveTo};
 use bsp_i18n::t;
 use bsp_model::addon::AddonId;
 use bsp_store::library::clip_move::order::{Goes, Out};
@@ -25,8 +27,9 @@ use crate::app::App;
 use crate::app::actions::open_folder;
 use crate::app::host::library_id;
 
-/// Failed clips the card names (our own); it counts the others.
-const FAILED_SHOWN: usize = 3;
+/// Failed clips the tooltip names, and how many different reasons the card has (our own).
+const FAILED_SHOWN: usize = 8;
+const REASONS_SHOWN: usize = 3;
 
 /// What the user asked of a move.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,30 +50,65 @@ pub struct Shown {
     pub to: (Icon, String),
     /// "640 of 1,461 clips".
     pub title: String,
+    /// The same at the end, with what became of them.
+    pub came_to: Option<String>,
+    /// How many clips did not go while the others still do, and which and why.
+    pub failed: Option<(String, String)>,
     /// The part of the bytes that went, 0 to 1, and in words.
     pub fraction: f32,
     pub amount: String,
-    /// What the bar shows, for screen readers.
-    pub bar: String,
-    pub lines: Vec<Line>,
-    /// The buttons, the one that goes on first: the label, the accessible name and what it asks.
-    pub buttons: Vec<(&'static str, String, Asked)>,
+    /// How the bar looks, and what it shows, for screen readers.
+    pub bar: (Bar, String),
+    /// The clips on their way; `None` once the move goes no more.
+    pub clips: Option<Vec<ClipUnderWay>>,
+    pub line: Option<Line>,
+    /// The buttons, the one that goes on first.
+    pub buttons: Vec<Button>,
+}
+
+/// What the bar says by its colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bar {
+    Goes,
+    /// The user stopped it.
+    Rests,
+    /// It waits for the user.
+    Holds,
+    Ended,
 }
 
 pub struct Line {
     pub words: String,
+    /// Quieter words behind them.
+    pub more: String,
     pub tone: Tone,
+    /// Which clips it is about, as its tooltip.
+    pub which: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    Good,
     Quiet,
     Warning,
 }
 
-fn quiet(words: String) -> Line {
-    Line { words, tone: Tone::Quiet }
+pub struct Button {
+    pub label: &'static str,
+    /// The accessible name.
+    pub name: String,
+    pub asks: Asked,
+    /// It was pressed, and what it asked for is on its way.
+    pub is_off: bool,
+}
+
+impl Button {
+    const fn new(label: &'static str, name: String, asks: Asked) -> Self {
+        Self { label, name, asks, is_off: false }
+    }
+}
+
+fn line(words: String, tone: Tone) -> Line {
+    Line { words, more: String::new(), tone, which: None }
 }
 
 /// The two ends of `state`; `None` for one that names no storage of ours.
@@ -111,110 +149,174 @@ fn shown(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Shown {
     // What a storage lacks to run is the app's to know, and to mend.
     let trouble = trouble.filter(|own| state.stand == MoveStand::Goes && own.is_trouble);
     let line = match &trouble {
-        Some(wait) => Line { words: wait.words.clone(), tone: Tone::Warning },
-        None => stand(state),
+        Some(wait) => Some(line(wait.words.clone(), Tone::Warning)),
+        None => in_the_way(app, state, from),
     };
     #[expect(clippy::cast_precision_loss, reason = "a bar's length, not a byte count")]
     let fraction =
         if state.bytes == 0 { 1.0 } else { state.done_bytes as f32 / state.bytes as f32 };
     let from_icon = goes_icon(app, &Goes::Place(from.clone()));
     let to_path = to.folder().map(|folder| folder.display().to_string());
+    let (is_over, goes) = (state.stand == MoveStand::Ended, state.stand == MoveStand::Goes);
+    let failed = || (t!("moves.failed_short", count = state.failed), which(app, state));
     Shown {
         from: (from_icon, name_of(&app.addons, from)),
         to: (goes_icon(app, to), to_path.unwrap_or_else(|| goes_name(&app.addons, to))),
         title: t!("moves.title", done = state.done, count = state.clips),
+        came_to: is_over.then(|| came_to(state)),
+        failed: (state.failed > 0 && !is_over).then(failed),
         fraction: fraction.clamp(0.0, 1.0),
         amount: amount(state),
-        bar: t!("moves.moved", deletes = deletes),
-        lines: [line].into_iter().chain(failures(app, state)).collect(),
+        bar: (bar(&state.stand), t!("moves.moved", deletes = deletes)),
+        clips: goes.then(|| state.under_way.clone()),
+        line,
         buttons: buttons(app, state, (to, trouble.and_then(|own| own.fix))),
     }
 }
 
-fn failed_count(state: &MoveState) -> Line {
-    let words = t!("moves.failed", count = state.failed, deletes = state.way.deletes);
-    Line { words, tone: Tone::Warning }
-}
-
-/// The first line: what the move does, or why not.
-fn stand(state: &MoveState) -> Line {
-    match &state.stand {
-        MoveStand::Ended if state.failed > 0 => failed_count(state),
-        MoveStand::Ended => {
-            Line { words: t!("moves.all_done", deletes = state.way.deletes), tone: Tone::Good }
-        }
-        MoveStand::Stopped => quiet(t!("moves.stopped").to_owned()),
-        MoveStand::Holds(why) => {
-            let words = t!("moves.held", deletes = state.way.deletes, why = why);
-            Line { words, tone: Tone::Warning }
-        }
-        MoveStand::Goes if state.is_stopping => quiet(t!("moves.stopping").to_owned()),
-        MoveStand::Goes => match &state.waits {
-            Some(why) => quiet(why.clone()),
-            None if state.under_way.is_empty() => quiet(t!("starting").to_owned()),
-            None => quiet(t!("moves.under_way", count = state.under_way.len())),
-        },
+const fn bar(stand: &MoveStand) -> Bar {
+    match stand {
+        MoveStand::Goes => Bar::Goes,
+        MoveStand::Stopped => Bar::Rests,
+        MoveStand::Holds(_) => Bar::Holds,
+        MoveStand::Ended => Bar::Ended,
     }
 }
 
-/// The clips that failed: how many, unless the first line says it, and the reasons of the last ones,
-/// quiet under it.
-fn failures(app: &App, state: &MoveState) -> Vec<Line> {
+/// "1,461 clips moved", or "1,458 of 1,461 clips moved".
+fn came_to(state: &MoveState) -> String {
+    let (done, count, deletes) = (state.done, state.clips, state.way.deletes);
+    if done == count {
+        t!("moves.all_done", count, deletes)
+    } else {
+        t!("moves.some_done", done, count, deletes)
+    }
+}
+
+/// What keeps the move from going, or kept clips from it.
+fn in_the_way(app: &App, state: &MoveState, from: &AddonId) -> Option<Line> {
+    match &state.stand {
+        MoveStand::Goes => state.waits.clone().map(|why| line(why, Tone::Quiet)),
+        MoveStand::Stopped => None,
+        MoveStand::Holds(why) => Some(line(why.clone(), Tone::Warning)),
+        MoveStand::Ended if state.failed == 0 => None,
+        MoveStand::Ended => {
+            let (count, deletes) = (state.failed, state.way.deletes);
+            let words = t!("moves.stayed", count, deletes, from = name_of(&app.addons, from));
+            let which = Some(which(app, state));
+            Some(Line { words, more: reasons(state), tone: Tone::Warning, which })
+        }
+    }
+}
+
+/// Why clips failed, each reason once.
+fn reasons(state: &MoveState) -> String {
+    let mut told: Vec<&str> = Vec::new();
+    for (_, why) in &state.why {
+        if told.len() < REASONS_SHOWN && !told.contains(&why.as_str()) {
+            told.push(why);
+        }
+    }
+    told.join(" ")
+}
+
+/// The clips that failed last, each with why, and how many more there are.
+fn which(app: &App, state: &MoveState) -> String {
     let count = usize::try_from(state.failed).unwrap_or(usize::MAX);
-    let is_told = count == 0 || state.stand == MoveStand::Ended;
-    let reasons = state.why.iter().take(FAILED_SHOWN).map(|(clip, reason)| {
+    let named = state.why.iter().take(FAILED_SHOWN).map(|(clip, reason)| {
         let entry = library_id(*clip).and_then(|clip| app.library.entry(clip));
         let clip = entry.map_or_else(|| t!("a_clip").to_owned(), |own| title(&own.sidecar));
-        quiet(t!("moves.failed_clip", clip = clip, reason = reason))
+        t!("moves.failed_clip", clip, reason)
     });
     let more = count.saturating_sub(FAILED_SHOWN);
-    let more = (more > 0).then(|| quiet(t!("moves.more_failed", count = more)));
-    (!is_told).then(|| failed_count(state)).into_iter().chain(reasons).chain(more).collect()
+    let more = (more > 0).then(|| t!("moves.more_failed", count = more));
+    named.chain(more).collect::<Vec<_>>().join("\n")
 }
 
-/// "137 GB of 312 GB, 290 MB/s, about 32 min left".
+/// "137 of 312 GB · 290 MB/s · about 32 min left", and at the end "312 GB in 18 min".
 fn amount(state: &MoveState) -> String {
-    let mut said = t!("moves.bytes", done = size(state.done_bytes), all = size(state.bytes));
+    let (done, all) = (size(state.done_bytes), size(state.bytes));
+    if state.stand == MoveStand::Ended {
+        return match state.took_s {
+            Some(took) => t!("moves.took", size = done, time = lasts(took)),
+            None => done,
+        };
+    }
+    let bytes = t!("moves.bytes", done = without_unit(&done, &all), all);
+    let mut parts = vec![bytes];
+    if state.stand == MoveStand::Stopped {
+        parts.push(t!("moves.paused").to_owned());
+    }
     if state.rate > 0 {
-        said = format!("{said}, {}", t!("moves.rate", rate = size(state.rate)));
+        parts.push(t!("moves.rate", rate = size(state.rate)));
     }
-    if let Some(left) = state.left_s {
-        said = format!("{said}, {}", time_left(left));
+    parts.extend(state.left_s.map(time_left));
+    parts.join(" \u{b7} ")
+}
+
+/// The number of `size` alone where `all`, which follows it, has the same unit.
+fn without_unit<'a>(size: &'a str, all: &str) -> &'a str {
+    match (size.rsplit_once('\u{a0}'), all.rsplit_once('\u{a0}')) {
+        (Some((number, own)), Some((_, unit))) if own == unit => number,
+        _ => size,
     }
-    said
 }
 
 /// About how long `secs` seconds are, for a person who plans by it.
 fn time_left(secs: u64) -> String {
-    let (minutes, hours) = ((secs + 30) / 60, (secs + 1800) / 3600);
-    if secs < 60 {
-        t!("moves.left_moment").to_owned()
-    } else if minutes < 90 {
-        t!("moves.left_minutes", count = minutes)
-    } else {
-        t!("moves.left_hours", count = hours)
+    match told(secs) {
+        Told::Seconds(_) => t!("moves.left_moment").to_owned(),
+        Told::Minutes(count) => t!("moves.left_minutes", count),
+        Told::Hours(count) => t!("moves.left_hours", count),
     }
 }
 
-type Button = (&'static str, String, Asked);
+fn lasts(secs: u64) -> String {
+    match told(secs) {
+        Told::Seconds(count) => t!("moves.seconds", count),
+        Told::Minutes(count) => t!("moves.minutes", count),
+        Told::Hours(count) => t!("moves.hours", count),
+    }
+}
+
+/// A time in the one unit a person tells it in.
+enum Told {
+    Seconds(u64),
+    Minutes(u64),
+    Hours(u64),
+}
+
+const fn told(secs: u64) -> Told {
+    let (minutes, hours) = ((secs + 30) / 60, (secs + 1800) / 3600);
+    match (secs, minutes) {
+        (..60, _) => Told::Seconds(secs),
+        (_, ..90) => Told::Minutes(minutes),
+        _ => Told::Hours(hours),
+    }
+}
 
 fn buttons(app: &App, state: &MoveState, (to, fix): (&Goes, Option<Fix>)) -> Vec<Button> {
     let deletes = state.way.deletes;
-    let go_on = |label: &'static str| (label, t!("moves.go_on", label, deletes), Asked::Continue);
-    let close = || (t!("close"), t!("moves.close", deletes), Asked::Close);
+    let asks =
+        |label: &'static str, asked| Button::new(label, t!("moves.does", label, deletes), asked);
+    let close = || Button::new(t!("close"), t!("moves.close", deletes), Asked::Close);
     let first = match &state.stand {
         MoveStand::Goes => {
             let again = fix.map(|Fix::StartAgain(id)| {
                 let name = t!("start_again_name", name = name_of(&app.addons, &id));
-                (t!("start_again"), name, Asked::StartAgain(id))
+                Button::new(t!("start_again"), name, Asked::StartAgain(id))
             });
-            let stop = (t!("copies.stop"), t!("moves.stop", deletes), Asked::Stop);
-            return again.into_iter().chain((!state.is_stopping).then_some(stop)).collect();
+            let stop = asks(t!("moves.pause"), Asked::Stop);
+            let stop = Button { is_off: state.is_stopping, ..stop };
+            return again.into_iter().chain([stop]).collect();
         }
-        MoveStand::Holds(_) | MoveStand::Stopped => Some(go_on(t!("moves.continue"))),
-        MoveStand::Ended if state.failed > 0 => Some(go_on(t!("try_again"))),
+        MoveStand::Holds(_) | MoveStand::Stopped => {
+            Some(asks(t!("moves.continue"), Asked::Continue))
+        }
+        MoveStand::Ended if state.failed > 0 => Some(asks(t!("try_again"), Asked::Continue)),
         MoveStand::Ended => to.folder().map(|_| {
-            (t!("moves.open_folder"), t!("moves.open_folder").to_owned(), Asked::OpenFolder)
+            let label = t!("moves.open_folder");
+            Button::new(label, label.to_owned(), Asked::OpenFolder)
         }),
     };
     first.into_iter().chain([close()]).collect()
@@ -227,7 +329,7 @@ pub fn tell_end(app: &mut App, ctx: &Context) {
     let now = ctx.input(|input| input.time);
     let words = match (&state.stand, &to) {
         (MoveStand::Goes | MoveStand::Stopped, _) => return,
-        (MoveStand::Holds(_), _) => stand(state).words,
+        (MoveStand::Holds(why), _) => t!("moves.held", deletes = state.way.deletes, why),
         (MoveStand::Ended, Goes::Out(Out::ThisPc {})) => t!("moves.done_here", moved = state.done),
         (MoveStand::Ended, to) => {
             let to = goes_name(&app.addons, to);
@@ -237,7 +339,8 @@ pub fn tell_end(app: &mut App, ctx: &Context) {
     if state.stand != MoveStand::Ended {
         app.toasts.warning(now, words, None);
     } else if state.failed > 0 {
-        let words = format!("{words} {}", failed_count(state).words);
+        let failed = t!("moves.failed", count = state.failed, deletes = state.way.deletes);
+        let words = format!("{words} {failed}");
         app.toasts.warning(now, words, None);
     } else {
         app.toasts.success(now, words, None);
@@ -267,4 +370,16 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         }
     }
     ctx.request_repaint();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_unit;
+
+    #[test]
+    fn a_unit_both_sizes_have_is_said_once() {
+        assert_eq!(without_unit("137\u{a0}GB", "312\u{a0}GB"), "137");
+        assert_eq!(without_unit("900\u{a0}MB", "312\u{a0}GB"), "900\u{a0}MB");
+        assert_eq!(without_unit("0", "312\u{a0}GB"), "0");
+    }
 }

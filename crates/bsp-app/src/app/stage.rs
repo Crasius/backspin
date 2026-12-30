@@ -343,6 +343,11 @@ impl Stage {
         self.editor.enter(Mode::Viewer);
     }
 
+    /// Lets the pictures of the open clip go; they are made anew when they are drawn next.
+    pub fn forget_pictures(&mut self) {
+        self.editor.forget_pictures();
+    }
+
     /// Whether the user closed it since the last time; the app tells the add-ons.
     pub fn take_closed(&mut self) -> bool {
         std::mem::take(&mut self.has_closed)

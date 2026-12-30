@@ -316,6 +316,16 @@ impl App {
 }
 
 impl ui_shell::App for App {
+    fn forget_pictures(&mut self, ctx: &egui::Context) {
+        frame::mark::forget(ctx);
+        ui_theme::theme::icons::forget(ctx);
+        self.pictures.forget();
+        self.preview.forget_pictures();
+        self.stage.forget_pictures();
+        self.library.forget_pictures();
+        self.settings.forget_pictures();
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         drag_out::after(ctx, raw_input);
     }

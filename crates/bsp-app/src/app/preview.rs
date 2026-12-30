@@ -217,6 +217,11 @@ impl PlayerPreview {
         self.player.show(ui, Rect::NOTHING);
     }
 
+    /// Lets the slides' textures go; they are read anew when they are drawn next.
+    pub fn forget_pictures(&mut self) {
+        self.slides.release();
+    }
+
     /// What opens a clip only on a copy, from the add-on host whenever its links change.
     pub fn set_remote(&mut self, open: RemoteOpen) {
         self.remote = Some(open);

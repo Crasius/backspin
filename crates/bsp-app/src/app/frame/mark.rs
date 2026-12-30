@@ -77,10 +77,18 @@ fn float(side: usize) -> f32 {
     side as f32
 }
 
+fn drawn_id() -> Id {
+    Id::unique("bsp-app head mark")
+}
+
+/// Lets the mark's texture go; it is made again when the mark is drawn next.
+pub fn forget(ctx: &Context) {
+    ctx.data_mut(|data| data.remove::<Drawn>(drawn_id()));
+}
+
 /// The mark `side` pixels square, made once per side and kept in the context's memory.
 fn texture(ctx: &Context, side: usize) -> TextureHandle {
-    let id = Id::unique("bsp-app head mark");
-    if let Some(drawn) = ctx.data(|data| data.get_temp::<Drawn>(id))
+    if let Some(drawn) = ctx.data(|data| data.get_temp::<Drawn>(drawn_id()))
         && drawn.side == side
     {
         return drawn.texture;
@@ -92,7 +100,7 @@ fn texture(ctx: &Context, side: usize) -> TextureHandle {
         ColorImage::from_rgba_unmultiplied([*from, *from], rgba)
     };
     let texture = ctx.load_texture("bsp-app head mark", image, TextureOptions::LINEAR);
-    ctx.data_mut(|data| data.insert_temp(id, Drawn { side, texture: texture.clone() }));
+    ctx.data_mut(|data| data.insert_temp(drawn_id(), Drawn { side, texture: texture.clone() }));
     texture
 }
 

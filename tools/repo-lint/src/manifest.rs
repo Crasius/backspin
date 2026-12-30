@@ -130,8 +130,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
-    // What the app sees of its window, and an app without one for the tests.
-    ("ui-shell", &[], &[]),
+    // The app's window, and an app without one for the tests.
+    ("ui-shell", &["bsp-gpu", "bsp-model"], &[]),
     // The theme without a window: what the widgets and an add-on's view stand on.
     // `ui-shell` only for its tests' support, whose pictures the window's painter draws.
     ("ui-theme", &["bsp-model", "ui-shell"], &[]),

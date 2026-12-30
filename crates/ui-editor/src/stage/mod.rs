@@ -256,11 +256,16 @@ impl Editor {
     pub fn close(&mut self) {
         opening::leave(self);
         self.plays_on = false;
-        self.strips.clear();
-        self.firsts.clear();
+        self.forget_pictures();
         if self.fullscreen.is_on {
             self.fullscreen.set(false);
         }
+    }
+
+    /// Lets the strips and the first frames go; those that are drawn next are made anew.
+    pub fn forget_pictures(&mut self) {
+        self.strips.clear();
+        self.firsts.clear();
     }
 
     /// Clips the player opened since the stage was made.

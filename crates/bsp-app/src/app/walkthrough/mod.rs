@@ -63,6 +63,7 @@ mod notice_walkthrough;
 mod organised;
 mod overlay_circle;
 mod overlay_walkthrough;
+mod pictures_walkthrough;
 mod places_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;

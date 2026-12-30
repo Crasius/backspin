@@ -155,6 +155,12 @@ impl Adapter {
         Ok(Self { dxgi, info })
     }
 
+    /// The adapter as it is, a software one too.
+    pub(super) fn of(dxgi: IDXGIAdapter1) -> Result<Self, GpuError> {
+        let (info, _is_software) = adapter_info(&dxgi)?;
+        Ok(Self { dxgi, info })
+    }
+
     pub fn info(&self) -> &AdapterInfo {
         &self.info
     }
@@ -199,7 +205,10 @@ impl GpuDevice {
         Ok(made)
     }
 
-    fn open(adapter: &Adapter, flags: D3D11_CREATE_DEVICE_FLAG) -> Result<Self, GpuError> {
+    pub(super) fn open(
+        adapter: &Adapter,
+        flags: D3D11_CREATE_DEVICE_FLAG,
+    ) -> Result<Self, GpuError> {
         let info = adapter.info.clone();
         let (device, context) = create_device(&adapter.dxgi, flags)?;
         let multithread: ID3D11Multithread =
@@ -362,7 +371,7 @@ pub fn list_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
     Ok(hardware_adapters(&factory)?.into_iter().map(|(_, info)| info).collect())
 }
 
-fn hardware_adapters(
+pub(super) fn hardware_adapters(
     factory: &IDXGIFactory1,
 ) -> Result<Vec<(IDXGIAdapter1, AdapterInfo)>, GpuError> {
     let mut adapters = Vec::new();

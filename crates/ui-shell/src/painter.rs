@@ -27,9 +27,9 @@ use crate::shaders;
 
 /// What a frame is drawn onto: its size in pixels and how many of them make one of egui's points.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Canvas {
-    pub size: [u32; 2],
-    pub pixels_per_point: f32,
+pub(crate) struct Canvas {
+    pub(crate) size: [u32; 2],
+    pub(crate) pixels_per_point: f32,
 }
 
 impl Canvas {
@@ -67,17 +67,19 @@ pub fn hole(rect: Rect) -> Shape {
 
 struct Hole;
 
-pub struct Painter {
+pub(crate) struct Painter {
     card: Card,
     pipeline: Pipeline,
     meshes: Meshes,
     pictures: Pictures,
     /// The pictures a mesh asked for in vain, each said once.
     missed: HashSet<TextureId>,
+    /// One of them came to it since [`Painter::missed_one`] was asked last.
+    has_missed: bool,
 }
 
 impl Painter {
-    pub fn new(card: Card) -> Result<Self, DrawError> {
+    pub(crate) fn new(card: Card) -> Result<Self, DrawError> {
         Self::with(card, shaders::WINDOW)
     }
 
@@ -90,22 +92,27 @@ impl Painter {
     fn with(card: Card, pixel: &[u8]) -> Result<Self, DrawError> {
         let pipeline = Pipeline::new(&card, pixel)?;
         let (meshes, pictures) = (Meshes::default(), Pictures::default());
-        Ok(Self { card, pipeline, meshes, pictures, missed: HashSet::new() })
+        Ok(Self { card, pipeline, meshes, pictures, missed: HashSet::new(), has_missed: false })
     }
 
     /// Takes the pictures egui made or changed for the next frame.
-    pub fn take(&mut self, delta: &TexturesDelta) -> Result<(), DrawError> {
+    pub(crate) fn take(&mut self, delta: &TexturesDelta) -> Result<(), DrawError> {
         self.missed.retain(|id| !delta.set.contains_key(id));
         self.pictures.take(&self.card, delta)
     }
 
     /// Lets go of the pictures egui freed, after the frame that may still show them.
-    pub fn free(&mut self, delta: &TexturesDelta) {
+    pub(crate) fn free(&mut self, delta: &TexturesDelta) {
         self.pictures.free(delta);
     }
 
+    /// Whether a picture was asked for in vain since the last call; the same one counts once.
+    pub(crate) fn missed_one(&mut self) -> bool {
+        std::mem::take(&mut self.has_missed)
+    }
+
     /// Draws `jobs` onto `target`, which is `canvas` large.
-    pub fn paint(
+    pub(crate) fn paint(
         &mut self,
         target: &ID3D11RenderTargetView,
         canvas: Canvas,
@@ -126,6 +133,7 @@ impl Painter {
                 let Some(picture) = self.pictures.get(part.mesh.texture_id) else {
                     bound.picture = Last::default();
                     if self.missed.insert(part.mesh.texture_id) {
+                        self.has_missed = true;
                         tracing::warn!(id = ?part.mesh.texture_id, "a mesh without its picture");
                     }
                     continue;

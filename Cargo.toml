@@ -186,6 +186,10 @@ egui = { version = "0.37", default-features = false, features = ["default_fonts"
 egui_kittest = "0.37"
 # The QR codes add-ons show (ui-view): text to modules, no pictures and no dependencies.
 qrcodegen = "1.8"
+# The app's own window (ui-shell): winit's, with egui's input and clipboard glue. The same versions
+# eframe brings to the setup.
+egui-winit = { version = "0.37", default-features = false, features = ["accesskit", "clipboard"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # The window handle behind eframe's CreationContext, for the integrated caption (ui-base platform).
 raw-window-handle = "0.6"
 glow = "0.17"

@@ -189,6 +189,13 @@ impl ThumbStore {
         self.wanted.clear();
     }
 
+    /// Lets every texture go; what is drawn next is read anew.
+    pub fn forget(&mut self) {
+        for (_, shown) in self.shown.drain() {
+            self.memory.remove(&shown.key);
+        }
+    }
+
     /// The picture of `entry`, whose video is on this PC when `here` (`Model::is_here`), for a
     /// card `pixels_wide` physical pixels wide, drawn this frame; asks for it when the store
     /// lacks it at that width and place.

@@ -18,13 +18,13 @@ use super::Card;
 use crate::error::{CallContext as _, DrawError, created};
 use crate::painter::{Canvas, Painter};
 
-pub struct Offscreen {
+pub(crate) struct Offscreen {
     card: Card,
     painter: Painter,
 }
 
 impl Offscreen {
-    pub fn new() -> Result<Self, DrawError> {
+    pub(crate) fn new() -> Result<Self, DrawError> {
         let card = software()?;
         let painter = Painter::exact(card.clone())?;
         Ok(Self { card, painter })
@@ -33,7 +33,7 @@ impl Offscreen {
     /// Draws a frame as a window does: takes the pictures of `delta`, paints `jobs`, lets go of what
     /// `delta` frees. The rows of the picture from the top, four bytes a pixel, red first, with
     /// premultiplied alpha.
-    pub fn frame(
+    pub(crate) fn frame(
         &mut self,
         delta: &mut TexturesDelta,
         canvas: Canvas,

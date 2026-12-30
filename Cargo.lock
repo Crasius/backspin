@@ -5843,12 +5843,16 @@ dependencies = [
 name = "ui-shell"
 version = "0.7.3"
 dependencies = [
+ "bsp-gpu",
+ "bsp-model",
  "egui",
+ "egui-winit",
  "egui_kittest",
  "raw-window-handle",
  "thiserror 2.0.21",
  "tracing",
  "windows",
+ "winit",
 ]
 
 [[package]]

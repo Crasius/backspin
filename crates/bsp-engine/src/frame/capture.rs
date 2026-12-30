@@ -9,6 +9,11 @@
 //!   textures of the frame's size. So the surface stays out of WGC's pool until the conversion
 //!   read it ([`CaptureLease`]), and the pool has as many buffers as frames can be on the way and
 //!   one for WGC to compose into ([`CAPTURE_BUFFERS`]).
+//! - **Depth.** The video thread is late when the processors or the card are busy, and WGC then
+//!   often brings several frames at once. In 5 end-to-end runs on a PC at 70 to 100 % load it was
+//!   away from the hand-off for up to 91 ms; against its absences a hand-off of two frames loses
+//!   7 of 4,180 at 60 fps and 88 of 10,032 at 144, one of four 1 and 21 \[measured\]. A surface
+//!   more costs its memory and no work.
 //! - **Views.** The passes read a surface through a view. WGC hands out the same few surfaces in
 //!   turn, so [`CaptureSink`] keeps a view for each: at most [`CAPTURE_BUFFERS`], all let go when
 //!   the picture's size or format changes or another surface than these comes. They go with the
@@ -29,11 +34,11 @@ use bsp_model::units::FrameSize;
 use crate::frame::handoff::HandOff;
 use crate::stats::StageCounters;
 
-/// Frames the capture hand-off holds.
-pub(crate) const CAPTURE_DEPTH: usize = 2;
-/// WGC's buffers: two in the hand-off, two in the pacer (`frame::pacing`, Arrivals) and one WGC
+/// Frames the capture hand-off holds (module doc, Depth).
+pub(crate) const CAPTURE_DEPTH: usize = 4;
+/// WGC's buffers: four in the hand-off, two in the pacer (`frame::pacing`, Arrivals) and one WGC
 /// composes into.
-pub(crate) const CAPTURE_BUFFERS: u32 = 5;
+pub(crate) const CAPTURE_BUFFERS: u32 = 7;
 
 /// A captured frame on its way to the conversion. Its buffer goes back to WGC when this drops.
 pub(crate) struct CaptureLease {

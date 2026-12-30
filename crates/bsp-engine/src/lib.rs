@@ -39,8 +39,8 @@
 //! | detector read-backs | GPU to video | 3 staging buffers (`bsp_gpu::READBACK_SLOTS`) | the oldest unread pass is overwritten | `detector_results_lost` |
 //! | video commands | control to video | 8 | a recording's feed is dropped, so its writer ends it; a new rate control restarts the pipeline instead (`control::live`, Live changes) | the log |
 //! | audio commands | control to audio encoder | 4 | a recording's audio feed is dropped: the file has no audio from then | none |
-//! | capture surfaces | WGC to video | WGC's 5 buffers: 2 in the hand-off, 2 in the pacer, 1 WGC composes into | WGC composes no frame until one is back | none; the pacer repeats the last frame (`frames_duplicated`) |
-//! | capture hand-off | WGC callback to video | 2 frames | the oldest frame is dropped | `frames_dropped` |
+//! | capture surfaces | WGC to video | WGC's 7 buffers: 4 in the hand-off, 2 in the pacer, 1 WGC composes into | WGC composes no frame until one is back | none; the pacer repeats the last frame (`frames_duplicated`) |
+//! | capture hand-off | WGC callback to video | 4 frames | the oldest frame is dropped | `frames_dropped` |
 //! | pacer | video | 1 pending arrival and the last frame | the newest arrival per slot wins; a late one is dropped | `frames_paced_out`, `frames_duplicated` |
 //! | output pool | video | 4 NV12 textures (2 in NVENC, 1 shown, 1 being written) | the slot repeats the last frame | `frames_dropped` |
 //! | NVENC output slots | video | 2 (`DEFAULT_QUEUE_DEPTH`, PL-07) | `Busy`: drain, retry once, else the frame is dropped | `frames_dropped`, `encoder_queue_max` |

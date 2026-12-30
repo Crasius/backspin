@@ -78,25 +78,30 @@ pub(super) fn show(
 }
 
 /// The heading an add-on drew itself over section `index`, on its game's own wall; its height holds
-/// for the next frame.
+/// for the next frame. A right click beside its buttons opens the group's menu, as on every other
+/// heading. Whether that stands open.
 pub(super) fn show_own(
     ui: &mut Ui,
     page: &mut Page<'_>,
     view: &mut View<'_>,
     (index, layout, origin): (usize, &Layout, Pos2),
-) {
-    let Some((group, said)) = own_said(page, index) else { return };
-    let Some(rect) = layout.group_rect(index, origin) else { return };
+) -> bool {
+    let Some((group, said)) = own_said(page, index) else { return false };
+    let Some(rect) = layout.group_rect(index, origin) else { return false };
     let heading = said.heading();
-    let Some(alone) = heading.single_game_view.as_deref() else { return };
+    let Some(alone) = heading.single_game_view.as_deref() else { return false };
     let day = page.derived.sections().get(index).map(|section| section.day);
     let id = Id::unique(("library own heading", added::walls::name_of(&group), day));
     let room = Rect::from_min_size(rect.min, vec2(rect.width(), f32::INFINITY));
+    // Under what the add-on draws, so a button of its own keeps its clicks.
+    let owner = ui.interact(rect, id.with("menu"), Sense::CLICK);
     let of = (&*said.added, &said.about);
     let height = added::views::draw_under(ui, (id, room), (page, view), of, alone);
     if page.state.added.walls.note_height(&group, height) {
         ui.ctx().request_repaint();
     }
+    let section = page.derived.sections().get(index);
+    section.is_some_and(|section| heading_menu(ui, page, &owner, (section, Some(&said))))
 }
 
 /// The group over section `index` and its words, where it has a heading of its own.

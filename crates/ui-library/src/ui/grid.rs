@@ -350,7 +350,7 @@ fn draw(
     let mut places = layout.visible(viewport.y_range()).peekable();
     for section in layout.sections_in(viewport.y_range()) {
         in_view.extend(page.derived.sections().get(section).map(|section| section.day));
-        headings::show_own(ui, page, view, (section, layout, origin));
+        page.state.grid.has_menu |= headings::show_own(ui, page, view, (section, layout, origin));
         page.state.grid.has_menu |= headings::show(ui, page, view, (section, layout, origin));
         let over = over(page, section);
         // Clips in one line are cut off at the wall's sides, their rings' width past the tiles.

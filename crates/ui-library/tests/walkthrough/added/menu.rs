@@ -12,7 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_library::logic::filter::Filter;
 
-use super::{Added, BOARD, LEAGUE, host, stage, stage_of};
+use super::{Added, BOARD, LEAGUE, VALORANT, host, only, stage, stage_of, with_own};
 use crate::host::{Done, Host, adds};
 use crate::support::{self, App, card_rect, settle};
 
@@ -321,4 +321,20 @@ fn a_headings_menu_folds_what_is_alike_unless_there_is_nothing_else() {
     assert_eq!(host.take_done(), [ran("best", &[2, 3, 4])]);
     open_menu(&mut harness, "Yesterday");
     assert_eq!(items(&harness), ["Make a video", "Make the best play"], "no line to open first");
+}
+
+/// A heading its add-on draws itself has the menu every other heading has.
+#[test]
+fn a_heading_an_add_on_drew_itself_keeps_the_menu_of_its_group() {
+    let (host, mut addons) = host();
+    let make = |id, title| of(Topic::Make, id, Place::GroupMenu, title);
+    let own = vec![make("group-video", "Make a video"), make("best", "Make the best play")];
+    addons.push(("highlights", own));
+    let added = with_own((host, addons));
+    let (mut harness, host, _scratch) = stage_of(added, only(VALORANT), Theme::Dark, BOARD);
+    open_menu(&mut harness, "Ascent");
+    assert_eq!(items(&harness), ["Make a video", "Make the best play"]);
+    harness.get_by_role_and_label(Role::MenuItem, "Make a video").click();
+    harness.run();
+    assert_eq!(host.take_done(), [ran("group-video", &[7, 8, 9, 10, 11, 12, 13, 14])]);
 }

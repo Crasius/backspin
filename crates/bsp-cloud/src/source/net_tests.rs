@@ -7,6 +7,7 @@
 mod server;
 
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::{CloudCopy, TargetId};
@@ -17,7 +18,7 @@ use bsp_model::time::Clock as _;
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::test_target::{Slow, TestDir, video_ranges, write_long_clip};
-use super::{Cache, RemoteSource, StreamEnv, StreamSetup, StreamState, StreamedClip};
+use super::{Cache, Ended, Near, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::pace::{Pace, Progress};
 use crate::target::s3::S3Target;
 use crate::target::{RemoteRef, Target};
@@ -93,7 +94,6 @@ fn env() -> StreamEnv {
         timing: clock.timing(),
         clock: Arc::new(clock),
         placement: Arc::new(|| {}),
-        game: Arc::new(|| false),
         setup: StreamSetup::default(),
     }
 }
@@ -112,22 +112,21 @@ fn net_stream_first_frame_and_seek_and_the_whole_clip_held() {
     let seconds = u64::try_from(local.duration().as_millis()).unwrap() / 1000;
     let bitrate =
         Bitrate::from_bps(u32::try_from(stored.copy.size.as_bytes() * 8 / seconds).unwrap());
-    let path = stored.dir.join("only-in-the-cloud.mp4");
-    let clip =
-        StreamedClip { clip: ClipId::from_u128(7), copy: &stored.copy, path: &path, bitrate };
+    let clip = StreamedClip { clip: ClipId::from_u128(7), copy: &stored.copy, bitrate };
 
     let slow = Arc::new(Slow::new(stored.server.target(&stored.prefix, false)));
     let target: Arc<dyn Target> = Arc::clone(&slow) as Arc<dyn Target>;
-    let time = Arc::new(StepClock::new());
-    let cache = Cache::open(stored.dir.join("cache"), ByteSize::from_gib(1), time);
-    let (source, stream) = RemoteSource::open(Arc::clone(&target), &cache, &clip, env()).unwrap();
+    let cache = Cache::open(stored.dir.join("cache"), ByteSize::from_gib(1));
+    let env = env();
+    let stream = Stream::open(Arc::clone(&target), &cache, &clip, env).unwrap();
+    let source = Near::of(stream.clone(), &clip, Path::new("cloud-only.mp4")).unwrap();
     let file = Mp4File::from_source(Box::new(source)).unwrap();
     let mut sample = Vec::new();
     file.read_sample(video, 0, &mut sample).unwrap();
     assert_eq!(sample, stored.slice(first));
     file.read_sample(video, keyframe, &mut sample).unwrap();
     assert_eq!(sample, stored.slice(sought));
-    assert_eq!(stream.state(), StreamState::Ready);
+    assert_eq!(stream.ended(), None);
 
     // The whole clip comes behind the reader; then every read is the disk's.
     stream.wait_for(|seen| seen.stats.held == seen.stats.blocks);
@@ -136,24 +135,19 @@ fn net_stream_first_frame_and_seek_and_the_whole_clip_held() {
     assert_eq!(slow.reads(), before, "what is held is read from the disk, not the line");
 }
 
-/// The read-ahead's rate beside a game is the unit test's (`remote_tests`, on a clock it steps);
-/// here the replaced object against a real server.
+/// The replaced object against a real server. The stream keeps a window, so the clip's end is still
+/// missing when the object is replaced.
 #[test]
 #[ignore = "net: local s3 server"]
 fn net_stream_a_replaced_object_fails_every_read_and_takes_its_cache() {
     let stored = Stored::new("replaced");
     let target: Arc<dyn Target> = Arc::new(stored.server.target(&stored.prefix, false));
-    let cache =
-        Cache::open(stored.dir.join("cache"), ByteSize::from_gib(1), Arc::new(StepClock::new()));
-    // A game runs: one lane reads ahead at 1.5 times 2 Mbit/s, so the clip's end is still
-    // missing when the object is replaced.
+    let cache = Cache::open(stored.dir.join("cache"), ByteSize::from_gib(1));
     let bitrate = Bitrate::from_mbps(2);
-    let path = stored.dir.join("only-in-the-cloud.mp4");
-    let clip =
-        StreamedClip { clip: ClipId::from_u128(7), copy: &stored.copy, path: &path, bitrate };
-    let mut setup = env();
-    setup.game = Arc::new(|| true);
-    let (source, stream) = RemoteSource::open(Arc::clone(&target), &cache, &clip, setup).unwrap();
+    let clip = StreamedClip { clip: ClipId::from_u128(7), copy: &stored.copy, bitrate };
+    let env = StreamEnv { setup: StreamSetup::near(), ..env() };
+    let stream = Stream::open(Arc::clone(&target), &cache, &clip, env).unwrap();
+    let source = Near::of(stream.clone(), &clip, Path::new("cloud-only.mp4")).unwrap();
     let mut buf = [0_u8; 64];
     assert_eq!(bsp_media::ByteSource::read_at(&source, 0, &mut buf).unwrap(), 64);
     let held =
@@ -178,7 +172,7 @@ fn net_stream_a_replaced_object_fails_every_read_and_takes_its_cache() {
         .unwrap();
     let far = bsp_media::ByteSource::len(&source) - 64;
     assert!(bsp_media::ByteSource::read_at(&source, far, &mut buf).is_err());
-    assert_eq!(stream.state(), StreamState::Replaced);
+    assert_eq!(stream.ended(), Some(Ended::Replaced));
     assert!(bsp_media::ByteSource::read_at(&source, 0, &mut buf).is_err(), "no mixed picture");
     assert_eq!(cache.size().as_bytes(), 0);
 }

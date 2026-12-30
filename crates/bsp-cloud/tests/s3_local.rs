@@ -128,7 +128,7 @@ impl Rig {
         dest: &Path,
     ) -> Result<Downloaded, TransferError> {
         self.transfer(target, PART_SIZE, |transfer| {
-            transfer.download(Bringing { copy, dest, map: None }, &|_, _| {})
+            transfer.download(Bringing { copy, dest, map: None, held: None }, &|_, _| {})
         })
     }
 

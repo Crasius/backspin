@@ -310,6 +310,13 @@ pub struct ByteRange {
     pub len: u64,
 }
 
+impl ByteRange {
+    /// What is left of it behind its first `came` bytes.
+    pub(crate) const fn from(self, came: u64) -> Self {
+        Self { start: self.start + came, len: self.len.saturating_sub(came) }
+    }
+}
+
 /// What a caller does about a failure (module doc, Errors).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorClass {

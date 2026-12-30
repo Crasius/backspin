@@ -1,21 +1,19 @@
 //! What the checks against the local S3 server share (`e2e`, `line_measure`): the server from the
-//! environment, what the add-on says of a target on it and a block's request on a data pipe. Nothing
-//! here waits a time.
+//! environment, what the add-on says of a target on it and a clip played from it. Nothing here waits a
+//! time.
 
-use std::fs::{File, OpenOptions};
 use std::path::Path;
 
 use backspin_contract::storage::{Line, S3, Storage as Said};
+use bsp_cloud::CloudCopy;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{LineMeasurement, S3Target as Place};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{RemoteRef, Target as _};
-use bsp_cloud::{CloudCopy, files};
-use bsp_ipc::data;
-use bsp_ipc::storage::block::{BlockAnswer, BlockRequest};
 use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_model::ids::ClipId;
 use bsp_model::units::Bitrate;
+use bsp_storage::testing::read_start;
 
 use crate::rig::{FakeApp, Rig, WALL, checked, loopback, place};
 
@@ -108,24 +106,8 @@ pub(crate) fn changed(app: &FakeApp, clip: ClipId) {
     });
 }
 
-/// Asks for one block on `pipe`; the answer.
-pub(crate) fn ask_block(
-    mut pipe: &File,
-    stream: u32,
-    block: u64,
-    into: &mut [u8],
-) -> std::io::Result<BlockAnswer> {
-    data::write_request(&mut pipe, BlockRequest { stream, track: 0, block })?;
-    data::read_answer_into(&mut pipe, into)
-}
-
-/// Opens stream `stream` of `clip` on `app` and connects to its wanted and its read-ahead
-/// pipe, after the block cache of `rig` was emptied, so every block is cold.
-pub(crate) fn open_cold(rig: &Rig, app: &FakeApp, stream: u32, clip: &str) -> (File, File) {
-    let cache = files::cache_dir(&rig.paths);
-    if cache.exists() {
-        std::fs::remove_dir_all(&cache).expect("the test's own cache folder can be removed");
-    }
+/// Opens stream `stream` of `clip` on `app` and reads its first `len` bytes.
+pub(crate) fn play(app: &FakeApp, stream: u32, clip: &str, len: u64) -> Vec<u8> {
     app.send(&ToStorage::OpenStream { stream, clip: clip.to_owned(), near: false });
     let opened = app.message(|message| match message {
         FromStorage::Opened { stream: opened, tracks } if opened == stream => Some(Ok(tracks)),
@@ -133,9 +115,11 @@ pub(crate) fn open_cold(rig: &Rig, app: &FakeApp, stream: u32, clip: &str) -> (F
         _ => None,
     });
     let tracks = opened.expect("the clip opens");
-    let pipes = &tracks.first().expect("one track").pipes;
-    let open = |name: &String| {
-        OpenOptions::new().read(true).write(true).open(name).expect("the pipe is served")
+    let next = || {
+        app.message(|message| match message {
+            FromStorage::Held { stream: held, map, .. } if held == stream => Some(map),
+            _ => None,
+        })
     };
-    (open(&pipes[0]), open(&pipes[1]))
+    read_start((stream, &tracks[0]), len, |message| app.send(message), next)
 }

@@ -1,50 +1,38 @@
-//! Opening a clip an add-on serves for the player ([`open`]): `OpenStream` on the add-on's link,
+//! Opening a clip a storage serves for the player ([`open`]): `OpenStream` on the storage's link,
 //! its `Opened` answer checked, the tracks' sources built and the stored layout read. It blocks
-//! on the add-on's answer, so it runs on a worker, never on the UI thread.
+//! on the storage's answer, so it runs on a worker, never on the UI thread.
 //!
-//! - **The window by time** (requirement b): [`window_blocks`] sizes a track's block buffer from
-//!   the clip's bitrate, so a fast clip gets the read-ahead its decoder needs and a slow one no
-//!   more memory than two blocks.
-//! - **What is held** ([`Streamed::held`]): the first track's map of what its add-on holds, for
-//!   the timeline's buffered band; a track without a map pipe has none.
+//! - **What is held** ([`Streamed::held`]): the first track's map of what is here, for the timeline's
+//!   buffered band.
 //! - **Two tracks** (`Playback::TwoTracks`: a platform's video and audio renditions). Each track is
-//!   a file of its own: its own source, block buffer, fetch threads and stored layout, read from
-//!   its own layout pipe under its own index. The player gets them as `ClipSource::TwoFiles` in the
-//!   order the add-on named them and joins them on one clock (`ui_player`'s `decode::clip`); the
-//!   stream's state is the worse of the two, so either track's wait shows as buffering and either's
-//!   loss as lost.
+//!   a file of its own: its own source, folder and stored layout. The player gets them as
+//!   `ClipSource::TwoFiles` in the order the storage named them and joins them on one clock
+//!   (`ui_player`'s `decode::clip`); the stream's state is the worse of the two, so either track's
+//!   wait shows as buffering and either's loss as lost.
 //! - **One stream a clip** ([`Again`]): what else reads the open clip (the strip of a clip that
-//!   left before strips were kept, `super::strip`) reads the player's own sources, so the add-on
-//!   opens one stream and keeps one cache folder for it.
+//!   left before strips were kept, `super::strip`) reads the player's own sources, so the storage
+//!   opens one stream for it.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
-use bsp_i18n::{Kept, kept, t};
-use bsp_ipc::data;
-use bsp_ipc::storage::block::{ANSWER_HEAD, BLOCK, BLOCK_LEN, BlockRequest, BlockStatus};
+use bsp_i18n::{Kept, kept};
 use bsp_ipc::storage::message::stream::MAX_TRACKS;
-use bsp_ipc::storage::message::{ToStorage, Track};
+use bsp_ipc::storage::message::{ToStorage, Track, Want};
+use bsp_media::held::{self, HeldSetup, HeldSource, HeldState, HeldStream, Spans, Wake};
 use bsp_media::{ByteSource, Layout, SourceIdentity};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::library::ClipEntry;
 use ui_player::{ClipSource, FileBytes};
 
 use super::super::link::{Link, LinkState, Opened, time_left};
-use super::{PipeSource, PipeState, PipeStream, Setup};
 
 /// How long the opener waits for the link, and for the add-on's answer (our own).
 const ANSWER_WAIT: TimeSpan = TimeSpan::from_secs(15);
-/// The longest round trip of a block before the stream counts as lost (our own: a 2 MiB block
-/// over a slow line, with room).
+/// The longest a read waits without a word of the storage before the stream counts as lost (our own):
+/// it says something every second while bytes come (`bsp_cloud::source`).
 pub const DEADLINE: TimeSpan = TimeSpan::from_secs(15);
-/// The clip a track's window holds ahead of its slowest reader, by the tracks of the stream: one
-/// file read at two places (a video and its sound, about 0.6 s apart) needs more than a track
-/// read at one (our own, from 20 blocks at 400 Mbit/s).
-const WINDOW_ONE: TimeSpan = TimeSpan::from_millis(800);
-const WINDOW_EACH: TimeSpan = TimeSpan::from_millis(250);
-/// Blocks a track's window holds at most (our own: 48 MiB).
-const MAX_BLOCKS: usize = 24;
 
 /// A clip ready for `Player::open_source`, with the handle on its stream.
 pub struct Prepared {
@@ -55,7 +43,7 @@ pub struct Prepared {
 }
 
 /// A track's source read by the player and by [`Again`]'s reader.
-struct Shared(Arc<PipeSource>);
+struct Shared(Arc<HeldSource>);
 
 impl ByteSource for Shared {
     fn len(&self) -> u64 {
@@ -70,18 +58,18 @@ impl ByteSource for Shared {
     fn identity(&self) -> &SourceIdentity {
         self.0.identity()
     }
-    fn path(&self) -> &std::path::Path {
+    fn path(&self) -> &Path {
         self.0.path()
     }
 }
 
 /// The sources of an open stream once more (module doc, One stream a clip). A read through
-/// them moves the track's block window like a seek of the player's, so a second reader waits
+/// them moves what is fetched next like a seek of the player's, so a second reader waits
 /// for [`Again::wait_held`].
 #[derive(Clone)]
 pub struct Again {
-    files: Vec<(Arc<PipeSource>, Option<Layout>)>,
-    first: Option<PipeStream>,
+    files: Vec<(Arc<HeldSource>, Option<Layout>)>,
+    first: Option<HeldStream>,
 }
 
 impl Again {
@@ -90,16 +78,15 @@ impl Again {
         clip_of(self.files.clone())
     }
 
-    /// Blocks until the add-on holds the whole first track, so reads fetch nothing from its
-    /// target; at once for a track without a map of what is held. The sentence why the stream no
-    /// longer reads.
+    /// Blocks until the whole first track is here, so reads fetch nothing. The sentence why the
+    /// stream no longer reads.
     pub fn wait_held(&self) -> Result<(), String> {
         self.first.as_ref().ok_or_else(|| "the copy has no track".to_owned())?.wait_held()
     }
 }
 
 /// The player's clip of `files`, in the order the add-on named them.
-fn clip_of(files: Vec<(Arc<PipeSource>, Option<Layout>)>) -> Option<ClipSource> {
+fn clip_of(files: Vec<(Arc<HeldSource>, Option<Layout>)>) -> Option<ClipSource> {
     let mut files: Vec<FileBytes> = files
         .into_iter()
         .map(|(source, layout)| FileBytes { source: Box::new(Shared(source)), layout })
@@ -114,60 +101,44 @@ fn clip_of(files: Vec<(Arc<PipeSource>, Option<Layout>)>) -> Option<ClipSource> 
 pub struct Streamed {
     link: Arc<Link>,
     stream: u32,
-    tracks: Vec<PipeStream>,
+    tracks: Vec<HeldStream>,
 }
 
 impl Streamed {
     /// The worst state of its tracks.
-    pub fn state(&self) -> PipeState {
-        let states = self.tracks.iter().map(PipeStream::state);
+    pub fn state(&self) -> HeldState {
+        let states = self.tracks.iter().map(HeldStream::state);
         states
             .max_by_key(|state| match state {
-                PipeState::Ready => 0,
-                PipeState::Buffering => 1,
-                PipeState::Lost => 2,
+                HeldState::Ready => 0,
+                HeldState::Buffering => 1,
+                HeldState::Lost => 2,
             })
-            .unwrap_or(PipeState::Lost)
+            .unwrap_or(HeldState::Lost)
     }
 
     /// Why its add-on lost the stream, once it said so.
     pub fn why_lost(&self) -> Option<String> {
-        self.tracks.iter().find_map(PipeStream::why_lost)
+        self.tracks.iter().find_map(HeldStream::why_lost)
     }
 
-    /// The parts of the clip the add-on holds and their version (module doc, What is held).
-    pub fn held(&self) -> Option<(u64, super::held::Spans)> {
+    /// The parts of the clip that are here and their version (module doc, What is held).
+    pub fn held(&self) -> Option<(u64, Spans)> {
         self.tracks.first()?.held()
     }
 
     #[cfg(test)]
-    pub fn tracks(&self) -> &[PipeStream] {
+    pub fn tracks(&self) -> &[HeldStream] {
         &self.tracks
     }
 
     /// Ends the stream here and at the add-on; the player closes its clip first.
     pub fn close(self) {
-        self.tracks.iter().for_each(PipeStream::close);
+        self.tracks.iter().for_each(HeldStream::close);
         self.link.board().streams.retain(|(open, _)| *open != self.stream);
         // An add-on that is gone has nothing to close.
         let _gone = self.link.send(&ToStorage::CloseStream { stream: self.stream });
     }
-}
-
-/// Blocks in a track's window for a clip of `bitrate` bits a second read as one of `tracks`
-/// tracks (module doc).
-pub fn window_blocks(bits_per_second: u64, tracks: usize) -> usize {
-    let span = if tracks > 1 { WINDOW_EACH } else { WINDOW_ONE };
-    let millis = u64::try_from(span.as_millis()).unwrap_or(0);
-    let bytes = (bits_per_second / 8).saturating_mul(millis) / 1000;
-    let blocks = usize::try_from(bytes.div_ceil(BLOCK)).unwrap_or(MAX_BLOCKS);
-    (2 + blocks).min(MAX_BLOCKS)
-}
-
-/// A track's bitrate: its length over the clip's.
-fn bits_per_second(len: u64, duration: TimeSpan) -> u64 {
-    let millis = u64::try_from(duration.as_millis()).unwrap_or(0).max(1);
-    len.saturating_mul(8000) / millis
 }
 
 /// Waits until `link` is ready, dialling again when it is gone; the sentence why not.
@@ -198,7 +169,7 @@ pub fn open(
     link: &Arc<Link>,
     (stream, near): (u32, bool),
     entry: &ClipEntry,
-    (clock, wake): (&Arc<dyn Clock>, &super::held::Wake),
+    (clock, wake): (&Arc<dyn Clock>, &Wake),
 ) -> Result<Prepared, Kept> {
     ready(link, &**clock)?;
     let (answer, answered) = mpsc::channel();
@@ -224,97 +195,68 @@ fn build(
     link: &Arc<Link>,
     stream: u32,
     entry: &ClipEntry,
-    (clock, wake): (&Arc<dyn Clock>, &super::held::Wake),
+    (clock, wake): (&Arc<dyn Clock>, &Wake),
     tracks: &[Track],
 ) -> Result<Prepared, Kept> {
     let malformed = || kept!("stream.malformed", name = link.storage.name.as_str());
-    if tracks.is_empty() || tracks.len() > MAX_TRACKS || !tracks.iter().all(Track::is_well_formed) {
+    if tracks.is_empty() || tracks.len() > MAX_TRACKS {
         return Err(malformed());
     }
     let mut files = Vec::with_capacity(tracks.len());
     let mut handles = Vec::with_capacity(tracks.len());
     for (index, track) in (0_u32..).zip(tracks) {
         let identity = SourceIdentity::new(track.identity.as_bytes()).ok_or_else(malformed)?;
-        let rate = bits_per_second(track.len, entry.sidecar.duration);
-        let setup = Setup {
-            pipes: track.pipes.clone(),
-            stream,
-            track: index,
+        let layout = track.layout.as_ref().map(|path| read_layout(Path::new(path), &identity));
+        // Weak: the link holds the stream, and the stream says through it what it wants.
+        let asked = Arc::downgrade(link);
+        let (source, handle) = HeldSource::open(HeldSetup {
+            folder: PathBuf::from(&track.folder),
             len: track.len,
             identity,
             path: entry.video_path.clone(),
-            blocks: window_blocks(rate, tracks.len()),
             deadline: DEADLINE,
             clock: Arc::clone(clock),
+            want: Arc::new(move |want| {
+                let want = ToStorage::ReadStream { stream, track: index, want: as_said(want) };
+                if let Some(Err(error)) = asked.upgrade().map(|link| link.send(&want)) {
+                    // A link that ended loses the stream itself.
+                    tracing::debug!("A clip's reader was not heard: {}", error.source());
+                }
+            }),
             wake: Arc::clone(wake),
-        };
-        let (source, handle) = PipeSource::open(setup).map_err(|error| {
-            kept!("stream.unread", name = link.storage.name.as_str(), error = error.to_string())
-        })?;
+        });
         handles.push(handle);
-        let layout = match &track.layout_pipe {
-            Some(pipe) => Some(read_layout(pipe, stream, index, track)?),
-            None => None,
-        };
-        files.push((Arc::new(source), layout));
+        files.push((Arc::new(source), layout.transpose()?));
     }
-    link.board().streams.push((stream, handles.clone()));
+    let mut board = link.board();
+    board.streams.push((stream, handles.clone()));
+    let is_ready = matches!(board.state, Some(LinkState::Ready));
+    drop(board);
+    if !is_ready {
+        // The link ended since the answer came: no word comes to these readers.
+        for track in &handles {
+            track.lose(None);
+        }
+    }
     let again = Again { files, first: handles.first().cloned() };
     let streamed = Streamed { link: Arc::clone(link), stream, tracks: handles };
     let clip = again.clip().ok_or_else(malformed)?;
     Ok(Prepared { clip, stream: streamed, again })
 }
 
-/// The stored layout of track `index` from its pipe, which names it by that index: its blocks in
-/// order until a short one or a refusal past the end.
-fn read_layout(pipe: &str, stream: u32, index: u32, track: &Track) -> Result<Layout, Kept> {
-    let failed = |what: &str| kept!("stream.no_layout", what = what);
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(pipe)
-        .map_err(|error| failed(&error.to_string()))?;
-    let mut bytes = Vec::new();
-    let mut buffer = vec![0_u8; ANSWER_HEAD + BLOCK_LEN];
-    for block in 0.. {
-        let request = BlockRequest { stream, track: index, block };
-        data::write_request(&mut file, request).map_err(|error| failed(&error.to_string()))?;
-        let answer = data::read_answer_into(&mut file, &mut buffer)
-            .map_err(|error| failed(&error.to_string()))?;
-        if answer.status != BlockStatus::Ok {
-            break;
-        }
-        let len = usize::try_from(answer.len).map_err(|_| failed(t!("stream.long_block")))?;
-        let got = buffer
-            .get(ANSWER_HEAD..ANSWER_HEAD + len)
-            .ok_or_else(|| failed(t!("stream.long_block")))?;
-        bytes.extend_from_slice(got);
-        if len < BLOCK_LEN {
-            break;
-        }
+/// What a reader wants, as the storage hears it.
+const fn as_said(want: held::Want) -> Want {
+    match want {
+        held::Want::At { offset } => Want::At { offset },
+        held::Want::Waits { offset, len } => Want::Waits { offset, len },
+        held::Want::Gone { stretch, number } => Want::Gone { stretch, number },
     }
-    let identity = SourceIdentity::new(track.identity.as_bytes())
-        .ok_or_else(|| failed(t!("stream.bad_id")))?;
-    Layout::decode(&bytes)
-        .map(|layout| layout.bound_to(identity))
-        .map_err(|error| failed(&error.to_string()))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The window holds the clip's bitrate for its span, two blocks at least, 24 at most.
-    #[test]
-    fn a_tracks_window_follows_the_clips_bitrate() {
-        assert_eq!(window_blocks(0, 1), 2);
-        // 50 Mbit/s: 5 MB in 0.8 s, three 2 MiB blocks ahead.
-        assert_eq!(window_blocks(50_000_000, 1), 5);
-        // 400 Mbit/s: 40 MB in 0.8 s, 20 blocks ahead; two tracks: 12.5 MB in 0.25 s, six.
-        assert_eq!(window_blocks(400_000_000, 1), 22);
-        assert_eq!(window_blocks(400_000_000, 2), 8);
-        assert_eq!(window_blocks(u64::MAX, 1), MAX_BLOCKS);
-        assert_eq!(bits_per_second(1_000_000, TimeSpan::from_secs(1)), 8_000_000);
-        assert_eq!(bits_per_second(1_000, TimeSpan::ZERO), 8_000_000, "no length: a millisecond");
-    }
+/// The stored layout of a track in the file at `path`, which is of its object `identity`.
+fn read_layout(path: &Path, identity: &SourceIdentity) -> Result<Layout, Kept> {
+    let failed = |what: String| kept!("stream.no_layout", what = what);
+    let bytes = std::fs::read(path).map_err(|error| failed(error.to_string()))?;
+    let layout = Layout::decode(&bytes).map_err(|error| failed(error.to_string()))?;
+    Ok(layout.bound_to(identity.clone()))
 }

@@ -386,7 +386,6 @@ impl Core {
                 pacing: storages.pacing,
                 recorder_pipe: storages.recorder_pipe,
                 app_pipe: storage_pipe_name(&named)?,
-                data_pipes: named.clone(),
                 instance: storage_instance(&named)?,
                 secret: Arc::new(move |name| {
                     let own = secrets.read().unwrap_or_else(PoisonError::into_inner);

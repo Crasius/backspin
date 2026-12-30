@@ -96,7 +96,6 @@ impl Rig {
                 pacing: Pacing::Stepped(Arc::clone(clock)),
                 recorder_pipe: recorder_pipe.clone(),
                 app_pipe: app_pipe.clone(),
-                data_pipes: format!("storage-test-{unique}"),
                 instance: format!("test.storage.{unique}"),
                 secret: Arc::new(|_name| Ok(None)),
                 signs: Arc::clone(&signs),

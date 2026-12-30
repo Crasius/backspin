@@ -41,8 +41,6 @@ pub struct Setup {
     pub recorder_pipe: String,
     /// The storage's pipe for the app.
     pub app_pipe: String,
-    /// What the data pipes are named by.
-    pub data_pipes: String,
     /// The marker's name.
     pub instance: String,
     /// How the waits follow `clock` (`crate::pacing`): real time, or a test's clock it steps.
@@ -97,7 +95,7 @@ pub fn serve<D: Desk>(
     let time = (Arc::clone(&clock), timing.clone());
     let site = Arc::new(Site::new(paths.clone(), time, place, Arc::clone(&facts)));
     desk.begin(&site);
-    let front = Arc::new(Front::new(site, setup.data_pipes, post.clone(), Arc::clone(&shows)));
+    let front = Arc::new(Front::new(site, post.clone(), Arc::clone(&shows)));
     let serving = Arc::clone(&front);
     let on = move |client, heard| serving.hear(client, heard);
     let server = StorageServer::serve(&setup.app_pipe, on)

@@ -13,13 +13,15 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use bsp_media::ByteSource;
 use bsp_model::time::QpcClock;
+use bsp_model::units::{Bitrate, ByteSize};
 use bsp_testkit::cpu::{self, mark, report};
 use rustls::pki_types::CertificateDer;
 
@@ -28,9 +30,10 @@ use super::store::{Act, Reply, Shape, Store, Ways};
 use super::*;
 use crate::CloudCopy;
 use crate::pace::{Pace, Progress};
+use crate::source::{Cache, Near, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::transfer::test_support::Bench;
 use crate::transfer::{Bringing, ClipUpload, Lanes, Transfer};
-use crate::wait::StopSignal;
+use crate::wait::{StopSignal, Timing};
 
 /// Where the store tells what it counted.
 const COUNTS: &str = "counts";
@@ -223,20 +226,26 @@ fn told(what: &str, bytes: u64, before: ([usize; 3], cpu::Mark), store: &Other) 
          ({resumed} resumed), {} requests",
         gigabytes * 8.0 / seconds,
         used.process_seconds() / gigabytes,
-        requests - 1
+        requests.saturating_sub(1)
     );
     if number("BSP_CPU", 0) > 0 {
         println!("{used}");
     }
 }
 
+/// The clip of `BSP_CLIP` megabytes and its sidecar, in `bench`.
+fn clip_in(bench: &Bench, usual: usize) -> (PathBuf, usize) {
+    let video = bench.path("clip.mp4");
+    let len = number("BSP_CLIP", usual) * MB;
+    fs::write(&video, crate::transfer::test_support::bytes(len)).unwrap();
+    fs::write(video.with_extension("json"), Bench::SIDECAR).unwrap();
+    (video, len)
+}
+
 fn up_and_down(what: &str, ways: &str, line: Option<Line>) {
     let store = Other::start(ways, line);
     let bench = Bench::new("connection");
-    let (video, back) = (bench.path("clip.mp4"), bench.path("back.mp4"));
-    let len = number("BSP_CLIP", 400) * MB;
-    fs::write(&video, crate::transfer::test_support::bytes(len)).unwrap();
-    fs::write(video.with_extension("json"), Bench::SIDECAR).unwrap();
+    let (back, (video, len)) = (bench.path("back.mp4"), clip_in(&bench, 400));
     let lanes = Arc::new(Lanes::new(number("BSP_LANES", crate::transfer::CONNECTIONS)));
     println!("{what}, {ways}, {} MB, {} lanes", len / MB, lanes.cap());
     let bytes = u64::try_from(len).unwrap();
@@ -248,7 +257,7 @@ fn up_and_down(what: &str, ways: &str, line: Option<Line>) {
     let (stop, progress, target) = (StopSignal::new(), Progress::new(), store.job());
     let pace = Pace::new(&QpcClock, &stop);
     let transfer = Transfer::new(&target, &pace, &progress).sharing(lanes, true);
-    let bringing = Bringing { copy: &copy, dest: &back, map: None };
+    let bringing = Bringing { copy: &copy, dest: &back, map: None, held: None };
     transfer.download(bringing, &|_, _| {}).unwrap();
     told("down", bytes, before, &store);
 }
@@ -296,5 +305,82 @@ fn a_clip_over_a_line() {
             let line = Line::new(all, 121, round_trip);
             up_and_down(&format!("{all} Mbit/s, {round_trip} ms"), &ways(), Some(line));
         }
+    }
+}
+
+/// How the app reads a clip that is only at the store.
+fn plays(store: &Other, cache: &Arc<Cache>, copy: &CloudCopy) -> Near {
+    let clip = StreamedClip { clip: Bench::CLIP, copy, bitrate: Bitrate::from_mbps(50) };
+    let env = StreamEnv {
+        clock: Arc::new(QpcClock),
+        timing: Timing::real(),
+        placement: Arc::new(|| {}),
+        setup: StreamSetup::default(),
+    };
+    let stream = Stream::open(Arc::new(store.job()), cache, &clip, env).unwrap();
+    Near::of(stream, &clip, Path::new("clip.mp4")).unwrap()
+}
+
+/// Reads `len` bytes from `at` as a player does, in reads of a picture's size.
+fn read(source: &dyn ByteSource, mut at: u64, len: u64) {
+    let (end, mut into) = ((at + len).min(source.len()), vec![0; 64 << 10]);
+    while at < end {
+        at += u64::try_from(source.read_at(at, &mut into).unwrap()).unwrap();
+    }
+}
+
+/// A clip played over `line`: read to its end as fast as it comes, and then, fetched anew, sought
+/// into twenty times while the rest of it comes.
+#[expect(clippy::disallowed_methods, reason = "a measurement reads the clock")]
+fn played(what: &str, line: Option<Line>) {
+    let store = Other::start("md5", line);
+    let bench = Bench::new("played");
+    let (video, len) = clip_in(&bench, 400);
+    let lanes = Arc::new(Lanes::new(crate::transfer::CONNECTIONS));
+    let copy = uploaded(&store.job(), &bench, &video, &lanes);
+    println!("{what}, {} MB", len / MB);
+    let bytes = u64::try_from(len).unwrap();
+    let cache = |name: &str| Cache::open(bench.path(name), ByteSize::from_gib(4));
+    let before = (store.counts(), mark().unwrap());
+    let own = cache("first");
+    let source = plays(&store, &own, &copy);
+    read(&source, 0, 64 << 10);
+    source.handle().wait_held().unwrap();
+    told("all of it here", bytes, before, &store);
+    let before = (store.counts(), mark().unwrap());
+    read(&source, 0, bytes);
+    told("read to its end", bytes, before, &store);
+    drop((source, own));
+    // The first picture, 2 MB of the clip and 8 MB, at its start and after each seek.
+    let steps = |source: &dyn ByteSource, at: u64, began: Instant| {
+        source.will_read(at);
+        [64 << 10, 2 << 20, 8 << 20].map(|len| {
+            read(source, at, len);
+            began.elapsed()
+        })
+    };
+    let own = cache("again");
+    let began = Instant::now();
+    let source = plays(&store, &own, &copy);
+    println!("  its start {:.0?}", steps(&source, 0, began));
+    let mut seeks: Vec<[Duration; 3]> = (1..=20_u64)
+        .map(|seek| steps(&source, bytes / 1000 * (seek * 618 % 1000), Instant::now()))
+        .collect();
+    for (at, what) in ["the picture", "2 MB", "8 MB"].into_iter().enumerate() {
+        seeks.sort_by_key(|own| own[at]);
+        println!("  a seek to {what}: p50 {:.0?}, p90 {:.0?}", seeks[10][at], seeks[18][at]);
+    }
+}
+
+#[test]
+#[ignore = "measure: a clip that plays from the store, over the loopback and over lines"]
+fn a_clip_that_plays() {
+    if let Ok(own) = std::env::var("BSP_LINE") {
+        return played(&format!("line {own}"), Some(Line::read(&own)));
+    }
+    played("loopback", None);
+    for (all, round_trip) in [(100, 40), (250, 40), (1000, 20)] {
+        let line = Line::new(all, 121, round_trip);
+        played(&format!("{all} Mbit/s, {round_trip} ms"), Some(line));
     }
 }

@@ -25,6 +25,7 @@ impl Addon for Shelves {
         app.rail("Shelves", Self::rail);
         app.shown_head(Self::head);
         app.page("rule", "Rule", Self::rule);
+        app.page("week", "Week", Self::week);
         app.clip_details("Tags", Self::tags);
     }
 }
@@ -39,12 +40,24 @@ impl Shelves {
             hide: words("Hide"),
             naming: "Collection name".into(),
         };
-        let best = item("Best", ()).shows("best", "Best", []).when_empty(
+        let best = item("Best", ()).shows("best", "Best", Self::best).when_empty(
             (Icon::STAR, "Nothing in “Best”"),
             "Drag clips onto it",
             "Show all clips",
         );
         shelf(names, best).menu([entry("New shelf", Self::add_one).key("Ctrl+N")])
+    }
+
+    fn best(&self) -> Vec<ClipId> {
+        self.tagged("best".to_owned())
+    }
+
+    fn tagged(&self, tag: String) -> Vec<ClipId> {
+        clips::find().tag(tag).all().iter().map(|clip| clip.id).collect()
+    }
+
+    fn week(&self) -> View {
+        button("Show").shows("week", "This week", Self::tagged.with("best".to_owned()))
     }
 
     fn head(&self, _: &str) -> Option<View> {
@@ -118,6 +131,25 @@ fn a_shelf_names_the_filters_field_and_what_its_empty_wall_says() {
     assert_eq!(shows.empty.expect("words for no clips").way, "Show all clips");
     rail.click("New shelf");
     assert_eq!(heard(), ["new"], "an entry of the list itself");
+}
+
+#[test]
+fn a_line_of_the_rail_says_its_clips_when_it_is_asked_and_a_page_with_its_button() {
+    let mut app = TestApp::<Shelves>::new();
+    let best = |app: &mut TestApp<Shelves>| {
+        app.clip(Clip { tags: vec!["best".to_owned()], ..clip("cs2") })
+    };
+    let first = best(&mut app);
+    app.clip(clip("cs2"));
+    let rail = app.place(&Place::Rail, Subject::None);
+    let shows = rail.node("Best").look.shows.clone().expect("it shows clips");
+    assert_eq!((shows.key.as_str(), shows.clips), ("best", Vec::new()));
+    assert_eq!(app.rail_clips("best"), [first]);
+    let second = best(&mut app);
+    assert_eq!(app.rail_clips("best"), [second, first], "as they are now");
+    assert_eq!(app.rail_clips("gone"), []);
+    let shows = app.page("week").node("Show").look.shows.clone().expect("it shows clips");
+    assert_eq!(shows.clips, [second, first]);
 }
 
 #[test]

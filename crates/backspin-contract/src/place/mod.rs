@@ -309,7 +309,8 @@ pub enum Subject {
     Game(String),
     Clip(Box<Clip>),
     Clips(Vec<Clip>),
-    /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]).
+    /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]). The rail is
+    /// asked with it for the clips of that line ([`Content::Clips`]).
     Shown(String),
     Wall(Wall),
     /// A game with all its clips, the newest first.
@@ -409,6 +410,11 @@ pub enum Content {
     Storage(Box<Storage>),
     /// What it gives to a point, in the type of that.
     Value(Blob),
+    /// What a line of the rail puts on the wall ([`Subject::Shown`]), with the key of the line.
+    Clips {
+        key: String,
+        clips: Vec<ClipId>,
+    },
 }
 
 /// What an add-on puts on the timeline: a moment of its own, or more about one that is there

@@ -337,7 +337,7 @@ impl Gallery {
             let tool = button("").icon(Icon::PLUS).quiet().hint("New inside");
             item(name, ())
                 .trailing(count)
-                .shows(name, name, [])
+                .shows(name, name, || [])
                 .drags(name)
                 .renamed(Self::named)
                 .takes_clips(|count| format!("Add {count} to {name}"), Self::dropped)

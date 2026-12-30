@@ -50,6 +50,7 @@ pub(crate) use points::gifts;
 use tasks::{Awake, Job, Waiting, done, poll, progress};
 pub(crate) use tasks::{cancel, spawn, watch};
 use views::{Live, act, draw, hide, show};
+pub(crate) use views::{owner_of_drawn, redraw_lines, stands_beside};
 pub(crate) use words::words;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.

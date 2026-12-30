@@ -193,6 +193,46 @@ fn a_job_that_is_hung_up_leaves_the_call_of_the_job_beside_it_alone() {
     });
 }
 
+/// What a server may answer to a range beside the plain case, and what is read of it.
+#[test]
+fn every_answer_that_holds_the_bytes_from_the_asked_place_on_is_read() {
+    let (store, lines, clip, remote) = store_with_a_clip();
+    let target = job(&store, &lines);
+    let (end, whole) = (clip.len() as u64, clip.len());
+    let answers = [
+        ("a total it does not say", "206 Partial Content", "bytes 100-109/*", 100, 100..110, 10),
+        ("fewer bytes at once", "206 Partial Content", "bytes 100-103/3145735", 100, 100..104, 4),
+        ("the whole object", "200 OK", "", 0, 0..whole, 10),
+    ];
+    for (name, status, range, start, held, count) in answers {
+        let (etag, bytes) = (remote.etag.clone().unwrap(), clip[held].to_vec());
+        store.meets(move |_| {
+            let reply = Reply::new(status).header("etag", etag.clone()).with(bytes.clone());
+            Act::Answer(if range.is_empty() { reply } else { reply.header("content-range", range) })
+        });
+        let mut into = [0; 10];
+        let read = target.read(&remote, ByteRange { start, len: 10 }, &mut into);
+        assert_eq!(read.unwrap(), count, "{name}");
+        let start = usize::try_from(start).unwrap();
+        assert_eq!(into[..count], clip[start..start + count], "{name}");
+    }
+    // The whole object, whose length it does not say.
+    let (etag, mut chunked) = (remote.etag.clone().unwrap(), format!("{whole:x}\r\n").into_bytes());
+    chunked.extend_from_slice(&clip);
+    chunked.extend_from_slice(b"\r\n0\r\n\r\n");
+    store.meets(move |_| {
+        let reply = Reply::new("200 OK").header("etag", etag.clone());
+        Act::Answer(reply.header("transfer-encoding", "chunked").with(chunked.clone()))
+    });
+    assert_eq!(read(&target, &remote, 0, 10), clip[..10]);
+    store.meets(|_| Act::Serve);
+    // The server's own answers at the object's end.
+    let mut into = [0; 10];
+    let read = target.read(&remote, ByteRange { start: end - 4, len: 10 }, &mut into);
+    assert_eq!((read.unwrap(), &into[..4]), (4, &clip[whole - 4..]));
+    assert_eq!(target.read(&remote, ByteRange { start: end, len: 10 }, &mut into).unwrap(), 0);
+}
+
 /// A service or a proxy that answers a range with other bytes would put them into the clip.
 #[test]
 fn a_range_with_other_bytes_than_were_asked_for_is_refused() {
@@ -200,8 +240,6 @@ fn a_range_with_other_bytes_than_were_asked_for_is_refused() {
     let target = job(&store, &lines);
     let answers = [
         ("206 Partial Content", "bytes 90-99/3145735", 10),
-        ("206 Partial Content", "bytes 100-108/3145735", 9),
-        ("206 Partial Content", "bytes 100-109/*", 10),
         ("206 Partial Content", "", 10),
         ("200 OK", "", 10),
     ];

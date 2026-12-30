@@ -235,9 +235,10 @@ pub fn read_into(what: impl Into<Kept>, body: Body, into: &mut [u8]) -> Result<u
 }
 
 /// Fills `into` with the bytes from `start` on that an answer to a ranged request holds; how many
-/// came. An answer that does not say it holds exactly those is [`Problem::Unsupported`]: bytes of
-/// another place are never handed on. A whole object that says its length is taken for a range from
-/// its beginning.
+/// came. A server may answer with fewer than it was asked for (the object ends there, or it hands on
+/// less at once) or with the whole object, which is taken for a range from its beginning. An answer
+/// that begins elsewhere or does not say where is [`Problem::Unsupported`]: bytes of another place
+/// are never handed on.
 pub fn read_range(
     what: impl Into<Kept> + Clone,
     (status, headers): (StatusCode, &HeaderMap),
@@ -246,19 +247,22 @@ pub fn read_range(
 ) -> Result<usize, TargetError> {
     let wrong =
         |what| Err(TargetError::of_call(Problem::Unsupported, what, text!("why.other_range")));
-    let asked = u64::try_from(into.len()).unwrap_or(u64::MAX);
-    let held = if status == StatusCode::PARTIAL_CONTENT {
+    // How many bytes the answer says it holds.
+    let said = if status == StatusCode::PARTIAL_CONTENT {
         let range = headers.get("content-range").and_then(|own| own.to_str().ok());
-        range.and_then(range_in).and_then(|(first, last, total)| {
-            let is_asked = first == start && last + 1 == start.saturating_add(asked).min(total);
-            is_asked.then_some(last + 1 - first)
-        })
+        match range.and_then(range_in) {
+            Some((first, last)) if first == start => Some(last - first + 1),
+            _ => return wrong(what),
+        }
+    } else if start == 0 {
+        body.content_length()
     } else {
-        body.content_length().filter(|_| start == 0).map(|total| total.min(asked))
+        return wrong(what);
     };
-    let Some(held) = held.and_then(|held| usize::try_from(held).ok()) else { return wrong(what) };
-    let read = read_into(what.clone(), body, into.get_mut(..held).unwrap_or_default())?;
-    if read < held {
+    let said = said.map(|said| usize::try_from(said).unwrap_or(usize::MAX).min(into.len()));
+    let room = said.unwrap_or(into.len());
+    let read = read_into(what.clone(), body, into.get_mut(..room).unwrap_or_default())?;
+    if said.is_some_and(|said| read < said) {
         return Err(TargetError::of_call(
             Problem::Unreachable,
             what,
@@ -268,14 +272,17 @@ pub fn read_range(
     Ok(read)
 }
 
-/// First and last byte and the whole length in `bytes 0-9/100`; none for another unit or an unknown
-/// length.
-fn range_in(header: &str) -> Option<(u64, u64, u64)> {
+/// First and last byte in `bytes 0-9/100`, or in `bytes 0-9/*` of a server that does not say the
+/// whole length; none for another unit, no range or one that cannot be.
+fn range_in(header: &str) -> Option<(u64, u64)> {
     let (range, total) = header.trim().strip_prefix("bytes ")?.split_once('/')?;
     let (first, last) = range.split_once('-')?;
-    let (first, last, total): (u64, u64, u64) =
-        (first.trim().parse().ok()?, last.trim().parse().ok()?, total.trim().parse().ok()?);
-    (first <= last && last < total).then_some((first, last, total))
+    let (first, last): (u64, u64) = (first.trim().parse().ok()?, last.trim().parse().ok()?);
+    let is_inside = match total.trim() {
+        "*" => true,
+        total => last < total.parse().ok()?,
+    };
+    (first <= last && last < u64::MAX && is_inside).then_some((first, last))
 }
 
 /// The wait a `Retry-After` header asks for, when it counts seconds.
@@ -414,11 +421,18 @@ mod tests {
 
     #[test]
     fn a_range_is_read_only_from_a_header_that_names_it_whole() {
-        assert_eq!(range_in("bytes 0-9/100"), Some((0, 9, 100)));
-        assert_eq!(range_in(" bytes 90-99/100 "), Some((90, 99, 100)));
-        for other in
-            ["bytes 0-9/*", "bytes */100", "items 0-9/100", "bytes 9-0/100", "bytes 0-100/100"]
-        {
+        assert_eq!(range_in("bytes 0-9/100"), Some((0, 9)));
+        assert_eq!(range_in(" bytes 90-99/100 "), Some((90, 99)));
+        assert_eq!(range_in("bytes 90-99/*"), Some((90, 99)));
+        for other in [
+            "bytes */100",
+            "items 0-9/100",
+            "bytes 9-0/100",
+            "bytes 0-100/100",
+            "bytes 0-9",
+            "bytes 0-9/",
+            "bytes 0-18446744073709551615/*",
+        ] {
             assert_eq!(range_in(other), None, "{other}");
         }
     }

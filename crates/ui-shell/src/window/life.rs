@@ -10,18 +10,20 @@
 //!   [`MOST_LOSSES`] times within [`LOSSES_WITHIN`] cannot draw the window, and Windows' software
 //!   renderer does, until the displays change or the window comes back. When that is lost as often,
 //!   nothing can draw the window.
-//! - **Given back.** A window minimized for [`GRACE`] lets go of the device with everything on it:
-//!   tens of MB, dozens of the driver's threads and its wake-ups. The interval counts from the last
-//!   time it was minimized, whatever was before.
+//! - **Given back** when nobody needed it for [`GRACE`]: the window is minimized, or it has no focus and
+//!   shows the same all that time. It lets go of the device with everything on it: 65 MB, 40 threads
+//!   of the driver's and 65 wake-ups a second here. The interval counts from the last time it was
+//!   minimized or drawn. First a picture of the window takes the place of what is on the device
+//!   (`crate::platform::kept`), on a thread of its own; when somebody needs the device meanwhile, it
+//!   stays.
 //! - **Another display** may hang on another card. The window looks for it beside the device it draws
 //!   with and changes when the new one is ready.
 
 use bsp_model::time::{TimeSpan, Timestamp};
 
-/// How long the window is minimized before it gives its device back. A window that comes back after
-/// that stands empty for the time its new device takes (187 to 306 ms here on a busy PC, median 224;
-/// 4 ms with the device it kept: `super::os_bound::measure_tests`), so one that is only out of the way for a moment
-/// keeps it.
+/// How long nobody needs the device before the window gives it back. A new one takes 187 to 306 ms here
+/// on a busy PC, median 224, against 4 ms with the one it kept (`super::os_bound::measure_tests`), so a
+/// window that is only out of the way for a moment keeps it.
 pub(crate) const GRACE: TimeSpan = TimeSpan::from_secs(30);
 const MOST_LOSSES: usize = 3;
 const LOSSES_WITHIN: TimeSpan = TimeSpan::from_secs(60);
@@ -70,7 +72,12 @@ pub(crate) struct Life {
     has_device: bool,
     waits_for: Option<Make>,
     last_number: u64,
-    hidden_since: Option<Timestamp>,
+    /// Nobody sees the window.
+    is_hidden: bool,
+    /// Since when nobody needs the device.
+    spare_since: Option<Timestamp>,
+    /// The number of the picture that is made to take its place.
+    keeps: Option<u64>,
     /// When a device was lost, the latest last.
     losses: Vec<Timestamp>,
 }
@@ -102,10 +109,11 @@ impl Life {
     pub(crate) fn lost(&mut self, now: Timestamp) -> Answer {
         self.has_device = false;
         self.waits_for = None;
+        self.needed();
         self.losses.retain(|at| now - *at < LOSSES_WITHIN);
         self.losses.push(now);
         match self.losses.len() {
-            _ if self.hidden_since.is_some() => Answer::Leave,
+            _ if self.is_hidden => Answer::Leave,
             few if few < MOST_LOSSES => Answer::Make(self.make(By::Card)),
             many if many < 2 * MOST_LOSSES => Answer::Make(self.make(By::Software)),
             _ => Answer::End,
@@ -114,30 +122,64 @@ impl Life {
 
     /// The window is minimized.
     pub(crate) fn hide(&mut self, now: Timestamp) {
-        self.hidden_since.get_or_insert(now);
+        if !std::mem::replace(&mut self.is_hidden, true) {
+            self.needed();
+            self.spare_since = Some(now);
+        }
     }
 
-    /// The window comes back. The device it needs, unless it has one or waits for one.
+    /// The window comes back, or draws again. The device it needs, unless it has one or waits for one.
     pub(crate) fn come_back(&mut self) -> Option<Make> {
-        self.hidden_since = None;
+        self.is_hidden = false;
+        self.needed();
         let needs_one = !self.has_device && self.waits_for.is_none();
         needs_one.then(|| self.make(By::Card))
     }
 
-    /// When the device is given back if the window stays minimized.
+    /// Whether the window in sight has no device and waits for none.
+    pub(crate) fn is_asleep(&self) -> bool {
+        !self.is_hidden && !self.has_device && self.waits_for.is_none()
+    }
+
+    /// Nobody needs the device from now on; whether that is new.
+    pub(crate) fn spare(&mut self, now: Timestamp) -> bool {
+        let is_new = self.spare_since.is_none();
+        self.spare_since.get_or_insert(now);
+        is_new
+    }
+
+    /// Somebody needs the device after all.
+    pub(crate) fn needed(&mut self) {
+        (self.spare_since, self.keeps) = (None, None);
+    }
+
+    /// When the device goes if nobody needs it until then.
     pub(crate) fn gives_back_at(&self) -> Option<Timestamp> {
-        let since = self.hidden_since.filter(|_| self.has_device || self.waits_for.is_some());
+        let has_one = self.has_device || self.waits_for.is_some();
+        let since = self.spare_since.filter(|_| has_one && self.keeps.is_none());
         since.map(|since| since + GRACE)
     }
 
-    /// Whether the device goes now.
-    pub(crate) fn give_back(&mut self, now: Timestamp) -> bool {
-        let is_time = self.gives_back_at().is_some_and(|at| at <= now);
-        if is_time {
-            self.has_device = false;
-            self.waits_for = None;
+    /// The device goes: the number of the picture to put into its place first.
+    pub(crate) fn give_back(&mut self, now: Timestamp) -> Option<u64> {
+        self.gives_back_at().filter(|at| *at <= now)?;
+        self.last_number += 1;
+        self.keeps = Some(self.last_number);
+        self.keeps
+    }
+
+    /// Whether the device goes now that this picture is there, or could not be made. A window in sight
+    /// keeps its device without one.
+    pub(crate) fn kept(&mut self, number: u64, is_there: bool) -> bool {
+        if self.keeps.take_if(|keeps| *keeps == number).is_none() {
+            return false;
         }
-        is_time
+        let goes = is_there || self.is_hidden;
+        if goes {
+            (self.has_device, self.waits_for) = (false, None);
+        }
+        self.spare_since = None;
+        goes
     }
 
     /// The window stands on another display, or the displays or cards changed. The make that looks for
@@ -179,6 +221,12 @@ mod tests {
         }
     }
 
+    /// The device goes at `now`, for a picture in its place.
+    fn give_back(life: &mut Life, now: Timestamp) {
+        let number = life.give_back(now).expect("nobody needs it");
+        assert!(life.kept(number, true));
+    }
+
     #[test]
     fn a_card_that_gives_no_device_leaves_the_window_to_windows_own_renderer() {
         let mut life = Life::default();
@@ -209,10 +257,10 @@ mod tests {
         let first = at(0) + GRACE;
         assert_eq!(life.gives_back_at(), Some(first), "still minimized since the first time");
         assert_eq!(life.come_back(), None, "it kept its device");
-        assert!(!life.give_back(first));
+        assert_eq!(life.give_back(first), None);
         life.hide(at(4));
-        assert!(!life.give_back(first));
-        assert!(life.give_back(at(4) + GRACE));
+        assert_eq!(life.give_back(first), None);
+        give_back(&mut life, at(4) + GRACE);
         assert_eq!(life.gives_back_at(), None, "there is nothing left to give");
         let again = life.come_back().expect("a device for the window in sight");
         assert_eq!(life.come_back(), None, "one is on its way");
@@ -220,11 +268,44 @@ mod tests {
     }
 
     #[test]
+    fn a_device_nobody_needs_goes_only_for_a_picture_and_stays_for_whoever_needs_it_meanwhile() {
+        let mut life = with_device();
+        assert!(life.spare(at(0)) && !life.spare(at(9)));
+        assert_eq!(life.gives_back_at(), Some(at(0) + GRACE));
+        life.needed();
+        assert_eq!(life.give_back(at(0) + GRACE), None);
+        let mut keep = |second| {
+            life.needed();
+            life.spare(at(second));
+            life.give_back(at(second) + GRACE).expect("nobody needs it")
+        };
+        let (first, second) = (keep(10), keep(100));
+        life.needed();
+        assert!(!life.kept(first, true) && !life.kept(second, true), "it is drawn with again");
+        life.spare(at(200));
+        let third = life.give_back(at(200) + GRACE).expect("nobody needs it");
+        assert!(!life.kept(third, false) && !life.is_asleep(), "the window would stand empty");
+        life.spare(at(300));
+        give_back(&mut life, at(300) + GRACE);
+        assert!(life.is_asleep());
+        assert!(life.come_back().is_some() && !life.is_asleep());
+    }
+
+    #[test]
+    fn a_minimized_window_gives_its_device_back_without_a_picture_too() {
+        let mut life = with_device();
+        life.hide(at(0));
+        let number = life.give_back(at(0) + GRACE).expect("nobody sees it");
+        assert!(life.kept(number, false));
+        assert!(!life.is_asleep(), "nothing wakes it but its return");
+    }
+
+    #[test]
     fn a_device_that_arrives_after_the_window_gave_up_on_it_is_dropped() {
         let mut life = Life::default();
         let first = life.open();
         life.hide(at(0));
-        assert!(life.give_back(at(0) + GRACE));
+        give_back(&mut life, at(0) + GRACE);
         assert_eq!(life.answer(first.number, Made::Device), Answer::Leave);
         assert!(life.come_back().is_some_and(|make| make.number > first.number));
     }
@@ -266,7 +347,7 @@ mod tests {
             assert_eq!(life.answer(look.number, made), expected, "{made:?}");
         }
         life.hide(at(0));
-        assert!(life.give_back(at(0) + GRACE));
+        give_back(&mut life, at(0) + GRACE);
         assert_eq!(life.look(), None, "a window that comes back looks anyway");
     }
 }

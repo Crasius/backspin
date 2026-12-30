@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use egui::{
-    Color32, ColorImage, Rect, Shape, TextureHandle, TextureOptions, ViewportCommand, pos2, vec2,
+    Align2, Color32, ColorImage, FontId, Rect, Shape, TextureHandle, TextureOptions,
+    ViewportCommand, pos2, vec2,
 };
 use winit::platform::windows::EventLoopBuilderExtWindows as _;
 
@@ -35,7 +36,7 @@ struct Pass {
     is_asked_to_close: bool,
     /// The turns of the mouse wheel that came with it.
     wheel: usize,
-    /// How often the pictures had started over.
+    /// How often the app had to forget its pictures.
     starts: usize,
     /// Whether the picture of the page is on its way to the device.
     is_new_picture: bool,
@@ -55,6 +56,8 @@ struct Probe {
     starts: usize,
     /// It does not let the window close, and wants a drawn pass instead.
     is_held_open: bool,
+    /// Each frame brings another picture.
+    is_loading: bool,
     /// The place of a bar over the page that moves by itself, which tells of each time it is drawn.
     bar: Option<(Arc<AtomicU8>, Sender<()>)>,
 }
@@ -93,6 +96,9 @@ impl App for Probe {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &Frame<'_>) {
         let rect = ui.max_rect();
+        if self.is_loading {
+            self.picture = None;
+        }
         let is_new_picture = self.picture.is_none();
         let picture = self.picture.get_or_insert_with(|| {
             let image = ColorImage::filled([4, 4], Color32::GREEN);
@@ -100,6 +106,9 @@ impl App for Probe {
         });
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         ui.painter().image(picture.id(), rect, uv, Color32::WHITE);
+        // From the font atlas, which is no picture of the app's.
+        let (at, font) = (pos2(40.0, 60.0), FontId::proportional(20.0));
+        ui.painter().text(at, Align2::LEFT_TOP, "Every glyph", font, Color32::BLACK);
         if let Some((at, drawn)) = self.bar.clone() {
             let row = Rect::from_min_size(rect.min, vec2(rect.width(), 40.0));
             crate::live::paint(ui.painter(), row, move || {
@@ -115,12 +124,14 @@ impl App for Probe {
         self.tell(Pass { is_new_picture, ..self.pass(ui.ctx(), Some(page)) });
     }
 
-    fn forget_pictures(&mut self, _ctx: &egui::Context) {
+    /// Tells of it as of a pass that draws nothing.
+    fn forget_pictures(&mut self, ctx: &egui::Context) {
         self.starts += 1;
         match self.escapes.checked_sub(1) {
             Some(left) => self.escapes = left,
             None => self.picture = None,
         }
+        self.tell(self.pass(ctx, None));
     }
 }
 
@@ -164,6 +175,7 @@ impl Rig {
                     escapes: 0,
                     starts: 0,
                     is_held_open: false,
+                    is_loading: false,
                     bar: None,
                 }) as Box<dyn App>
             });
@@ -238,6 +250,19 @@ impl Rig {
         let (tell, told) = channel();
         self.meddle(move |open| tell.send(open.shown()).expect("the test waits"));
         told.recv().expect("the window's thread read its picture")
+    }
+
+    /// Lets `span` go by with nothing for the window to do but look at its clock.
+    fn pass_time(&self, span: TimeSpan) {
+        self.clock.advance(span);
+        self.meddle(|_open| {});
+    }
+
+    /// `Open::has`.
+    fn has(&self) -> (bool, bool) {
+        let (tell, told) = channel();
+        self.meddle(move |open| tell.send(open.has()).expect("the test waits"));
+        told.recv().expect("the window's thread answers")
     }
 
     /// Has the display take no frame any more, until there is another device.
@@ -321,14 +346,74 @@ fn what_reaches_a_minimized_window_does_not_act_when_it_comes_back() {
 #[test]
 fn a_window_minimized_for_the_grace_comes_back_with_a_new_device_and_its_pictures() {
     let rig = Rig::open();
+    rig.settle();
+    let (before, _) = rig.shown();
     rig.window.minimize();
     rig.until(|pass| pass.is_minimized);
-    rig.clock.advance(GRACE);
-    rig.ctx.request_repaint();
+    rig.settle();
+    rig.pass_time(GRACE);
     rig.until(|pass| pass.starts == 1);
     rig.window.restore();
     let drawn = rig.until(|pass| pass.page.is_some());
     assert!(drawn.is_new_picture && !drawn.is_minimized, "{drawn:?}");
+    let after = rig.settle();
+    assert!(after.iter().all(|pass| pass.starts == 2), "the first frame lacked one: {after:?}");
+    assert!(rig.shown().0 == before, "as it was");
+    rig.close();
+}
+
+/// The page of a window without focus stands still on another display, or behind a game.
+#[test]
+fn a_window_nobody_uses_sleeps_as_a_picture_and_wakes_for_whatever_wants_a_frame() {
+    let rig = Rig::open();
+    for round in 1..=2 {
+        rig.settle();
+        assert_eq!(rig.has(), (true, false));
+        rig.pass_time(GRACE);
+        rig.until(|pass| pass.starts == 2 * round - 1);
+        rig.settle();
+        assert_eq!(rig.has(), (false, true), "without a device, behind its picture");
+        rig.ask();
+        let drawn = rig.until(|pass| pass.page.is_some());
+        assert!(drawn.is_new_picture && !drawn.is_minimized, "{drawn:?}");
+    }
+    let after = rig.settle();
+    assert_eq!(rig.has(), (true, false), "the page is whole, so the picture went");
+    assert!(after.iter().all(|pass| pass.starts == 4), "each first frame was whole: {after:?}");
+    rig.close();
+}
+
+/// The wall's cards come from the disk again, a few with each frame.
+#[test]
+fn the_picture_of_a_window_that_woke_stays_until_a_frame_brings_nothing_new() {
+    let rig = Rig::open();
+    rig.settle();
+    rig.pass_time(GRACE);
+    rig.until(|pass| pass.starts == 1);
+    rig.settle();
+    rig.have(|probe, _ctx| probe.is_loading = true);
+    for _frame in 0..5 {
+        rig.until(|pass| pass.page.is_some());
+        rig.clock.advance(TimeSpan::from_millis(20));
+    }
+    assert_eq!(rig.has(), (true, true));
+    rig.have(|probe, _ctx| probe.is_loading = false);
+    rig.settle();
+    assert_eq!(rig.has(), (true, false));
+    rig.close();
+}
+
+#[test]
+fn a_window_that_changes_meanwhile_keeps_its_device() {
+    let rig = Rig::open();
+    rig.settle();
+    for _change in 0..3 {
+        rig.pass_time(GRACE - TimeSpan::from_secs(2));
+        rig.ask();
+        rig.until(|pass| pass.page.is_some());
+    }
+    rig.settle();
+    assert_eq!(rig.has(), (true, false));
     rig.close();
 }
 
@@ -339,6 +424,8 @@ fn a_lost_device_is_made_anew_with_every_picture_on_it() {
     // The first frame asked for another one, which may still have been drawn on the old device.
     let drawn = rig.until(|pass| pass.page.is_some() && pass.starts > 0);
     assert!(drawn.is_new_picture, "{drawn:?}");
+    let after = rig.settle();
+    assert!(after.iter().all(|pass| pass.starts == 2), "the first frame lacked one: {after:?}");
     rig.close();
 }
 

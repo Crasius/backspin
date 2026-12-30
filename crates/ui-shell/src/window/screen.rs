@@ -20,7 +20,8 @@ use crate::films::Films;
 use crate::painter::Painter;
 use crate::platform::Card;
 use crate::platform::chain::{Alpha, BUFFERS, Chain, Shown, When};
-use crate::platform::tree::{Standing, Tree};
+use crate::platform::kept::Last;
+use crate::platform::tree::{Layer, Standing, Tree};
 
 /// What draws the window's pictures.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +74,8 @@ pub(crate) struct Screen {
     alpha: Alpha,
     /// The films below the frame drawn last.
     films: Vec<Standing>,
+    /// That frame has a film without a picture.
+    lacks_film: bool,
     /// How many of the chain's buffers hold the page drawn last, its moving parts wherever they were.
     copies: u32,
     /// What the frame drawn last differs in from the one before it; none for all of it.
@@ -92,13 +95,15 @@ impl Screen {
         let card = Card::of(&drawer.gpu);
         let alpha = Alpha::Opaque;
         let chain = Chain::new(&card, size, alpha)?;
-        let tree = Tree::new(&card, window, &chain)?;
+        let tree = Tree::new(&card, window, Layer::Lower)?;
+        tree.show(&chain.content())?;
         Ok(Self {
             drawer,
             card,
             chain,
             alpha,
             films: Vec::new(),
+            lacks_film: false,
             copies: 0,
             area: None,
             is_new_chain: false,
@@ -122,6 +127,28 @@ impl Screen {
     /// Whether the driver took the device away.
     pub(crate) fn is_lost(&self) -> bool {
         self.drawer.gpu.removal().is_some()
+    }
+
+    pub(crate) fn lacks_film(&self) -> bool {
+        self.lacks_film
+    }
+
+    /// How many pictures the interface and each film below it have shown: the same twice when nothing
+    /// changed in the window between.
+    pub(crate) fn counts(&self) -> Result<Vec<u32>, DrawError> {
+        let films = self.films.iter().map(|film| film.content.count());
+        std::iter::once(self.chain.content().count()).chain(films).collect()
+    }
+
+    /// What stands in `window` now, for a picture that takes its place.
+    pub(crate) fn last(&self, window: HWND) -> Last {
+        Last {
+            gpu: Arc::clone(&self.drawer.gpu),
+            window: window.0 as isize,
+            interface: self.chain.content(),
+            alpha: self.alpha,
+            films: self.films.clone(),
+        }
     }
 
     /// The chain, for a wait for its slot (`crate::platform::bell`).
@@ -165,7 +192,7 @@ impl Screen {
             // with the films (`Self::show`).
             self.chain = Chain::new(&self.card, size, alpha)?;
             self.chain.has_slot_within(Duration::ZERO);
-            self.tree.change_interface(&self.chain)?;
+            self.tree.show(&self.chain.content())?;
             self.alpha = alpha;
             self.is_new_chain = true;
         }
@@ -177,6 +204,7 @@ impl Screen {
         painter.paint(&target, canvas, (&drawn.jobs, &films), self.area)?;
         painter.free(&drawn.pictures);
         self.films = std::mem::take(&mut films.below);
+        self.lacks_film = films.lacks_one;
         Ok(())
     }
 

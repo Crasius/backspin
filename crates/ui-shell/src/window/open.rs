@@ -9,6 +9,9 @@
 //!   owed until a slot comes.
 //! - **Nobody sees a minimized window**: it draws nothing. The app's logic runs when somebody asks, at
 //!   most ten times a second ([`TICK`]).
+//! - **A window nobody uses sleeps**: without focus, and without a change for a while, it shows a picture
+//!   of itself and has no device (`super::life`). Whatever wants a frame wakes it, the pointer over it
+//!   first of all.
 //! - **The last frame once more** ([`Open::draw_again`]) is what a playhead costs that moves on a page
 //!   where nothing else does (`crate::live`): no pass of the page, the same meshes and one new.
 //! - **A frame of a new size** is drawn before the window has it (`crate::platform::edge`).
@@ -27,6 +30,8 @@ use winit::event_loop::ActiveEventLoop;
 use winit::platform::windows::MonitorHandleExtWindows as _;
 use winit::window::Window;
 
+use super::Event;
+use super::cover::Cover;
 use super::due::{Due, Next};
 use super::life::{Answer, Life, Made, Make};
 use super::make::{Ahead, Outcome, Place};
@@ -37,6 +42,7 @@ use super::{icon, make};
 use crate::platform::bell::{Bell, Rang, Woke};
 use crate::platform::chain::{Shown, When};
 use crate::platform::edge::{self, Edge};
+use crate::platform::kept::{KeepError, Kept};
 
 /// How long a due frame waits for a slot before the app's logic runs without one.
 const LATE: Duration = Duration::from_millis(100);
@@ -71,7 +77,7 @@ pub(crate) struct Open {
     due: Arc<Due>,
     bell: Arc<Bell>,
     clock: Arc<dyn Clock>,
-    made: Arc<dyn Fn(u64, Outcome) + Send + Sync>,
+    tell: Arc<dyn Fn(Event) + Send + Sync>,
     /// The display the window stands on (`HMONITOR`).
     display: Option<isize>,
     cpu: Option<Duration>,
@@ -80,12 +86,17 @@ pub(crate) struct Open {
     sight: Sight,
     /// A picture is on no device (module doc).
     is_missing_pictures: bool,
+    /// The frame drawn last brought the device new pictures, so the page may still be loading.
+    brought_pictures: bool,
     /// A frame was due and found no slot.
     owes_frame: bool,
     /// The size of a frame that is drawn and waits for the window to get it.
     held: Option<[u32; 2]>,
     /// The last frame, while parts of it move by themselves.
     moving: Option<Drawn>,
+    /// What the window had shown when nobody needed its device any more (`Screen::counts`).
+    counts: Option<Vec<u32>>,
+    cover: Cover<Box<Kept>>,
 }
 
 /// Whether anybody can see the window.
@@ -106,13 +117,13 @@ pub(crate) struct Parts {
     pub(crate) due: Arc<Due>,
     pub(crate) bell: Arc<Bell>,
     pub(crate) clock: Arc<dyn Clock>,
-    /// Hears on whatever thread how the making of a device ended.
-    pub(crate) made: Arc<dyn Fn(u64, Outcome) + Send + Sync>,
+    /// Tells the window's thread from whatever other.
+    pub(crate) tell: Arc<dyn Fn(Event) + Send + Sync>,
 }
 
 impl Open {
     pub(crate) fn new(parts: Parts) -> Result<Self, Problem> {
-        let Parts { window, page, edge, ahead, due, bell, clock, made } = parts;
+        let Parts { window, page, edge, ahead, due, bell, clock, tell } = parts;
         let handle = handle_of(&window).ok_or(Problem::Handle)?;
         let mut open = Self {
             page,
@@ -126,15 +137,18 @@ impl Open {
             due,
             bell,
             clock,
-            made,
+            tell,
             display: None,
             cpu: None,
             ticked_at: None,
             sight: Sight::NotYet,
             is_missing_pictures: false,
+            brought_pictures: false,
             owes_frame: false,
             held: None,
             moving: None,
+            counts: None,
+            cover: Cover::default(),
         };
         open.stand();
         let first = open.life.open();
@@ -148,6 +162,17 @@ impl Open {
 
     /// Hands an event of the window to the page.
     pub(crate) fn event(&mut self, event: &WindowEvent) {
+        let is_hand = matches!(
+            event,
+            WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Ime(_)
+                | WindowEvent::Touch(_)
+        );
+        if is_hand || matches!(event, WindowEvent::Resized(_)) {
+            self.cover.touch();
+        }
         self.page.event(&self.window, event);
     }
 
@@ -156,16 +181,15 @@ impl Open {
         self.due.woke();
         self.notice_sight();
         let now = self.clock.now();
-        if self.life.give_back(now) {
-            self.let_go();
+        if let Some(number) = self.life.give_back(now) {
+            self.fall_asleep(number);
         }
         if self.sight == Sight::Minimized {
             return self.turn_unseen(now, events);
         }
         let next = self.due.next(self.pace.floor());
         let Some(screen) = &mut self.screen else {
-            // The frame waits for the device, whose arrival is a message.
-            self.bell.attend(None, None);
+            self.sleep(now, next);
             return Ok(());
         };
         let most = match next {
@@ -177,6 +201,7 @@ impl Open {
             Next::Frame | Next::Again => Some(LATE),
             Next::Rest(at) if self.owes_frame => at.map(|at| length(at - now)),
             Next::Rest(at) => {
+                self.doze(now);
                 self.rest(now, at);
                 return Ok(());
             }
@@ -198,9 +223,70 @@ impl Open {
         Ok(())
     }
 
-    /// Sleeps until `at`, or until somebody rings or sends the window a message.
+    /// Rests until `at`, or until the device goes, somebody rings or sends the window a message.
     fn rest(&self, now: Timestamp, at: Option<Timestamp>) {
+        let at = [at, self.life.gives_back_at()].into_iter().flatten().min();
         self.bell.attend(None, at.map(|at| length(at - now)));
+    }
+
+    /// A rest without a device.
+    fn sleep(&mut self, now: Timestamp, next: Next) {
+        match next {
+            Next::Rest(at) if self.life.is_asleep() => self.rest(now, at),
+            _ => {
+                self.wake_up();
+                // The arrival of the device is a message.
+                self.bell.attend(None, None);
+            }
+        }
+    }
+
+    /// A frame is due. A window that sleeps needs a device for it.
+    fn wake_up(&mut self) {
+        if self.life.is_asleep() {
+            self.come_back();
+        }
+    }
+
+    /// Nothing is due: from now on nobody needs the device, unless the window has the focus.
+    fn doze(&mut self, now: Timestamp) {
+        if self.window.has_focus() {
+            self.life.needed();
+        } else if self.life.spare(now) {
+            self.counts = self.counts();
+        }
+    }
+
+    fn counts(&self) -> Option<Vec<u32>> {
+        self.screen.as_ref()?.counts().ok()
+    }
+
+    /// The device goes, once the picture with the `number` stands in its place.
+    fn fall_asleep(&mut self, number: u64) {
+        // A video may have gone on without a frame of the page.
+        let is_still = self.counts.is_some() && self.counts() == self.counts;
+        match &self.screen {
+            Some(_) if self.sight == Sight::There && !is_still => self.life.needed(),
+            Some(screen) => {
+                let tell = Arc::clone(&self.tell);
+                let last = screen.last(self.handle);
+                make::keep(number, last, move |number, kept| tell(Event::Kept(number, kept)));
+            }
+            None if self.life.kept(number, false) => self.let_go(),
+            None => {}
+        }
+    }
+
+    /// The making of a picture to stand in for the device ended.
+    pub(crate) fn keep(&mut self, number: u64, kept: Result<Box<Kept>, KeepError>) {
+        let kept = kept.inspect_err(|why| tracing::warn!("no picture of the window: {why}")).ok();
+        if self.life.kept(number, kept.is_some()) {
+            if let Some(kept) = kept {
+                self.cover.put(kept);
+            }
+            self.let_go();
+            tracing::info!("the window sleeps without its device");
+        }
     }
 
     /// [`Self::turn`] of a minimized window.
@@ -216,10 +302,7 @@ impl Open {
                 }
             }
             Next::Again => self.due.begin_again(),
-            Next::Rest(at) => {
-                let gives_back = self.life.gives_back_at();
-                self.rest(now, [at, gives_back].into_iter().flatten().min());
-            }
+            Next::Rest(at) => self.rest(now, at),
         }
         Ok(())
     }
@@ -254,6 +337,8 @@ impl Open {
         let now = self.clock.now();
         let next = self.due.next(self.pace.floor());
         match next {
+            // The device draws the frame when it comes.
+            Next::Frame | Next::Again if self.screen.is_none() => self.wake_up(),
             Next::Frame | Next::Again => {
                 let has_slot = |screen: &mut Screen| screen.has_slot_within(LATE_INSIDE);
                 match self.screen.as_mut().is_some_and(has_slot) {
@@ -388,8 +473,8 @@ impl Open {
     fn make(&mut self, make: Make) {
         let ahead = std::mem::replace(&mut self.ahead, Ahead::none());
         let place = Place { display: self.display, has: self.screen.as_ref().map(Screen::luid) };
-        let tell = Arc::clone(&self.made);
-        make::start(make, place, ahead, move |number, outcome| tell(number, outcome));
+        let tell = Arc::clone(&self.tell);
+        make::start(make, place, ahead, move |number, end| tell(Event::Made(number, end)));
     }
 
     /// The making of a device ended.
@@ -423,11 +508,12 @@ impl Open {
     fn show_first(&mut self) -> Result<(), Problem> {
         self.due.ask(Duration::ZERO);
         let is_ready = |screen: &mut Screen| screen.has_slot_within(LATE_INSIDE);
-        if self.sight == Sight::Minimized || !self.screen.as_mut().is_some_and(is_ready) {
-            return Ok(());
+        if self.sight != Sight::Minimized && self.screen.as_mut().is_some_and(is_ready) {
+            self.draw(self.size(), None)?;
+            self.show(When::AtOnce)?;
         }
-        self.draw(self.size(), None)?;
-        self.show(When::AtOnce)
+        self.wake();
+        Ok(())
     }
 
     /// Runs a pass of the page and draws it, `size` pixels large; [`Self::show`] shows it.
@@ -438,9 +524,12 @@ impl Open {
         }
         self.due.begin();
         self.owes_frame = false;
+        self.life.needed();
+        self.cover.lift();
         let began = self.clock.now();
         let mut drawn = self.page.draw(&self.window, events, facts(size, self.cpu, Some(screen)));
         let result = screen.draw(&drawn, size, Turn::New);
+        self.brought_pictures = !drawn.pictures.set.is_empty();
         drawn.pictures.clear();
         self.moving = drawn.moves().then_some(drawn);
         self.cpu = Some(length(self.clock.now() - began));
@@ -455,6 +544,7 @@ impl Open {
     /// Draws and shows the last frame once more, with the parts that move as they are now.
     fn draw_again(&mut self) -> Result<(), Problem> {
         self.due.begin_again();
+        self.life.needed();
         let size = self.size();
         let (Some(screen), Some(last)) = (&mut self.screen, &self.moving) else { return Ok(()) };
         if self.is_missing_pictures || screen.size() != size {
@@ -473,7 +563,15 @@ impl Open {
         // Only a frame at once reaches a window that shows nothing yet.
         let when = if self.sight == Sight::NotYet { When::AtOnce } else { when };
         match screen.show(when) {
-            Ok(Shown::Yes) => {}
+            Ok(Shown::Yes) => {
+                let is_loading = self.brought_pictures || screen.lacks_film();
+                let is_whole = !is_loading && self.page.is_whole();
+                if let Some(soon) = self.cover.shown(self.clock.now(), is_whole) {
+                    // Whether there are more pictures to come, only another frame can say.
+                    let soon = if self.brought_pictures { Duration::ZERO } else { length(soon) };
+                    self.due.ask(soon);
+                }
+            }
             Ok(Shown::NotYet) => self.due.ask(Duration::ZERO),
             Err(why) => return self.lose(&why),
         }
@@ -488,6 +586,12 @@ impl Open {
     #[cfg(test)]
     pub(crate) fn shown(&self) -> (Vec<u8>, bool) {
         self.screen.as_ref().expect("the window has its device").shown()
+    }
+
+    /// Whether the window has its device, and whether a picture kept of it stands above it.
+    #[cfg(test)]
+    pub(crate) fn has(&self) -> (bool, bool) {
+        (self.screen.is_some(), self.cover.is_there())
     }
 
     /// The display gives no slots any more.
@@ -506,6 +610,8 @@ impl Open {
     pub(crate) fn lose(&mut self, why: &impl std::fmt::Display) -> Result<(), Problem> {
         tracing::warn!("the window lost its device: {why}");
         self.let_go();
+        // The window shows nothing, or no longer what it is.
+        self.due.ask(Duration::ZERO);
         let answer = self.life.lost(self.clock.now());
         self.go_on(answer, &why.to_string())
     }
@@ -526,10 +632,8 @@ impl Open {
         self.moving = None;
         // Now for the memory they hold, and once more before the next frame for what is made until
         // then.
-        self.page.start_over();
+        self.page.forget();
         self.is_missing_pictures = true;
-        // The window still shows its last frame when it has none; the next is owed.
-        self.due.ask(Duration::ZERO);
     }
 
     fn size(&self) -> [u32; 2] {

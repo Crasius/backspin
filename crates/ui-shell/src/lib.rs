@@ -33,6 +33,12 @@ pub trait App {
     /// What every pass does, also one that draws nothing because the window is minimized.
     fn logic(&mut self, ctx: &egui::Context);
 
+    /// Whether all pictures of the page drawn last are there, but for the films, which the window knows
+    /// itself. A window that gave its device back shows the picture it kept until then.
+    fn is_whole(&self) -> bool {
+        true
+    }
+
     /// Lets go of every picture the app holds (`TextureHandle`), because the device they were on is
     /// gone. What a page draws next it makes anew.
     fn forget_pictures(&mut self, ctx: &egui::Context);

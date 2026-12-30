@@ -22,6 +22,8 @@ pub(crate) struct Films {
     /// The films below the interface, the lowest first.
     pub(crate) below: Vec<Standing>,
     within: Vec<(TextureId, Slot<ID3D11ShaderResourceView>)>,
+    /// The page has a film that has no picture yet.
+    pub(crate) lacks_one: bool,
     /// What the parts that move by themselves cover, wherever they are in it.
     pub(crate) moving: Option<RECT>,
 }
@@ -60,18 +62,20 @@ impl Films {
         let room = |(whole, _): (RECT, RECT)| {
             [whole.right - whole.left, whole.bottom - whole.top].map(i32::cast_unsigned)
         };
-        match place.and_then(|place| film.seen(room(place)).zip(Some(place))) {
-            Some((Showing::Below(content), (whole, area))) => {
+        let Some(place) = place else { return Call::Nothing };
+        match film.seen(room(place)) {
+            Some(Showing::Below(content)) => {
+                let (whole, area) = place;
                 self.below.push(Standing { content, whole, area });
-                Call::Hole(area)
+                return Call::Hole(area);
+            }
+            Some(Showing::Within { view, card: own }) if own.device == card.device => {
+                self.within.push((film.id(), view));
             }
             // A view of another device cannot be drawn with; the player follows the window's.
-            Some((Showing::Within { view, card: own }, _)) if own.device == card.device => {
-                self.within.push((film.id(), view));
-                Call::Nothing
-            }
-            _ => Call::Nothing,
+            Some(Showing::Within { .. }) | None => self.lacks_one = true,
         }
+        Call::Nothing
     }
 
     /// The picture of the film within the interface that has `id`.

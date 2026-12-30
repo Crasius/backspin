@@ -324,6 +324,11 @@ impl App {
 }
 
 impl ui_shell::App for App {
+    fn is_whole(&self) -> bool {
+        // Whatever the page still lacks, one of the workers reads.
+        self.background.running() == 0
+    }
+
     fn forget_pictures(&mut self, ctx: &egui::Context) {
         frame::mark::forget(ctx);
         ui_theme::theme::icons::forget(ctx);

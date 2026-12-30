@@ -58,11 +58,25 @@ pub(crate) enum Alpha {
     Premultiplied,
 }
 
-/// What a visual shows: a chain and how large its pictures are.
+/// What a visual shows of a chain, and how large its pictures are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Content {
     pub(crate) chain: IDXGISwapChain2,
     pub(crate) size: [u32; 2],
+}
+
+impl Content {
+    /// The picture shown last, which may be read.
+    pub(crate) fn last(&self) -> Result<ID3D11Texture2D, DrawError> {
+        // SAFETY: the buffer behind the one to draw into.
+        unsafe { self.chain.GetBuffer(BUFFERS - 1) }.context("IDXGISwapChain::GetBuffer")
+    }
+
+    /// How many pictures were shown so far.
+    pub(crate) fn count(&self) -> Result<u32, DrawError> {
+        // SAFETY: a live chain.
+        unsafe { self.chain.GetLastPresentCount() }.context("GetLastPresentCount")
+    }
 }
 
 pub(crate) struct Chain {
@@ -168,9 +182,8 @@ impl Chain {
     /// The pixels of the frame shown last.
     #[cfg(test)]
     pub(crate) fn shown(&self, card: &Card) -> Vec<u8> {
-        // SAFETY: the buffer behind the one to draw into, which may be read.
-        let buffer = unsafe { self.buffers.GetBuffer(BUFFERS - 1) }.expect("the last buffer");
-        super::offscreen::pixels(card, &buffer).expect("its pixels")
+        let buffer = self.content().last().expect("the last buffer");
+        super::readback::pixels(card, &buffer).expect("its pixels")
     }
 
     /// Gives no slot any more, as for a display that is off.

@@ -4,15 +4,16 @@
 //! - `open` the open window: when it draws and what,
 //! - `page` the app and egui, between the window's input and their commands to it,
 //! - `due` when the next frame is due, asked by any thread; `pace` the display's rhythm,
-//! - `life` whether there is a device, and `make` how there comes one,
+//! - `life` whether there is a device, `make` how there comes one, `cover` what stands there meanwhile,
 //! - `screen` the device with the painter and what the desktop takes,
 //! - `icon` the window's icons.
 //!
 //! **Why not eframe.** It draws with OpenGL, whose frames go through a copy of the driver's, and the
 //! desktop composes the window as a whole. Here the interface and a video are two layers the desktop
 //! takes as they are, a frame of a new size is there before the window has it
-//! (`crate::platform::edge`), and a minimized window gives the device back.
+//! (`crate::platform::edge`), and a window nobody uses gives the device back.
 
+mod cover;
 mod due;
 mod icon;
 mod life;
@@ -45,6 +46,7 @@ use crate::App;
 use crate::live::Again;
 use crate::platform::bell::Bell;
 use crate::platform::edge::{Edge, News};
+use crate::platform::kept::{KeepError, Kept};
 
 pub use self::make::Ahead;
 pub use self::open::Problem;
@@ -70,6 +72,8 @@ pub(crate) enum Event {
     Wake,
     /// The making of a device ended.
     Made(u64, Outcome),
+    /// The making of a picture to stand in for it did.
+    Kept(u64, Result<Box<Kept>, KeepError>),
     News(News),
     Access(accesskit_winit::Event),
     /// A test does something to the window that only the system or a driver does otherwise.
@@ -180,7 +184,7 @@ impl<'a> Shell<'a> {
         state.init_accesskit(events, &window, self.tell.proxy());
         let page = Page::new((setup.app)(&self.ctx, &window), state);
         let handle = handle_of(&window).ok_or(Problem::Handle)?;
-        let (news, made) = (self.tell.clone(), self.tell.clone());
+        let (news, tell) = (self.tell.clone(), self.tell.clone());
         let is_looping = Arc::clone(&self.is_looping);
         let news = Box::new(move |heard| news.tell(Event::News(heard)));
         let edge = Edge::watch(handle, is_looping, news)
@@ -193,7 +197,7 @@ impl<'a> Shell<'a> {
             due: Arc::clone(&self.due),
             bell: Arc::clone(&self.bell),
             clock: Arc::clone(&self.clock),
-            made: Arc::new(move |number, outcome| made.tell(Event::Made(number, outcome))),
+            tell: Arc::new(move |event| tell.tell(event)),
         })
     }
 
@@ -226,6 +230,7 @@ impl ApplicationHandler<Event> for Shell<'_> {
         match event {
             Event::Wake => open.wake(),
             Event::Made(number, outcome) => done = open.take(number, outcome),
+            Event::Kept(number, kept) => open.keep(number, kept),
             Event::News(News::Displays) => open.displays_changed(),
             Event::News(News::Returns) => open.come_back(),
             Event::Access(event) => open.page().access(event.window_event),

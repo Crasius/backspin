@@ -9,8 +9,9 @@
 //!   what the overlay's inspector says of the track. The overlay's parts are drawn by add-ons,
 //!   which ask the host for the track. A file this build cannot read is a state ([`Unreadable`]),
 //!   not an error: the clip plays without its layer and the section says why.
-//! - **The saves** carry the track ([`cut_beside`]): the lossless cut of the companion beside
-//!   the new video, where `bsp_store::library` finds it.
+//! - **The saves** carry the track ([`Carried`]): the lossless cut of the companion beside the new
+//!   video, where `bsp_store::library` finds it. The parts of a long recording share one opening of
+//!   it. The user may remove the track meanwhile, and no part written after that has any of it.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
@@ -19,11 +20,11 @@ use std::sync::mpsc::Sender;
 
 use backspin_contract::input::About;
 use bsp_i18n::{Kept, t, text};
-use bsp_input::file::{self, ChunkIndex, Overview, ReadError};
+use bsp_input::file::{ChunkIndex, Cutter, Overview, ReadError};
 use bsp_input::shared;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
-use bsp_store::library::input::input_path;
+use bsp_store::library::input::{input_path, while_there};
 use ui_base::runtime::Spawner;
 
 use crate::stage::jobs::Done;
@@ -158,29 +159,45 @@ impl Layer {
     }
 }
 
-/// Writes the part of the track beside `source` that belongs to the cut of `duration` from
-/// `in_at` beside the new video `dst` (module doc, The saves). A clip without a track has
-/// nothing to carry. A failure leaves no file beside `dst`.
-pub fn cut_beside(
-    source: &Path,
-    dst: &Path,
-    in_at: TimeSpan,
-    duration: TimeSpan,
-) -> Result<(), ReadError> {
-    let mut src = match reader(source) {
-        Ok(src) => src,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(ReadError::Io(error)),
-    };
-    let path = input_path(dst);
-    let written = File::create(&path)
-        .map_err(ReadError::Io)
-        .and_then(|file| file::cut(&mut src, BufWriter::new(file), in_at, in_at + duration))
-        .and_then(|mut file| file.flush().map_err(ReadError::Io));
-    if written.is_err() {
-        remove(&path);
+/// The track of a clip whose parts are saved, opened at the first of them (module doc, The saves).
+pub struct Carried<'a> {
+    clip: ClipId,
+    video: &'a Path,
+    track: Option<Cutter<BufReader<File>>>,
+}
+
+impl<'a> Carried<'a> {
+    pub fn of(clip: ClipId, video: &'a Path) -> Self {
+        Self { clip, video, track: None }
     }
-    written
+
+    /// Writes the part of the track that belongs to the cut of `duration` from `in_at` beside the
+    /// new video `dst`. A clip without a track has nothing to carry. A failure leaves no file
+    /// beside `dst`.
+    pub fn cut_beside(
+        &mut self,
+        dst: &Path,
+        in_at: TimeSpan,
+        duration: TimeSpan,
+    ) -> Result<(), ReadError> {
+        let (clip, video) = (self.clip, self.video);
+        let path = input_path(dst);
+        let carried = while_there(clip, video, || self.write(&path, in_at, in_at + duration));
+        let written = carried?.unwrap_or(Ok(()));
+        if written.is_err() {
+            remove(&path);
+        }
+        written
+    }
+
+    fn write(&mut self, path: &Path, in_at: TimeSpan, out_at: TimeSpan) -> Result<(), ReadError> {
+        let track = match &mut self.track {
+            Some(track) => track,
+            none => none.insert(Cutter::open(reader(self.video)?)?),
+        };
+        let file = BufWriter::new(File::create(path)?);
+        Ok(track.cut(file, in_at, out_at)?.flush()?)
+    }
 }
 
 /// Removes the cut track beside `video` after a save that failed; a clip without one has none.
@@ -207,6 +224,7 @@ pub fn cut_sentence(error: &ReadError) -> Kept {
 
 #[cfg(test)]
 mod tests {
+    use bsp_input::file;
     use bsp_media::test_support::TempDir;
 
     use super::*;
@@ -216,22 +234,48 @@ mod tests {
         let dir = TempDir::new("input-cut-beside");
         let (source, dst) = (dir.path().join("clip.mp4"), dir.path().join("clip (2).mp4"));
         let (from, length) = (TimeSpan::from_secs(2), TimeSpan::from_secs(3));
-        cut_beside(&source, &dst, from, length).unwrap();
+        let cut = || Carried::of(ClipId::from_u128(7), &source).cut_beside(&dst, from, length);
+        cut().unwrap();
         assert!(!has_track(&dst), "no track, nothing carried");
 
         let whole = bsp_input::synthetic::file(13, 3);
         fs::write(input_path(&source), &whole).unwrap();
         assert!(has_track(&source));
-        cut_beside(&source, &dst, from, length).unwrap();
-        let cut = fs::read(input_path(&dst)).unwrap();
-        assert!(cut.len() < whole.len(), "the cut is shorter");
-        let index = ChunkIndex::scan(&mut io::Cursor::new(&cut)).unwrap();
+        cut().unwrap();
+        let part = fs::read(input_path(&dst)).unwrap();
+        assert!(part.len() < whole.len(), "the cut is shorter");
+        let index = ChunkIndex::scan(&mut io::Cursor::new(&part)).unwrap();
         assert_eq!(index.header().lead_ms, file::LEAD_MS, "its own lead before its first frame");
         assert!(index.end_ms() <= file::LEAD_MS + 3_000 + file::MAX_CHUNK_MS + 1);
 
         fs::write(input_path(&source), b"not a track").unwrap();
-        let error = cut_beside(&source, &dst, from, length).unwrap_err();
+        let error = cut().unwrap_err();
         assert!(!has_track(&dst), "a failure leaves no file: {error}");
         assert!(cut_sentence(&error).said().contains("could not be cut"));
+    }
+
+    /// The parts of a recording are the ones that an opening per part makes. Once the user removed
+    /// the track no later part has any of it, though the file is still open here.
+    #[test]
+    fn the_parts_share_one_opening_and_none_has_what_was_removed_before_it() {
+        let dir = TempDir::new("input-parts");
+        let source = dir.path().join("recording.mp4");
+        fs::write(input_path(&source), bsp_input::synthetic::file(13, 30)).unwrap();
+        let (clip, length) = (ClipId::from_u128(7), TimeSpan::from_secs(4));
+        let mut all = Carried::of(clip, &source);
+        for at in [0, 9, 3, 25] {
+            let from = TimeSpan::from_secs(at);
+            let (own, alone) =
+                (dir.join(&format!("{at}.mp4")), dir.join(&format!("{at} alone.mp4")));
+            all.cut_beside(&own, from, length).unwrap();
+            Carried::of(clip, &source).cut_beside(&alone, from, length).unwrap();
+            let read = |video: &Path| fs::read(input_path(video)).unwrap();
+            assert!(read(&own) == read(&alone), "the part at {at} s");
+        }
+
+        fs::remove_file(input_path(&source)).unwrap();
+        let late = dir.join("late.mp4");
+        all.cut_beside(&late, TimeSpan::from_secs(1), length).unwrap();
+        assert!(!has_track(&late), "the user removed it");
     }
 }

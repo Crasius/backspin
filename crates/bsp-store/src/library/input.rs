@@ -27,6 +27,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bsp_model::ids::ClipId;
+
 use super::ClipEntry;
 use super::lock::{self, ClipLock, Held};
 use crate::{at_path, atomic};
@@ -57,6 +59,15 @@ pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
         return Err(error);
     }
     Ok(ClipEntry { sidecar, ..entry.clone() })
+}
+
+/// Does `it` while nobody can remove the input track of `clip`, whose video is `video`; `None` when
+/// the clip has none. What is made of a track goes beside a clip of its own, which nothing marks as
+/// one without input: made from a track that was opened before the user removed it, it would hold
+/// the keys the user removed.
+pub fn while_there<T>(clip: ClipId, video: &Path, it: impl FnOnce() -> T) -> io::Result<Option<T>> {
+    let _lock = ClipLock::take(clip)?;
+    Ok(input_path(video).exists().then(it))
 }
 
 /// Deletes the companion a removal left when its process died (module doc, Removed for good). A

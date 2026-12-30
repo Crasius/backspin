@@ -71,7 +71,7 @@ pub use delete::{
     delete_clips_if, delete_files, log_delete_summary,
 };
 pub use ops::{
-    FellBack, NewClipPath, new_clip_path, new_clip_path_or_fallback, rename, set_tags,
+    ClipName, FellBack, NewClipPath, new_clip_path, new_clip_path_or_fallback, rename, set_tags,
     update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};

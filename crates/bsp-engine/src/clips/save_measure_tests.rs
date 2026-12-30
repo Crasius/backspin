@@ -427,8 +427,9 @@ fn save_in_steps(job: ClipJob, mode: Mode) -> String {
         let samples = clip_samples(&job.snapshot, &job.tracks);
         let mut sidecar = sidecar::draft(&job.draft, &job.tracks);
         let local = job.draft.created.with_offset_minutes(0);
-        let NewClipPath { video_path: path, .. } =
+        let NewClipPath { name, .. } =
             library::new_clip_path_or_fallback(&job.paths, &sidecar, local).unwrap();
+        let path = name.video().to_owned();
         let specs = job.tracks.all();
         let (tracks, mut source) = sourced(&specs, &samples, &job.snapshot);
         let mut summary = None;

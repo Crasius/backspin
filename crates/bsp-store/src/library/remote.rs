@@ -9,19 +9,14 @@
 //! another PC had them set up. The mark of a clip brought back goes, since the video is not here.
 
 use std::io;
-use std::sync::{Mutex, PoisonError};
 
 use bsp_model::clip::{ClipCopy, Sidecar};
 use serde_json::{Map, Value};
 
-use super::ops::{self, file_stem_for};
+use super::ops::file_stem_for;
 use super::patch::{BROUGHT_BACK, came_back, raise_version};
-use super::{ClipEntry, input, picture, read_listed};
+use super::{ClipEntry, ClipName, input, picture, read_listed};
 use crate::{AppPaths, atomic};
-
-/// Held from the choice of a name until its sidecar stands: two clips of one name that join at once
-/// would take the same one.
-static NAMING: Mutex<()> = Mutex::new(());
 
 /// What lies beside the video of a clip on a target, as far as it is there.
 #[derive(Clone, Copy, Debug, Default)]
@@ -50,16 +45,17 @@ pub fn add_remote(
     file.insert("copies".to_owned(), Value::Array(copies));
     raise_version(&mut file);
     let stem = file_stem_for(name).unwrap_or_else(|| sidecar.id.to_string());
-    let _naming = NAMING.lock().unwrap_or_else(PoisonError::into_inner);
-    let video_path = ops::free_name(&paths.game_dir(&sidecar.game)?, &stem)?;
+    // Held until its sidecar stands: two clips of one name may join at once.
+    let name = ClipName::take(&paths.game_dir(&sidecar.game)?, &stem)?;
+    let video_path = name.video();
     if let Some(picture) = beside.picture {
-        atomic::write(&picture::picture_path(&video_path), picture)?;
+        atomic::write(&picture::picture_path(video_path), picture)?;
     }
     if let Some(input) = beside.input.filter(|_| !sidecar.input_removed) {
-        atomic::write(&input::input_path(&video_path), input)?;
+        atomic::write(&input::input_path(video_path), input)?;
     }
     atomic::write_json(&video_path.with_extension("json"), &Value::Object(file))?;
-    read_listed(&video_path)
+    read_listed(video_path)
 }
 
 fn unreadable(error: serde_json::Error) -> io::Error {

@@ -34,6 +34,7 @@
 //! order, because neither side can look and act apart. A video the move fetched needs no mark while
 //! the move runs: its clip is written down as on its way before the fetch begins.
 
+use std::borrow::Borrow;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -86,8 +87,8 @@ impl UsableAddons {
 }
 
 /// Plans the removals for `entries` at `now`, with the add-ons that are `usable` (module doc).
-pub fn plan(
-    entries: &[ClipEntry],
+pub fn plan<E: Borrow<ClipEntry>>(
+    entries: &[E],
     storage: &StorageSettings,
     usable: &UsableAddons,
     now: WallTime,
@@ -102,8 +103,9 @@ pub fn plan(
         (ClipKind::Auto, storage.auto_clip_budget),
         (ClipKind::Recording, storage.recording_budget),
     ] {
+        let entries = entries.iter().map(Borrow::borrow);
         let mut candidates: Vec<&ClipEntry> =
-            entries.iter().filter(|e| e.sidecar.kind == kind && !is_protected(e)).collect();
+            entries.filter(|e| e.sidecar.kind == kind && !is_protected(e)).collect();
         candidates.sort_by_key(|e| (e.sidecar.created, e.id));
         let mut used = candidates.iter().fold(ByteSize::ZERO, |sum, e| sum.saturating_add(e.size));
         for entry in candidates {

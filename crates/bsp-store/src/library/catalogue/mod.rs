@@ -161,6 +161,15 @@ struct Written {
     is_away: bool,
     /// The clips somebody else was faster with.
     overtaken: Vec<Asked>,
+    /// Each clip asked for is one.
+    are_clips: bool,
+}
+
+impl Reading {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        !self.is_whole && self.clips.is_empty() && self.gone.is_empty()
+    }
 }
 
 impl Catalogue {
@@ -195,6 +204,29 @@ impl Catalogue {
         let look = look::at_folders(self).unwrap_or_default();
         bell::ring(&self.file);
         look.notes
+    }
+
+    /// Another program wrote these clips, or took them away, and may not know the catalogue: a step
+    /// for it. Whether each of them is a clip now.
+    pub fn written(&self, videos: &[PathBuf]) -> bool {
+        let videos: Vec<&Path> = videos.iter().map(PathBuf::as_path).collect();
+        let are_ours = videos.iter().all(|video| self.holds(video));
+        are_ours && self.step(&videos).is_some_and(|written| written.are_clips)
+    }
+
+    /// Reads the clips at `videos` into their rows and says so.
+    fn step(&self, videos: &[&Path]) -> Option<Written> {
+        let asked: Vec<Asked> =
+            (1..).zip(videos).map(|(next, video)| asked(video, &videos[next..])).collect();
+        let written = self.refresh(&asked)?;
+        #[cfg(test)]
+        seams::at(seams::Moment::Written);
+        if written.is_away {
+            self.look();
+        } else if written.has_changed {
+            bell::ring(&self.file);
+        }
+        Some(written)
     }
 
     /// What the library holds, or only what changed since `since`, the mark of the caller's last
@@ -345,7 +377,7 @@ impl Catalogue {
     /// Reads the clips `asked` from the disk into their rows, until nobody was faster (module
     /// doc, Steps).
     fn refresh(&self, asked: &[Asked]) -> Option<Written> {
-        let mut all = Written { overtaken: asked.to_vec(), ..Written::default() };
+        let mut all = Written { overtaken: asked.to_vec(), are_clips: true, ..Written::default() };
         for free in (0..=FREE_READS).rev() {
             if all.overtaken.is_empty() {
                 break;
@@ -367,6 +399,7 @@ impl Catalogue {
             };
             all.has_changed |= written.has_changed;
             all.is_away |= written.is_away;
+            all.are_clips &= written.are_clips;
             all.overtaken = written.overtaken;
         }
         Some(all)
@@ -388,9 +421,11 @@ impl Catalogue {
             is_ours.then(|| volume_serial(root).ok()).flatten()
         };
         let mut step = Step::begin(own, volume_of)?;
-        let mut written = Written::default();
+        let mut written = Written { are_clips: true, ..Written::default() };
         for (asked, disk) in asked.iter().zip(read) {
-            match step.put(asked.video(), disk, seen)? {
+            let put = step.put(asked.video(), disk, seen)?;
+            written.are_clips &= matches!(put, Put::Overtaken) || matches!(disk, OnDisk::Clip(_));
+            match put {
                 Put::Overtaken => written.overtaken.push(asked.clone()),
                 Put::Away => written.is_away = true,
                 Put::Same | Put::Changed | Put::Pictured => {}
@@ -490,16 +525,8 @@ fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<Listed> {
 /// calls it after its write; without a catalogue the next look of any process finds the change.
 pub(super) fn step(videos: &[&Path]) {
     for own in open_for(videos) {
-        let asked: Vec<Asked> =
-            (1..).zip(videos).map(|(next, video)| asked(video, &videos[next..])).collect();
-        let Some(written) = own.refresh(&asked) else { continue };
-        #[cfg(test)]
-        seams::at(seams::Moment::Written);
-        if written.is_away {
-            own.look();
-        } else if written.has_changed {
-            bell::ring(&own.file);
-        }
+        // Without a catalogue the next reading finds it in the files.
+        let _written = own.step(videos);
     }
 }
 

@@ -23,7 +23,7 @@ mod replace;
 mod serial;
 mod volume;
 
-pub(crate) use bell::{NamedEvent, set_named};
+pub(crate) use bell::{End, NamedEvent, set_named};
 pub(crate) use clip_lock::HeldMutex;
 pub(crate) use clipboard::copy_files;
 pub(crate) use drag::drag_files;

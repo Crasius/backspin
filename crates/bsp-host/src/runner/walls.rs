@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use backspin_contract::clip::Clip;
+use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::link::{About, ShownWall};
 use backspin_contract::place;
 
@@ -35,8 +35,14 @@ impl Wall {
 
     /// Its clips by their places, with none where one is gone: a place stays that clip's.
     pub(crate) fn clips(&self, clips: &Clips, first: u32, count: u32) -> Vec<Option<Clip>> {
-        let ids = self.shown.clips.iter().skip(first as usize).take(count as usize);
+        let ids = self.part(first, count).iter();
         ids.map(|id| clips.get(*id).map(|held| held.clip.clone())).collect()
+    }
+
+    /// Which clips stand at these places.
+    pub(crate) fn part(&self, first: u32, count: u32) -> &[ClipId] {
+        let own = self.shown.clips.get(first as usize..).unwrap_or_default();
+        own.get(..count as usize).unwrap_or(own)
     }
 }
 
@@ -75,7 +81,6 @@ impl Told {
 mod tests {
     use std::path::PathBuf;
 
-    use backspin_contract::clip::ClipId;
     use backspin_contract::place::WallFilter;
 
     use super::*;

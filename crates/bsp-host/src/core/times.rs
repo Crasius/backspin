@@ -2,6 +2,7 @@
 //! thousand cancelled sleeps leave nothing behind.
 
 use std::collections::BTreeMap;
+use std::fmt::Debug;
 use std::time::Duration;
 
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -46,6 +47,13 @@ impl<T> Times<T> {
     pub(crate) fn take(&mut self, now: Timestamp) -> Option<T> {
         let own = self.due.first_entry()?;
         (own.key().0 <= now).then(|| own.remove())
+    }
+}
+
+impl<T: Debug> Times<T> {
+    /// All of them in their order, in words for a log.
+    pub(crate) fn all(&self) -> Vec<(Timestamp, String)> {
+        self.due.iter().map(|(due, what)| (due.0, format!("{what:?}"))).collect()
     }
 }
 

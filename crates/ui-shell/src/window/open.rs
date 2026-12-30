@@ -562,6 +562,11 @@ impl Open {
     }
 
     #[cfg(test)]
+    pub(crate) fn alpha(&self) -> crate::platform::chain::Alpha {
+        self.screen.as_ref().expect("the window has its device").last(self.handle).alpha
+    }
+
+    #[cfg(test)]
     pub(crate) fn gpu(&self) -> &Arc<bsp_gpu::GpuDevice> {
         self.screen.as_ref().expect("the window has its device").gpu()
     }

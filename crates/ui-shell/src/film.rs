@@ -12,6 +12,7 @@
 //!   lies between other things. Each new one needs a frame.
 //! - **Nothing to see** until the projector's first picture, and again from [`Film::clear`] on: the
 //!   pictures of a clip that closed never show in the next one's place, however late its thread is.
+//! - **From clip to clip** it stays on what the last one was shown on, if the size is the same (`spare`).
 //! - The device is that of the pictures. On another one than the window's a film below still shows, for
 //!   as long as the player needs to follow the window to its card. One within cannot be drawn then, and
 //!   says so ([`Film::is_showing`]): Windows' software renderer draws the window, or its card takes no
@@ -21,7 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use bsp_gpu::{GpuDevice, PictureLease};
+use bsp_gpu::{Fence, GpuDevice, PictureLease};
+use bsp_model::time::TimeSpan;
 use egui::epaint::RectShape;
 use egui::{Color32, CornerRadius, PaintCallback, Painter, Rect, TextureId, pos2};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11ShaderResourceView};
@@ -35,6 +37,8 @@ use crate::platform::pipeline::Slot;
 use crate::platform::press::{Press, Sheet};
 
 pub use crate::platform::bell::Rang;
+
+pub(crate) mod spare;
 
 /// How a film stands in the page (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +211,8 @@ struct Screen {
     on: On,
     /// The film shows it.
     is_known: bool,
+    /// Its last picture is one of another clip.
+    has_anothers: bool,
 }
 
 enum On {
@@ -252,7 +258,8 @@ impl Projector {
         rang
     }
 
-    /// Shows `picture`, for which [`Self::wait`] gave a slot. It never waits.
+    /// Shows `picture`, for which [`Self::wait`] gave a slot. It waits for nothing but the card, once, with
+    /// the first picture of a clip.
     ///
     /// # Errors
     ///
@@ -271,8 +278,10 @@ impl Projector {
         let screen = match self.screen.take() {
             Some(screen) if screen.fits(gpu, size) => screen,
             _ => {
-                self.displayed.last = None;
-                Screen::new(gpu, self.film.place, size)?
+                let spare = spare::take(self.film.place, gpu, size);
+                // Its pictures so far were not of this clip.
+                self.displayed.last = spare.as_ref().and_then(Screen::seen);
+                spare.map_or_else(|| Screen::new(gpu, self.film.place, size), Ok)?
             }
         };
         let screen = self.screen.insert(screen);
@@ -287,6 +296,9 @@ impl Projector {
         drop(held);
         if !is_shown {
             return Ok(Projected::NotYet);
+        }
+        if std::mem::take(&mut screen.has_anothers) {
+            wait_for(gpu);
         }
         let mut state = self.film.lock();
         if state.reel != self.reel {
@@ -303,9 +315,7 @@ impl Projector {
     /// How many pictures were on a display so far, as far as the desktop says by now; none when it never did.
     /// The last ones are still on their way there.
     pub fn displayed(&mut self) -> Option<u64> {
-        if let Some(Screen { on: On::Chain(chain), .. }) = &self.screen
-            && let Some(seen) = chain.seen()
-        {
+        if let Some(seen) = self.screen.as_ref().and_then(Screen::seen) {
             self.displayed.hear(seen);
         }
         self.displayed.count
@@ -321,6 +331,26 @@ impl Projector {
     }
 }
 
+impl Drop for Projector {
+    fn drop(&mut self) {
+        if let Some(screen) = self.screen.take() {
+            spare::keep(self.film.place, screen);
+        }
+    }
+}
+
+/// How long the first picture of a clip may take on the card. Ours: a hundred times what it does.
+const DRAWN: TimeSpan = TimeSpan::from_millis(100);
+
+/// Waits until the card is done with what was drawn. The desktop shows the picture before it as long as it
+/// is not, and that is one of another clip.
+fn wait_for(gpu: &GpuDevice) {
+    let is_drawn = Fence::new(gpu).and_then(|mut fence| fence.catch_up(gpu, DRAWN));
+    if let Err(why) = is_drawn {
+        tracing::debug!("the first picture of a clip shows before it is drawn: {why}");
+    }
+}
+
 impl Screen {
     fn new(gpu: &GpuDevice, place: Place, size: [u32; 2]) -> Result<Self, DrawError> {
         let card = Card::of(gpu);
@@ -328,7 +358,15 @@ impl Screen {
             Place::Below => On::Chain(Chain::new(&card, size, Alpha::Opaque)?),
             Place::Within => On::Sheet(Sheet::new(&card, size)?),
         };
-        Ok(Self { press: Press::new(&card)?, card, on, is_known: false })
+        Ok(Self { press: Press::new(&card)?, card, on, is_known: false, has_anothers: false })
+    }
+
+    /// What the desktop says of its pictures.
+    fn seen(&self) -> Option<Seen> {
+        match &self.on {
+            On::Chain(chain) => chain.seen(),
+            On::Sheet(_) => None,
+        }
     }
 
     /// Whether a picture of `gpu` can be shown on it, `size` pixels large.
@@ -430,6 +468,35 @@ mod tests {
         chain.give_slot();
         assert_eq!(projector.wait(None), Rang::Slot);
         assert_eq!(films::tests::show(&mut projector, &gpu, [128; 3]), Projected::New);
+    }
+
+    /// Regression: the desktop made a chain for every clip a pointer rested on or an arrow key opened, and
+    /// the whole desktop stood still for it when the PC was busy.
+    #[test]
+    fn the_next_clip_shows_on_the_chain_of_the_one_that_closed() {
+        let (film, gpu) = (Film::new(Place::Below), films::tests::gpu());
+        let chain = |projector: &Projector| match &projector.screen {
+            Some(Screen { on: On::Chain(chain), .. }) => chain.content(),
+            _ => unreachable!("a picture showed"),
+        };
+        let shown = |projector: &mut Projector| {
+            let is = films::tests::show(projector, &gpu, [128; 3]);
+            assert_eq!(is, Projected::New, "the page hears of each clip's first picture");
+            assert!(film.is_showing());
+            // The desktop is done with it, as it is long before somebody closes the clip.
+            assert_eq!(projector.wait(None), Rang::Slot);
+            chain(projector)
+        };
+        let mut first = film.projector().expect("a bell");
+        let own = shown(&mut first);
+        let mut second = film.projector().expect("a bell");
+        assert!(!film.is_showing(), "the clip before is gone");
+        drop(first);
+        assert_eq!(shown(&mut second), own);
+        drop(second);
+        spare::forget();
+        let mut third = film.projector().expect("a bell");
+        assert_ne!(shown(&mut third), own, "the window rested between");
     }
 
     #[test]

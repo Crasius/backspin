@@ -11,6 +11,10 @@
 //! the holes that frame has for them. The frame goes out at once then, and frame and tree reach the
 //! desktop together (`crate::platform::edge`). One it refuses changes nothing, and is shown again in the
 //! same way.
+//!
+//! **Opaque again only after a rest** ([`Screen::settle`]). A chain keeps its alpha for life, so a film that
+//! comes needs another one, and so did one that went: whoever goes from clip to clip had the window make two
+//! chains of its size for each, 3 ms and more of its thread \[measured\].
 
 use std::fmt;
 use std::sync::Arc;
@@ -22,6 +26,7 @@ use windows::Win32::Foundation::{HWND, RECT};
 use super::page::Drawn;
 use crate::canvas::Canvas;
 use crate::error::DrawError;
+use crate::film;
 use crate::films::Films;
 use crate::painter::Painter;
 use crate::platform::Card;
@@ -78,6 +83,8 @@ pub(crate) struct Screen {
     card: Card,
     chain: Chain,
     alpha: Alpha,
+    /// Nothing was drawn for a while since a film was below it.
+    has_rested: bool,
     /// The films below the frame drawn last.
     films: Vec<Standing>,
     /// That frame has a film without a picture.
@@ -108,6 +115,7 @@ impl Screen {
             card,
             chain,
             alpha,
+            has_rested: false,
             films: Vec::new(),
             lacks_film: false,
             copies: 0,
@@ -146,11 +154,15 @@ impl Screen {
         self.tree.take();
     }
 
-    /// Gives back what the driver keeps of videos that are gone.
-    pub(crate) fn tidy(&self) {
+    /// The window has drawn nothing for a while: gives back what is kept of videos that are gone. Whether
+    /// it wants a frame, which makes the interface opaque again (module doc).
+    pub(crate) fn settle(&mut self) -> bool {
+        film::spare::forget();
         if let Err(why) = self.drawer.gpu.tidy() {
             tracing::debug!("the driver keeps its memory: {why}");
         }
+        self.has_rested = self.films.is_empty() && self.alpha != Alpha::Opaque;
+        self.has_rested
     }
 
     pub(crate) fn lacks_film(&self) -> bool {
@@ -201,7 +213,12 @@ impl Screen {
         let canvas = Canvas { size, pixels_per_point: drawn.pixels_per_point };
         // It asks others what they show, so nobody waits for the device meanwhile.
         let mut films = Films::of(&self.card, canvas, &drawn.jobs);
-        let alpha = if films.below.is_empty() { Alpha::Opaque } else { Alpha::Premultiplied };
+        let alpha = match (films.below.is_empty(), self.has_rested) {
+            (false, _) => Alpha::Premultiplied,
+            (true, true) => Alpha::Opaque,
+            (true, false) => self.alpha,
+        };
+        self.has_rested = false;
         let is_new_chain = alpha != self.alpha || self.is_new_chain();
         // Whoever else draws with the device waits until the pass is whole.
         let _held = self.drawer.gpu.hold();

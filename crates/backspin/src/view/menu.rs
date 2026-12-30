@@ -7,7 +7,7 @@ use crate::action::{Action, Handler, parts};
 use crate::group::Group;
 
 /// An entry of a menu.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Entry {
     own: MenuEntry,
     handler: Option<Handler>,

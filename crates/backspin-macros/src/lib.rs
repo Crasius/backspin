@@ -1,6 +1,7 @@
 //! The macros of the SDK `backspin`. Each writes the lines nobody wants to write twice; what
 //! they produce is ordinary Rust against the SDK's public items.
 
+mod component;
 mod event;
 mod interface;
 mod point;
@@ -19,6 +20,13 @@ pub fn settings(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Choices, attributes(choice))]
 pub fn choices(input: TokenStream) -> TokenStream {
     done(syn::parse(input).and_then(|input| settings::derive_choices(&input)))
+}
+
+/// A part of a view with inputs, outputs and a state of its own; see `backspin::component`.
+#[proc_macro_attribute]
+pub fn component(says: TokenStream, input: TokenStream) -> TokenStream {
+    let parsed = syn::parse::<syn::parse::Nothing>(says).and_then(|_| syn::parse(input));
+    done(parsed.and_then(component::write))
 }
 
 /// A type that can be kept (`Saved`) or sent: `#[data] struct Round { won: bool }`.

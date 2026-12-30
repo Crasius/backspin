@@ -170,8 +170,8 @@ fn a_press_leaves_a_ring_for_300_ms_and_the_held_left_button_marks_the_line() {
     ]);
     let pressed = trail(&clicks, &look, 1060);
     assert!(pressed.held);
-    let left = ClickRing { pos: [0.7, 0.5], age: 0.2, right: false };
-    assert!(matches!(pressed.rings.as_slice(), [ring] if close(ring.position[0], left.pos[0])
+    let left = ClickRing { position: [0.7, 0.5], age: 0.2, right: false };
+    assert!(matches!(pressed.rings.as_slice(), [ring] if close(ring.position[0], left.position[0])
         && close(ring.age, left.age) && !ring.right));
     // The line is marked from the press on.
     let marked: Vec<bool> = pressed.points.iter().map(|point| point.held).collect();
@@ -196,7 +196,8 @@ fn a_track_without_movement_draws_no_line_and_rests_in_the_centre() {
         let found = trail(&Track::default(), &preset.look(), 3000);
         assert_eq!(found.head, [0.5, 0.5], "{preset:?}");
         assert_eq!(found.rings, []);
-        let centred = |point: &TrailPoint| close(point.position[0], 0.5) && close(point.position[1], 0.5);
+        let centred =
+            |point: &TrailPoint| close(point.position[0], 0.5) && close(point.position[1], 0.5);
         assert!(found.points.iter().all(centred), "{preset:?}");
     }
 }

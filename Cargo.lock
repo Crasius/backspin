@@ -1241,6 +1241,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "ring",
+ "rustc-demangle",
  "thiserror 2.0.21",
  "tracing",
  "wasmtime",

@@ -20,7 +20,7 @@
 //!   asked to repaint.
 //! - **Revisions.** An empty `Shown` says "as the revision before". It counts only on exactly that
 //!   one; after a gap, or after content that does not read, the whole of it is asked for again, and
-//!   until it comes the last content stands without answering.
+//!   until it comes the last content stands without answering. The view stays open meanwhile.
 //! - **One frame of a layer is one view**, whichever frame it is: while the pointer scrubs, the same
 //!   view is asked for the newest one, the host passes over the frames nobody waits for any more,
 //!   and what came last stands until the next is there; so it is while the user changes how the

@@ -158,9 +158,9 @@ impl<V> View<V> {
 
     /// Quieter words at the end of a [`meter`](super::meter): `3 of 12`.
     #[must_use]
-    pub fn detail(mut self, own: impl Into<String>) -> Self {
+    pub fn detail(mut self, words: impl Into<String>) -> Self {
         if let Kind::Meter { detail, .. } = &mut self.kind {
-            *detail = own.into();
+            *detail = words.into();
         }
         self
     }
@@ -189,16 +189,16 @@ impl<V> View<V> {
     /// The icon of a button, a chip, a menu, an item or a field.
     #[must_use]
     #[track_caller]
-    pub fn icon(mut self, own: Icon) -> Self {
-        if let Kind::Button { icon, .. }
-        | Kind::Chip { icon, .. }
-        | Kind::Menu { icon, .. }
-        | Kind::Item { icon, .. }
-        | Kind::Tick { icon, .. }
-        | Kind::Sentence { icon, .. }
-        | Kind::Field { icon, .. } = &mut self.kind
+    pub fn icon(mut self, icon: Icon) -> Self {
+        if let Kind::Button { icon: held, .. }
+        | Kind::Chip { icon: held, .. }
+        | Kind::Menu { icon: held, .. }
+        | Kind::Item { icon: held, .. }
+        | Kind::Tick { icon: held, .. }
+        | Kind::Sentence { icon: held, .. }
+        | Kind::Field { icon: held, .. } = &mut self.kind
         {
-            *icon = Some(own);
+            *held = Some(icon);
         } else {
             self.misused(
                 "icon",
@@ -241,10 +241,10 @@ impl<V> View<V> {
 
     /// It is at work: a button turns, and `.when(Busy, ..)` holds.
     #[must_use]
-    pub fn busy(mut self, own: bool) -> Self {
+    pub fn busy(mut self, is_busy: bool) -> Self {
         match &mut self.kind {
-            Kind::Button { is_busy, .. } => *is_busy = own,
-            _ => self.look.is_busy = own,
+            Kind::Button { is_busy: held, .. } => *held = is_busy,
+            _ => self.look.is_busy = is_busy,
         }
         self
     }
@@ -266,9 +266,9 @@ impl<V> View<V> {
     /// The place of a [`super::tick`] among its kind: the app gives neighbours different colours.
     #[must_use]
     #[track_caller]
-    pub fn hue(mut self, own: u32) -> Self {
+    pub fn hue(mut self, place: u32) -> Self {
         if let Kind::Tick { hue, .. } = &mut self.kind {
-            *hue = Some(own);
+            *hue = Some(place);
         } else {
             self.misused("hue", "`tick(..)`");
         }
@@ -278,9 +278,9 @@ impl<V> View<V> {
     /// Why a [`super::tick`] is on without the user, `Auto`: it cannot be switched then.
     #[must_use]
     #[track_caller]
-    pub fn by_itself(mut self, own: impl Into<String>) -> Self {
+    pub fn by_itself(mut self, reason: impl Into<String>) -> Self {
         if let Kind::Tick { by_itself, .. } = &mut self.kind {
-            *by_itself = own.into();
+            *by_itself = reason.into();
         } else {
             self.misused("by_itself", "`tick(..)`");
         }
@@ -325,8 +325,8 @@ impl<V> View<V> {
     /// states, is clicked and dragged, and has a name. It lies over what is drawn before it.
     ///
     /// ```ignore
-    /// drawing(map).area("a", |own| {
-    ///     own.polygon(SITE_A).fill(Tone::Accent).named("Site A").on_click(Self::site)
+    /// drawing(map).area("a", |area| {
+    ///     area.polygon(SITE_A).fill(Tone::Accent).named("Site A").on_click(Self::site)
     /// })
     /// ```
     #[must_use]
@@ -340,8 +340,8 @@ impl<V> View<V> {
     /// More shapes, over what a [`drawing`](super::drawing) has so far.
     #[must_use]
     #[track_caller]
-    pub fn draws(mut self, own: Drawing) -> Self {
-        self.draw("draws", |drawing| drawing.shapes.extend(own.shapes));
+    pub fn draws(mut self, drawing: Drawing) -> Self {
+        self.draw("draws", |held| held.shapes.extend(drawing.shapes));
         self
     }
 

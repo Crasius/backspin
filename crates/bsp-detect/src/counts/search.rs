@@ -7,7 +7,7 @@
 //! takes many ticks and is wasted on a copy whose ground hides the numbers, so there are three
 //! kinds, all with that end:
 //! - **Every other copy gets a quick look** at the size and stretch most players have. It ends
-//!   with a place only where both numbers fit almost whole ([`CERTAIN`]).
+//!   with a place only where both numbers fit almost whole (`CERTAIN`).
 //! - **The copies between get the whole search**, which ends early at such a place, too.
 //! - **A place found is held against all others** on a later copy (`crate::counts`, 2): the place
 //!   itself first, and at once the end when it is not read there, then every other one.

@@ -10,7 +10,7 @@ use wasmtime::{
     TypedFunc, UpdateDeadline,
 };
 
-use crate::{Code, Engine, Unusable, thread_time, wasi};
+use crate::{Code, Engine, Unusable, stack, thread_time, wasi};
 
 /// The largest message that crosses in either direction.
 const MOST_BYTES: usize = 64 << 20;
@@ -143,7 +143,7 @@ impl Instance {
         let said = String::from_utf8_lossy(&said).trim().to_owned();
         // A panic said where and why, and then ends in an instruction that says neither.
         let is_panic = matches!(error.downcast_ref(), Some(wasmtime::Trap::UnreachableCodeReached));
-        let cause = error.root_cause().to_string();
+        let cause = stack::is_full(error).unwrap_or_else(|| error.root_cause().to_string());
         Trap(match (said.is_empty(), is_panic) {
             (true, _) => cause,
             (false, true) => said,

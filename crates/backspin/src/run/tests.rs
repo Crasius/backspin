@@ -27,8 +27,8 @@ struct Counter {
 impl Addon for Counter {
     fn setup(app: &mut Setup<Self>) {
         app.page("count", "Count", Self::page);
-        app.page("twice", "Twice", |own| text(own.twice().to_string()));
-        app.page("day", "Day", |_| text(t!("month.may")));
+        app.page("twice", "Twice", |own: &Self| text(own.twice().to_string()));
+        app.page("day", "Day", || text(t!("month.may")));
         app.command("Wait", Self::wait);
     }
 }
@@ -232,7 +232,7 @@ fn a_click_on_a_clip_that_changed_meanwhile_counts_and_one_on_another_clip_does_
     }
     impl Addon for Titles {
         fn setup(app: &mut Setup<Self>) {
-            app.clip_details("Title", |_, clip| {
+            app.clip_details("Title", |_: &Self, clip: &Clip| {
                 button(&clip.title).on_click(Self::picked.with(clip.title.clone()))
             })
             .id("title");
@@ -251,6 +251,43 @@ fn a_click_on_a_clip_that_changed_meanwhile_counts_and_one_on_another_clip_does_
     click(2);
     click(3);
     assert_eq!(inject::<Titles>().0.get(), ["Ace", "Other"]);
+}
+
+#[test]
+fn a_component_keeps_what_it_remembers_until_the_view_is_about_another_clip() {
+    #[component]
+    struct Pressed {
+        times: State<u32>,
+    }
+    impl Component for Pressed {
+        fn view(&self) -> View {
+            button(self.times.get().to_string()).on_click(Self::press)
+        }
+    }
+    impl Pressed {
+        fn press(&self) {
+            self.times.update(|times| *times += 1);
+        }
+    }
+    #[derive(Default)]
+    struct Presses;
+    impl Addon for Presses {
+        fn setup(app: &mut Setup<Self>) {
+            app.clip_details("Pressed", Pressed::new).id("pressed");
+        }
+    }
+    program::begin::<Presses>("presses", std::rc::Rc::new(|question| question.unanswered()));
+    let show = |id: u128, title: &str| {
+        let clip = Clip { id: ClipId(id), title: title.to_owned(), ..Clip::default() };
+        let (view, contribution) = (VIEW, "pressed".to_owned());
+        run::handle(ToAddon::Show { view, contribution, subject: Subject::Clip(Box::new(clip)) })
+    };
+    show(1, "Ace");
+    assert_eq!(shown(&click(1)), [(2, vec!["1".into()])]);
+    assert_eq!(shown(&show(1, "Renamed")), [(3, vec!["1".into()])], "it is the same clip");
+    let again = shown(&show(1, "Renamed"));
+    assert_eq!(again, [(4, vec!["1".into()])], "asked for once more, it sends the whole of it");
+    assert_eq!(shown(&show(2, "Clutch")), [(5, vec!["0".into()])]);
 }
 
 #[test]
@@ -279,7 +316,7 @@ fn a_list_asks_for_the_rows_in_view() {
     struct Rows;
     impl Addon for Rows {
         fn setup(app: &mut Setup<Self>) {
-            app.page("count", "Count", |_| list(3000, 20.0, |at| text(at.to_string())));
+            app.page("count", "Count", || list(3000, 20.0, |at| text(at.to_string())));
         }
     }
     program::begin::<Rows>("rows", std::rc::Rc::new(|question| question.unanswered()));
@@ -300,7 +337,7 @@ fn the_lists_of_a_view_have_nothing_in_common() {
             let row = |list: &'static str| {
                 move |at: usize| text(format!("{list} {}", local("name", at + list.len()).get()))
             };
-            app.page("count", "Count", move |_| {
+            app.page("count", "Count", move || {
                 let of = |name: &'static str| keyed_list(name, 300, 20.0, row(name));
                 column((of("one"), of("three"), scope("inside", || of("one"))))
             });
@@ -325,7 +362,7 @@ fn whoever_hears_the_start_of_a_drag_hears_its_end() {
     }
     impl Addon for Drags {
         fn setup(app: &mut Setup<Self>) {
-            app.page("count", "Count", |_| {
+            app.page("count", "Count", || {
                 let card = |name: &'static str| text(name).on(Drag, Self::dragged.with(name));
                 column((card("one"), card("two")))
             });

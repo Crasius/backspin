@@ -47,7 +47,7 @@ use bsp_store::packages::name_in_sidecars;
 use super::asks::{Ask, Asker};
 use super::interfaces::Caller;
 use super::operations::Doing;
-use super::{Core, Event};
+use super::{Core, Event, Untold};
 use crate::keep::Keep;
 use crate::library::fault;
 use crate::net::http::print_of;
@@ -318,7 +318,7 @@ impl Core {
         if kept.said != said {
             kept.said = said;
             self.settle(id);
-            self.is_told_addons = false;
+            self.untold = self.untold.max(Untold::Stand);
         }
     }
 
@@ -502,7 +502,7 @@ impl Core {
         if let Some(kept) = self.storages.get_mut(id) {
             (kept.said, kept.refused) = (None, None);
             self.settle(id);
-            self.is_told_addons = false;
+            self.untold = self.untold.max(Untold::Stand);
         }
     }
 
@@ -521,7 +521,7 @@ impl Core {
     pub(super) fn storage_gone(&mut self, id: &str) {
         self.going.remove(id);
         self.clear_away(id);
-        self.is_told_addons = false;
+        self.untold = self.untold.max(Untold::Stand);
         // It was installed again meanwhile: only now can it have a storage of its own.
         let Some(own) = self.addons.get(id) else { return };
         if let (Some(up), Some(letter)) = (&own.up, self.storage_letter(&own.package)) {
@@ -563,7 +563,7 @@ impl Core {
         if let Some(kept) = self.storages.get_mut(id)
             && std::mem::replace(&mut kept.is_up, is_up) != is_up
         {
-            self.is_told_addons = false;
+            self.untold = self.untold.max(Untold::Stand);
         }
         if let Some(up) = self.addons.get(id).and_then(|own| own.up.as_ref()) {
             up.mail.send(Letter::Message(ToAddon::Changed(Changed::Storage)));

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use bsp_host::{Host, Launch, Seams, Storages, StudioWork};
+use bsp_host::{Host, Launch, RESTS_AFTER, Seams, Storages, StudioWork, manners};
 use bsp_ipc::{HOST, SingleInstance};
 use bsp_model::exe::RECORDER;
 use bsp_model::time::QpcClock;
@@ -24,7 +24,14 @@ fn seams() -> Seams {
     let recorder = program(programs, RECORDER, "backspin-recorder.exe");
     let media = Box::new(StudioWork::new(recorder.clone()));
     // It fails only where the user has no name, and then nothing of Backspin has a pipe.
-    Seams { media, storages: Storages::of_user(recorder).ok(), ..Seams::default() }
+    let storages = Storages::of_user(recorder).ok();
+    Seams {
+        media,
+        storages,
+        behave: manners::of_process(),
+        rests_after: RESTS_AFTER,
+        ..Seams::default()
+    }
 }
 
 /// One of our programs under its shipped name, or under cargo's in a build's folder.

@@ -104,12 +104,17 @@ impl Core {
                 FromAddon::Failed { what, text, detail } => {
                     tracing::warn!("{id}: `{what}` failed: {detail}");
                     self.say_at_the_tray(id, &text, true);
-                    self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text, detail });
+                    self.windows_hear(&FromHost::Failed {
+                        addon: id.to_owned(),
+                        what,
+                        text,
+                        detail,
+                    });
                 }
                 // For whoever develops it; the log has it already.
                 FromAddon::Log { level, text } => {
                     let line = FromHost::Log { addon: id.to_owned(), level, text };
-                    let tools = self.clients.iter().filter(|(_, who)| **who == Some(Who::Tool));
+                    let tools = self.clients.iter().filter(|(_, own)| own.who == Who::Tool);
                     for (&client, _) in tools {
                         self.send(client, &line);
                     }

@@ -4,21 +4,31 @@
 //! **The host ends** [`LINGER`] after its last client left, once what somebody started is done. An
 //! add-on that works in the background does not hold it: the recorder has a line for those as long
 //! as it runs (`bsp_games::Needs`), so who quits Backspin leaves nothing behind.
+//!
+//! **What the windows hear of the add-ons** ([`Core::tell`]). Their packages are most of it, some
+//! 180 KB of the shipped ones, and change only when one comes or goes or the language does: then
+//! the whole list goes out. Every start, rest and changed setting is told as how that one add-on
+//! stands ([`FromHost::Stand`]). What the user did is always answered, also when it comes out as it
+//! was, since a window waits for the word. The recorder needs none of it.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use backspin_contract::link::{About, AddonState, Condition, FromHost, JobState, ToHost, Who};
+use backspin_contract::link::{
+    About, AddonState, Condition, FromHost, JobState, SPEAKS, ToHost, Who,
+};
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::FaultKind;
+use backspin_contract::package::Package;
 use backspin_contract::{CONTRACT, answer};
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
 
 use super::asks::{Ask, Asker};
-use super::{Core, Own, Then};
+use super::{Core, Own, Then, Untold};
 use crate::keep::By;
 use crate::library::fault;
 use crate::runner::clicks::Click;
@@ -39,6 +49,21 @@ pub(super) struct Open {
     pub(super) about: About,
 }
 
+/// Who is at the other end.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Peer {
+    pub(super) who: Who,
+    /// How far it speaks ([`SPEAKS`]).
+    speaks: u32,
+}
+
+impl Peer {
+    /// Whether somebody looks at the add-ons there.
+    pub(super) fn is_window(self) -> bool {
+        self.who != Who::Recorder
+    }
+}
+
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for its clients")]
 impl Core {
     pub(super) fn send(&self, client: ClientId, message: &FromHost) {
@@ -47,8 +72,9 @@ impl Core {
         }
     }
 
-    pub(super) fn everyone(&self, message: &FromHost) {
-        for (&client, _) in self.clients.iter().filter(|(_, who)| who.is_some()) {
+    /// The app and the authors' tool hear it; for the recorder it would be nothing.
+    pub(super) fn windows_hear(&self, message: &FromHost) {
+        for (&client, _) in self.clients.iter().filter(|(_, own)| own.is_window()) {
             self.send(client, message);
         }
     }
@@ -56,7 +82,7 @@ impl Core {
     /// The window of a click while it is there, else the newest.
     pub(super) fn window(&self, by: Option<Click>) -> Option<ClientId> {
         let own = by.map(|click| click.window);
-        own.filter(|own| self.clients.get(own) == Some(&Some(Who::App)))
+        own.filter(|own| self.clients.get(own).is_some_and(|own| own.who == Who::App))
             .or_else(|| self.newest(Who::App))
     }
 
@@ -67,7 +93,7 @@ impl Core {
 
     /// The newest one: a program that was started again is there before the old one is gone.
     pub(super) fn newest(&self, who: Who) -> Option<ClientId> {
-        let own = self.clients.iter().filter(|(_, own)| **own == Some(who));
+        let own = self.clients.iter().filter(|(_, own)| own.who == who);
         own.map(|(client, _)| *client).max()
     }
 
@@ -84,7 +110,9 @@ impl Core {
             return;
         }
         match message {
-            ToHost::Hello { who, contract } => self.hello(client, who, contract),
+            ToHost::Hello { who, contract, speaks } => {
+                self.hello(client, Peer { who, speaks }, contract);
+            }
             ToHost::Show { view, addon, contribution, about } => {
                 self.show(client, view, Open { client, addon, contribution, about });
             }
@@ -124,6 +152,7 @@ impl Core {
                     if !is_allowed {
                         own.choice.refused.push(permission);
                     }
+                    self.told.remove(&addon);
                     let refused = own.choice.refused.clone();
                     *own.refused.write().unwrap_or_else(PoisonError::into_inner) = refused;
                     self.save_choices();
@@ -171,7 +200,7 @@ impl Core {
                 own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
                 self.parts.librarian.speak(language);
                 // Their names and titles are in it too.
-                self.is_told_addons = false;
+                self.untold = Untold::Packages;
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
             ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
@@ -194,7 +223,7 @@ impl Core {
         Some(Click { window, number: self.next_number(), is_waited_for: false })
     }
 
-    fn hello(&mut self, client: ClientId, who: Who, contract: u32) {
+    fn hello(&mut self, client: ClientId, peer: Peer, contract: u32) {
         if contract != CONTRACT {
             tracing::warn!("{client} speaks contract {contract}, this host {CONTRACT}");
             self.send(client, &FromHost::Welcome { contract: CONTRACT, addons: Vec::new() });
@@ -203,25 +232,34 @@ impl Core {
             self.is_over |= contract > CONTRACT;
             return;
         }
-        let is_app = who == Who::App;
-        self.clients.insert(client, Some(who));
+        // The others first: who comes is welcomed with how things stand now, and hears no word of
+        // before.
+        self.tell();
+        if peer.is_window() && self.told.is_empty() {
+            self.told = self.stands();
+        }
+        self.clients.insert(client, peer);
+        self.behave();
         if let Some(due) = self.leaves.take() {
             self.times.cancel(due);
         }
-        let addons = self.states();
+        let addons = if peer.is_window() { self.states() } else { Vec::new() };
         self.send(client, &FromHost::Welcome { contract: CONTRACT, addons });
-        // Also when there are none: a window may still show those of the host before.
-        self.send(client, &FromHost::Jobs(self.job_list()));
-        if is_app {
+        if peer.is_window() {
+            // Also when there are none: a window may still show those of the host before.
+            self.send(client, &FromHost::Jobs(self.job_list()));
+        }
+        if peer.who == Who::App {
             self.ask_what_waits();
         }
     }
 
     pub(super) fn gone(&mut self, client: ClientId) {
-        let was = self.clients.remove(&client).flatten();
-        if was == Some(Who::Recorder) && self.newest(Who::Recorder).is_none() {
+        let was = self.clients.remove(&client);
+        if was.is_some_and(|own| own.who == Who::Recorder) && self.newest(Who::Recorder).is_none() {
             self.recorder_gone();
         }
+        self.behave();
         let views: Vec<ViewId> =
             self.views.iter().filter(|(_, open)| open.client == client).map(|(v, _)| *v).collect();
         for view in views {
@@ -304,7 +342,7 @@ impl Core {
         let text = t!("setting.not_saved").to_owned();
         let (addon, what, detail) =
             (id.to_owned(), "settings".to_owned(), format!("{text}: {error}"));
-        self.everyone(&FromHost::Failed { addon, what, text, detail });
+        self.windows_hear(&FromHost::Failed { addon, what, text, detail });
     }
 
     /// The add-on hears what changed about it, and the app how it stands.
@@ -312,7 +350,8 @@ impl Core {
         if let Some(up) = self.addons.get(id).and_then(|own| own.up.as_ref()) {
             up.mail.send(Letter::Message(ToAddon::Changed(changed)));
         }
-        self.is_told_addons = false;
+        self.told.remove(id);
+        self.untold = self.untold.max(Untold::Stand);
     }
 
     pub(super) fn everybody_hears(&self, message: &ToAddon) {
@@ -321,12 +360,40 @@ impl Core {
         }
     }
 
+    /// The windows hear how things stand, if that changed since the last time (module doc).
     pub(super) fn tell(&mut self) {
-        if !std::mem::replace(&mut self.is_told_addons, true) {
-            self.everyone(&FromHost::Addons(self.states()));
+        match std::mem::replace(&mut self.untold, Untold::Nothing) {
+            Untold::Nothing => {}
+            untold => self.tell_addons(untold == Untold::Packages),
         }
         if !std::mem::replace(&mut self.is_told_jobs, true) {
-            self.everyone(&FromHost::Jobs(self.job_list()));
+            self.windows_hear(&FromHost::Jobs(self.job_list()));
+        }
+    }
+
+    fn tell_addons(&mut self, is_whole: bool) {
+        if !self.clients.values().any(|own| own.is_window()) {
+            // Whoever comes is welcomed with all of it.
+            self.told.clear();
+            return;
+        }
+        let now = self.stands();
+        let is_new = |own: &&AddonState| self.told.get(&own.package.id) != Some(*own);
+        let changed: Vec<AddonState> = now.values().filter(is_new).cloned().collect();
+        self.told = now;
+        let is_told_whole = |own: &Peer| is_whole || own.speaks < SPEAKS;
+        let windows = || self.clients.iter().filter(|(_, own)| own.is_window());
+        if windows().any(|(_, own)| is_told_whole(own)) {
+            let whole = FromHost::Addons(self.states());
+            windows()
+                .filter(|(_, own)| is_told_whole(own))
+                .for_each(|(&client, _)| self.send(client, &whole));
+        }
+        if !is_whole && !changed.is_empty() {
+            let changed = FromHost::Stand(changed);
+            windows()
+                .filter(|(_, own)| !is_told_whole(own))
+                .for_each(|(&client, _)| self.send(client, &changed));
         }
     }
 
@@ -337,8 +404,23 @@ impl Core {
     fn states(&self) -> Vec<AddonState> {
         let language = &self.parts.shared.language;
         let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
-        let state = |own: &Own| AddonState {
-            package: own.package.in_language(&language),
+        let state = |own: &Own| self.state(own, own.package.in_language(&language));
+        let mut states: Vec<AddonState> = self.addons.values().map(state).collect();
+        states.sort_by_key(|state| state.package.name.to_lowercase());
+        states
+    }
+
+    /// How each stands, with nothing of its package but the id.
+    fn stands(&self) -> BTreeMap<String, AddonState> {
+        let without = |own: &Own| Package { id: own.package.id.clone(), ..Package::default() };
+        let each = self.addons.iter();
+        each.map(|(id, own)| (id.clone(), self.state(own, without(own)))).collect()
+    }
+
+    /// How it stands, with `package` as its package.
+    fn state(&self, own: &Own, package: Package) -> AddonState {
+        AddonState {
+            package,
             folder: own.found.folder.display().to_string(),
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),
@@ -351,10 +433,7 @@ impl Core {
             cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
             is_ours: own.found.is_ours,
             storage: self.stores_as(&own.package.id),
-        };
-        let mut states: Vec<AddonState> = self.addons.values().map(state).collect();
-        states.sort_by_key(|state| state.package.name.to_lowercase());
-        states
+        }
     }
 
     /// Its condition, or what it lacks: an interface no add-on that is on provides.

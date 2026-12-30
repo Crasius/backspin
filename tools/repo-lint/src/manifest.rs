@@ -27,6 +27,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("backspin-words", &[], &[]),
     ("bsp-i18n", &["backspin-words"], &[]),
     ("bsp-model", &[], &[]),
+    // How a program behaves beside a game: the recorder, its workers and the add-on host.
+    ("bsp-process", &[], &[]),
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
@@ -113,6 +115,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-games",
             "bsp-engine",
             "bsp-input",
+            "bsp-process",
         ],
         // Its tests play the whole line: a real host, a real module, a real video.
         &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
@@ -137,6 +140,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
+            "bsp-process",
             "bsp-cloud",
             "bsp-media",
             "bsp-decode",
@@ -155,6 +159,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-input",
             "bsp-ipc",
             "bsp-model",
+            "bsp-process",
             "bsp-storage",
             "bsp-store",
             "bsp-studio",

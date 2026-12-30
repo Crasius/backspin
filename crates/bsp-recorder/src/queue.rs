@@ -13,7 +13,7 @@
 //! Bound and overflow policy (our own limits, RS-ENG-03):
 //! - At most [`CAPACITY`] messages; pipeline results (`ClipSaved`, `CommandFailed`,
 //!   `GameRemembered`, `IntegrationsChanged`), a running-programs list, a codec test's steps (a
-//!   lost end would leave the test running for ever) and the user's presence
+//!   lost end would leave the test running for ever), an app that left and the user's presence
 //!   changes (sleep, resume, lock, unlock) may also use [`RESERVE`] more slots, so a saved clip, a newly found game, an
 //!   integration list or a lock is not lost to a burst of input. The engine sends a list only
 //!   when it changed, so a lost one would stay stale until the next change; Windows sends a lock
@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use bsp_ipc::{ClientId, Command, RunningProgram};
+use bsp_ipc::{ClientId, Command, FromClient, RunningProgram};
 use bsp_model::control::{AnalogKeyboard, PipelineEvent, PipelineSink};
 use bsp_model::game::GameId;
 use bsp_model::ids::RecordingId;
@@ -66,6 +66,8 @@ pub enum ControlMsg {
         command: Command,
         at: Timestamp,
     },
+    /// An app closed its connection; its commands came before.
+    Left(ClientId),
     /// A hotkey press or a tray menu choice; `at` is the moment of the press or click.
     Action {
         action: HotkeyAction,
@@ -122,7 +124,8 @@ impl ControlMsg {
                     | PipelineEvent::CommandFailed { .. }
                     | PipelineEvent::GameRemembered(_)
                     | PipelineEvent::IntegrationsChanged(_)
-            ) | Self::Presence(_)
+            ) | Self::Left(_)
+                | Self::Presence(_)
                 | Self::RunningPrograms(_)
                 | Self::CodecTest(_)
         )
@@ -235,15 +238,21 @@ impl ControlQueue {
         })
     }
 
-    /// The `bsp-ipc` command callback: stamps each command with its arrival time and queues it.
+    /// The `bsp-ipc` callback: stamps each command with its arrival time and queues it, and after
+    /// the last one that its app left.
     pub fn ipc_forwarder(
         &self,
         clock: Arc<dyn Clock>,
-    ) -> impl FnMut(ClientId, Command) + Send + 'static {
+    ) -> impl FnMut(ClientId, FromClient<Command>) + Send + 'static {
         let queue = self.clone();
-        move |client, command| {
-            let at = clock.now();
-            if let Err(dropped) = queue.push(ControlMsg::Ipc { client, command, at }) {
+        move |client, heard| {
+            let message = match heard {
+                FromClient::Command(command) => {
+                    ControlMsg::Ipc { client, command, at: clock.now() }
+                }
+                FromClient::Gone => ControlMsg::Left(client),
+            };
+            if let Err(dropped) = queue.push(message) {
                 tracing::warn!(?dropped, "the control queue is full; an app command was dropped");
             }
         }

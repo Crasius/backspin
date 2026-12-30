@@ -183,7 +183,7 @@ fn what_an_entry_of_the_tray_says_comes_to_the_tray_without_a_window() {
     place.package("game", &talks_at_the_tray().made(), None);
     let _host = place.host(Limits::default(), Seams::default());
     let recorder = place.app(Who::Recorder);
-    recorder.switch("game", true);
+    recorder.send(ToHost::Switch { addon: "game".to_owned(), is_on: true });
     pick_at_the_tray(&recorder);
     let say = || {
         recorder.until(|notice| match notice {
@@ -211,9 +211,12 @@ fn what_an_entry_of_the_tray_says_comes_to_the_window_that_is_open() {
         }
         _ => None,
     });
+    app.until(|notice| matches!(notice, FromHost::Failed { .. }).then_some(()));
+    // The answer to a question it asks now comes after whatever the tray was told.
+    hear(&recorder, 1, "nobody's");
     let is_said_too = recorder.until(|notice| match notice {
         FromHost::Say { .. } => Some(true),
-        FromHost::Failed { .. } => Some(false),
+        FromHost::Step { answer: Some(_), .. } => Some(false),
         _ => None,
     });
     assert!(!is_said_too, "the tray says it too");

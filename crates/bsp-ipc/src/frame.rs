@@ -6,7 +6,7 @@
 //! with its health list or a device list, is a few KB, so a larger length means a broken or
 //! hostile peer. The host's pipe carries whole views and takes more ([`Body::most`]). The decoder
 //! buffers at most one frame, so a peer that announces a large frame and trickles it in cannot
-//! grow our memory beyond that.
+//! grow our memory beyond that; at rest it keeps no more than [`KEPT`].
 //!
 //! Errors are typed: [`FrameError::Oversize`] breaks the stream (nothing after it can be trusted
 //! to start at a frame boundary), so the connection closes; [`FrameError::Garbage`] is one
@@ -24,6 +24,9 @@ pub const MAX_FRAME: usize = 1 << 20;
 pub const MAX_CONTRACT_FRAME: usize = 64 << 20;
 
 const LEN_BYTES: usize = 4;
+/// The room a decoder keeps between two frames; what a larger one needed goes with it (our own
+/// number, far over any message that comes often).
+const KEPT: usize = 64 << 10;
 
 /// How a pipe's messages are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,7 +52,7 @@ impl Body {
                 serde_json::to_writer(frame, message).map_err(|e| FrameError::Encode(e.to_string()))
             }
             Self::Contract => {
-                frame.extend_from_slice(&backspin_contract::encode(message));
+                *frame = backspin_contract::encode_after(std::mem::take(frame), message);
                 Ok(())
             }
         }
@@ -137,6 +140,9 @@ impl FrameDecoder {
         };
         let message = self.kind.read(bytes);
         self.buf.drain(..end);
+        if self.buf.is_empty() && self.buf.capacity() > KEPT {
+            self.buf = Vec::new();
+        }
         message.map(Some)
     }
 

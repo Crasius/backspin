@@ -10,13 +10,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::{ClipId, Span, Time};
-use backspin_contract::link::{About, Condition, FromHost, GAME_INTERFACE, ToHost, Who};
+use backspin_contract::link::{
+    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ToHost, Who,
+};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, SignIn, Target};
-use backspin_contract::package::{Permission, Setup, Wish};
+use backspin_contract::package::{Package, Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::view::{Kind, Node, TextStyle, Tone, Value};
 use backspin_contract::{Blob, CONTRACT, encode};
+use bsp_host::manners::Stance;
 use bsp_host::{Host, MediaWork, Seams, Work};
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
@@ -445,6 +448,79 @@ fn an_add_on_nobody_looks_at_rests_once_nothing_of_it_is_open() {
     app.shown(2);
 }
 
+/// Regression: every start, rest and changed setting sent the packages of all add-ons, some 180 KB,
+/// to every client, the recorder among them, which has no use for one.
+///
+/// A window hears how the one add-on stands. The user's word is answered also where it changes
+/// nothing, since the window waits for it; and a client that does not know the word gets the list.
+#[test]
+fn a_switch_tells_a_window_of_one_add_on_an_older_one_of_all_and_the_recorder_nothing() {
+    let place = Place::new("stand");
+    for id in ["one", "other"] {
+        place.package(id, &answers(&setup(), 1), Some(setup()));
+    }
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    let older = place.older_tool();
+    let welcomed = |app: &App| match app.notices.recv().unwrap() {
+        FromHost::Welcome { addons, .. } => addons.len(),
+        other => panic!("{other:?} came first"),
+    };
+    assert_eq!([&app, &older, &recorder].map(welcomed), [2, 2, 0]);
+
+    // The second word changes nothing, and both may be done in one turn.
+    app.send(ToHost::Switch { addon: "one".to_owned(), is_on: true });
+    app.send(ToHost::Switch { addon: "one".to_owned(), is_on: false });
+    let last = |app: &App| {
+        let is_off = |own: &AddonState| own.package.id == "one" && !own.is_on;
+        loop {
+            match app.notices.recv().unwrap() {
+                FromHost::Stand(own) if own.iter().any(is_off) => return (true, own),
+                FromHost::Addons(own) if own.iter().any(is_off) => return (false, own),
+                _ => {}
+            }
+        }
+    };
+    let (is_short, own) = last(&app);
+    assert!(is_short && own.len() == 1, "the other one is as it was: {own:?}");
+    let alone = Package { id: "one".to_owned(), ..Package::default() };
+    assert_eq!(own[0].package, alone, "its package is the window's already");
+    let (is_short, all) = last(&older);
+    assert!(!is_short && all.len() == 2);
+    app.send(ToHost::Switch { addon: "one".to_owned(), is_on: false });
+    assert!(last(&app).0, "it was off already, and the window waits for the word");
+
+    // The recorder's next word is the answer to its own.
+    let (game, data) = ("nobody's".to_owned(), Blob::default());
+    recorder.send(ToHost::Heard { ask: 5, game, data });
+    let next = recorder.notices.recv().unwrap();
+    assert!(matches!(next, FromHost::Step { answer: Some(_), .. }), "{next:?}");
+}
+
+/// A game begins and ends, a window comes and goes: the program behaves by it at once, and the end
+/// of the recorder is the end of its games.
+#[test]
+fn the_program_goes_behind_a_game_and_comes_forward_for_a_window() {
+    let place = Place::new("stance");
+    let (says, said) = channel();
+    let behave = Box::new(move |stance| says.send(stance).unwrap());
+    let _host = place.host(Limits::default(), Seams { behave, ..Seams::default() });
+    let app = place.app(Who::App);
+    assert_eq!(said.recv().unwrap(), Stance::Seen);
+    let recorder = place.app(Who::Recorder);
+    recorder.send(ToHost::Running(vec![run(1, 0)]));
+    assert_eq!(said.recv().unwrap(), Stance::BesideGame);
+    // It was closed: only its last clips are written.
+    recorder.send(ToHost::Running(vec![run(1, 99)]));
+    assert_eq!(said.recv().unwrap(), Stance::Seen);
+    recorder.send(ToHost::Running(vec![run(2, 0)]));
+    assert_eq!(said.recv().unwrap(), Stance::BesideGame);
+    drop(recorder);
+    assert_eq!(said.recv().unwrap(), Stance::Seen);
+    drop(app);
+    assert_eq!(said.recv().unwrap(), Stance::Unseen);
+}
+
 #[test]
 fn a_view_of_a_long_list_gets_the_clip_that_changed_alone() {
     let place = Place::new("update");
@@ -772,6 +848,6 @@ fn a_host_of_an_older_contract_ends_when_a_newer_program_comes() {
     let place = Place::new("contract");
     let host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
-    app.send(ToHost::Hello { who: Who::App, contract: CONTRACT + 1 });
+    app.send(ToHost::Hello { who: Who::App, contract: CONTRACT + 1, speaks: SPEAKS });
     host.wait();
 }

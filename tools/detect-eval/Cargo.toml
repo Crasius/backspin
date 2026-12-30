@@ -15,8 +15,13 @@ bsp-model.workspace = true
 bsp-detect.workspace = true
 # The games' shipped HUD profiles, by game id and language.
 bsp-games = { workspace = true, features = ["from-crates"] }
+# A game's own code, for a profile whose numbers it gives their meaning.
+bsp-integration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 image.workspace = true
 # The ffmpeg child process: no console window, killed with this process (rule desktop, Processes).
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+bsp-detect = { workspace = true, features = ["test-support"] }

@@ -394,8 +394,8 @@ impl Editor {
             // What add-ons have in the player is laid out and takes its keys first, then their parts
             // of the details, then the app its own.
             let laid = self.lay_out(ui, (&places, lanes), tick, (&here, painter.as_mut()));
-            if let Some(places) = at_host {
-                viewer::added::take_keys(self, &ctx, (&here, laid.has_details), places);
+            if let Some(painter) = painter.as_mut() {
+                viewer::added::take_keys(self, ui, (&here, laid.details), painter);
             }
             act::take_keys(self, &ctx);
             self.sliders.clear();

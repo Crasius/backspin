@@ -48,6 +48,8 @@ impl From<Picks> for Vec<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use serde_json::json;
 
     use super::super::UiState;
@@ -68,7 +70,7 @@ mod tests {
         let areas: Vec<&str> = state.areas.in_force.iter().map(|own| own.area.as_str()).collect();
         assert_eq!(areas, ["backspin/player"]);
 
-        state.keep_areas(&[]);
+        state.keep_areas(&[], &BTreeMap::new());
         let saved = serde_json::to_value(&state).unwrap();
         assert_eq!(saved["areas"], json!([newer, broken, "what is this"]));
         assert_eq!(serde_json::from_value::<UiState>(saved).unwrap(), state);

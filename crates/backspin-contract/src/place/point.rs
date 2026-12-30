@@ -27,6 +27,9 @@ pub const ALL_ELEMENTS: usize = 10_000;
 /// The most points an add-on reads at once; the same point about something else is another one.
 pub const OPEN: usize = 64;
 
+/// The most points that are read one for the other: who gives to one reads the next for it.
+pub const CHAIN: usize = 8;
+
 /// A point, as those who give and those who read it were built.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Point {
@@ -63,6 +66,15 @@ impl Point {
             )
         })
     }
+}
+
+/// What somebody gives while they read another point for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Within {
+    /// The name of the point it is given to.
+    pub point: String,
+    /// What it is about there.
+    pub about: Blob,
 }
 
 /// What one contribution of an add-on gives to a point.

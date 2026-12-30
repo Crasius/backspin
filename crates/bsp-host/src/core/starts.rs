@@ -232,10 +232,10 @@ impl Core {
                 self.send(client, &FromHost::Resting(own));
             }
         }
-        self.gives_no_more(id, !is_paused);
         if is_paused {
-            return;
+            return self.gives_no_more(id);
         }
+        self.gives_again(id);
         for event in left {
             self.wake(id, event);
         }

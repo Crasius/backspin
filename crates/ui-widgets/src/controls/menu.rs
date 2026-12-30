@@ -25,11 +25,14 @@
 //! it moves inside the triangle from that item to the sub menu's near side (`layout`), they neither
 //! light up nor open anything; one that rests there for [`PATIENCE`] means the item under it.
 //!
-//! **An open menu never moves**: it keeps the corner it opened at, and it grows with words that
-//! come later but never shrinks, so what the pointer is on stays under it. An open sub menu belongs
-//! to its item's words and stays with them. Which entries there are is the caller's to keep while
-//! the menu is open. A menu that opens under a pointer that rests opens nothing beside it until the
-//! pointer moves.
+//! **An open menu never moves**: it keeps the place and the size it opened with, so what the pointer
+//! is on stays under it. Words that come later and are longer are cut with an ellipsis and whole in
+//! the tooltip. An open sub menu belongs to its item's words and stays with them. Which entries
+//! there are is the caller's to keep while the menu is open. A menu that opens under a pointer that
+//! rests opens nothing beside it until the pointer moves.
+//!
+//! **A menu higher than the window scrolls**, and so does one that got more entries than it opened
+//! with; the arrow keys bring the item they go to into sight.
 //!
 //! **Values and digits** (the export menu): an item can carry two value columns
 //! ([`Entry::columns`], what a preset makes of this clip) and a digit ([`Entry::digit`]) drawn as a
@@ -351,7 +354,8 @@ fn draw_all<'m, 'a>(
             _ => open.subs.truncate(depth),
         }
         let shape = measure(ui, menu);
-        let size = layout::size(&shape);
+        let needed = layout::size(&shape);
+        let size = layout::within(needed, window);
         // The sub menu this one is, and the one it is in.
         let own = depth.checked_sub(1).and_then(|at| Some((open.subs.get_mut(at)?, all.get(at)?)));
         let (placed, first) = match own {
@@ -361,13 +365,13 @@ fn draw_all<'m, 'a>(
             }
             None => (&mut open.rect, layout::place(open.anchor, size, window)),
         };
-        let rect = layout::grown(placed.unwrap_or(first), size, window);
-        *placed = Some(rect);
+        let rect = layout::kept(*placed.get_or_insert(first), window);
         let panel_of = Panel {
             id,
             rect,
             menu,
-            slots: layout::slots(&shape.rows, shape.has_icons),
+            height: needed.y,
+            slots: layout::fitted(&shape, needed.x, rect.width()),
             lit: entry,
             focus: if entry.is_none() { open.focus } else { None },
             is_crossed: crossed == Some(depth),

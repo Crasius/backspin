@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ShownWall, ToHost, Who,
+    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ShownWall, ToHost, Who, Whose,
 };
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, SignIn, Target};
@@ -779,7 +779,7 @@ fn a_loop_that_one_click_began_waits_for_the_end_of_the_game() {
     click(&app, "own");
     app.until(|notice| matches!(notice, FromHost::Log { .. }).then_some(()));
     let (addon, contribution) = ("own".to_owned(), "page".to_owned());
-    app.send(ToHost::Run { addon, contribution, about: About::None });
+    app.send(ToHost::Run(Whose { addon, contribution, ..Whose::default() }));
 
     // One video at a time: had the first begun, this one would come after it.
     assert_eq!(begins.recv().unwrap(), ClipId(2), "it waits, and a click does not");

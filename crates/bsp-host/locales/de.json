@@ -1,4 +1,7 @@
 {
+  "pick": {
+    "gone": "Das hatte sich inzwischen geändert. Versuch es noch einmal."
+  },
   "clip": {
     "gone": "Den Clip gibt es nicht mehr",
     "not_here": "Das Video des Clips ist nicht auf diesem PC",

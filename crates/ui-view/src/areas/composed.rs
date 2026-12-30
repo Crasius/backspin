@@ -12,7 +12,7 @@
 //!   is known once the regions in it are filled ([`There`]): the original may stand in one that
 //!   somebody replaced.
 //! - **"More" opens what was found out for it**: what is left out is composed as if it stood there,
-//!   and that is what the user reads and gets.
+//!   and that is what the user reads and gets, or why it is not shown.
 //! - **Who stands beside what is there** follows it, one below the other, unless the add-on whose
 //!   place it is, or the one that shows it its own way, puts them elsewhere ([`Arranged`]).
 
@@ -23,12 +23,13 @@ use backspin_contract::area::is_inside;
 use backspin_contract::link::About;
 use backspin_contract::place::Content;
 use backspin_contract::view::{Kind, Node};
+use bsp_view::Size;
 use egui::Ui;
 
-use super::arranged::{Arranged, Says};
+use super::arranged::{Arranged, Arranger, Says, Shown, Who, own_parts};
 use super::nest::Nest;
 use super::walk::There;
-use super::{At, Spot, Surface, more};
+use super::{At, Spot, Surface, more, region};
 use crate::limits::Refused;
 use crate::painter::Painter;
 use crate::places::{Added, Here, Places, Seen, Standing};
@@ -77,21 +78,51 @@ impl Level {
     pub const fn is_resting(&self) -> bool {
         self.seen.since.is_some()
     }
+
+    /// The same with nothing but this `part` of its view, which remembers what the whole does.
+    fn with(&self, mut part: Node) -> Self {
+        if let Some(root) = self.node() {
+            part.look.lives.clone_from(&root.look.lives);
+        }
+        let has_original = part.holds_original();
+        let (added, nest) = (Rc::clone(&self.added), self.nest.clone());
+        let Seen { about, size, since, .. } = &self.seen;
+        let content = Rc::new(Content::View(part));
+        let seen = Seen { content, about: about.clone(), size: *size, since: *since };
+        Self { added, seen, nest, has_original, put: RefCell::default() }
+    }
 }
 
-/// Something other add-ons have in an area that a replacement put nowhere.
+/// Something in an area that a replacement shows nowhere: what other add-ons have there, and a part
+/// of its own that it leaves out.
 pub(crate) struct LeftOut {
     pub added: Rc<Added>,
+    /// What the user knows it by.
+    pub title: String,
     /// The area it stands in, and what it is about there.
     pub area: String,
     pub about: About,
+    /// Which of the replacement's own parts it is.
+    pub part: Option<usize>,
     pub opens: Opens,
+}
+
+impl LeftOut {
+    /// What `added` has in an area.
+    fn of(added: &Rc<Added>, (area, about): (&str, &About), opens: Opens) -> Self {
+        let (title, area) = (added.contribution.title.clone(), area.to_owned());
+        Self { added: Rc::clone(added), title, area, about: about.clone(), part: None, opens }
+    }
 }
 
 /// Where the user sees something that was left out.
 pub(crate) enum Opens {
     /// Its view.
     Itself(Rc<Level>),
+    /// The part of the replacement, around what the whole of it stands instead of.
+    Part(Rc<Level>),
+    /// Nowhere: too much stands here already.
+    Refused,
     /// Its area, with everybody who stands there.
     Area(Rc<Composition>),
     /// The app's own area, as the app draws it.
@@ -205,6 +236,9 @@ impl Composition {
             let says = Says { by: by.added, root: by.root, node: by.node };
             own.arranged =
                 Arranged::of(ui, places, (at, &nest), &says, std::mem::take(&mut others));
+            if let Some(all) = &own.arranged {
+                There::nothing(surface, area).goes_on(ui, painter, (at, all), &by, width);
+            }
         }
         own.beside = others
             .into_iter()
@@ -215,7 +249,7 @@ impl Composition {
                 Some((added, shown))
             })
             .collect();
-        own.finds_the_rest(places, &At { nest: nest.over(), ..*at });
+        own.finds_the_rest(places, at);
         own
     }
 
@@ -232,45 +266,83 @@ impl Composition {
         let (places, area) = (painter.places, at.spot.area);
         let around = self.nest.clone();
         let before = around.taken();
-        let there = There::of(ui, painter, surface, (at, &level), width);
+        let mut there = There::of(ui, painter, surface, (at, &level), width);
         if !around.takes(at.id, level.seen.size) {
             return around.is_back_at(before);
         }
         let mut nest = around.deeper(level.seen.size.levels);
-        if there.has_added {
+        let place = level.node().and_then(|root| Some((root, added_in(root)?, there.added?)));
+        let mut all = None;
+        if let Some((root, node, wide)) = place {
             let held = surface.held(area).into_iter();
             let held = held.filter(|own| own.seen_in == SeenIn::Itself);
-            let all = others.iter().cloned().chain(held.map(|own| (own.added, own.about)));
-            self.arranged = arranged(ui, places, (at, &nest), &level, all.collect());
+            let whom = others.iter().cloned().chain(held.map(|own| (own.added, own.about)));
+            let says = Says { by: &level.added, root, node };
+            all = Arranged::of(ui, places, (at, &nest), &says, places.in_order(whom.collect()));
+            if let Some(all) = &all {
+                let by = arranger((at, &level), &says, &nest, width);
+                there.goes_on(ui, painter, (at, all), &by, wide);
+            }
         }
-        if !there.is_something() && self.arranged.is_none() {
+        if !there.is_something() {
             return around.is_back_at(before);
         }
-        if there.has_added {
+        if there.added.is_some() {
             places.moves(area);
             nest = nest.moved(area);
             others.clear();
-        }
-        if !there.has_original {
-            let apart = At { nest: around.over(), ..*at };
-            let mut left = left_out(ui, painter, surface, (&apart, &level), &there.areas);
-            let is_there = |added: &Added| self.arranged.as_ref().is_some_and(|all| all.has(added));
-            left.retain(|own| own.area != area || !is_there(&own.added));
-            self.left_out = left;
+        } else {
+            places.stays(area);
         }
         self.nest = nest;
-        self.instead = Some(Level { has_original: there.has_original, ..level });
+        let level = Level { has_original: there.has_original, ..level };
+        // A part of its own that it leaves out is found with all that is in it.
+        let parts = all.iter().flat_map(Arranged::left_out);
+        for part in parts.filter_map(|part| own_part(&level, part.who)) {
+            there.behind.holds(part);
+        }
+        if !(there.has_original || there.behind.has_original) {
+            let apart = At { nest: around.over(), ..*at };
+            let areas = [there.areas, there.behind.areas].concat();
+            let among = all.as_ref();
+            self.left_out = left_out(ui, painter, surface, (&apart, &level, among), &areas);
+        }
+        self.arranged = all;
+        self.instead = Some(level);
     }
 
-    /// Those whom the one who arranges them knows and put nowhere are found behind "More".
+    /// Those whom the user does not find where the add-on that arranges them put them are behind
+    /// "More", as they were found out for the place.
     fn finds_the_rest(&mut self, places: &Places, at: &At<'_>) {
         let area = at.spot.area;
-        for (added, about) in self.arranged.iter().flat_map(|own| &own.left_out) {
-            let at = at.leaves_out(area, about);
-            let Some(level) = Level::of(places, &at, added, &at.nest) else { continue };
-            let (added, area, about) = (Rc::clone(added), area.to_owned(), about.clone());
-            let opens = Opens::Itself(Rc::new(level));
-            self.left_out.push(LeftOut { added, area, about, opens });
+        let Some(arranged) = &self.arranged else { return };
+        for part in arranged.left_out() {
+            let (added, about, opens) = match part.who {
+                Who::Other(index) => {
+                    let Some((added, about, shown)) = arranged.other(places, at, index) else {
+                        continue;
+                    };
+                    let opens = match shown {
+                        Shown::View(level) => Opens::Itself(Rc::clone(level)),
+                        Shown::Refused(_) => Opens::Refused,
+                        Shown::Nothing => continue,
+                    };
+                    (added, about, opens)
+                }
+                Who::Own(_) => {
+                    let Some(level) = &self.instead else { continue };
+                    let Some(own) = own_part(level, part.who).cloned() else { continue };
+                    (&level.added, level.about(), Opens::Part(Rc::new(level.with(own))))
+                }
+            };
+            self.left_out.push(LeftOut {
+                added: Rc::clone(added),
+                title: part.title.clone(),
+                area: area.to_owned(),
+                about: about.clone(),
+                part: if let Who::Own(index) = part.who { Some(index) } else { None },
+                opens,
+            });
         }
     }
 
@@ -299,17 +371,33 @@ impl Composition {
     }
 }
 
-/// The others at the `Kind::Added` of `level`.
-fn arranged(
-    ui: &Ui,
-    places: &Places,
-    at: (&At<'_>, &Nest),
-    level: &Level,
-    others: Vec<(Rc<Added>, About)>,
-) -> Option<Arranged> {
-    let root = level.node()?;
-    let says = Says { by: &level.added, root, node: added_in(root)? };
-    Arranged::of(ui, places, at, &says, places.in_order(others))
+/// How the view of `level` draws what it makes of the others, where it stands at a place that is
+/// `width` wide.
+fn arranger<'l>(
+    (at, level): (&At<'_>, &'l Level),
+    says: &Says<'l>,
+    nest: &Nest,
+    width: f32,
+) -> Arranger<'l> {
+    let (root, node) = (says.root, says.node);
+    let own = at.id_of(level);
+    Arranger {
+        added: &level.added,
+        about: level.about(),
+        root,
+        node,
+        id: region::id_in((root, own), node).unwrap_or(own),
+        palette: at.now.palette,
+        nest: nest.clone(),
+        place: Size::new(width, f32::INFINITY),
+        is_resting: level.is_resting(),
+    }
+}
+
+/// The part of the view of `level` that stands among the others.
+fn own_part(level: &Level, who: Who) -> Option<&Node> {
+    let Who::Own(index) = who else { return None };
+    own_parts(added_in(level.node()?)?).nth(index)
 }
 
 /// The first [`Kind::Added`] in a view.
@@ -318,19 +406,24 @@ fn added_in(node: &Node) -> Option<&Node> {
 }
 
 /// What the replacement `level` put nowhere and somebody else stands in; it puts these `areas`
-/// somewhere. All of it is what the user would see there.
+/// somewhere, and those `among` whom it has the others of the area itself. All of it is what the user
+/// would see there.
 fn left_out(
     ui: &Ui,
     painter: &mut Painter<'_>,
     surface: &dyn Surface,
-    (at, level): (&At<'_>, &Level),
+    (at, level, among): (&At<'_>, &Level, Option<&Arranged>),
     areas: &[String],
 ) -> Vec<LeftOut> {
     let places = painter.places;
     let is_put = |name: &str| areas.iter().any(|own| own == name || is_inside(name, own));
     let is_other = |added: &Added| added.addon != level.added.addon;
     let by_an_older_way = |area: &str| -> Vec<LeftOut> {
-        let held = surface.held(area).into_iter().filter(|own| is_other(&own.added));
+        // Whoever arranges them asks them, or lets them wait behind a tab.
+        let is_there =
+            |own: &Added| area == at.spot.area && among.is_some_and(|among| among.has(own));
+        let held = surface.held(area).into_iter();
+        let held = held.filter(|own| is_other(&own.added) && !is_there(&own.added));
         let left_out = |own: Held| {
             let Held { added, about, seen_in } = own;
             let opens = match seen_in {
@@ -340,7 +433,7 @@ fn left_out(
                     Opens::Itself(Rc::new(Level::of(places, &at, &added, &at.nest)?))
                 }
             };
-            Some(LeftOut { added, area: area.to_owned(), about, opens })
+            Some(LeftOut::of(&added, (area, &about), opens))
         };
         held.filter_map(left_out).collect()
     };
@@ -357,13 +450,12 @@ fn left_out(
         let all = Composition::of(ui, painter, surface, (&at, &here), more::width(ui));
         let in_it = all.around.iter().chain(&all.instead);
         let in_it = in_it.map(|own| (&own.added, Opens::Area(Rc::clone(&all))));
-        let beside = all.beside.iter().filter_map(|(added, shown)| {
-            shown.as_ref().ok().map(|level| (added, Opens::Itself(Rc::clone(level))))
+        let beside = all.beside.iter().map(|(added, shown)| match shown {
+            Ok(level) => (added, Opens::Itself(Rc::clone(level))),
+            Err(_) => (added, Opens::Refused),
         });
-        for (added, opens) in in_it.chain(beside).filter(|(added, _)| is_other(added)) {
-            let (added, area, about) = (Rc::clone(added), name.clone(), about.clone());
-            left.push(LeftOut { added, area, about, opens });
-        }
+        let in_it = in_it.chain(beside).filter(|(added, _)| is_other(added));
+        left.extend(in_it.map(|(added, opens)| LeftOut::of(added, (&name, &about), opens)));
     }
     left
 }

@@ -108,6 +108,17 @@ impl Group {
         self.0.iter().map(|step| step.key.as_str()).collect::<Vec<_>>().join("/")
     }
 
+    /// The way on to it for what stands in `outer` already: none where it is that one, and all of
+    /// it where it lies elsewhere.
+    pub fn below(&self, outer: Option<&Self>) -> Option<Self> {
+        let steps = outer.map_or(&[][..], |outer| &outer.0);
+        let is_same =
+            |(own, outer): (&Step, &Step)| (&own.key, own.is_own) == (&outer.key, outer.is_own);
+        let is_in = self.0.len() >= steps.len() && self.0.iter().zip(steps).all(is_same);
+        let below = if is_in { self.0.get(steps.len()..)? } else { &self.0 };
+        (!below.is_empty()).then(|| Self(below.to_vec()))
+    }
+
     /// Why nothing can stand in it.
     pub fn problem(&self) -> Option<String> {
         let path = self.path();
@@ -165,6 +176,21 @@ mod tests {
         assert!(problem(&[step("My Friends", "Friends")]).unwrap().contains("small letters"));
         let deep = vec![step("a", "A"); DEPTH + 1];
         assert_eq!(problem(&deep).unwrap(), "the group `a/a/a/a/a` is more than 4 deep");
+    }
+
+    #[test]
+    fn the_way_on_starts_where_the_groups_part() {
+        let [uploads, backups, share] =
+            [step("uploads", ""), step("backups", "Backups"), step("share", "")];
+        let below = Group(vec![uploads.clone(), backups.clone()]);
+        let own = Group(vec![uploads.clone()]);
+        assert_eq!(below.below(None), Some(below.clone()));
+        assert_eq!(below.below(Some(&own)), Some(Group(vec![backups])));
+        assert_eq!(below.below(Some(&below)), None, "it stands there already");
+        assert_eq!(own.below(Some(&below)), Some(own.clone()), "above it is elsewhere");
+        assert_eq!(own.below(Some(&Group(vec![share]))), Some(own.clone()));
+        let of_its_own = Group(vec![Step { is_own: true, ..uploads }]);
+        assert_eq!(of_its_own.below(Some(&own)).as_ref(), Some(&of_its_own), "another one's word");
     }
 
     #[test]

@@ -23,7 +23,7 @@ use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_view::Added;
-use ui_view::menu::Choice;
+use ui_view::menu::{Choice, Rests};
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::elide;
 
@@ -106,7 +106,7 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
         node.set_label(text.as_str());
     });
     if let (Some((choice, owner)), Some(target)) = (picked, &target) {
-        menu::choose(target.places, &choice, owner);
+        menu::choose((target.places, page.model), &choice, owner);
     }
     if star {
         favourite(page, chosen, !is_all_starred);
@@ -128,7 +128,8 @@ fn added(ui: &mut Ui, target: &Target<'_>) -> Option<(Choice, (Rect, Option<Id>)
     for row in own::rows(&all, |_| true).into_iter().rev() {
         let (choice, button) = match &row {
             Row::One { what, .. } => {
-                let button = button(ui, &what.contribution, target.clips.len());
+                let own = &what.contribution;
+                let button = button(ui, (own, &target.rests_in_bar(own)), target.clips.len());
                 (button.clicked().then(|| target.choice(what)), button)
             }
             Row::Group { word, icon, rows, .. } => {
@@ -141,8 +142,12 @@ fn added(ui: &mut Ui, target: &Target<'_>) -> Option<(Choice, (Rect, Option<Id>)
     picked
 }
 
-/// The button of `own` for a selection of `count` clips.
-fn button(ui: &mut Ui, contribution: &Contribution, count: usize) -> egui::Response {
+/// The button of a contribution for a selection of `count` clips, resting as its line would.
+fn button(
+    ui: &mut Ui,
+    (contribution, rests): (&Contribution, &Rests),
+    count: usize,
+) -> egui::Response {
     let words = contribution.on_selection.clone().unwrap_or_default();
     let name = match count {
         1 => words.name_of_one.clone(),
@@ -150,5 +155,10 @@ fn button(ui: &mut Ui, contribution: &Contribution, count: usize) -> egui::Respo
     };
     let name = if name.is_empty() { &words.label } else { &name };
     let button = Button::secondary(&words.label).tooltip(&words.hint).head();
-    own::with_icon(button, contribution.icon.as_ref()).named(name).show(ui)
+    let button = own::with_icon(button, contribution.icon.as_ref()).named(name);
+    let button = ui.add_enabled_ui(*rests == Rests::No, |ui| button.show(ui)).inner;
+    match rests {
+        Rests::Because(why) => button.on_disabled_hover_text(why),
+        _ => button,
+    }
 }

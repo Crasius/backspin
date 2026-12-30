@@ -7,7 +7,7 @@ use backspin_contract::Blob;
 use backspin_contract::link::{AddonState, ToHost};
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Contribution, Place, Stands};
-use backspin_contract::view::{Kind, Node};
+use backspin_contract::view::{Arrange, Arranged, Kind, Node};
 use egui::accesskit::Role;
 use egui::{Key, Rect};
 use egui_kittest::kittest::Queryable;
@@ -116,6 +116,43 @@ fn the_player_the_user_switched_on_stays_theirs_after_a_restart() {
     switch(&mut stage, "coach", false);
     assert!(!says(&stage, "coach") && !says(&stage, "rival"), "everything as in Backspin");
     assert_eq!(stage.harness.state().ui_state.areas.in_force, [], "nobody has an area any more");
+}
+
+/// Regression: the pick of a tab lay in the bounded cache of what views showed last.
+#[test]
+fn a_tab_the_user_picked_is_theirs_after_a_restart() {
+    let mut league = with("league", vec![Contribution::new("page", Place::Page, "Match")]);
+    league.package.setup.regions = vec!["match".to_owned()];
+    let guest = |id: &str, title: &str| {
+        let own = stands("own", Stands::Beside, "league/match");
+        with(id, vec![Contribution { title: title.to_owned(), ..own }])
+    };
+    let mut all = vec![league, guest("notes", "Notes"), guest("tips", "Tips")];
+    for own in &mut all {
+        own.is_on = true;
+    }
+    let how = Arranged { how: Arrange::Tabs, ..Arranged::default() };
+    let name = "league/match".to_owned();
+    let region = Kind::Region { name, subject: Blob::default() };
+    let region = Node { children: vec![Kind::Arranged(how).into()], ..region.into() };
+    let host = FakeHost::new(all)
+        .with_view("league/page", region)
+        .with_view("notes/own", words("Ward the river"))
+        .with_view("tips/own", words("Buy boots"));
+    let mut stage = start("areas-tab", &host, &UiState::default());
+    click(&mut stage, Role::Tab, "Match");
+    let has = |stage: &Stage, words: &str| stage.harness.query_by_label(words).is_some();
+    assert!(has(&stage, "Ward the river") && !has(&stage, "Buy boots"));
+    click(&mut stage, Role::Tab, "Tips");
+    assert!(has(&stage, "Buy boots"));
+
+    let world = stage.into_world();
+    let mut parts = world.parts();
+    parts.host = host.parts();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    click(&mut stage, Role::Tab, "Match");
+    assert!(has(&stage, "Buy boots") && !has(&stage, "Ward the river"), "the choice was kept");
 }
 
 /// A page is as high as it is with everybody in it, and scrolls so.

@@ -190,7 +190,7 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
         Wanted::Op(Op::Sheet { id, title, is_popup, .. }) => {
             let contribution = Contribution::new(id, Place::Sheet, title.clone());
             let addon_name = name_of(app, &asked.addon);
-            let added = Added { addon: asked.addon, addon_name, contribution };
+            let added = Added { addon: asked.addon, addon_name, stamp: 0, contribution };
             let at = is_popup.then(|| app.host.places.picked().unwrap_or_else(|| at_hand(ctx)));
             app.host.asks.sheets.push(Sheet { ask, title, at, added });
         }

@@ -10,6 +10,7 @@
 //! - `views`: a picked game's heads over the wall and a group's own heading.
 //! - `tools`: how the picked game is grouped, and the add-ons' buttons over the wall.
 //! - `menu`: the entries in the clip menu and in the menu of a day or a group.
+//! - `keys`: the keys of the entries in a clip's menu, while it is closed.
 //! - `buttons`: those over the wall and in the bar of a selection, and a group of them.
 //!
 //! The groups' order is `crate::logic::groups`, their places `super::layout`.
@@ -17,6 +18,7 @@
 pub(super) mod buttons;
 pub(super) mod cards;
 pub(super) mod heading;
+pub(super) mod keys;
 pub(super) mod menu;
 pub(super) mod rail;
 pub(super) mod scope;

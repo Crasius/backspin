@@ -295,11 +295,18 @@ impl Desk {
     /// Reads the list when it is not held. Nobody has to hear of it: who has seen a clip was told of
     /// every change since.
     pub(crate) fn load(&mut self) {
+        if self.followed.is_none() {
+            self.learn_games();
+        }
+        self.load_clips();
+    }
+
+    /// The same where the games are this process's own already.
+    pub(crate) fn load_clips(&mut self) {
         if !self.is_let_go() {
             return;
         }
         if self.followed.is_none() {
-            self.learn_games();
             let library = self.looked_at();
             self.follow(library);
         }

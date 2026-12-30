@@ -5,7 +5,7 @@
 
 mod support;
 
-use backspin_contract::link::{About, FromHost, GAME_ASK, GAME_INTERFACE, ToHost, Who};
+use backspin_contract::link::{About, FromHost, GAME_ASK, GAME_INTERFACE, ToHost, Who, Whose};
 use backspin_contract::message::{FromAddon, GameRun, RunId, Ticket, ViewId};
 use backspin_contract::op::{FaultKind, Op, RecorderOp};
 use backspin_contract::package::{Permission, Setup, Wish};
@@ -172,7 +172,7 @@ fn talks_at_the_tray() -> Module {
 
 fn pick_at_the_tray(recorder: &App) {
     let (addon, contribution) = ("game".to_owned(), "go".to_owned());
-    recorder.send(ToHost::Run { addon, contribution, about: About::None });
+    recorder.send(ToHost::Run(Whose { addon, contribution, ..Whose::default() }));
 }
 
 /// The user picks an entry of the tray menu while no window of Backspin is open: what the add-on
@@ -220,4 +220,22 @@ fn what_an_entry_of_the_tray_says_comes_to_the_window_that_is_open() {
         _ => None,
     });
     assert!(!is_said_too, "the tray says it too");
+}
+
+/// The menu stood open while the add-on was replaced.
+#[test]
+fn an_entry_of_the_tray_that_is_another_one_by_now_runs_nothing_and_says_so() {
+    let place = Place::new("tray-stale");
+    place.package("game", &talks_at_the_tray().made(), None);
+    let _host = place.host(Limits::default(), Seams::default());
+    let recorder = place.app(Who::Recorder);
+    recorder.send(ToHost::Switch { addon: "game".to_owned(), is_on: true });
+    let (addon, contribution) = ("game".to_owned(), "go".to_owned());
+    recorder.send(ToHost::Run(Whose { addon, stamp: 1, contribution, ..Whose::default() }));
+    let said = recorder.until(|notice| match notice {
+        FromHost::Say { from, text, is_warning } => Some((from, text, is_warning)),
+        _ => None,
+    });
+    let gone = "This had changed meanwhile. Try it again.".to_owned();
+    assert_eq!(said, ("game".to_owned(), gone, true));
 }

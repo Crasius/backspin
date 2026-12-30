@@ -29,7 +29,7 @@ use std::rc::Rc;
 use backspin::Addon;
 use backspin::test::Bare;
 use backspin_contract::clip::{ClipId, Time};
-use backspin_contract::link::{About, AddonState, Condition, FromHost, ShownWall, ToHost};
+use backspin_contract::link::{About, AddonState, Condition, FromHost, ShownWall, ToHost, Whose};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, ClipOp, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::package::Package;
@@ -39,7 +39,7 @@ use backspin_contract::view::Icon;
 use backspin_contract::{Blob, answer, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
-use bsp_host::testing::{Asked, Clips, Kept, Points, Step, guests};
+use bsp_host::testing::{Asked, Clips, Kept, Points, Step, guests, is_for_a_point};
 use bsp_store::AppPaths;
 use ui_view::{Link, Places};
 
@@ -72,8 +72,6 @@ struct Inner {
     plays: RefCell<Option<Plays>>,
     /// The points add-ons read, each by the add-on and its ticket.
     points: RefCell<Points<(String, Ticket)>>,
-    /// The number of the last view that was asked for one.
-    asked_for_points: Cell<u64>,
     went_out: RefCell<Vec<Op>>,
     /// What add-ons answered a call of the host.
     returned: RefCell<Vec<Result<Blob, Fault>>>,
@@ -86,8 +84,6 @@ pub type Outside = dyn Fn(&Op) -> Option<Result<Blob, Fault>>;
 
 /// The view a storage says with where its clips go; those of the app count from one.
 const STORAGE: ViewId = ViewId(0);
-/// The numbers of the views that are asked for a point begin here.
-const FOR_A_POINT: u64 = 1 << 62;
 
 struct Own {
     state: RefCell<AddonState>,
@@ -142,7 +138,6 @@ impl Stage {
             outside: RefCell::new(Rc::new(|_| None)),
             plays: RefCell::default(),
             points: RefCell::default(),
-            asked_for_points: Cell::new(FOR_A_POINT),
             went_out: RefCell::default(),
             returned: RefCell::default(),
             to_app: RefCell::default(),
@@ -349,13 +344,8 @@ impl Stage {
         drop(language);
         self.everybody_hears(&ToAddon::Changed(Changed::Guests));
         let on = self.packages();
-        let steps = self.0.points.borrow_mut().there_are(&on, &mut || self.next_for_a_point());
+        let steps = self.0.points.borrow_mut().there_are(&on);
         self.go(steps);
-    }
-
-    fn next_for_a_point(&self) -> ViewId {
-        self.0.asked_for_points.set(self.0.asked_for_points.get() + 1);
-        ViewId(self.0.asked_for_points.get())
     }
 
     /// Does what the points say.
@@ -367,9 +357,12 @@ impl Stage {
                     self.tell(&addon, ToAddon::Show { view, contribution, subject });
                 }
                 Step::Close { addon, view } => self.tell(&addon, ToAddon::Hide(view)),
-                Step::Tell { reader: (addon, ticket), gifts } => {
+                Step::Tell { readers, gifts } => {
                     let data = answer::GIFTS.write(&gifts);
-                    self.tell(&addon, ToAddon::Progress { ticket, data });
+                    for (addon, ticket) in readers {
+                        let data = data.clone();
+                        self.tell(&addon, ToAddon::Progress { ticket, data });
+                    }
                 }
                 Step::Say { addon, text } => panic!("{addon} is told: {text}"),
             }
@@ -397,7 +390,7 @@ impl Stage {
                         _ => _ = declared.remove(id),
                     }
                 }
-                FromAddon::Shown { view, content, .. } if view.0 >= FOR_A_POINT => {
+                FromAddon::Shown { view, content, .. } if is_for_a_point(view) => {
                     let value = match decode::<Content>(&content.0) {
                         Ok(Content::Value(value)) => Some(value),
                         _ => None,
@@ -445,12 +438,8 @@ impl Stage {
             }
             Op::Point { point, about, within } => {
                 let (on, asked) = (self.packages(), Asked { point, about, within });
-                let steps = self.0.points.borrow_mut().reads(
-                    ((id.to_owned(), ticket), id),
-                    asked,
-                    &on,
-                    &mut || self.next_for_a_point(),
-                );
+                let key = ((id.to_owned(), ticket), id);
+                let steps = self.0.points.borrow_mut().reads(key, asked, &on);
                 match steps {
                     Ok(steps) => return self.go(steps),
                     Err(refused) => Err(refused),
@@ -507,7 +496,12 @@ impl Stage {
     }
 
     fn cancel(&self, id: &str, ticket: Ticket) {
-        let steps = self.0.points.borrow_mut().leaves(&(id.to_owned(), ticket));
+        let mut points = self.0.points.borrow_mut();
+        let mut steps = points.leaves(&(id.to_owned(), ticket));
+        if points.is_short() {
+            steps.extend(points.there_are(&self.packages()));
+        }
+        drop(points);
         self.go(steps);
         self.0.at_storages.borrow_mut().retain(|own| (own.0.as_str(), own.1) != (id, ticket));
         let mut asked = self.0.asked.borrow_mut();
@@ -617,7 +611,7 @@ impl Link for Stage {
                     self.say(FromHost::Done(view));
                 }
             }
-            ToHost::Run { addon, contribution, about } => {
+            ToHost::Run(Whose { addon, contribution, about, .. }) => {
                 let subject = self.0.clips.borrow().subject(&addon, about);
                 if let Some(subject) = subject {
                     self.tell(&addon, ToAddon::Run { contribution, subject });

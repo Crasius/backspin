@@ -24,7 +24,7 @@ fn in_tabs() -> (Contribution, Content) {
     stands("Details as tabs", Stands::Instead, "/details", view)
 }
 
-fn notes() -> (Contribution, Content) {
+pub fn notes() -> (Contribution, Content) {
     let lines = ["0:17 Reloaded too early", "0:26 Good flash, take the kill"];
     let lines = lines.map(|own| text(own, TextStyle::Body)).to_vec();
     (contribution("notes", &Place::PlayerPanel, "Notes"), Content::View(column(lines)))
@@ -38,13 +38,13 @@ fn has_mix(rig: &Rig) -> bool {
     rig.harness.query_by_role_and_label(Role::Heading, "Listening mix").is_some()
 }
 
-fn pick(rig: &mut Rig, tab: &str) {
+pub fn pick(rig: &mut Rig, tab: &str) {
     rig.harness.get_by_role_and_label(Role::Tab, tab).click();
     rig.harness.run_steps(3);
 }
 
 /// Whether the user's hand reached the tags.
-fn is_heard(rig: &mut Rig, host: &Host) -> bool {
+pub fn is_heard(rig: &mut Rig, host: &Host) -> bool {
     acted(host);
     rig.harness.event(Event::Text("#".into()));
     rig.harness.run_steps(2);

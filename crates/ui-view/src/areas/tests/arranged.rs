@@ -1,5 +1,6 @@
 //! Those in a place stand to each other as the add-on says whose place it is, and nobody is lost.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use backspin_contract::link::Condition;
@@ -9,8 +10,7 @@ use egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 
 use super::town::{
-    Memory, PLAYER, Page, Who, at, button, column, original, owner, page, page_that, page_with,
-    says, who, with, words,
+    PLAYER, Page, Who, at, button, column, original, owner, page, page_with, says, who, with, words,
 };
 use crate::limits::{self, Refused};
 use crate::tests::bench::node;
@@ -115,14 +115,18 @@ fn in_an_empty_region_the_others_stand_in_the_middle_of_its_room() {
     }
 }
 
+/// Regression: the pick lay among what the views showed last, which takes nothing more once it is full.
 #[test]
 fn the_pick_of_a_tab_holds_for_the_next_place_and_after_a_restart() {
-    let kept = Memory::default();
     let all = || vec![beside("tips"), beside("notes")];
-    let mut first = league(page_that(Box::new(kept.clone())), all(), arranged(Arrange::Tabs));
+    let mut first = league(page(), all(), arranged(Arrange::Tabs));
     click(&mut first, "The notes");
+    let tabs = first.state().places.tabs().as_ref().clone();
+    assert_eq!(tabs, BTreeMap::from([(MATCH.to_owned(), "notes/own".to_owned())]));
     drop(first);
-    let mut page = league(page_that(Box::new(kept)), all(), arranged(Arrange::Tabs));
+    let again = page();
+    again.state().places.set_tabs(tabs);
+    let mut page = league(again, all(), arranged(Arrange::Tabs));
     assert!(page.state().is_asked("notes") && !page.state().is_asked("tips"));
     // While that one is away the first stands there; it has its place back when it comes again.
     page.state().places.switch("notes", false);

@@ -58,8 +58,8 @@ pub use arranged::Arranger;
 pub(crate) use arranged::Guests;
 pub(crate) use composed::{Composition, Level, is_for};
 pub use composed::{Held, SeenIn};
-pub(crate) use walk::Keys;
 pub use walk::Walk;
+pub(crate) use walk::{Keys, Seen};
 
 use crate::painter::{Drawer, Hand, OneView, Painter, Paints, Room, seen};
 use crate::places::Here;

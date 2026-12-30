@@ -514,6 +514,24 @@ fn the_recorder_looks_again_once_the_host_confirmed_the_switch() {
     stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == 1);
 }
 
+/// Regression: the recorder kept the tray entries of the package before, whose picks the host no
+/// longer takes.
+#[test]
+fn the_recorder_looks_again_when_another_package_has_an_entry_of_the_tray() {
+    let mut lamp = working_alone();
+    lamp.is_on = true;
+    lamp.stamp = 1;
+    lamp.package.setup.contributions = vec![Contribution::new("on", Place::Tray, "Light up")];
+    let host = FakeHost::new(vec![lamp.clone()]);
+    let mut stage = start("host-tray", &host, &UiState::default());
+    stage.until("the recorder", |app| app.link.status().is_some());
+    stage.settle();
+    assert_eq!(looks(&stage.world.recorder), 0, "it read this one itself");
+    lamp.stamp = 2;
+    host.say(FromHost::Addons(vec![lamp]));
+    stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == 1);
+}
+
 /// The recorder starts no host for a game no add-on reads, so the app says that it has one: a video
 /// nobody waits for has to wait for that game too. It says so again to a new recorder and for a new
 /// host, and once to each.
@@ -699,7 +717,7 @@ fn two_add_ons_that_want_one_key_are_told_apart_on_the_page_keys() {
     let ran = |host: &FakeHost| {
         let told = host.take_told();
         let ran = told.into_iter().filter_map(|told| match told {
-            ToHost::Run { contribution, .. } => Some(contribution),
+            ToHost::Run(own) => Some(own.contribution),
             _ => None,
         });
         ran.collect::<Vec<_>>()
@@ -756,7 +774,7 @@ fn a_key_of_an_action_works_for_the_piece_that_wishes_none() {
     host.take_told();
     let both = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::SHIFT;
     press(&mut stage, both, Key::J);
-    let ran = |told: &ToHost| matches!(told, ToHost::Run { contribution, .. } if contribution == "send-now");
+    let ran = |told: &ToHost| matches!(told, ToHost::Run(own) if own.contribution == "send-now");
     assert_eq!(host.take_told().iter().filter(|told| ran(told)).count(), 1);
 }
 
@@ -802,8 +820,7 @@ fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     press(&mut stage, Modifiers::NONE, Key::Enter);
     let ran = |host: &FakeHost| {
         let told = host.take_told();
-        told.iter()
-            .any(|said| matches!(said, ToHost::Run { contribution, .. } if contribution == "new"))
+        told.iter().any(|said| matches!(said, ToHost::Run(own) if own.contribution == "new"))
     };
     assert!(ran(&host));
 

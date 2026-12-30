@@ -58,15 +58,16 @@ pub(in crate::stage) struct Laid {
     places: Places,
     /// Who stands in the player.
     stood: Stood,
-    /// Whether the clip's details are there with their parts; a player of an add-on can leave them
-    /// out, or put those among others.
-    pub has_details: bool,
+    /// How wide the parts in the clip's details are, where those are there with them: a player of an
+    /// add-on can leave them out, or put those among others.
+    pub details: Option<f32>,
 }
 
 impl Laid {
     /// In `places`, with nobody in the player.
     pub fn plain(places: Places) -> Self {
-        Self { places, stood: Stood::default(), has_details: true }
+        let details = Some(places.aside.width() - 2.0 * SIDE_PAD);
+        Self { places, stood: Stood::default(), details }
     }
 
     /// With room for what add-ons have in the player now. What the user pressed one of its keys for
@@ -89,7 +90,7 @@ impl Laid {
         lent(stage, |stage, painter, spot| {
             areas::keys(ui, painter, &mut Player { stage, own }, spot, laid.room().width());
         });
-        Self { has_details: drawn.details.get(), ..laid }
+        Self { details: drawn.details.get(), ..laid }
     }
 
     /// The room of the player; the card of an add-on's has an edge around it.
@@ -164,9 +165,9 @@ struct Drawn {
     picture: Cell<Option<Rect>>,
     timeline: Cell<Option<Timeline>>,
     controls: Cell<Option<Rect>>,
-    /// The details are there with what add-ons have in them. The keys go before the drawing: a walk
-    /// finds it out.
-    details: Cell<bool>,
+    /// How wide the details are, where they are there with what add-ons have in them. The keys go
+    /// before the drawing: a walk finds it out.
+    details: Cell<Option<f32>>,
 }
 
 impl Drawn {
@@ -233,7 +234,7 @@ impl Surface for Player<'_, '_, '_> {
                     walk.area(ui, painter, self, spot.at(part), width);
                 }
             }
-            DETAILS => self.own.drawn.details.set(!painter.has_moved(DETAILS)),
+            DETAILS if !painter.has_moved(DETAILS) => self.own.drawn.details.set(Some(width)),
             _ => {}
         }
     }

@@ -505,6 +505,7 @@ MoveState
   failed?: u64
   why?: Vec<(ClipId, String)>
   left_there?: Option<(u64, String)>
+  twice?: u64
   stand: MoveStand
   waits?: Option<String>
   is_stopping?: bool

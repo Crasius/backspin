@@ -200,6 +200,8 @@ pub enum Line {
     Done(u64),
     /// The same, and something of it is still at the place it left, for this reason.
     Left(u64, Kept),
+    /// The same, and an older copy of it stays beside the new one.
+    Twice(u64),
     Failed(Kept),
     /// What failed gets another turn.
     Again,

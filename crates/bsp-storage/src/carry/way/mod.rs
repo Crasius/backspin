@@ -127,6 +127,8 @@ pub(super) struct Arrived {
     pub(super) bytes: Option<u64>,
     /// Why something of it is still at X though its copy went.
     pub(super) left: Option<Kept>,
+    /// An older copy of it stays at Y beside the new one (`crate::deletes`).
+    pub(super) is_twice: bool,
 }
 
 /// X's copy, with what lies beside its video now (`companions`).
@@ -188,11 +190,11 @@ impl Way {
     }
 
     fn steps(&self, clip: ClipId, seat: &Seat) -> Result<Arrived, Unable> {
-        let nobodys = Arrived { bytes: None, left: None };
+        let nobodys = Arrived { bytes: None, left: None, is_twice: false };
         let Some(entry) = self.index.entry(clip) else { return Ok(nobodys) };
         let mut turn = Turn::default();
         let mut entry = if self.delete { self.agrees(entry, &mut turn)? } else { entry };
-        let mut arrived = Arrived { bytes: Some(entry.size.as_bytes()), left: None };
+        let mut arrived = Arrived { bytes: Some(entry.size.as_bytes()), ..nobodys.clone() };
         let mut case = Case { goal: self.to.goal(), delete: self.delete, said: Said::Nothing };
         loop {
             if self.stop.stopped() {
@@ -222,7 +224,7 @@ impl Way {
                 }
                 Step::Done => {
                     match &self.to {
-                        To::Place(end) => self.closes(end.as_ref(), &entry),
+                        To::Place(end) => arrived.is_twice = self.closes(end.as_ref(), &entry),
                         To::ThisPc => keep(&entry)?,
                         To::Folder(_) => {}
                     }

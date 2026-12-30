@@ -7,12 +7,15 @@
 //! connection as `<slowest>-<fastest>` too) or `BSP_LINE=none`,
 //! `BSP_SET=owner|<MB of each clip>`, `BSP_CLIPS=<n>`, `BSP_FAILS=<every so many requests>`,
 //! `BSP_DELETES=many` for a service that is known to delete many objects with one call, `BSP_SHARE=<folder>`
-//! for a move into a folder as a share is one, which is read back before the copies go.
+//! for a move into a folder as a share is one, which is read back before the copies go, and beside it
+//! `BSP_CABLE=<Mbit/s>` for the cable of this PC, over which the clips come and go to the share and come back
+//! from it.
 
 use std::fs;
 use std::sync::Arc;
 use std::sync::mpsc::{channel, sync_channel};
 
+use bsp_cloud::limit::Limits;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::hollow::{Counts, Line, Setup};
 use bsp_cloud::target::share::ShareTarget;
@@ -21,6 +24,7 @@ use bsp_cloud::transfer::{Bringing, ClipUpload, Lanes, PART_SIZE, Transfer};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_cloud::{TargetId, journal};
 use bsp_model::time::{Clock as _, QpcClock};
+use bsp_model::units::Bitrate;
 use bsp_store::library::clip_move::order::Stand;
 use bsp_testkit::cpu::{mark, report};
 
@@ -138,10 +142,17 @@ fn carried() {
     let takes_many = said("BSP_DELETES").is_some_and(|own| own == "many");
     let tools = match said("BSP_SHARE") {
         Some(folder) => {
-            let share = Arc::new(ShareTarget::new(&folder, None).unwrap());
+            let limits = Limits::default();
+            if let Some(cable) = said("BSP_CABLE") {
+                let rate = Some(Bitrate::from_mbps(cable.parse().expect("a number")));
+                limits.up.set(rate);
+                limits.down.set(rate);
+            }
+            let share = ShareTarget::new(&folder, None).unwrap().far_away_held_to(&limits);
+            let share = Arc::new(share);
             let journals = rig.dir.join("journals/y");
             let y = Bucket::new("y", journals, Box::new(move || Arc::clone(&share) as _));
-            let x = end((&rig.dir, takes_many), "x", rig.x.endpoint());
+            let x = end((&rig.dir, takes_many), ("x", rig.x.endpoint()), &limits);
             tools_of(&rig.dir, [x, y], (time, told))
         }
         None => rig.tools(takes_many, (time, told)),

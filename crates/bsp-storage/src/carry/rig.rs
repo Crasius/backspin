@@ -153,14 +153,19 @@ pub(super) fn tools(
     how: (Time, Told),
 ) -> Tools {
     let [x, y] = endpoints;
-    let ends = [("x", x), ("y", y)].map(|(name, own)| end((dir, takes_many), name, own));
+    let limits = Limits::default();
+    let ends = [("x", x), ("y", y)].map(|own| end((dir, takes_many), own, &limits));
     tools_of(dir, ends, how)
 }
 
 /// The bucket at `endpoint` as the end `name` of a move.
-pub(super) fn end((dir, takes_many): (&Path, bool), name: &'static str, endpoint: &str) -> Bucket {
-    let (endpoint, limits) = (endpoint.to_owned(), Limits::default());
-    let lines = Lines::new(false, s3::LINES, &limits);
+pub(super) fn end(
+    (dir, takes_many): (&Path, bool),
+    (name, endpoint): (&'static str, &str),
+    limits: &Limits,
+) -> Bucket {
+    let endpoint = endpoint.to_owned();
+    let lines = Lines::new(false, s3::LINES, limits);
     let reach = Box::new(move || {
         let own = bucket(&endpoint).over(&lines);
         Arc::new(if takes_many { own.deleting_many() } else { own }) as _

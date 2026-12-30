@@ -104,17 +104,18 @@ impl Way {
     }
 
     /// The clip is at the place of `end` and nothing of the move rests on X any more: what Y had of it
-    /// before goes, where this move made another one, and then its journal.
-    pub(super) fn closes(&self, end: &dyn End, entry: &ClipEntry) {
+    /// before goes, where this move made another one, and then its journal. Whether an older copy stays
+    /// there for good.
+    pub(super) fn closes(&self, end: &dyn End, entry: &ClipEntry) -> bool {
         let journal = end.journal(entry.id);
-        let Ok(Some(mut copy)) = end.copy_of(entry) else { return };
+        let Ok(Some(mut copy)) = end.copy_of(entry) else { return false };
         let is_made = Journal::load(&journal).is_some_and(|own| own.is_of(&copy));
         if !is_made {
             // An earlier upload may have ended without its last word.
             if let Err(error) = forget_journal_of(Some(&copy), &journal) {
                 tracing::warn!("The journal of clip {} stays: {error}", entry.id);
             }
-            return;
+            return false;
         }
         if copy.verified && !copy.left.is_empty() {
             match self.takes(end) {
@@ -124,6 +125,7 @@ impl Way {
             }
         }
         forget(&journal);
+        copy.left.iter().any(|own| own.objects.stays)
     }
 }
 

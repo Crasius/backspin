@@ -297,6 +297,7 @@ pub fn state(way: MoveWay, clips: u64, stand: MoveStand) -> MoveState {
         failed: 0,
         why: Vec::new(),
         left_there: None,
+        twice: 0,
         stand,
         waits: None,
         is_stopping: false,

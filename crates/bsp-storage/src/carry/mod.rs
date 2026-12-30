@@ -89,6 +89,8 @@ pub struct Shown {
     pub failed: Arc<Vec<(ClipId, Kept)>>,
     /// How many clips are where they go and left something at the place they left, and why the last did.
     pub left_there: (u64, Option<Kept>),
+    /// Of how many clips an older copy stays at the place they went to, beside the new one.
+    pub twice: u64,
     pub stand: Stand,
     /// What it waits for by itself, while nothing goes.
     pub waits: Option<Kept>,

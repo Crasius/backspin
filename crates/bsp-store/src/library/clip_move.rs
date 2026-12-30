@@ -24,7 +24,7 @@ pub fn on_the_way(file: &Path) -> Vec<ClipId> {
     let order = order::load(file).0.filter(|order| order.stand == Stand::Goes);
     let Some(order) = order else { return Vec::new() };
     let said = Book::beside(file).read();
-    let is_over = |clip: &ClipId| matches!(said.get(clip), Some(Line::Done(_) | Line::Failed(_)));
+    let is_over = |clip: &ClipId| said.get(clip).is_some_and(|line| *line != Line::Again);
     order.list.into_iter().map(|(clip, _)| clip).filter(|clip| !is_over(clip)).collect()
 }
 
@@ -42,16 +42,19 @@ mod tests {
         let scratch = Scratch::new("clip-move");
         let file = scratch.paths().clip_move_file();
         assert_eq!(on_the_way(&file), [], "no move");
-        let [a, b, c] = [1, 2, 3].map(ClipId::from_u128);
-        let list = vec![(a, 1), (b, 2), (c, 3)];
+        let [done, failed, waits, left, twice] = [1, 2, 3, 4, 5].map(ClipId::from_u128);
+        let list = vec![(done, 1), (failed, 2), (waits, 3), (left, 4), (twice, 5)];
         let mut order = Order::new(AddonId::cloud_s3(), Goes::THIS_PC, true, list);
         order::save(&file, Some(&order)).unwrap();
         let mut book = Book::beside(&file);
-        book.write(Some(a), &Line::Done(1)).unwrap();
-        book.write(Some(b), &Line::Failed("why".to_owned().into())).unwrap();
-        assert_eq!(on_the_way(&file), [c]);
+        book.write(Some(done), &Line::Done(1)).unwrap();
+        book.write(Some(failed), &Line::Failed("why".to_owned().into())).unwrap();
+        // Regression: a clip that left something behind stayed the move's until the last one was done.
+        book.write(Some(left), &Line::Left(4, "why".to_owned().into())).unwrap();
+        book.write(Some(twice), &Line::Twice(5)).unwrap();
+        assert_eq!(on_the_way(&file), [waits]);
         book.write(None, &Line::Again).unwrap();
-        assert_eq!(on_the_way(&file), [b, c]);
+        assert_eq!(on_the_way(&file), [failed, waits]);
         order.stand = Stand::Stopped;
         order::save(&file, Some(&order)).unwrap();
         assert_eq!(on_the_way(&file), []);

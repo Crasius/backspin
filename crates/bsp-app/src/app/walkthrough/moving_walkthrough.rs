@@ -154,6 +154,12 @@ fn stop_continue_and_try_again_go_to_the_host() {
     says(&mut stage, &host, Some(all));
     let left = "Files of 2 clips are still in Private Cloud. The files are locked.";
     assert!(has(&stage, "2 clips moved") && has(&stage, left));
+
+    let all = MoveState { done: 2, twice: 1, ..to_cloud(true, MoveStand::Ended) };
+    says(&mut stage, &host, Some(all));
+    let twice = "1 clip is in Backspin Cloud twice. The older copy stays there until you delete the \
+                 clip.";
+    assert!(has(&stage, twice));
 }
 
 /// Whoever looks at another page hears that the move holds; the page says it too.

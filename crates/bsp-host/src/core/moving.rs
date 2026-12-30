@@ -139,6 +139,7 @@ fn told(shown: Shown) -> MoveState {
         failed: u64::try_from(shown.failed.len()).unwrap_or(u64::MAX),
         why: why.map(|(own, why)| (clip(*own), why.said())).collect(),
         left_there: shown.left_there.1.map(|why| (shown.left_there.0, why.said())),
+        twice: shown.twice,
         stand: match shown.stand {
             Stand::Goes => MoveStand::Goes,
             Stand::Holds(why) => MoveStand::Holds(why.said()),

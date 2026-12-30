@@ -80,6 +80,8 @@ pub(super) struct Moving {
     failed: Arc<Vec<(ClipId, Kept)>>,
     /// Clips that arrived and of which something is still at X, and why it is of the last one.
     left: (u64, Option<Kept>),
+    /// Clips that arrived where an older copy of them stays.
+    twice: u64,
     pub(super) done: u64,
     pub(super) done_bytes: u64,
     /// The bytes of the clips that wait, those that wait for a rest among them.
@@ -112,6 +114,7 @@ impl Moving {
             tries: HashMap::new(),
             failed: Arc::default(),
             left: (0, None),
+            twice: 0,
             done: 0,
             done_bytes: 0,
             waiting_bytes: 0,
@@ -128,11 +131,13 @@ impl Moving {
         let mut failed = Vec::new();
         for (at, (clip, bytes)) in own.order.list.iter().enumerate() {
             match said.get(clip) {
-                Some(line @ (Line::Done(_) | Line::Left(..))) => {
+                Some(line @ (Line::Done(_) | Line::Left(..) | Line::Twice(_))) => {
                     own.done += 1;
                     own.done_bytes += bytes;
-                    if let Line::Left(_, why) = line {
-                        own.left = (own.left.0 + 1, Some(why.clone()));
+                    match line {
+                        Line::Left(_, why) => own.left = (own.left.0 + 1, Some(why.clone())),
+                        Line::Twice(_) => own.twice += 1,
+                        _ => {}
                     }
                 }
                 Some(Line::Failed(why)) => failed.push((*clip, why.clone())),
@@ -190,11 +195,18 @@ impl Moving {
                 (self.in_a_row, self.passing, self.rests) = (0, 0, 0);
                 self.waits = None;
                 let size = arrived.bytes.unwrap_or(bytes);
-                let Some(why) = arrived.left else {
-                    return self.write(Some(clip), &Line::Done(size));
+                let line = match arrived.left {
+                    Some(why) => {
+                        self.left = (self.left.0 + 1, Some(why.clone()));
+                        Line::Left(size, why)
+                    }
+                    None if arrived.is_twice => {
+                        self.twice += 1;
+                        Line::Twice(size)
+                    }
+                    None => Line::Done(size),
                 };
-                self.write(Some(clip), &Line::Left(size, why.clone()));
-                self.left = (self.left.0 + 1, Some(why));
+                self.write(Some(clip), &line);
             }
             Err(Unable::Stays(why)) => self.fails(clip, why),
             Err(Unable::Stopped) => self.waits_again(at),
@@ -299,6 +311,7 @@ impl Moving {
             under_way: under_way.collect(),
             failed: Arc::clone(&self.failed),
             left_there: self.left.clone(),
+            twice: self.twice,
             stand: self.order.stand.clone(),
             waits: if is_moving { problem } else { self.waits.clone() },
             is_stopping: !matches!(self.wish, Wish::Goes),

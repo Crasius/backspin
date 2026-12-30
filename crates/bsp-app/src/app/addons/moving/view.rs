@@ -150,7 +150,7 @@ fn shown(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Shown {
     let trouble = trouble.filter(|own| state.stand == MoveStand::Goes && own.is_trouble);
     let line = match &trouble {
         Some(wait) => Some(line(wait.words.clone(), Tone::Warning)),
-        None => in_the_way(app, state, from),
+        None => in_the_way(app, state, (from, to)),
     };
     #[expect(clippy::cast_precision_loss, reason = "a bar's length, not a byte count")]
     let fraction =
@@ -195,12 +195,12 @@ fn came_to(state: &MoveState) -> String {
 }
 
 /// What keeps the move from going, or kept clips from it.
-fn in_the_way(app: &App, state: &MoveState, from: &AddonId) -> Option<Line> {
+fn in_the_way(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Option<Line> {
     match &state.stand {
         MoveStand::Goes => state.waits.clone().map(|why| line(why, Tone::Quiet)),
         MoveStand::Stopped => None,
         MoveStand::Holds(why) => Some(line(why.clone(), Tone::Warning)),
-        MoveStand::Ended if state.failed == 0 => left_there(app, state, from),
+        MoveStand::Ended if state.failed == 0 => stays(app, state, (from, to)),
         MoveStand::Ended => {
             let (count, deletes) = (state.failed, state.way.deletes);
             let words = t!("moves.stayed", count, deletes, from = name_of(&app.addons, from));
@@ -210,11 +210,16 @@ fn in_the_way(app: &App, state: &MoveState, from: &AddonId) -> Option<Line> {
     }
 }
 
-/// Files that are still where their clips were though those went.
-fn left_there(app: &App, state: &MoveState, from: &AddonId) -> Option<Line> {
-    let (count, why) = state.left_there.clone()?;
+/// Files that are still where their clips were though those went, and older copies beside the new ones.
+fn stays(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Option<Line> {
+    let twice = (state.twice > 0)
+        .then(|| t!("moves.twice", count = state.twice, to = goes_name(&app.addons, to)));
+    let Some((count, why)) = state.left_there.clone() else {
+        return twice.map(|words| line(words, Tone::Quiet));
+    };
     let words = t!("moves.left_there", count, from = name_of(&app.addons, from));
-    Some(Line { words, more: why, tone: Tone::Quiet, which: None })
+    let more = [Some(why), twice].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    Some(Line { words, more, tone: Tone::Quiet, which: None })
 }
 
 /// Why clips failed, each reason once.

@@ -121,6 +121,7 @@
     "does": "{label}: {deletes, select, true {mover} other {copiar}} clips",
     "continue": "Continuar",
     "left_there": "{count, plural, one {Quedan archivos de # clip} many {Quedan archivos de # clips} other {Quedan archivos de # clips}} en {from}.",
+    "twice": "{count, plural, one {# clip está} many {# clips están} other {# clips están}} dos veces en {to}. La copia anterior se queda ahí hasta que elimines el clip.",
     "failed": "{deletes, select, true {{count, plural, one {# clip no se movió} many {# clips no se movieron} other {# clips no se movieron}}} other {{count, plural, one {# clip no se copió} many {# clips no se copiaron} other {# clips no se copiaron}}}}.",
     "this_pc": "Esta PC",
     "folder": "Carpeta…",

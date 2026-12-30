@@ -163,7 +163,7 @@ fn the_obstacles_shots() {
 
 /// What the user hears of other PCs, of what stayed in the first place and of clips in two versions, on a
 /// move that is `going` and one at its `end`.
-fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 3] {
+fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 4] {
     let (failed, why, under_way) = (0, Vec::new(), Vec::new());
     let other = "Ein anderer PC verschiebt gerade Clips in Backspin Cloud. Hier geht es von selbst \
                  weiter, sobald er fertig ist.";
@@ -183,6 +183,7 @@ fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 3
                 ..end.clone()
             },
         ),
+        ("end-twice", MoveState { done: 1461, failed, why: Vec::new(), twice: 12, ..end.clone() }),
         (
             "end-versions",
             MoveState {

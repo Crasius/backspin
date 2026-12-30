@@ -121,6 +121,7 @@
     "does": "{label}: Clips {deletes, select, true {verschieben} other {kopieren}}",
     "continue": "Fortsetzen",
     "left_there": "{count, plural, one {Dateien von # Clip liegen} other {Dateien von # Clips liegen}} noch in {from}.",
+    "twice": "{count, plural, one {# Clip liegt} other {# Clips liegen}} doppelt in {to}. Die ältere Kopie bleibt dort, bis du den Clip löschst.",
     "failed": "{count, plural, one {# Clip wurde} other {# Clips wurden}} nicht {deletes, select, true {verschoben} other {kopiert}}.",
     "this_pc": "Dieser PC",
     "folder": "Ordner…",

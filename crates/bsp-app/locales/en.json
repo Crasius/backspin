@@ -121,6 +121,7 @@
     "does": "{label}: {deletes, select, true {move} other {copy}} clips",
     "continue": "Continue",
     "left_there": "{count, plural, one {A file of # clip is} other {Files of # clips are}} still in {from}.",
+    "twice": "{count, plural, one {# clip is} other {# clips are}} in {to} twice. The older copy stays there until you delete the clip.",
     "failed": "{count, plural, one {# clip was} other {# clips were}} not {deletes, select, true {moved} other {copied}}.",
     "this_pc": "This PC",
     "folder": "Folder…",

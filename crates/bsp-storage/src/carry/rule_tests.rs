@@ -230,6 +230,9 @@ fn a_copy_was_there(object: &str, stays: bool) {
     let left: Vec<_> = now.left.iter().map(|own| (&*own.object, own.objects.stays)).collect();
     assert_eq!(left, if stays { vec![(&*before.object, true)] } else { Vec::new() });
     assert_eq!(town.y.object(&before.object).is_some(), stays);
+    assert_eq!(shown.twice, u64::from(stays), "the user hears of it");
+    let (carrier, _hears) = town.carrier();
+    assert_eq!(carrier.shown().unwrap().twice, u64::from(stays), "also after a restart");
     assert_eq!((town.held(0), town.x.objects().len()), (vec!["y".into()], 0));
 }
 

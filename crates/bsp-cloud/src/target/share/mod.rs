@@ -182,6 +182,13 @@ impl ShareTarget {
         self
     }
 
+    /// [`Self::held_to`] for a folder of this PC that stands for one on another computer.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn far_away_held_to(self, limits: &Limits) -> Self {
+        Self { limits: limits.clone(), ..self }
+    }
+
     /// The same target cutting proofs with `part_size`, which must be the transfer's (tests
     /// cut smaller).
     #[must_use]

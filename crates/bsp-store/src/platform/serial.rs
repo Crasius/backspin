@@ -23,7 +23,7 @@ const HAS_LASTING_NUMBERS: u32 = 0x0100_0000;
 pub(crate) struct FileFacts {
     /// The serial number of its volume.
     pub volume: u32,
-    /// Its number there, where numbers last ([`HAS_LASTING_NUMBERS`]).
+    /// Its number there, which lasts where [`has_lasting_numbers`] says so.
     pub number: Option<u64>,
     pub len: u64,
     /// When it was made and last written, in the ticks of Windows.
@@ -49,11 +49,10 @@ pub(crate) fn file_facts(file: &File) -> io::Result<FileFacts> {
     let whole = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
     let ticks = |own: FILETIME| whole(own.dwHighDateTime, own.dwLowDateTime);
     let number = whole(own.nFileIndexHigh, own.nFileIndexLow);
-    // A number that does not fit 64 bits is told as all ones [docs: `FILE_INTERNAL_INFORMATION`].
-    let is_one = number != 0 && number != u64::MAX;
     Ok(FileFacts {
         volume: own.dwVolumeSerialNumber,
-        number: (is_one && has_lasting_numbers(file)).then_some(number),
+        // A number that does not fit 64 bits is told as all ones [docs: `FILE_INTERNAL_INFORMATION`].
+        number: (number != 0 && number != u64::MAX).then_some(number),
         len: whole(own.nFileSizeHigh, own.nFileSizeLow),
         created: ticks(own.ftCreationTime),
         written: ticks(own.ftLastWriteTime),
@@ -62,7 +61,7 @@ pub(crate) fn file_facts(file: &File) -> io::Result<FileFacts> {
 
 /// Whether the file system of the open `file` gives lasting numbers; one that does not say so gives
 /// none.
-fn has_lasting_numbers(file: &File) -> bool {
+pub(crate) fn has_lasting_numbers(file: &File) -> bool {
     let mut flags = 0;
     let handle = HANDLE(file.as_raw_handle());
     // SAFETY: the handle is the open file's, alive for the call, which fills `flags`; what is not

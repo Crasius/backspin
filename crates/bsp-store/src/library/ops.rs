@@ -29,9 +29,10 @@ pub use name::ClipName;
 pub use remote::{Beside, add_remote};
 pub use rename::rename;
 
+use super::ClipEntry;
+use super::catalogue::{self, names};
 use super::lock::{self, ClipLock};
 use super::scan::{listed, of_video};
-use super::{ClipEntry, catalogue};
 use crate::paths::is_device_name;
 use crate::{AppPaths, at_path, atomic};
 
@@ -183,7 +184,7 @@ pub(super) fn file_stem_for(title: &str) -> Option<String> {
 /// changes case is not a collision.
 fn is_same_file_name(a: &Path, b: &Path) -> bool {
     let (Some(a), Some(b)) = (a.file_name(), b.file_name()) else { return false };
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    names::key(&a.to_string_lossy()) == names::key(&b.to_string_lossy())
 }
 
 #[cfg(test)]

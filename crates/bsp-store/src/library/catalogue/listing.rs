@@ -24,8 +24,10 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::super::{ScanNote, ScanProblem, input, picture, proven};
+use super::names::{self, Root};
 #[cfg(test)]
 use super::seams::{self, volume_serial};
+use crate::platform::FileFacts;
 #[cfg(not(test))]
 use crate::platform::volume_serial;
 
@@ -39,7 +41,11 @@ pub(super) struct FileStamp {
 }
 
 impl FileStamp {
-    pub fn of(file: &Metadata) -> Self {
+    pub const fn of(file: &FileFacts) -> Self {
+        Self { len: file.len, ticks: file.written }
+    }
+
+    pub fn of_listed(file: &Metadata) -> Self {
         Self { len: file.file_size(), ticks: file.last_write_time() }
     }
 
@@ -57,8 +63,10 @@ impl FileStamp {
 }
 
 /// What lies in a folder under one name of a clip.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Files {
+    /// The sidecar's, as the folder spells it; empty without one.
+    pub stem: String,
     pub sidecar: Option<FileStamp>,
     pub video: Option<FileStamp>,
     pub picture: Option<FileStamp>,
@@ -69,7 +77,8 @@ pub(super) struct Files {
 #[derive(Debug)]
 pub(super) struct Folder {
     pub path: PathBuf,
-    /// By the files' stem, as the folder spells it.
+    pub key: String,
+    /// By the key of the files' stem ([`names`]): Windows finds a clip's files in any case.
     pub clips: HashMap<String, Files>,
     /// Parts of input tracks on their way to a clip, and the notes of work under way.
     parts: Vec<PathBuf>,
@@ -81,7 +90,8 @@ pub(super) struct Folder {
 impl Folder {
     fn new(path: &Path, is_whole: bool) -> Self {
         let (parts, notes) = (Vec::new(), Vec::new());
-        Self { path: path.to_owned(), clips: HashMap::new(), parts, notes, is_whole }
+        let Root { path, key } = Root::of(path);
+        Self { path, key, clips: HashMap::new(), parts, notes, is_whole }
     }
 }
 
@@ -92,10 +102,10 @@ pub(super) enum Place {
     Away,
 }
 
-/// Lists `root`, one of `roots`, and its game folders, after what dead programs left there was ended
+/// Lists the folder `root`, one of `roots`, and its game folders, after what dead programs left there was ended
 /// (module doc); what failed is in `notes`. A folder that is a root itself is listed as that one
 /// only.
-pub(super) fn of_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>) -> Place {
+pub(super) fn of_root(root: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Place {
     let place = list_root(root, roots, notes);
     let Place::Here { folders, .. } = &place else { return place };
     let ended = folders.iter().map(|folder| proven::end_all(&folder.notes, &folder.parts));
@@ -108,7 +118,7 @@ pub(super) fn of_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>)
     place
 }
 
-fn list_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>) -> Place {
+fn list_root(Root { path: root, key }: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Place {
     let mut note = |path: &Path, error: &io::Error| {
         if error.kind() != io::ErrorKind::NotFound {
             let problem = ScanProblem::Unreadable(error.to_string());
@@ -130,7 +140,11 @@ fn list_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>) -> Place
     #[cfg(test)]
     seams::at(seams::Moment::RootListed);
     let mut folders = vec![own];
-    for game in games.into_iter().filter(|game| !roots.contains(game)) {
+    let is_a_root = |game: &PathBuf| {
+        let own = names::key_of(game);
+        roots.iter().any(|root| root.key != *key && Some(&root.key) == own.as_ref())
+    };
+    for game in games.into_iter().filter(|game| !is_a_root(game)) {
         match list(&game, None) {
             Ok(folder) => folders.push(folder),
             // Gone since the root was listed: its clips are looked up one by one.
@@ -186,14 +200,15 @@ fn take(clips: &mut HashMap<String, Files>, name: &str, file: &Metadata) {
         return;
     }
     let is = |own: &str| kind.eq_ignore_ascii_case(own);
-    let stamp = Some(FileStamp::of(file));
+    let stamp = Some(FileStamp::of_listed(file));
     if is("json") {
-        clips.entry(stem.to_owned()).or_default().sidecar = stamp;
+        let own = clips.entry(names::key(stem)).or_default();
+        (own.sidecar, own.stem) = (stamp, stem.to_owned());
     } else if is("mp4") {
-        clips.entry(stem.to_owned()).or_default().video = stamp;
+        clips.entry(names::key(stem)).or_default().video = stamp;
     } else if is(picture::EXTENSION) {
-        clips.entry(stem.to_owned()).or_default().picture = stamp;
+        clips.entry(names::key(stem)).or_default().picture = stamp;
     } else if is(input::EXTENSION) {
-        clips.entry(stem.to_owned()).or_default().has_input = true;
+        clips.entry(names::key(stem)).or_default().has_input = true;
     }
 }

@@ -9,22 +9,24 @@
 //! - **Another layout** is another file: [`LAYOUT`] is part of the name
 //!   (`crate::AppPaths::catalogue_file`), so a program of an older version that still runs keeps
 //!   its own and neither misreads the other's.
-//! - **A damaged file**, or one that is no catalogue, is deleted and made anew. Windows refuses the
-//!   delete while any process has it open; then this process does without a catalogue
-//!   ([`super::Catalogue`], Without a catalogue), and whoever opens it next, alone, makes it anew.
+//! - **A damaged file**, or one that is no catalogue, is deleted and made anew, both under the mutex.
+//!   Windows refuses the delete while any process has it open. Then this process does without a
+//!   catalogue for this question ([`super::Catalogue`], Without a catalogue), and whoever asks next
+//!   tries again: each program that reads the damage lets go of the file.
 
 use std::fs;
+use std::hash::{BuildHasher as _, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bsp_sqlite::{Access, Database, Error};
+use bsp_sqlite::{Access, Database, Error, Row};
 
-use super::rows::read_anew;
+use super::names;
 use crate::platform::HeldMutex;
 
 /// The layout of the tables; rises with every change of them or of what a column holds.
-pub(crate) const LAYOUT: i64 = 2;
+pub(crate) const LAYOUT: i64 = 3;
 /// How long a step or a read waits for another process's transaction (our own bound: one is over
 /// in milliseconds).
 const BUSY: Duration = Duration::from_secs(2);
@@ -32,29 +34,40 @@ const BUSY: Duration = Duration::from_secs(2);
 /// once, so more would hold what nobody asks for again.
 const PAGE_CACHE_KIB: u32 = 1024;
 
-/// The tables (`super`, What a row holds). A root is `looked` at once every clip under it has its
-/// row. A file's `seq` is the step of its last news and `written` the step that wrote its row last:
-/// another picture is no news. `left_behind` names a clip one of whose files went, or became
-/// another clip's, with the step that did it.
+/// The tables (`super`, What a row holds). A `key` is a name as Windows compares it ([`super::names`]).
+///
+/// A root is a clips folder somebody looked at: the volume it was on, or `NULL` while it is away. It
+/// is `looked` at once every clip under it has its row, and has another `epoch`, one no root had
+/// before, each time which rows are a library's changes with it. A folder is one of a volume, by its own
+/// key and the one of the folder `above` it: whose library it is in is asked of the roots. A file's
+/// `seq` is the step of its last news and `written` the step that wrote its row last: another picture is
+/// no news. `left_behind` names a clip one of whose files went, or became another clip's, with the
+/// step that did it.
 const TABLES: &str = "
-CREATE TABLE library(generation INTEGER NOT NULL, seq INTEGER NOT NULL, floor INTEGER NOT NULL);
+CREATE TABLE library(
+    generation INTEGER NOT NULL, seq INTEGER NOT NULL, floor INTEGER NOT NULL,
+    epoch INTEGER NOT NULL);
 CREATE TABLE roots(
-    root INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, volume INTEGER NOT NULL,
-    away INTEGER NOT NULL, looked INTEGER NOT NULL);
+    key TEXT PRIMARY KEY, volume INTEGER, epoch INTEGER NOT NULL, looked INTEGER NOT NULL)
+    WITHOUT ROWID;
 CREATE TABLE folders(
-    folder INTEGER PRIMARY KEY, root INTEGER NOT NULL, path TEXT NOT NULL UNIQUE);
+    folder INTEGER PRIMARY KEY, key TEXT NOT NULL, volume INTEGER NOT NULL, above TEXT NOT NULL,
+    name TEXT NOT NULL, UNIQUE(key, volume));
+CREATE INDEX folders_above ON folders(above);
 CREATE TABLE files(
-    file INTEGER PRIMARY KEY, folder INTEGER NOT NULL, stem TEXT NOT NULL, seq INTEGER NOT NULL,
+    file INTEGER PRIMARY KEY, folder INTEGER NOT NULL, key TEXT NOT NULL, stem TEXT NOT NULL,
+    seq INTEGER NOT NULL,
     sidecar_len INTEGER NOT NULL, sidecar_time INTEGER NOT NULL,
     video_len INTEGER, video_time INTEGER,
     picture_len INTEGER, picture_time INTEGER,
     needs_picture INTEGER NOT NULL, input_removed INTEGER NOT NULL,
     id BLOB, created INTEGER, kind TEXT, game TEXT, problem TEXT, written INTEGER NOT NULL,
-    UNIQUE(folder, stem));
+    UNIQUE(folder, key));
 CREATE INDEX files_by_seq ON files(seq);
 CREATE INDEX files_by_id ON files(id);
 CREATE INDEX files_by_day ON files(created);
 CREATE INDEX files_without_picture ON files(created, id) WHERE needs_picture;
+CREATE INDEX files_without_input ON files(folder) WHERE input_removed;
 CREATE TABLE sidecars(file INTEGER PRIMARY KEY, words BLOB NOT NULL);
 CREATE TABLE left_behind(id BLOB PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX left_by_seq ON left_behind(seq);
@@ -65,13 +78,12 @@ pub(super) fn open(path: &Path) -> io::Result<Database> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    let _alone = HeldMutex::take(&mutex_name(path), Some(BUSY))?;
+    let alone = HeldMutex::take(&mutex_name(path), Some(BUSY))?;
     match open_whole(path) {
         Ok(database) => Ok(database),
         Err(error) if error.is_damaged() => {
             tracing::warn!("The library's catalogue is made anew: {error}");
-            remove(path)?;
-            open_whole(path).map_err(io::Error::other)
+            anew(path, &alone)
         }
         Err(error) => Err(io::Error::other(error)),
     }
@@ -81,22 +93,53 @@ pub(super) fn open(path: &Path) -> io::Result<Database> {
 /// closed its own hold of it.
 pub(super) fn make_anew(path: &Path) -> io::Result<Database> {
     let alone = HeldMutex::take(&mutex_name(path), Some(BUSY))?;
+    // Somebody else may have done so before the mutex was free.
+    match open_whole(path) {
+        Ok(database) if is_sound(&database) => Ok(database),
+        _ => anew(path, &alone),
+    }
+}
+
+/// Deletes the file at `path` and makes a new one, all of it under the mutex `_alone`.
+fn anew(path: &Path, _alone: &HeldMutex) -> io::Result<Database> {
     remove(path)?;
-    drop(alone);
-    open(path)
+    open_whole(path).map_err(io::Error::other)
+}
+
+/// Whether every page of the catalogue reads; asked only after one did not.
+fn is_sound(database: &Database) -> bool {
+    let check = database.prepare("PRAGMA quick_check(1)");
+    let said = check.and_then(|mut own| own.first(&[], |row| row.text(0) == "ok"));
+    said.ok().flatten().unwrap_or(false)
 }
 
 fn open_whole(path: &Path) -> Result<Database, Error> {
-    let database = Database::open(path, Access::Write, BUSY)?;
-    database.run(&format!("PRAGMA cache_size=-{PAGE_CACHE_KIB}; PRAGMA journal_mode=WAL"))?;
+    let busy = BUSY;
+    #[cfg(test)]
+    let busy = super::seams::busy(busy);
+    let database = Database::open(path, Access::Write, busy)?;
+    database.run(&format!("PRAGMA cache_size=-{PAGE_CACHE_KIB}"))?;
+    let is_wal = |row: &Row<'_>| row.text(0).eq_ignore_ascii_case("wal");
+    if database.prepare("PRAGMA journal_mode=WAL")?.first(&[], is_wal)? != Some(true) {
+        return Err(Error::refused("its readers would wait for its writers"));
+    }
     database.run("PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=4194304")?;
     let layout = database.prepare("PRAGMA user_version")?.first(&[], |row| row.integer(0))?;
     if layout != Some(LAYOUT) {
-        database.write(|own| {
+        let made = database.write(|own| {
             own.run(TABLES)?;
-            own.run("INSERT INTO library VALUES (0, 0, 0)")?;
-            read_anew(own)?;
+            // A number no catalogue had before.
+            let generation = RandomState::new().hash_one(std::process::id()).cast_signed();
+            let library = "INSERT INTO library VALUES (?1, 0, 0, 0)";
+            own.prepare(library)?.run(&[generation.into()])?;
             own.run(&format!("PRAGMA user_version={LAYOUT}"))
+        });
+        // Tables that nobody numbered are none of ours.
+        made.map_err(|error: Error| {
+            if error.is_busy() {
+                return error;
+            }
+            Error::damaged(format!("no tables can be made in it: {error}"))
         })?;
         // What a Backspin before the catalogue kept in its place.
         let _none_there = fs::remove_file(path.with_file_name("library-index.json"));
@@ -129,7 +172,7 @@ fn mutex_name(path: &Path) -> String {
 /// whatever case its path is written.
 pub(super) fn key(path: &Path) -> u64 {
     // FNV-1a, 64 bit: the standard library's hashers promise the same number in one process only.
-    path.to_string_lossy().to_lowercase().bytes().fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
+    names::key(&path.to_string_lossy()).bytes().fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3)
     })
 }

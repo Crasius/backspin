@@ -51,7 +51,7 @@ impl FileIdentity {
     pub fn of(file: &File) -> io::Result<Self> {
         let platform::FileFacts { volume, number, len, created, written } =
             platform::file_facts(file)?;
-        Ok(match number {
+        Ok(match number.filter(|_| platform::has_lasting_numbers(file)) {
             Some(number) => Self::Number { volume, number },
             None => Self::Looks { volume, len, created, written },
         })

@@ -25,7 +25,7 @@ const SAYS: &str = "child says: ";
 
 /// What a child is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
+pub(super) enum Part {
     /// Tags clip 1 when told to.
     Tags,
     /// Renames clip 1 when told to and saves clip 2 under the name it had.
@@ -40,10 +40,12 @@ enum Part {
     DiesInAPublish,
     /// Has the catalogue open until it is told to go.
     Holds,
+    /// Sleeps until it is rung and then has read the tag of another one.
+    Sleeps,
 }
 
 impl Part {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Tags,
         Self::TakesTheName,
         Self::DiesBeforeTheRow,
@@ -51,6 +53,7 @@ impl Part {
         Self::DiesInARename,
         Self::DiesInAPublish,
         Self::Holds,
+        Self::Sleeps,
     ];
 }
 
@@ -123,6 +126,19 @@ fn child() {
             }
         });
     };
+    if part == Part::Sleeps {
+        let bell = library.bell(Reader::Host).unwrap();
+        let mut mark = library.read(None).mark;
+        say("ready");
+        let mut tags = Vec::new();
+        while tags.is_empty() {
+            bell.wait().unwrap();
+            let news = library.read(mark);
+            mark = news.mark;
+            tags.extend(news.clips.into_iter().flat_map(|own| own.entry.sidecar.tags));
+        }
+        return say("done");
+    }
     say("ready");
     hear();
     match part {
@@ -156,14 +172,14 @@ fn child() {
             dies_at(Moment::Published);
             input::write_new_with(own, &video, (&mut source, Some(part))).unwrap();
         }
-        Part::Holds => {}
+        Part::Holds | Part::Sleeps => {}
     }
     say("done");
     hear();
 }
 
 /// A second process at the test's library.
-struct Second {
+pub(super) struct Second {
     child: std::process::Child,
     tell: Option<ChildStdin>,
     hear: BufReader<ChildStdout>,
@@ -171,7 +187,7 @@ struct Second {
 
 impl Second {
     /// Starts `part` and waits until it has the library.
-    fn start(part: Part, scratch: &Scratch) -> Self {
+    pub fn start(part: Part, scratch: &Scratch) -> Self {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "library::catalogue::tests::child", "--nocapture"])
             .env(PART_ENV, format!("{part:?}"))
@@ -187,7 +203,7 @@ impl Second {
         own
     }
 
-    fn until(&mut self, word: &str) {
+    pub fn until(&mut self, word: &str) {
         let mut line = String::new();
         while !line.contains(&format!("{SAYS}{word}")) {
             line.clear();
@@ -196,25 +212,25 @@ impl Second {
     }
 
     /// Has it do its part and waits until it is done.
-    fn does_it(&mut self) {
+    pub fn does_it(&mut self) {
         writeln!(self.tell.as_mut().unwrap(), "go").unwrap();
         self.until("done");
     }
 
     /// Lets it end, or waits until it died.
-    fn ends(mut self) {
+    pub fn ends(mut self) {
         drop(self.tell.take());
         self.child.wait().unwrap();
     }
 }
 
-fn clip_one(paths: &AppPaths) -> ClipEntry {
+pub(super) fn clip_one(paths: &AppPaths) -> ClipEntry {
     let video = write_clip(paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
     crate::library::read_entry(&video).unwrap()
 }
 
 /// What the library knows without looking at the folders, by id.
-fn known(library: &Catalogue) -> Vec<(u128, Sidecar, PathBuf)> {
+pub(super) fn known(library: &Catalogue) -> Vec<(u128, Sidecar, PathBuf)> {
     let mut own: Vec<_> = library
         .read(None)
         .clips
@@ -226,7 +242,7 @@ fn known(library: &Catalogue) -> Vec<(u128, Sidecar, PathBuf)> {
 }
 
 /// The catalogue says of every clip what the files say.
-fn says_what_the_disk_says(library: &Catalogue) {
+pub(super) fn says_what_the_disk_says(library: &Catalogue) {
     let by_path = |mut own: Vec<Listed>| {
         own.sort_by(|a, b| a.entry.video_path.cmp(&b.entry.video_path));
         own
@@ -434,7 +450,7 @@ fn a_look_reads_only_the_clips_whose_files_changed() {
     let clips: Vec<u128> = known(&library).into_iter().map(|own| own.0).collect();
     assert_eq!(clips, [1, 2, 5]);
     says_what_the_disk_says(&library);
-    assert_eq!(look::at_folders(&library).unwrap().parsed, 1, "the one Windows spells two ways");
+    assert_eq!(look::at_folders(&library).unwrap().parsed, 0, "also the one it spells two ways");
 }
 
 /// A drive pulled out while its folders are listed takes no clip with it, and neither does one
@@ -528,11 +544,11 @@ fn a_video_that_came_back_is_here_though_nothing_else_changed() {
     fs::rename(&entry.video_path, &away).unwrap();
     library.look();
     assert!(!library.clip(entry.id).unwrap().is_here);
-    assert_eq!(library.without_picture(None, 9), []);
+    assert_eq!(library.without_picture(None, 9).clips, []);
     fs::rename(&away, &entry.video_path).unwrap();
     assert!(!patch_brought_back(&entry.sidecar_path, entry.id, true).unwrap());
     assert!(library.clip(entry.id).unwrap().is_here);
-    assert_eq!(library.without_picture(None, 9).len(), 1);
+    assert_eq!(library.without_picture(None, 9).clips.len(), 1);
 }
 
 /// A clip needs a picture until one of its video as it is now lies beside it. That it has one is no
@@ -547,7 +563,7 @@ fn a_clip_needs_a_picture_until_it_has_the_right_one() {
     library.look();
     assert!(bell.has_rung());
     let mark = library.read(None).mark;
-    let needs = || !library.without_picture(None, 9).is_empty();
+    let needs = || !library.without_picture(None, 9).clips.is_empty();
     assert!(needs());
     let jpeg = picture::encode(2, 2, &[90; 16], picture::Stamp::of(&entry)).unwrap();
     // The picture lands between a step's read of the clip and its row.
@@ -581,20 +597,25 @@ fn the_clips_without_a_picture_come_in_parts() {
         write_clip(&paths, &format!("clip {id}"), &own, b"video");
     }
     let parts = |library: &Catalogue| {
-        let mut parts = Vec::new();
-        let mut last = None;
+        let (mut parts, mut last) = (Vec::new(), None);
         loop {
-            let part = library.without_picture(last.as_ref(), 2);
-            let Some(own) = part.last() else { return parts };
-            parts.push(part.iter().map(|own| own.id.as_u128()).collect::<Vec<_>>());
-            last = Some(own.clone());
+            let part = library.without_picture(last, 2);
+            parts.push(part.clips.iter().map(|own| own.id.as_u128()).collect::<Vec<_>>());
+            last = part.behind;
+            if last.is_none() {
+                return parts;
+            }
         }
     };
     let library = Catalogue::of(&paths);
     library.look();
     assert_eq!(parts(&library), [vec![5, 4], vec![3, 2], vec![1]]);
-    *super::lock(&library.hold) = Hold::Without;
-    assert_eq!(parts(&library), [vec![5, 4], vec![3, 2], vec![1]]);
+
+    // Where no catalogue can be made.
+    let (config, clips) = (paths.config_dir().into(), paths.clips_dir().into());
+    let without = AppPaths::new(config, scratch.path().join("no"), clips);
+    fs::create_dir_all(without.catalogue_file()).unwrap();
+    assert_eq!(parts(&Catalogue::of(&without)), [[5, 4, 3, 2, 1]], "from the files at once");
 }
 
 /// Regression: Windows' SQLite read the ids of the whole library for the news of one clip: 69 ms at
@@ -615,7 +636,8 @@ fn a_question_about_some_clips_finds_them_by_their_index() {
         assert!(read.is_some(), "{question}");
         steps
     };
-    let questions = [rows::CHANGED_IDS, &rows::of_clip_rows(), &rows::without_picture_rows()];
+    let questions =
+        [rows::CHANGED_IDS, rows::WITHOUT_PICTURE, &rows::of_clip_rows(), &rows::of_folder_rows()];
     for question in questions {
         let plan = plan(question);
         assert!(plan.iter().any(|step| step.starts_with("SEARCH files")), "{plan:?}");
@@ -662,9 +684,7 @@ fn a_damaged_catalogue_is_made_anew_once_nobody_has_it_open() {
     assert_eq!((beside.mark, beside.clips.len()), (None, 1), "from the files");
     assert!(paths.catalogue_file().exists(), "the other one has it open");
     second.ends();
-    drop(library);
 
-    let library = Catalogue::of(&paths);
     let anew = library.read(known_mark);
     assert!(anew.is_whole && anew.mark.is_some() && anew.mark != known_mark);
     assert_eq!(anew.clips.len(), 1);

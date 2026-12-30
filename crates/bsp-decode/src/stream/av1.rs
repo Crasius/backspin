@@ -70,7 +70,6 @@ impl Av1Stream {
     pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
         self.open = None;
         let mut steps = Vec::new();
-        let mut shown = None;
         for obu in obus(sample) {
             let obu = obu?;
             if !self.is_decoded(&obu) {
@@ -78,24 +77,32 @@ impl Av1Stream {
             }
             match obu.kind {
                 OBU_SEQUENCE_HEADER => self.change_sequence(obu.payload)?,
+                // Between a header and its last tile it is a copy of that header.
                 OBU_FRAME_HEADER if self.open.is_none() => {
-                    shown = self.header(&obu, shown)?.0.or(shown);
+                    steps.extend(self.header(&obu)?.0.map(Step::Show));
                 }
-                OBU_FRAME => {
-                    let (_, rest) = self.header(&obu, shown)?;
+                OBU_FRAME if self.open.is_none() => {
+                    let (_, rest) = self.header(&obu)?;
                     self.tiles(sample, rest)?;
                 }
+                OBU_FRAME => return Err(MediaError::Malformed("AV1 frame inside another").into()),
                 OBU_TILE_GROUP => self.tiles(sample, obu.payload)?,
                 _ => {}
             }
             if let Some(open) = self.take_whole() {
-                if open.header.show_frame {
-                    shown = Some(open.slot);
-                }
+                // Shown before the next one is decoded: nothing may refer to it, and then its slot is
+                // the next one's.
+                let shown = open.header.show_frame.then_some(Step::Show(open.slot));
                 steps.push(Step::Decode(Box::new(self.close(open))));
+                steps.extend(shown);
             }
         }
-        steps.extend(shown.map(Step::Show));
+        if self.open.is_some() {
+            return Err(MediaError::Truncated("AV1 frame without all its tiles").into());
+        }
+        if steps.iter().filter(|step| matches!(step, Step::Show(_))).count() != 1 {
+            return Err(MediaError::Malformed("AV1 sample without its one picture").into());
+        }
         Ok(steps)
     }
 
@@ -122,13 +129,13 @@ impl Av1Stream {
     }
 
     /// Reads the frame header of `obu`: opens its frame, or answers the picture an existing one
-    /// shows again. What follows the header comes with it. The picture `shown` stays untouched.
-    fn header<'a>(
-        &mut self,
-        obu: &Obu<'a>,
-        shown: Option<u8>,
-    ) -> Result<(Option<u8>, &'a [u8]), StreamError> {
+    /// shows again. What follows the header comes with it.
+    fn header<'a>(&mut self, obu: &Obu<'a>) -> Result<(Option<u8>, &'a [u8]), StreamError> {
         let (header, bits) = self.headers.read(obu.payload, obu.layer())?;
+        for (at, reference) in self.references.iter_mut().enumerate() {
+            // The header may have found the frame in it to be another one (`FrameHeaders`).
+            reference.take_if(|_| self.headers.is_empty(at));
+        }
         let rest = obu.payload.get(bits.div_ceil(8)..).unwrap_or_default();
         match header {
             Header::ShowExisting(at) => {
@@ -143,7 +150,7 @@ impl Av1Stream {
             Header::Frame(header) => {
                 self.check(&header)?;
                 let used = self.references.iter().flatten().map(|(slot, _)| *slot);
-                let slot = free_slot(Self::slots(), used.chain(shown))?;
+                let slot = free_slot(Self::slots(), used)?;
                 self.open = Some(Open { header: *header, slot, slices: Vec::new() });
                 Ok((None, rest))
             }
@@ -194,6 +201,9 @@ impl Av1Stream {
                 rest = tail;
                 bytes
             };
+            if bytes.is_empty() {
+                return Err(MediaError::Truncated("AV1 tile"));
+            }
             let place = (short(tile / u32::from(cols)), short(tile % u32::from(cols)));
             open.slices.push(Slice { bytes: range_in(sample, bytes), tile: place });
         }

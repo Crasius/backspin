@@ -6,6 +6,11 @@
 //!   and, for each of the eight reference slots, what the frame in it left behind (7.20 and 7.21).
 //!   [`FrameHeaders::read`] reads one header, [`FrameHeaders::finish`] puts its frame into the slots
 //!   it refreshes.
+//! - **A lost frame shows.** A slot whose update got lost still holds the frame before it, which looks
+//!   like any other. The headers say what they expect there: the frames' numbers (5.9.4), the order
+//!   hints of all references in a frame that is resilient against errors, and whether a frame may be
+//!   shown again. A slot that holds another frame is empty from then on ([`FrameHeaders::is_empty`]), and
+//!   a header that refers to an empty slot is an error.
 //! - **Film grain** is read over: [`FrameHeader::film_grain`] says that a frame asks for it.
 //! - Written from the spec. The names are the spec's, in snake case, so a field can be looked up.
 //!
@@ -233,6 +238,10 @@ struct Slot {
     header: FrameHeader,
 }
 
+/// The slots whose frame is not the one the stream means (module doc, A lost frame shows): slot `n` in
+/// bit `n`.
+type Stale = u8;
+
 /// The frame headers of one stream (module doc).
 #[derive(Clone, Debug)]
 pub struct FrameHeaders {
@@ -245,6 +254,7 @@ struct Reading<'a, 'b> {
     b: Bits<'a>,
     sequence: &'b Sequence,
     slots: &'b [Option<Slot>; SLOTS],
+    stale: Stale,
     /// `temporal_id` and `spatial_id` of the OBU.
     layer: (u32, u32),
 }
@@ -264,12 +274,22 @@ impl FrameHeaders {
     }
 
     /// Reads the header at the start of `payload`, of an `OBU_FRAME` or an `OBU_FRAME_HEADER` whose
-    /// header names `layer` (temporal, spatial); the bits it took come with it.
-    pub fn read(&self, payload: &[u8], layer: (u32, u32)) -> Result<(Header, usize)> {
-        let b = Bits::new(payload);
-        let mut reading = Reading { b, sequence: &self.sequence, slots: &self.slots, layer };
+    /// header names `layer` (temporal, spatial); the bits it took come with it. It empties the slots
+    /// that hold another frame than the header says.
+    pub fn read(&mut self, payload: &[u8], layer: (u32, u32)) -> Result<(Header, usize)> {
+        let (sequence, slots) = (&self.sequence, &self.slots);
+        let mut reading = Reading { b: Bits::new(payload), sequence, slots, stale: 0, layer };
         let header = reading.uncompressed_header()?;
-        Ok((header, reading.b.position()))
+        let (bits, stale) = (reading.b.position(), reading.stale);
+        for (at, slot) in self.slots.iter_mut().enumerate() {
+            slot.take_if(|_| stale >> at & 1 == 1);
+        }
+        Ok((header, bits))
+    }
+
+    /// Whether `slot` holds no frame that can be referred to.
+    pub fn is_empty(&self, slot: usize) -> bool {
+        self.slots.get(slot).is_none_or(Option::is_none)
     }
 
     /// The reference frame update process (7.20) for a frame that was decoded.
@@ -277,13 +297,13 @@ impl FrameHeaders {
         self.refresh(header.refresh_frame_flags, header);
     }
 
-    /// The same for a keyframe that is shown again: it takes every slot (7.21). `false` when the
-    /// slot holds another kind of frame, which changes nothing.
+    /// The same for a keyframe that is shown again: it takes every slot (7.21) and is not shown a third
+    /// time (6.8.2). `false` when the slot holds another kind of frame, which changes nothing.
     pub fn show_existing(&mut self, slot: u8) -> bool {
         let shown = self.slots.get(usize::from(slot)).copied().flatten();
         let key = shown.filter(|slot| slot.header.frame_type == FrameType::Key);
         if let Some(Slot { header }) = &key {
-            self.refresh(ALL_SLOTS, header);
+            self.refresh(ALL_SLOTS, &FrameHeader { showable_frame: false, ..*header });
         }
         key.is_some()
     }
@@ -309,8 +329,29 @@ fn missing() -> MediaError {
 impl Reading<'_, '_> {
     /// The frame in `slot`, or the error of a header that refers to an empty one.
     fn slot(&self, slot: u8) -> Result<&FrameHeader> {
-        let slot = self.slots.get(usize::from(slot)).and_then(Option::as_ref);
-        slot.map(|slot| &slot.header).ok_or_else(missing)
+        let at = usize::from(slot);
+        let held =
+            self.slots.get(at).and_then(Option::as_ref).filter(|_| self.stale >> at & 1 == 0);
+        held.map(|slot| &slot.header).ok_or_else(missing)
+    }
+
+    /// Marks the slots stale whose frame `is_other`.
+    fn empty(&mut self, is_other: impl Fn(usize, &FrameHeader) -> bool) {
+        for (at, slot) in self.slots.iter().enumerate() {
+            if slot.as_ref().is_some_and(|slot| is_other(at, &slot.header)) {
+                self.stale |= 1 << at;
+            }
+        }
+    }
+
+    /// `mark_ref_frames()` (5.9.4): a frame number too far back is one of a round before.
+    fn mark_ref_frames(&mut self, own: u32) {
+        let s = self.sequence;
+        let (cycle, near) = (1 << s.frame_id_bits, 1 << s.delta_frame_id_bits);
+        self.empty(|_, held| {
+            let back = (own + cycle - held.frame_id) % cycle;
+            back > near
+        });
     }
 
     /// `RefOrderHint` of `slot`; an empty one counts as 0 (5.9.2, at a keyframe).
@@ -327,10 +368,11 @@ impl Reading<'_, '_> {
             if self.b.flag()? {
                 let slot = self.b.small(3)?;
                 self.presentation_time(s.has_decoder_model)?;
-                if s.has_frame_ids {
-                    self.b.bits(s.frame_id_bits)?; // display_frame_id
+                let id = if s.has_frame_ids { Some(self.b.bits(s.frame_id_bits)?) } else { None };
+                let shown = self.slot(slot)?;
+                if !shown.showable_frame || id.is_some_and(|id| id != shown.frame_id) {
+                    return Err(MediaError::Malformed("AV1 frame that is shown again"));
                 }
-                self.slot(slot)?;
                 return Ok(Header::ShowExisting(slot));
             }
             h.frame_type = FrameType::of(self.b.bits(2)?);
@@ -374,6 +416,7 @@ impl Reading<'_, '_> {
         h.force_integer_mv |= intra;
         if s.has_frame_ids {
             h.frame_id = self.b.bits(s.frame_id_bits)?;
+            self.mark_ref_frames(h.frame_id);
         }
         let size_override = match h.frame_type {
             FrameType::Switch => true,
@@ -399,9 +442,11 @@ impl Reading<'_, '_> {
             && s.order_hint_bits > 0
             && (!intra || h.refresh_frame_flags != ALL_SLOTS)
         {
-            for _ in 0..SLOTS {
-                self.b.bits(s.order_hint_bits)?; // ref_order_hint
+            let mut hints = [0; SLOTS];
+            for hint in &mut hints {
+                *hint = self.b.small(s.order_hint_bits)?;
             }
+            self.empty(|at, held| hints.get(at).is_none_or(|hint| *hint != held.order_hint));
         }
         if intra {
             self.frame_size(h, size_override)?;
@@ -435,8 +480,14 @@ impl Reading<'_, '_> {
             if !short {
                 *slot = self.b.small(3)?;
             }
+            let held = self.slots.get(usize::from(*slot)).and_then(Option::as_ref);
             if s.has_frame_ids {
-                self.b.bits(s.delta_frame_id_bits)?; // delta_frame_id_minus_1
+                let back = self.b.bits(s.delta_frame_id_bits)? + 1;
+                let cycle = 1 << s.frame_id_bits;
+                let expected = (h.frame_id + cycle - back) % cycle;
+                if held.is_some_and(|held| held.header.frame_id != expected) {
+                    return Err(missing());
+                }
             }
         }
         for slot in h.ref_frame_idx {

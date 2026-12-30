@@ -13,7 +13,7 @@ use crate::stream::{Stream, StreamError};
 fn on_the_way(file: &Mp4File) -> Vec<Refusal> {
     let track = file.video_track().unwrap();
     let config = &file.track(track).unwrap().spec.as_video().unwrap().config;
-    let mut stream = Stream::new(config).unwrap();
+    let mut stream = Stream::of(config).unwrap();
     let mut sample = Vec::new();
     for index in 0..file.samples(track).len() {
         file.read_sample(track, index, &mut sample).unwrap();

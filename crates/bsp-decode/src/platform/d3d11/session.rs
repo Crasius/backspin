@@ -49,7 +49,7 @@ impl D3d11Session {
             tracing::warn!(%error, gpu = device.adapter_name(), "decode: refused");
             return Err(error);
         }
-        let stream = Stream::new(config).map_err(|error| unread(error, &shape))?;
+        let stream = Stream::of(config).map_err(|error| unread(error, &shape))?;
         let video = VideoDevice::of(device)?;
         let offer = video.offer(&shape, stream.coded_size()).map_err(|why| {
             tracing::info!(?why, ?shape, gpu = device.adapter_name(), "decode: refused");
@@ -62,16 +62,25 @@ impl D3d11Session {
 }
 
 impl Session for D3d11Session {
-    /// The stream took its decoder header at the open; a flush keeps it.
-    fn prime(&mut self, _header: &[u8]) -> Result<(), DecodeError> {
+    /// The stream starts from its header each time; the card's side stays (`crate::stream`, Every start
+    /// is the same).
+    fn prime(&mut self, header: &[u8]) -> Result<(), DecodeError> {
+        let stream = Stream::new(self.shape.codec, header);
+        self.stream = stream.map_err(|error| unread(error, &self.shape))?;
         Ok(())
     }
 
     fn send(&mut self, sample: &mut [u8], pts: i64, wanted: Wanted<'_>) -> Result<(), DecodeError> {
         let steps = self.stream.read(sample).map_err(|error| unread(error, &self.shape))?;
+        // The context is held from a picture's begin to its copy (`super::submit`), and never over the
+        // begin of the next one, which may wait.
+        let mut held = None;
         for step in steps {
             match step {
-                Step::Decode(picture) => self.decoder.decode(&picture, sample)?,
+                Step::Decode(picture) => {
+                    drop(held.take());
+                    held = Some(self.decoder.decode(&picture, sample)?);
+                }
                 Step::Show(slot) if wanted(pts) => {
                     let picture = self.decoder.pictures().take(slot);
                     let picture = picture.ok_or_else(|| empty("a texture for the picture"))?;

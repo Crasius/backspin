@@ -22,7 +22,7 @@ pub(crate) unsafe trait Plain: Copy {
 }
 
 /// The bytes of `values`.
-pub(super) fn bytes<T: Plain>(values: &[T]) -> &[u8] {
+pub(crate) fn bytes<T: Plain>(values: &[T]) -> &[u8] {
     // SAFETY: the implementor has no padding (the trait's contract), so all of the slice's memory
     // is initialised; the length is the slice's own in bytes, and the borrow lasts as long.
     unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), std::mem::size_of_val(values)) }

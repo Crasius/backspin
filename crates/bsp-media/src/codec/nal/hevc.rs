@@ -191,6 +191,11 @@ pub struct LongTerm {
 pub struct SliceHeader {
     pub is_first: bool,
     pub pps_id: u8,
+    /// `slice_segment_address`: the first coding tree block, in the order of the tiles.
+    pub address: u32,
+    /// Whether the slice refers to no other picture; `None` for a dependent segment, which says what
+    /// the one before it does.
+    pub is_intra: Option<bool>,
     /// `pic_output_flag`: the picture is shown.
     pub is_output: bool,
     pub pic_order_cnt_lsb: u32,
@@ -535,7 +540,7 @@ fn pps_range(b: &mut Bits<'_>, transform_skip: bool) -> Result<PpsRange> {
 
 /// Reads the header of a slice segment, NAL header included, as far as this module needs it; `sets`
 /// finds the parameter sets of a `slice_pic_parameter_set_id`. A segment that is not the first of
-/// its picture comes back with that id alone.
+/// its picture comes back as far as its picture order, a dependent one as far as its address.
 pub fn slice<'a>(
     nal: &[u8],
     sets: impl Fn(u8) -> Option<(&'a Sps, &'a Pps)>,
@@ -553,18 +558,24 @@ pub fn slice<'a>(
     let mut header = SliceHeader {
         is_first,
         pps_id,
+        address: 0,
+        is_intra: None,
         is_output: true,
         pic_order_cnt_lsb: 0,
         short_term: ShortTermSet::default(),
         short_term_in_slice: None,
         long_term: Vec::new(),
     };
-    if !is_first {
-        return Ok(header);
-    }
     let (sps, pps) = sets(pps_id).ok_or(MediaError::Malformed("slice without its PPS"))?;
+    if !is_first {
+        let is_dependent = pps.dependent_slices && b.flag()?;
+        header.address = b.bits(address_bits(sps))?;
+        if is_dependent {
+            return Ok(header);
+        }
+    }
     b.skip(usize::from(pps.extra_slice_header_bits))?;
-    b.ue()?; // slice_type
+    header.is_intra = Some(b.ue_to(2)? == 2);
     if pps.output_flag_present {
         header.is_output = b.flag()?;
     }
@@ -575,6 +586,9 @@ pub fn slice<'a>(
         return Ok(header);
     }
     header.pic_order_cnt_lsb = b.bits(u32::from(sps.log2_max_poc_lsb))?;
+    if !is_first {
+        return Ok(header);
+    }
     let count = sps.short_term_sets.len();
     if b.flag()? {
         let bits = count.max(1).next_power_of_two().ilog2();
@@ -592,6 +606,13 @@ pub fn slice<'a>(
         header.long_term = long_term(&mut b, listed, sps.log2_max_poc_lsb)?;
     }
     Ok(header)
+}
+
+/// The length of `slice_segment_address`: `Ceil(Log2(PicSizeInCtbsY))`.
+fn address_bits(sps: &Sps) -> u32 {
+    let block = 1 << (3 + u32::from(sps.log2_min_cb_minus3) + u32::from(sps.log2_diff_cb));
+    let blocks = u64::from(sps.coded.0.div_ceil(block)) * u64::from(sps.coded.1.div_ceil(block));
+    blocks.next_power_of_two().ilog2()
 }
 
 /// The long-term references of a slice header (7.3.6.1).

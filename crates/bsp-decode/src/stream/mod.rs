@@ -9,7 +9,11 @@
 //!   waits for it.
 //! - **One sample, one shown picture.** AV1 may put hidden frames into a sample and show one of them
 //!   later without decoding (`show_existing_frame`); then the sample has other steps before its
-//!   picture, or none.
+//!   picture, or none. A sample whose picture is not whole, or that shows none or two, is an error.
+//! - **After an error** the stream waits for a keyframe: what the sample would have left behind is
+//!   missing, and a picture that refers to it would come out wrong and say nothing.
+//! - **Every start is the same.** [`Stream::new`] reads the clip's own parameter sets; one that was
+//!   replaced on the way does not outlive a seek, nor get into the next clip of the same decoder.
 //! - **No GPU here.** The three streams are plain state, so their tests run on the fixtures without
 //!   a card. A sample that contradicts its stream is an error, never a panic (RS-DONT-04): the
 //!   caller skips on to the next keyframe.
@@ -109,9 +113,13 @@ pub(crate) enum Stream {
 
 impl Stream {
     /// The stream `config` describes, as after its decoder header.
-    pub(crate) fn new(config: &VideoConfig) -> Result<Self, StreamError> {
-        let header = config.decoder_header();
-        Ok(match config.codec() {
+    pub(crate) fn of(config: &VideoConfig) -> Result<Self, StreamError> {
+        Self::new(config.codec(), config.decoder_header())
+    }
+
+    /// The stream that starts with the decoder header `header`.
+    pub(crate) fn new(codec: VideoCodec, header: &[u8]) -> Result<Self, StreamError> {
+        Ok(match codec {
             VideoCodec::Av1 => Self::Av1(Box::new(av1::Av1Stream::new(header)?)),
             VideoCodec::Hevc => Self::Hevc(Box::new(hevc::HevcStream::new(header)?)),
             VideoCodec::H264 => Self::H264(Box::new(h264::H264Stream::new(header)?)),
@@ -136,13 +144,15 @@ impl Stream {
         }
     }
 
-    /// Reads one MP4 sample and says what the card has to do for it.
+    /// Reads one MP4 sample and says what the card has to do for it. After an error the next one is a
+    /// keyframe (module doc).
     pub(crate) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
-        match self {
+        let steps = match self {
             Self::Av1(stream) => stream.read(sample),
             Self::Hevc(stream) => stream.read(sample),
             Self::H264(stream) => stream.read(sample),
-        }
+        };
+        steps.inspect_err(|_| self.flush())
     }
 
     /// Forgets the references; the next sample starts at a keyframe.

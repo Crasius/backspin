@@ -79,7 +79,7 @@ impl H264Stream {
         }
         let first = stream.sps.values().next();
         let first = first.ok_or(MediaError::Malformed("H.264 without its parameter sets"))?;
-        stream.slots = first.max_num_ref_frames.max(1) + 1;
+        stream.slots = slots(first);
         Ok(stream)
     }
 
@@ -114,7 +114,9 @@ impl H264Stream {
                         info.bit_depth,
                     )
                 };
-                if self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps)) {
+                let is_other =
+                    self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps));
+                if is_other || (self.slots > 0 && slots(&sps) > self.slots) {
                     return Err(Refusal::Changes.into());
                 }
                 self.sps.insert(sps.id, sps);
@@ -129,7 +131,7 @@ impl H264Stream {
     }
 
     pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
-        let mut picture: Option<Picture> = None;
+        let mut picture: Option<(Picture, SliceHeader, u8)> = None;
         for nal in sample_units(sample) {
             let nal = nal?;
             match nal.first().map(|first| first & 0x1f) {
@@ -144,9 +146,11 @@ impl H264Stream {
             }
             let slice = Slice { bytes: range_in(sample, nal), tile: (0, 0) };
             let (sps, pps) = self.sets(h264::slice_pps_id(nal)?)?;
-            let header = h264::slice(nal, sps, pps)?;
+            let (header, sequence) = (h264::slice(nal, sps, pps)?, sps.id);
             match &mut picture {
-                Some(picture) if header.first_mb > 0 => {
+                Some((picture, last, own))
+                    if *own == sequence && is_same_picture(last, &header) =>
+                {
                     if let Parameters::H264(p) = &mut picture.parameters
                         && !header.is_intra
                     {
@@ -154,8 +158,11 @@ impl H264Stream {
                         p.bit_fields &= !(1 << 15);
                     }
                     picture.slices.push(slice);
+                    *last = header;
                 }
-                None if header.first_mb == 0 => picture = Some(self.begin(&header, slice)?),
+                None if header.first_mb == 0 => {
+                    picture = Some((self.begin(&header, slice)?, header, sequence));
+                }
                 _ => {
                     return Err(
                         MediaError::Malformed("H.264 sample of more than one picture").into()
@@ -163,7 +170,8 @@ impl H264Stream {
                 }
             }
         }
-        let picture = picture.ok_or(MediaError::Malformed("H.264 sample without a picture"))?;
+        let missing = MediaError::Malformed("H.264 sample without a picture");
+        let (picture, ..) = picture.ok_or(missing)?;
         let slot = picture.slot;
         Ok(vec![Step::Decode(Box::new(picture)), Step::Show(slot)])
     }
@@ -293,6 +301,21 @@ impl H264Stream {
             }
         }
     }
+}
+
+/// The pictures `sps` asks for: its references and the one that is decoded.
+fn slots(sps: &Sps) -> u8 {
+    sps.max_num_ref_frames.max(1) + 1
+}
+
+/// Whether two slices belong to one picture (7.4.1.2.4), read with the same sequence.
+fn is_same_picture(first: &SliceHeader, next: &SliceHeader) -> bool {
+    let key = |header: &SliceHeader| {
+        let SliceHeader { frame_num, is_idr, is_reference, .. } = *header;
+        let orders = (header.pic_order_cnt_lsb, header.delta_pic_order_cnt_bottom);
+        (frame_num, is_idr, is_reference, orders, header.delta_pic_order_cnt)
+    };
+    key(first) == key(next) && next.first_mb > first.first_mb
 }
 
 /// Whether the parameters of a picture can say all that `sps` asks for (`super`, module doc).

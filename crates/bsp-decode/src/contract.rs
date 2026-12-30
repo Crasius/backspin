@@ -48,7 +48,7 @@ pub fn check(file: &Mp4File, index: usize) -> Result<Option<FirstSample>, Decode
     if !track.samples.is_sorted_by(|before, after| before.pts < after.pts) {
         return answer(Refusal::Order.into());
     }
-    let mut stream = match Stream::new(&spec.config) {
+    let mut stream = match Stream::of(&spec.config) {
         Ok(stream) => stream,
         Err(error) => return answer(error),
     };

@@ -104,7 +104,7 @@ impl LinearSampler {
 }
 
 /// The most source views a pass binds.
-const MAX_SOURCES: usize = 4;
+const MAX_SOURCES: usize = 6;
 
 /// What one dispatch binds: the registers from t0 on, u0 to u(N-1), b0 and optionally s0.
 pub(crate) struct Pass<'a, const WORDS: usize, const UAVS: usize> {

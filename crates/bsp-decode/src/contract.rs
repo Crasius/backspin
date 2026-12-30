@@ -10,8 +10,6 @@
 //!   all that the card's parameters cannot carry).
 //! - **The first keyframe's headers** say the rest: the size it is shown at. A later frame can still ask
 //!   for more; its [`crate::Decoder::send`] fails with the same refusal.
-//! - **A vendor's own decoder** ([`crate::Decoder::open`]) gets less ([`check_plain`]): the pictures one
-//!   after the other as they are stored, whole from their first sample on, and without grain.
 //!
 //! The answer does not name a card: whether this one takes the codec, the depth and the size shows
 //! when the decoder opens.
@@ -21,7 +19,7 @@ use bsp_model::clip::VideoCodec;
 
 use crate::error::{DecodeError, Refusal};
 use crate::shape::Shape;
-use crate::stream::{Step, Stream, StreamError};
+use crate::stream::{Stream, StreamError};
 
 /// The first keyframe of a track as [`check`] read it, for whoever decodes from there on: a clip that
 /// is read from far away sends it once.
@@ -34,15 +32,6 @@ pub struct FirstSample {
 /// first keyframe that does not read is left to whoever reads it next (`None`): that is damage, and
 /// no question of the kind.
 pub fn check(file: &Mp4File, index: usize) -> Result<Option<FirstSample>, DecodeError> {
-    ask(file, index, false)
-}
-
-/// The same for a vendor's own decoder (module doc).
-pub fn check_plain(file: &Mp4File, index: usize) -> Result<Option<FirstSample>, DecodeError> {
-    ask(file, index, true)
-}
-
-fn ask(file: &Mp4File, index: usize, plain: bool) -> Result<Option<FirstSample>, DecodeError> {
     let Some((track, spec)) = file.track(index).and_then(|t| Some((t, t.spec.as_video()?))) else {
         return Ok(None);
     };
@@ -57,14 +46,12 @@ fn ask(file: &Mp4File, index: usize, plain: bool) -> Result<Option<FirstSample>,
             Ok(None)
         }
     };
-    // AV1 has its order within the samples (`crate::stream`), and none among them.
-    let is_plain = plain || shape.codec == VideoCodec::Av1;
     let is_rising = track.samples.is_sorted_by(|before, after| before.pts < after.pts);
-    if !is_rising || (is_plain && track.is_reordered()) {
+    // AV1 has its order within the samples (`crate::stream`), and none among them.
+    if !is_rising || (shape.codec == VideoCodec::Av1 && track.is_reordered()) {
         return answer(Refusal::Order.into());
     }
     let mut stream = match Stream::of(&spec.config) {
-        Ok(stream) if plain && stream.origin() != (0, 0) => return answer(Refusal::Crop.into()),
         Ok(stream) => stream,
         Err(error) => return answer(error),
     };
@@ -74,7 +61,6 @@ fn ask(file: &Mp4File, index: usize, plain: bool) -> Result<Option<FirstSample>,
     let mut bytes = Vec::new();
     let read = file.read_start(index, first, &mut bytes).map_err(StreamError::Broken);
     match read.and_then(|()| stream.read(&bytes)) {
-        Ok(steps) if plain && steps.iter().any(Step::has_grain) => answer(Refusal::Grain.into()),
         Ok(_) => Ok(Some(FirstSample { index: first, bytes })),
         Err(error) => answer(error),
     }

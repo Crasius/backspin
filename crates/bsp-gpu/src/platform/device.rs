@@ -137,9 +137,7 @@ impl Drop for Hold<'_> {
 }
 
 /// A hardware adapter picked by an [`AdapterChoice`], without a device: its facts and its DXGI
-/// interface. The video decoders follow the adapter that records with it: NVDEC names
-/// the adapter's CUDA device from the interface, AMF and oneVPL decode on a device made with
-/// [`GpuDevice::on`].
+/// interface.
 pub struct Adapter {
     dxgi: IDXGIAdapter1,
     info: AdapterInfo,

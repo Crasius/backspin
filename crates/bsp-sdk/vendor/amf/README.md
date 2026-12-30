@@ -1,10 +1,8 @@
 # Vendored AMF headers
 
 `include/` holds the headers of AMD's Advanced Media Framework SDK 1.5.3 that the AMF encoder
-and the AMF decoder need, unmodified, in the SDK's own `core/` and
-`components/` layout; `components/VideoDecoderUVD.h` is the decoder's, vendored for it from the
-same commit and declared in Rust for it. bsp-sdk does not compile them: the Rust
-declarations in `src/platform/amf/amf_sys.rs` (structs, vtables, results, constants) and
+needs, unmodified, in the SDK's own `core/` and `components/` layout. bsp-sdk does not compile
+them: the Rust declarations in `src/platform/amf/amf_sys.rs` (structs, vtables, results, constants) and
 `src/platform/amf/props.rs` (property names and enum values) are transcribed from them, and the
 layout test checks them against what a C compiler makes of them.
 

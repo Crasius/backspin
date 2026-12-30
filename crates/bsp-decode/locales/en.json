@@ -1,15 +1,13 @@
 {
   "decode": {
     "no_adapter": "Backspin found no graphics card to decode the video on.",
-    "no_backend": "This computer's graphics card has no video decoder Backspin can use.",
-    "runtime": "Update the graphics driver to play clips.",
+    "driver": "Update the graphics driver to play clips.",
     "failed": "The graphics card's decoder failed."
   },
   "refused": {
     "size": "This graphics card cannot decode a picture this large.",
     "colors": "Backspin plays videos with 4:2:0 or 4:4:4 color. This one stores its colors in another way.",
-    "order": "This video stores its frames in another order than it shows them. Backspin cannot play that.",
-    "grain": "This video wants film grain added to its picture. Backspin cannot do that.",
+    "order": "This video has frames that are shown at the same time or never. Backspin cannot play that.",
     "crop": "This video crops its picture in a way Backspin cannot show.",
     "changes": "This video changes the size or format of its picture on the way. Backspin cannot play that.",
     "kind": "Backspin cannot play this kind of video.",

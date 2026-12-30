@@ -51,7 +51,7 @@ fn hvcc_carries_profile_tier_level_and_three_arrays_and_reads_back() {
 }
 
 #[test]
-fn a_sample_holds_the_units_behind_lengths_without_sets_and_turns_back() {
+fn a_sample_holds_the_units_behind_lengths_without_sets() {
     // A keyframe as an encoder writes it: an access unit delimiter, the sets, then one slice
     // behind a three-byte start code, with a trailing zero byte.
     let slice = [0x65, 0x88, 0x84, 0x00, 0x10];
@@ -65,22 +65,12 @@ fn a_sample_holds_the_units_behind_lengths_without_sets_and_turns_back() {
     assert_eq!(sample, [&[0, 0, 0, 5][..], &slice].concat());
     let units: Vec<&[u8]> = sample_units(&sample).map(Result::unwrap).collect();
     assert_eq!(units, [&slice[..]]);
-    to_annex_b(&mut sample).unwrap();
-    assert_eq!(sample, [&[0, 0, 0, 1][..], &slice].concat());
-
-    // Two units in one sample: each length becomes a start code.
-    let mut two = [&[0, 0, 0, 2, 0x06, 0x05][..], &[0, 0, 0, 1, 0x41]].concat();
-    to_annex_b(&mut two).unwrap();
-    assert_eq!(two, [0, 0, 0, 1, 0x06, 0x05, 0, 0, 0, 1, 0x41]);
 }
 
 #[test]
-fn a_sample_whose_lengths_do_not_add_up_is_an_error_and_stays_as_it_was() {
+fn a_sample_whose_lengths_do_not_add_up_is_an_error() {
     for broken in [&[0, 0, 0, 9, 1, 2][..], &[0, 0, 1], &[0, 0, 0, 1, 7, 0, 0]] {
-        let mut sample = broken.to_vec();
-        assert!(to_annex_b(&mut sample).is_err(), "{broken:?}");
-        assert_eq!(sample, broken);
-        assert!(sample_units(broken).any(|unit| unit.is_err()));
+        assert!(sample_units(broken).any(|unit| unit.is_err()), "{broken:?}");
     }
 }
 

@@ -2,7 +2,6 @@
 
 | File | Holds |
 |---|---|
-| `nvdec_layout.txt` | The C layout of the NVDEC and CUDA declarations (`vendor/nvdec/README.md`, Layout probe) |
 | `framemd5/av1.framemd5` | FFmpeg's MD5 of each frame of bsp-media's `testsrc.obu` (AV1 4:2:0, 90 frames) |
 | `framemd5/hevc.framemd5`, `framemd5/h264.framemd5` | The same of `hevc_320x180_36.bin` and `h264_320x180_36.bin` (4:2:0, 36 frames) |
 | `framemd5/hevc444.framemd5` | The same of `hevc444_320x180_36.bin` (HEVC 4:4:4, 36 frames) |

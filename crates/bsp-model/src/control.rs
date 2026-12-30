@@ -440,16 +440,30 @@ impl FullChroma {
     }
 }
 
-/// What the app's player decodes in hardware on one GPU, as the player's own decoder API
-/// answered. The app asks and keeps the answer (`Settings::playback`); the recorder records
-/// 4:4:4 only where an answer for its GPU and that GPU's driver says the clip will play in
-/// hardware. An answer for another GPU or another driver version counts as no answer.
+/// Which decoder said what it plays ([`PlaybackSupport`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskedDecoder {
+    /// The GPU vendor's own, which the app played with up to version 0.7: what it takes says nothing
+    /// about the one there is now.
+    #[default]
+    Vendor,
+    /// Windows' decoder interface.
+    Windows,
+}
+
+/// What the app's player decodes in hardware on one GPU, as its decoder answered. The app asks and
+/// keeps the answer (`Settings::playback`); the recorder records 4:4:4 only where an answer for its GPU
+/// and that GPU's driver says the clip will play. An answer for another GPU or another driver version
+/// counts as no answer, and so does one of another decoder.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaybackSupport {
     /// The adapter's name, as [`GpuInfo::name`].
     pub gpu: String,
     /// The driver version the answer was given by, as [`GpuInfo::driver`].
     pub driver: u64,
+    #[serde(default)]
+    pub asked: AskedDecoder,
     /// What the hardware decoder plays in 4:4:4.
     pub full_chroma: FullChroma,
 }
@@ -458,7 +472,8 @@ impl PlaybackSupport {
     /// Whether the answer is about the GPU `name` with the driver `driver`; an unknown driver
     /// version (0) matches nothing.
     pub fn is_about(&self, name: &str, driver: u64) -> bool {
-        driver != 0 && self.driver == driver && self.gpu == name
+        let is_current = self.asked == AskedDecoder::Windows;
+        is_current && driver != 0 && self.driver == driver && self.gpu == name
     }
 
     /// What the GPU `name` with `driver` and the encoder's answer `encode` records in 4:4:4
@@ -664,7 +679,9 @@ mod tests {
             ..EncodeSupport::default()
         };
         let decode = FullChroma { av1: No, hevc: EightBit, h264: No };
-        let known = [PlaybackSupport { gpu: "GPU A".to_owned(), driver: 7, full_chroma: decode }];
+        let asked = AskedDecoder::Windows;
+        let gpu = "GPU A".to_owned();
+        let known = [PlaybackSupport { gpu, driver: 7, asked, full_chroma: decode }];
         let offered = PlaybackSupport::offered(&known, "GPU A", 7, encode);
         assert_eq!([Av1, Hevc, H264].map(|c| offered.has(c)), [false, true, false]);
         assert_eq!(offered.hevc, EightBit, "the lesser of the two depths");
@@ -677,6 +694,11 @@ mod tests {
         let unknown = [PlaybackSupport { driver: 0, ..known[0].clone() }];
         assert!(!PlaybackSupport::offered(&unknown, "GPU A", 0, encode).any());
         assert!(!PlaybackSupport::offered(&[], "GPU A", 7, encode).any());
+        // An answer that names no decoder came from the vendor's own, before Windows' interface.
+        let chroma = r#"{"av1":"no","hevc":"ten_bit","h264":"no"}"#;
+        let kept = format!(r#"[{{"gpu":"GPU A","driver":7,"full_chroma":{chroma}}}]"#);
+        let kept: Vec<PlaybackSupport> = serde_json::from_str(&kept).unwrap();
+        assert!(!PlaybackSupport::offered(&kept, "GPU A", 7, encode).any());
         // A decoder that could, behind an encoder that cannot, offers nothing either.
         let plain = EncodeSupport { full_chroma: FullChroma::default(), ..encode };
         assert!(!PlaybackSupport::offered(&known, "GPU A", 7, plain).any());

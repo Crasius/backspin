@@ -6,7 +6,7 @@
 //!
 //! Each test makes its own D3D11 device on the NVIDIA adapter, its own textures and a moving
 //! gradient; nothing captures a screen or a window. What a test reads back of its stream it
-//! decodes with NVDEC on the same adapter (module `decode`). The tests of the sharper regions
+//! decodes on the same adapter (module `decode`). The tests of the sharper regions
 //! are the module `regions`, the rows below a picture the module `padding`, the measurement of
 //! NVENC's presets the module `variants`.
 
@@ -671,11 +671,10 @@ fn an_open_at_an_earlier_opens_level_repeats_its_header() {
     }
 }
 
-/// NVDEC on the same adapter, the vendor's own reader of the stream, decodes every frame
-/// of each codec at the size of the session.
+/// The same card's decoder reads every frame of each codec at the size of the session.
 #[test]
-#[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
-fn nvdec_reads_every_frame_of_the_stream() {
+#[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
+fn the_card_reads_every_frame_of_the_stream() {
     const FRAMES: usize = 300;
     let luid = Gpu::of(platform::NVIDIA).luid;
     for codec in codecs() {
@@ -688,6 +687,6 @@ fn nvdec_reads_every_frame_of_the_stream() {
             read.push(index);
         });
         assert_eq!(read, (0..FRAMES).collect::<Vec<_>>(), "{codec:?}: every frame in order");
-        println!("{codec:?}: NVDEC reads {} frames of {WIDTH}x{HEIGHT}", read.len());
+        println!("{codec:?}: the card reads {} frames of {WIDTH}x{HEIGHT}", read.len());
     }
 }

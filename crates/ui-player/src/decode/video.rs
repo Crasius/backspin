@@ -7,8 +7,7 @@
 //!   decoder header (bsp-media's seek recipe). Stepping forward past the ring and scrubbing
 //!   forward inside a GOP so never decode a frame twice.
 //! - **One decoder for every job.** A job that waits for a frame (a seek's target) drains the
-//!   decoder for it; NVDEC hands each frame out when its sample is sent, AMF and oneVPL may hold
-//!   a few in flight, and the drain returns them as soon as they are done.
+//!   decoder for it.
 //! - **Jobs.** `Show` decodes up to the target; an exact one sends up to [`BEHIND`] frames before
 //!   it and decodes [`AHEAD`] after it for stepping. `Play` decodes while the UI holds fewer than
 //!   [`LEAD`] frames and catches up with the clock (below). `Pause` drains the frames still in
@@ -49,7 +48,7 @@
 
 use std::sync::Arc;
 
-use bsp_decode::{Backend, DecodeError, Decoded, Decoder, FirstSample, Gpu};
+use bsp_decode::{DecodeError, Decoded, Decoder, FirstSample, Gpu};
 use bsp_media::{MediaError, Mp4File, VideoConfig};
 use bsp_model::time::TimeSpan;
 
@@ -107,7 +106,6 @@ pub(super) struct VideoPart {
     gpu: Option<Gpu>,
     /// None while it rests.
     decoder: Option<Decoder>,
-    backend: Backend,
     /// The clip's first keyframe, which the check before the open read, until the first sample goes in.
     first: Option<FirstSample>,
     sample: Vec<u8>,
@@ -132,9 +130,9 @@ impl VideoPart {
         let source = file.track(track).ok_or(FailReason::NoVideo)?;
         let spec = source.spec.as_video().ok_or(FailReason::NoVideo)?;
         let info = spec.config.info();
-        let first = bsp_decode::check_plain(file, track).map_err(FailReason::Video)?;
+        let first = bsp_decode::check(file, track).map_err(FailReason::Video)?;
         let index = VideoIndex::new(&Timing::of(source)).ok_or(FailReason::Damaged)?;
-        let (decoder, backend) = decoder(gpu.as_ref(), &spec.config).map_err(FailReason::Video)?;
+        let decoder = decoder(gpu.as_ref(), &spec.config).map_err(FailReason::Video)?;
         Ok(Self {
             track,
             index: Arc::new(index),
@@ -142,7 +140,6 @@ impl VideoPart {
             config: spec.config.clone(),
             gpu,
             decoder: Some(decoder),
-            backend,
             first,
             sample: Vec::new(),
             primed: false,
@@ -165,10 +162,6 @@ impl VideoPart {
 
     pub(super) fn index(&self) -> &Arc<VideoIndex> {
         &self.index
-    }
-
-    pub(super) fn backend(&self) -> Backend {
-        self.backend
     }
 
     pub(super) fn show(&mut self, generation: u64, target: usize, exact: bool) {
@@ -306,9 +299,8 @@ impl VideoPart {
 
     fn feed(&mut self, file: &Mp4File, sink: &mut Sink<'_>) -> Result<(), SampleError> {
         if self.decoder.is_none() {
-            let (opened, backend) =
-                decoder(self.gpu.as_ref(), &self.config).map_err(SampleError::Refused)?;
-            (self.decoder, self.backend) = (Some(opened), backend);
+            let opened = decoder(self.gpu.as_ref(), &self.config);
+            self.decoder = Some(opened.map_err(SampleError::Refused)?);
         }
         let Some(decoder) = &mut self.decoder else { return Ok(()) };
         let is_start = !std::mem::replace(&mut self.primed, true);
@@ -374,8 +366,9 @@ impl VideoPart {
             Decoded::Texture { picture, .. } => Picture::card(picture, self.colour, index),
             #[cfg(any(test, feature = "test-support"))]
             Decoded::Host(frame) => Picture::host(frame, self.colour, index),
-            // `Decoder::textures` hands out no others.
-            _ => return,
+            // Only the pattern backend draws in memory.
+            #[cfg(not(any(test, feature = "test-support")))]
+            Decoded::Host(_) => return,
         };
         sink.outbox.push(Output::Frame(Delivered { generation, index, role, picture }));
         if role == Role::Play && (std::mem::take(&mut self.starting) || sink.progress.is_hungry()) {
@@ -391,12 +384,11 @@ impl VideoPart {
     }
 }
 
-/// A decoder on `gpu`, or on one of the process's (`bsp_decode::open`), whose pictures lie on the
-/// graphics card, and whose it is.
-fn decoder(gpu: Option<&Gpu>, config: &VideoConfig) -> Result<(Decoder, Backend), DecodeError> {
+/// A decoder on `gpu`, or on one of the process's (`bsp_decode::open`).
+fn decoder(gpu: Option<&Gpu>, config: &VideoConfig) -> Result<Decoder, DecodeError> {
     match gpu {
-        Some(gpu) => Ok((Decoder::textures(gpu, config, POOL_FRAMES)?, gpu.backend())),
-        None => bsp_decode::open(config, POOL_FRAMES).map(|(made, gpu)| (made, gpu.backend())),
+        Some(gpu) => Decoder::open(gpu, config, POOL_FRAMES),
+        None => bsp_decode::open(config, POOL_FRAMES),
     }
 }
 

@@ -6,13 +6,13 @@
 
 use std::fmt::Write as _;
 
-use bsp_decode::test_support::{Fixture, frame_md5s};
+use bsp_decode::test_support::{Fixture, frame_md5s, md5s_of};
 use bsp_media::test_support::{TempDir, frames, write_full_chroma_clip};
 use bsp_model::time::TimeSpan;
 use md5::{Digest, Md5};
 use ui_player::{Samples, stills};
 
-use crate::codecs::{walk, write_each};
+use crate::codecs::{FOREIGN, foreign, walk, walk_foreign, write_each};
 use crate::support::Rig;
 
 /// A picture's samples as `FFmpeg` hashes them: the planes in order, a byte per 8-bit sample.
@@ -32,14 +32,13 @@ fn ffmpeg_md5(samples: &Samples) -> String {
 }
 
 #[test]
-#[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
 fn every_codec_seeks_steps_and_plays_from_the_gpu_bit_for_bit() {
     let dir = TempDir::new("gpu-codecs");
     let fixtures = [Fixture::Av1, Fixture::Hevc, Fixture::H264, Fixture::Hevc444];
     for ((name, path, _), fixture) in write_each(&dir).into_iter().zip(fixtures) {
         let expected = frame_md5s(fixture);
         let mut rig = Rig::open_on_hardware(&path);
-        println!("{name}: {:?}", rig.player().clip().unwrap().backend);
         let shows = |rig: &Rig, index: usize| {
             let painted = rig.painted.lock().unwrap();
             assert_eq!(painted.uploads.last().map(|upload| upload.0), Some(index), "{name}");
@@ -52,7 +51,25 @@ fn every_codec_seeks_steps_and_plays_from_the_gpu_bit_for_bit() {
 }
 
 #[test]
-#[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn a_clip_of_another_program_plays_from_the_gpu_bit_for_bit() {
+    for name in FOREIGN {
+        let path = foreign(name);
+        let list = std::fs::read_to_string(path.with_extension("framemd5")).unwrap();
+        let expected = md5s_of(&list);
+        let mut rig = Rig::open_on_hardware(&path);
+        let shows = |rig: &Rig, index: usize| {
+            let painted = rig.painted.lock().unwrap();
+            assert_eq!(painted.uploads.last().map(|upload| upload.0), Some(index), "{name}");
+            let samples = painted.samples.last().unwrap();
+            assert_eq!(ffmpeg_md5(samples), expected[index], "{name} frame {index}");
+        };
+        walk_foreign(&mut rig, &shows);
+    }
+}
+
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
 fn the_stills_of_a_full_chroma_clip_keep_its_colours() {
     let _hardware = ui_player::test_support::hardware();
     let dir = TempDir::new("gpu-full-chroma-stills");
@@ -78,7 +95,7 @@ fn the_stills_of_a_full_chroma_clip_keep_its_colours() {
 /// What the app asks before 4:4:4 is offered. It prints the driver's answer for this machine; the
 /// only claim is that asking works wherever the decoder does.
 #[test]
-#[ignore = "gpu: needs a GPU with its vendor's decoder; run alone without game mode"]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
 fn the_decoder_says_what_it_plays_in_full_chroma() {
     let _hardware = ui_player::test_support::hardware();
     let (name, support) = ui_player::hardware::full_chroma().unwrap();

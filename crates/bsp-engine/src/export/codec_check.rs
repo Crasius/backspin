@@ -103,7 +103,7 @@ fn play(
 ) -> Result<(), CheckError> {
     let failed = |error: DecodeError| CheckError::Playback(error.into());
     let gpu = Gpu::of(AdapterChoice::of_setting(adapter)).map_err(failed)?;
-    let mut decoder = Decoder::textures(&gpu, config, IN_FLIGHT).map_err(failed)?;
+    let mut decoder = Decoder::open(&gpu, config, IN_FLIGHT).map_err(failed)?;
     decoder.prime().map_err(failed)?;
     let mut next = 0;
     let mut check = |output: Output| {

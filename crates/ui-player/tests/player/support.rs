@@ -213,9 +213,13 @@ impl Rig {
         loop {
             self.wakes.drain();
             self.harness.step();
-            if done(self.harness.state()) {
+            let player = self.harness.state();
+            if done(player) {
                 return;
             }
+            // Nothing comes after it, and the wait would never end.
+            let is_failed = matches!(player.state(), PlayerState::Failed(_));
+            assert!(!is_failed, "the clip failed before {what}: {:?}", player.state());
             self.wakes.next();
         }
     }

@@ -12,7 +12,6 @@ use bsp_decode::test_support::hardware;
 use bsp_decode::{Decoder, EVERY, Wanted, process};
 use bsp_gpu::{Adapter, AdapterChoice, GpuDevice};
 use bsp_media::Mp4File;
-use bsp_media::still::{self, Fit};
 use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
 
 fn clip() -> (Mp4File, usize) {
@@ -75,17 +74,13 @@ fn a_frame_late_in_its_gop_with_every_frame_taken_out_and_with_that_one() {
     }
 }
 
-/// The decoder `BSP_DECODE_WAY` names: `vendor` for the vendor's own, `d3d11` (the default) for
-/// Windows' interface, on the graphics card whose name has `BSP_DECODE_CARD` in it, on the app's
-/// device or, with `BSP_DECODE_DEVICE=own`, on one as the recorder has it.
+/// The decoder on the graphics card whose name has `BSP_DECODE_CARD` in it, on the app's device or,
+/// with `BSP_DECODE_DEVICE=own`, on one as the recorder has it.
 fn decoder(config: &bsp_media::VideoConfig, held: usize) -> Decoder {
     let card = std::env::var("BSP_DECODE_CARD").unwrap_or_default();
     let adapters = bsp_gpu::list_adapters().unwrap();
     let named = adapters.iter().find(|adapter| !card.is_empty() && adapter.name.contains(&card));
     let choice = named.map_or(AdapterChoice::HighPerformance, |own| AdapterChoice::Luid(own.luid));
-    if std::env::var("BSP_DECODE_WAY").is_ok_and(|way| way == "vendor") {
-        return Decoder::open(&bsp_decode::Gpu::of(choice).unwrap(), config, held).unwrap();
-    }
     let adapter = Adapter::find(choice).unwrap();
     // The app's device is made without the driver's own threads.
     let device = if std::env::var("BSP_DECODE_DEVICE").is_ok_and(|kind| kind == "own") {
@@ -186,16 +181,15 @@ fn the_way_to_a_first_frame_cold_and_again() {
     }
 }
 
-/// The library's pictures: `BSP_DECODE_STILLS` keyframes of the clip (24), 480 pixels wide, the way
-/// they were made until the card made them (the vendor's decoder for each, the frame into memory and
-/// averaged there), one maker for each, and all of them from one maker.
+/// The library's pictures: `BSP_DECODE_STILLS` keyframes of the clip (24), 480 pixels wide, one maker
+/// for each, and all of them from one maker.
 #[test]
 #[ignore = "measure: many stills; BSP_DECODE_CLIP names the clip"]
 fn many_stills_with_a_decoder_for_each_and_with_one_for_all() {
     const WIDTH: u32 = 480;
     let _hardware = hardware();
     let path = PathBuf::from(std::env::var_os("BSP_DECODE_CLIP").expect("BSP_DECODE_CLIP"));
-    let (file, track) = clip();
+    let (file, _) = clip();
     let count = std::env::var("BSP_DECODE_STILLS").ok().and_then(|n| n.parse().ok()).unwrap_or(24);
     let length = file.duration();
     let times: Vec<TimeSpan> =
@@ -203,23 +197,9 @@ fn many_stills_with_a_decoder_for_each_and_with_one_for_all() {
     let gpu = process().unwrap();
     // What the process opens once is no part of any way.
     let _device = gpu.device().unwrap();
-    let in_memory = |at: TimeSpan| {
-        let shown = still::shown(&file, at, TimeSpan::ZERO).unwrap();
-        let config = &file.track(track).unwrap().spec.as_video().unwrap().config;
-        let mut decoder = Decoder::open(&gpu, config, 1).unwrap();
-        decoder.prime().unwrap();
-        let mut sample = Vec::new();
-        file.read_sample(track, shown.key, &mut sample).unwrap();
-        decoder.send(&mut sample, 0, EVERY).unwrap();
-        let output = decoder.receive(EVERY).unwrap().or_else(|| decoder.drain(EVERY).unwrap());
-        let frame = output.unwrap().into_host().unwrap().unwrap();
-        still::to_rgba(&frame, Fit::Width(WIDTH), &config.info())
-    };
     let still = |at| Still { path: &path, at, earliest: TimeSpan::ZERO, width: WIDTH };
     for round in 0..3 {
         let started = QpcClock.now();
-        let old: Vec<_> = times.iter().map(|at| in_memory(*at)).collect();
-        let (before, started) = (since(started), QpcClock.now());
         let each: Vec<_> =
             times.iter().map(|at| Maker::on(gpu.clone()).still(still(*at)).unwrap()).collect();
         let (alone, started) = (since(started), QpcClock.now());
@@ -228,11 +208,8 @@ fn many_stills_with_a_decoder_for_each_and_with_one_for_all() {
         Maker::on(gpu.clone()).many(queue, &mut |(), made| all.push(made.unwrap()));
         let together = since(started);
         assert!(each == all, "a picture depends on what was made before it");
-        let off = old.iter().zip(&all).flat_map(|(old, new)| old.pixels.iter().zip(&new.pixels));
-        let off = off.map(|(old, new)| old.abs_diff(*new)).max().unwrap();
         println!(
-            "round {round}: {count} stills, in memory {before:.1?}, a maker for each {alone:.1?}, \
-             one for all {together:.1?}, at most {off} apart"
+            "round {round}: {count} stills, a maker for each {alone:.1?}, one for all {together:.1?}"
         );
     }
 }

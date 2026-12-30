@@ -109,14 +109,6 @@ pub(crate) enum Step {
     Show(u8),
 }
 
-impl Step {
-    /// Whether the card adds film grain to the picture (AV1).
-    pub(crate) fn has_grain(&self) -> bool {
-        let Self::Decode(picture) = self else { return false };
-        matches!(&picture.parameters, Parameters::Av1(p) if { p.film_grain.flags } & 1 == 1)
-    }
-}
-
 /// The headers and references of one stream (module doc).
 pub(crate) enum Stream {
     Av1(Box<av1::Av1Stream>),

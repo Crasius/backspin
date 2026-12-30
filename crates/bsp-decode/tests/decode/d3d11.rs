@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use bsp_decode::stills::{Maker, Still};
 use bsp_decode::test_support::{Fixture, frame_md5s, md5s_of};
-use bsp_decode::{DecodeError, Decoded, Decoder, EVERY, Gpu, Output, download};
+use bsp_decode::{DecodeError, Decoded, Decoder, EVERY, Gpu, Output, download, full_chroma};
 use bsp_gpu::{
     Adapter, AdapterChoice, ColourRange, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
 };
 use bsp_media::RgbaImage;
 use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::nal::annex_b_units;
+use bsp_model::control::{CodecSupport, FullChroma};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
@@ -112,6 +113,22 @@ fn every_frame_of_each_codec_matches_ffmpegs_hash_on_every_card_also_after_a_see
         for fixture in FIXTURES {
             check(&device, &format!("{fixture:?}"), &Clip::of(fixture), &frame_md5s(fixture));
         }
+    }
+}
+
+/// The recorder asks for 4:4:4 where a card says it plays it, so what it says has to be what a clip gets.
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn a_card_plays_the_full_chroma_it_says_it_plays() {
+    let clip = Clip::of(Fixture::Hevc444);
+    for adapter in bsp_gpu::list_adapters().unwrap() {
+        let gpu = Gpu::of(AdapterChoice::Luid(adapter.luid)).unwrap();
+        let said = full_chroma(&gpu).unwrap();
+        println!("{}: {said:?}", adapter.name);
+        let opened = Decoder::open(&gpu, &clip.config, FRAMES);
+        assert_eq!(said.hevc != CodecSupport::No, opened.is_ok(), "{}", adapter.name);
+        // Windows names no profile for the others.
+        assert_eq!(FullChroma { hevc: CodecSupport::No, ..said }, FullChroma::default());
     }
 }
 
@@ -227,6 +244,27 @@ fn decoders_stills_and_drawing_share_a_device_on_every_card() {
                 }
             });
         });
+    }
+}
+
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn a_still_of_each_codec_has_its_size_and_a_picture_on_every_card() {
+    let at = TimeSpan::from_millis(900);
+    for adapter in bsp_gpu::list_adapters().unwrap() {
+        let gpu = Gpu::of(AdapterChoice::Luid(adapter.luid)).unwrap();
+        for fixture in FIXTURES {
+            let clip = Clip::of(fixture);
+            if !is_due(&gpu.device().unwrap(), &clip) {
+                continue;
+            }
+            let still = Still { path: &clip.path, at, earliest: at, width: 160 };
+            let image = Maker::on(gpu.clone()).still(still).unwrap();
+            let card = &adapter.name;
+            assert_eq!((image.width, image.height), (160, 90), "{card}: {fixture:?}");
+            let is_drawn = image.pixels.chunks(4).any(|pixel| pixel[..3] != [0, 0, 0]);
+            assert!(is_drawn, "{card}: {fixture:?}");
+        }
     }
 }
 

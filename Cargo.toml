@@ -180,7 +180,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 # The 1-bit text masks of game profiles (rule detect, DT-08): `image` neither writes 1-bit PNGs
 # nor reports a file's bit depth, so the profile loader and the mask cutter use its PNG crate.
 png = { version = "0.18", default-features = false }
-# The app UI on glow; the player's YUV renderer uses glow.
+# The windows of the setup and of `cargo backspin`, on glow; the app has its own (ui-shell).
 # `clipboard`: without it egui-winit keeps an in-process clipboard, so Ctrl+V pastes nothing and
 # copied text never reaches Windows.
 eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
@@ -194,7 +194,6 @@ egui-winit = { version = "0.37", default-features = false, features = ["accesski
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # The window handle behind eframe's CreationContext, for the integrated caption (ui-base platform).
 raw-window-handle = "0.6"
-glow = "0.17"
 # Embeds the exe icon and the asInvoker manifest (rule desktop, Processes and rights).
 winresource = { version = "0.1", default-features = false }
 # Draws the app icon's SVG master into the committed .ico and PNG (tools/render-icon), and the

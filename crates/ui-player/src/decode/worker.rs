@@ -231,7 +231,6 @@ fn describe(file: &Mp4File, video: &VideoPart) -> ClipInfo {
         height: spec.map_or(0, |spec| spec.height),
         frame_rate: spec.map_or(FrameRate::fps(60), |spec| spec.frame_rate),
         truncated: file.truncated(),
-        backend: video.backend(),
         tracks,
         index: Arc::clone(video.index()),
     }

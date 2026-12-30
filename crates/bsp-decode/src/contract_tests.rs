@@ -5,7 +5,7 @@ use std::path::Path;
 
 use bsp_media::Mp4File;
 
-use super::{FirstSample, check, check_plain};
+use super::{FirstSample, check};
 use crate::error::{DecodeError, Refusal};
 use crate::stream::{Stream, StreamError};
 
@@ -38,26 +38,6 @@ fn why(answer: &Result<Option<FirstSample>, DecodeError>) -> Option<Refusal> {
         Err(DecodeError::Refused { why, .. }) => Some(*why),
         Err(error) => panic!("{error}"),
     }
-}
-
-/// The vendors' own decoders are told less of a clip.
-#[test]
-fn a_vendors_decoder_is_not_given_what_it_is_told_nothing_of() {
-    let clips = [
-        ("h264-plain", None),
-        ("h264-b", Some(Refusal::Order)),
-        ("h264-crop", Some(Refusal::Crop)),
-        ("hevc-slices", None),
-        ("hevc-open", Some(Refusal::Order)),
-        ("hevc-crop", Some(Refusal::Crop)),
-        ("av1-hidden", None),
-        ("av1-grain", Some(Refusal::Grain)),
-    ];
-    let found = clips.map(|(name, _)| {
-        let file = open(name);
-        (name, why(&check_plain(&file, file.video_track().unwrap())))
-    });
-    assert_eq!(found, clips);
 }
 
 #[test]

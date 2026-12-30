@@ -35,7 +35,7 @@ use bsp_model::units::FrameSize;
 use crate::contract::check;
 use crate::decoder::{Decoded, Decoder};
 use crate::error::DecodeError;
-use crate::gpu::{self, Backend, Gpu};
+use crate::gpu::{self, Gpu};
 use queue::{Made as Heard, Press, Queue};
 
 /// Pictures a still holds at once beside the decoder's own: the one the card averages, for each still
@@ -140,7 +140,7 @@ fn no_picture(error: &GpuError) -> DecodeError {
         GpuError::Call { source, .. } => i64::from(source.code().0),
         _ => 0,
     };
-    DecodeError::Failed { backend: Backend::D3d11, call: "the small picture", code }
+    DecodeError::Failed { call: "the small picture", code }
 }
 
 /// A frame on the card and the small picture it is to become.
@@ -253,7 +253,7 @@ impl Maker {
                 let size = FrameSize::new(width, height);
                 Ok(Found::OnTheCard(Piece { picture, size, colours }))
             }
-            other => Ok(Found::Made(still::to_rgba(&other.into_host()?, fit, &info))),
+            Decoded::Host(frame) => Ok(Found::Made(still::to_rgba(&frame, fit, &info))),
         }
     }
 
@@ -272,8 +272,8 @@ impl Maker {
                 decoder
             }
             _ => match &self.gpu {
-                Some(gpu) => Decoder::textures(gpu, config, HELD)?,
-                None => gpu::open(config, HELD)?.0,
+                Some(gpu) => Decoder::open(gpu, config, HELD)?,
+                None => gpu::open(config, HELD)?,
             },
         };
         decoder.prime()?;
@@ -296,9 +296,7 @@ impl Maker {
             found = output.frame;
         }
         self.decoder = Some((config.clone(), decoder));
-        let backend = self.gpu.as_ref().map_or(Backend::D3d11, Gpu::backend);
-        let call = "the requested frame";
-        Ok(found.ok_or(DecodeError::Failed { backend, call, code: 0 })?)
+        Ok(found.ok_or(DecodeError::Failed { call: "the requested frame", code: 0 })?)
     }
 }
 
@@ -326,8 +324,7 @@ impl Press for Maker {
     }
 
     fn take(&mut self) -> Result<RgbaImage, DecodeError> {
-        let lost =
-            DecodeError::Failed { backend: Backend::D3d11, call: "a queued picture", code: 0 };
+        let lost = DecodeError::Failed { call: "a queued picture", code: 0 };
         let card = self.card.as_mut().ok_or(lost)?;
         let taken = card.shrinker.take(&card.device).map_err(|error| no_picture(&error))?;
         let (FrameSize { width, height }, pixels) = taken.ok_or(lost)?;

@@ -29,7 +29,6 @@ use windows::core::{GUID, Interface};
 
 use super::submit;
 use crate::error::{DecodeError, Refusal};
-use crate::gpu::Backend;
 use crate::shape::Shape;
 use crate::stream::Picture;
 
@@ -44,7 +43,7 @@ const NOT_ENCRYPTED: GUID = GUID::from_u128(0x1b81bed0_a0c7_11d3_b984_00c04f2e73
 
 /// A failed call of the decoder interface as the seam's error.
 pub(super) fn failed(call: &'static str, error: &windows::core::Error) -> DecodeError {
-    DecodeError::Failed { backend: Backend::D3d11, call, code: i64::from(error.code().0) }
+    DecodeError::Failed { call, code: i64::from(error.code().0) }
 }
 
 /// The profile and the picture format `shape` decodes with, if Windows names one.
@@ -216,7 +215,7 @@ impl<'a> VideoDevice<'a> {
 
 /// A call that succeeded without its object, which its contract rules out.
 pub(super) fn empty(call: &'static str) -> DecodeError {
-    DecodeError::Failed { backend: Backend::D3d11, call, code: 0 }
+    DecodeError::Failed { call, code: 0 }
 }
 
 /// One decoder and its pictures (module doc).

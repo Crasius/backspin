@@ -86,8 +86,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-model", "bsp-gpu", "bsp-sdk"],
         &["bsp-testkit", "bsp-decode", "bsp-media"],
     ),
-    // Hardware video decode for the app: the vendors' decoders on the recording adapter.
-    ("bsp-decode", &["bsp-model", "bsp-gpu", "bsp-media", "bsp-sdk"], &["bsp-testkit"]),
+    // Hardware video decode: the graphics card's decoder through Windows' interface.
+    ("bsp-decode", &["bsp-model", "bsp-gpu", "bsp-media"], &["bsp-testkit"]),
     // The targets, the transfer and the streaming source of the storages.
     ("bsp-cloud", &["bsp-model", "bsp-store", "bsp-media"], &["bsp-testkit"]),
     // Layer 5.

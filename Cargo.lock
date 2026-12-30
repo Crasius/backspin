@@ -813,13 +813,9 @@ dependencies = [
  "bsp-i18n",
  "bsp-media",
  "bsp-model",
- "bsp-sdk",
- "bsp-testkit",
  "md-5",
  "tracing",
- "tracing-subscriber",
  "windows",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

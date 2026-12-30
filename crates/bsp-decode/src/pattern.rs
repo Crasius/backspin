@@ -23,7 +23,6 @@ use bsp_model::clip::VideoCodec;
 
 use crate::decoder::{Decoded, Output, Session, Wanted};
 use crate::error::DecodeError;
-use crate::gpu::Backend;
 use crate::host::HostPicture;
 
 /// How the pattern backend answers (module doc).
@@ -141,7 +140,7 @@ impl PatternSession {
 
     fn broken(what: &'static str) -> DecodeError {
         tracing::error!(what, "decode: the pattern backend saw the contract broken");
-        DecodeError::Failed { backend: Backend::Pattern, call: what, code: 0 }
+        DecodeError::Failed { call: what, code: 0 }
     }
 
     /// The frame of `pts`, drawn when it is `wanted` and counted ([`Plan::drawn`]).

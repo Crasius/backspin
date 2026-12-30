@@ -28,7 +28,7 @@
 //! **4:4:4.** `BSP_E2E_CHROMA=444` asks for 4:4:4 (with `BSP_E2E_CODEC=hevc`, the codec
 //! that has it). The run stands in for the app and states that every adapter's decoder plays
 //! HEVC 4:4:4 (`Settings::playback`); the encoder's own answer still decides. The GPU's decoder
-//! reads such a file back like any other (NVDEC takes HEVC 4:4:4), and the check holds the
+//! reads such a file back like any other, and the check holds the
 //! file's chroma format against the run.
 //!
 //! **Sharper regions.** `BSP_E2E_REGIONS=1` marks the Centre region at the highest strength in
@@ -135,8 +135,8 @@ use bsp_media::codec::av1::Chroma;
 use bsp_media::{Frame, Mp4File, Plane};
 use bsp_model::clip::{ClipKind, Sidecar, VideoCodec};
 use bsp_model::control::{
-    CodecSupport, FullChroma, Pipeline, PipelineCommand, PipelineEvent, PipelineStatus,
-    PlaybackSupport,
+    AskedDecoder, CodecSupport, FullChroma, Pipeline, PipelineCommand, PipelineEvent,
+    PipelineStatus, PlaybackSupport,
 };
 use bsp_model::detect::{FrameView, PixelLayout};
 use bsp_model::event::{BOOKMARK, Confidence, Event, EventSource};
@@ -374,6 +374,7 @@ fn stated_playback() -> Vec<PlaybackSupport> {
         .map(|adapter| PlaybackSupport {
             gpu: adapter.name,
             driver: adapter.driver,
+            asked: AskedDecoder::Windows,
             full_chroma: hevc,
         })
         .collect()

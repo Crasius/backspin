@@ -7,13 +7,14 @@ use std::sync::Arc;
 
 use bsp_gpu::GpuDevice;
 use bsp_media::VideoConfig;
+use bsp_model::clip::VideoCodec;
+use bsp_model::control::{CodecSupport, FullChroma};
 use bsp_model::units::FrameSize;
 
 use super::device::{VideoDecoder, VideoDevice, empty};
 use crate::decoder::{Decoded, Output, Session, Wanted};
 use crate::drivers::is_faulty;
-use crate::error::{DecodeError, RuntimeState};
-use crate::gpu::Backend;
+use crate::error::DecodeError;
 use crate::shape::Shape;
 use crate::stream::{Step, Stream, StreamError};
 
@@ -30,10 +31,32 @@ pub(crate) fn unread(error: StreamError, shape: &Shape) -> DecodeError {
     match error {
         StreamError::Broken(error) => {
             tracing::warn!(%error, "decode: the stream's headers do not read");
-            DecodeError::Failed { backend: Backend::D3d11, call: "the stream's headers", code: 0 }
+            DecodeError::Failed { call: "the stream's headers", code: 0 }
         }
         StreamError::Refused(why) => shape.refused(why),
     }
+}
+
+/// What the card of `device` decodes in 4:4:4, each codec as the open of an HD clip would be answered.
+pub(crate) fn full_chroma(device: &Arc<GpuDevice>) -> Result<FullChroma, DecodeError> {
+    let video = VideoDevice::of(device)?;
+    let takes = |codec, bit_depth| {
+        let (width, height) = (1920, 1080);
+        let shape = Shape { codec, width, height, bit_depth, full_chroma: true };
+        !is_faulty(device.adapter(), codec) && video.offer(&shape, (width, height)).is_ok()
+    };
+    let of = |codec| match (takes(codec, 8), takes(codec, 10)) {
+        (false, _) => CodecSupport::No,
+        (true, false) => CodecSupport::EightBit,
+        (true, true) => CodecSupport::TenBit,
+    };
+    let answer = FullChroma {
+        av1: of(VideoCodec::Av1),
+        hevc: of(VideoCodec::Hevc),
+        h264: of(VideoCodec::H264),
+    };
+    tracing::info!(?answer, gpu = device.adapter_name(), "decode: 4:4:4");
+    Ok(answer)
 }
 
 impl D3d11Session {
@@ -45,7 +68,7 @@ impl D3d11Session {
     ) -> Result<Self, DecodeError> {
         let shape = Shape::of(config);
         if is_faulty(device.adapter(), shape.codec) {
-            let error = DecodeError::Runtime(RuntimeState::Faulty(device.adapter().driver));
+            let error = DecodeError::Driver { version: device.adapter().driver };
             tracing::warn!(%error, gpu = device.adapter_name(), "decode: refused");
             return Err(error);
         }

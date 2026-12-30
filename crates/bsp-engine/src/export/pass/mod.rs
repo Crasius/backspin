@@ -240,7 +240,7 @@ struct Done {
 pub(crate) fn on_card(decoded: Decoded) -> Result<PictureLease, ExportError> {
     match decoded {
         Decoded::Texture { picture, .. } => Ok(picture),
-        _ => Err(ExportError::Picture("a frame on the graphics card")),
+        Decoded::Host(_) => Err(ExportError::Picture("a frame on the graphics card")),
     }
 }
 

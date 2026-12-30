@@ -156,7 +156,7 @@ fn proof_row(folder: &Path, codec: VideoCodec, label: &str, region: SharpRegion,
 /// The proof: at the same bitrate each strength step makes the centre region sharper,
 /// and the rest pays for it. Prints the table and writes a crop per row.
 #[test]
-#[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
+#[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn each_step_sharpens_the_region_at_the_same_bitrate() {
     let folder = proof_folder();
     let region = SharpRegion::CENTRE;
@@ -199,7 +199,7 @@ fn each_step_sharpens_the_region_at_the_same_bitrate() {
 /// stream under its header with keyframes at the GOP starts only, the region is sharper in the
 /// second of its map alone, and its mirror image never is: the map lies on its blocks.
 #[test]
-#[ignore = "gpu: needs an NVIDIA GPU with NVENC and NVDEC and no game running"]
+#[ignore = "gpu: needs an NVIDIA GPU with NVENC and no game running"]
 fn regions_change_between_two_frames_of_the_running_session() {
     let second = FPS as usize;
     let regions = SharpRegions::from_slice(&[OFF_CENTRE]);

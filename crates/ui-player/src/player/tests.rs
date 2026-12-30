@@ -51,7 +51,6 @@ pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
         height: 180,
         frame_rate: FrameRate::fps(30),
         truncated: false,
-        backend: bsp_decode::Backend::Pattern,
         tracks: vec![TrackInfo { kind: AudioTrackKind::Game, slot: Some(0) }],
         byte_times: crate::state::ByteTimes::default(),
         index: Arc::new(VideoIndex::new(&timing).unwrap()),

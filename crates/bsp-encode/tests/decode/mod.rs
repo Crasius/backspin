@@ -9,7 +9,7 @@ use bsp_media::codec::sample_of;
 use bsp_media::{Frame, Plane, VideoConfig};
 use bsp_model::clip::VideoCodec;
 
-/// Frames NVDEC's pool holds at once: each frame is copied down before the next sample goes in.
+/// Frames held at once: each is copied down before the next sample goes in.
 const POOL: usize = 4;
 
 /// Decodes `packets`, one session's packets in decode order under its `header`, on the adapter
@@ -28,7 +28,7 @@ pub fn frames<'a>(
         usize::try_from(info.width).expect("width"),
         usize::try_from(info.height).expect("height"),
     );
-    let gpu = Gpu::of(AdapterChoice::Luid(luid)).expect("the encoding adapter has a decoder");
+    let gpu = Gpu::of(AdapterChoice::Luid(luid)).expect("the adapter that encodes");
     let mut decoder =
         Decoder::open(&gpu, &config, POOL).expect("the GPU's decoder takes the stream");
     decoder.prime().expect("prime the decoder");

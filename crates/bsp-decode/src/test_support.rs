@@ -24,7 +24,7 @@ pub fn pattern() -> Gpu {
 }
 
 /// The pattern backend holding `delay` frames in flight, as a decoder that hands frames out a few
-/// sends later (AMF, oneVPL) or at the drain.
+/// sends later or at the drain.
 pub fn delayed(delay: usize) -> Gpu {
     Gpu::pattern(Plan { delay, ..Plan::default() })
 }

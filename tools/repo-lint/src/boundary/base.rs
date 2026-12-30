@@ -87,10 +87,6 @@ pub const SYSTEM_LOADERS: &[(&str, &str)] = &[
         "crates/bsp-sdk/src/platform/amf/library.rs",
         "AMD's encoder runtime, amfrt64.dll, which the driver installs in System32",
     ),
-    (
-        "crates/bsp-decode/src/platform/nvdec/library.rs",
-        "NVIDIA's decoder, nvcuda.dll and nvcuvid.dll, which the driver installs in System32",
-    ),
 ];
 /// The loader calls a [`DRIVER_STORE_LOADERS`] file may make.
 const DRIVER_STORE_CALLS: &[&str] = &["LoadLibraryExW", "GetProcAddress"];
@@ -461,7 +457,6 @@ mod tests {
         let dirs = vec![
             "crates/bsp-encode/".to_owned(),
             "crates/bsp-sdk/".to_owned(),
-            "crates/bsp-decode/".to_owned(),
             "crates/bsp-app/".to_owned(),
         ];
         check_sources(path, &Source::parse(text.to_owned()), &dirs)

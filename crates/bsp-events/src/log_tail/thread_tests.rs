@@ -201,12 +201,19 @@ fn the_code_gets_only_the_lines_it_reads() {
     let send = move |update| sender.send(update).unwrap();
     let code = Arc::new(Heard(Mutex::default()));
     let asked: Arc<dyn GameCode> = Arc::clone(&code) as _;
-    let own = (GameId::new("test"), &LOG);
-    let thread = LogTailThread::start_stepped(own, asked, path.clone(), send).unwrap();
+    // It says when a look has read the file: the noise brings no update, and a file that gets another
+    // name before is not read to its end.
+    let (read, looks) = mpsc::channel();
+    let arrive = move || read.send(()).unwrap();
+    let own = (GameId::new("test"), LOG);
+    let hands = (arrive, move |update, _: &()| send(update));
+    let thread = LogTailThread::spawn(own, asked, path.clone(), hands, None).unwrap();
     assert!(matches!(next(&updates), LogUpdate::Reading(_)));
     assert!(matches!(next(&updates), LogUpdate::Facts(..)));
+    looks.recv().unwrap();
     append(&path, "more noise\nand more\n");
     thread.look();
+    looks.recv().unwrap();
     fs::rename(&path, dir.join("Game-backup-1.log")).unwrap();
     append(&path, "another header, longer than all that the old file held before\n60 out\n");
     thread.look();

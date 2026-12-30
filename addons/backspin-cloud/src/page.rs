@@ -69,7 +69,9 @@ impl Cloud {
             cards.extend(network::cards(self, &own));
             column(cards)
         });
-        columns(COLUMN_MIN, column(left), right).on_arrive(Self::arrived)
+        columns(COLUMN_MIN, column(left), right)
+            .on_arrive(Self::page_opened)
+            .on_return(Self::came_back)
     }
 
     /// The card of where the user stands.

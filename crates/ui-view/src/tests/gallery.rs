@@ -339,7 +339,7 @@ impl Gallery {
                 .trailing(count)
                 .shows(name, name, || [])
                 .drags(name)
-                .renamed(Self::named)
+                .on_rename(Self::named)
                 .takes_clips(|count| format!("Add {count} to {name}"), Self::dropped)
                 .takes_items(format!("Move into {name}"), Self::carried)
                 .takes_beside("Move here")

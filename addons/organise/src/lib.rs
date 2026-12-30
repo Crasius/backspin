@@ -83,7 +83,7 @@ impl Addon for Organise {
             .group(group::ORGANISE)
             .changes_clip()
             .for_many(|count| t!("menu.many.collect", count))
-            .on_selection(t!("select.collect"), t!("select.collect_tip"), |count| {
+            .in_selection_bar(t!("select.collect"), t!("select.collect_tip"), |count| {
                 t!("select.collect_name", count)
             });
         app.clip_details(t!("details.tags"), Self::tags).group(group::ORGANISE);

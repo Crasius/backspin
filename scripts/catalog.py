@@ -456,7 +456,7 @@ SEEN = ("Widgets", "What follows a widget", "How a view, an area", "The room of 
 # What of them needs no specimen, by the reason.
 UNSEEN = {
     "it answers the user, and nothing of it is seen":
-        "on_arrive on_leave on_place on_double_click on_remove on_change on_set on_end moves_clips",
+        "on_arrive on_return on_leave on_double_click on_remove on_change on_set on_end takes_moved_clips",
     "it says what a hand or a key may do, and the picture is the same":
         "drags_with takes_beside overlapping picks_one keeps by_itself found_within told_at_the_end "
         "snapping following markable cursor comes_into_view focused shortcut listed_as create_hint signs "

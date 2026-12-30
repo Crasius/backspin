@@ -129,7 +129,7 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
 /// The add-ons' buttons in the bar, the first one leftmost: what the user picked, and on which.
 fn added(ui: &mut Ui, target: &Target<'_>) -> Option<(Choice, (Rect, Option<Id>))> {
     let mut all = target.added();
-    all.retain(|added| added.contribution.on_selection.is_some());
+    all.retain(|added| added.contribution.in_selection_bar.is_some());
     let mut picked = None;
     // From the right, so the first one stands first.
     for row in own::rows(&all, |_| true).into_iter().rev() {
@@ -156,7 +156,7 @@ fn button(
     (contribution, rests): (&Contribution, &Rests),
     count: usize,
 ) -> egui::Response {
-    let words = contribution.on_selection.clone().unwrap_or_default();
+    let words = contribution.in_selection_bar.clone().unwrap_or_default();
     let name = match count {
         1 => words.name_of_one.clone(),
         _ => counted(&words.name_of_many, count),

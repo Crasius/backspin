@@ -264,7 +264,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.icon(icon: Icon)` | One of the app's icons. |
 | `.title(title: &str)` | What the user calls it, for what stands beside an area: `app.beside(..).title("Build tips")`. |
 | `.for_many(words: impl Fn(u32) -> String)` | Its words on a selection of several, from their number: `.for_many(\|count\| t!("tag_many", count))`. |
-| `.on_selection(label: &str, hint: &str, name: impl Fn(u32) -> String)` | A button too in the bar that shows while clips are selected, with the icon of `More::icon`. |
+| `.in_selection_bar(label: &str, hint: &str, name: impl Fn(u32) -> String)` | A button too in the bar that shows while clips are selected, with the icon of `More::icon`. |
 | `.changes_clip()` | It changes the clips, so it rests while another change of them is being saved. |
 | `.one_clip()` | Entries about one clip alone: in the menu of a selection they are asked for with the clip the menu was opened on. |
 | `.game(game: &str)` | Only for this game: its clips, its page in the settings. |
@@ -304,12 +304,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.or(view: impl Children)` | What stands there while no add-on replaces it. |
 | `.key(key: impl ToString)` | Keeps its state (what is typed, how far it is scrolled) when its neighbours change. |
 | `.on_click(a handler)` | What a click does. |
-| `.on_arrive(a handler that gets bool)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
+| `.on_arrive(a handler)` | What happens once it is on the screen: the user opened it. |
+| `.on_return(a handler)` | What happens when the pointer is back in the window while it is on the screen, as after a look at the browser. |
 | `.shows(key: impl ToString, title: impl Into<String>, a method that returns the clips)` | Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked. |
 | `.showing(shows: Shows, a method that returns the clips)` | `View::shows` with the words your handlers open too: `app::open(Target::Wall(shows))`. |
 | `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
 | `.clip(clip: ClipId)` | Makes it a clip of the app, whatever you draw: a click opens the clip, and in the library a right click brings the clip's menu, with what add-ons have there. |
-| `.renamed(a handler that gets String)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
+| `.on_rename(a handler that gets String)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
 | `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
 | `.tools(tools: impl Children)` | Buttons at the end of an `item` while the pointer is over it; at the end of the heading of a `section` and of a rail section, always. |
 | `.trailing(words: impl ToString)` | At the end of an `item`: a count. |
@@ -337,7 +338,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.step(size: f32)` | Parts land on multiples of it. |
 | `.picked(key: impl Into<String>)` | The part that has its handles, by its key. |
 | `.overlapping()` | A part may be dropped on another one. |
-| `.on_place(a handler that gets Placed)` | What the end of a drag does. |
 | `.on_pick(a handler that gets Picked)` | What a click on a part does: show it as the picked one. |
 | `.shown()` | The letters of a `secret_field` show: for the half of a key that is no secret, as an access key's id. |
 | `.signs(less: impl Into<String>, more: impl Into<String>)` | What the minus and the plus do, for a screen reader: `.signs("Slower", "Faster")`. |
@@ -466,7 +466,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.takes_order(says: impl Into<String>, a handler that gets Carried)` | Items go before and after it alone, not on it: `.takes_order("Move here", Self::put)`. |
 | `.refuses(items: impl IntoIterator<Item = impl ToString>, beside: impl Into<Option<bool>>, because: impl Into<String>)` | The items that cannot be dropped here, and why; `beside` for before and after it alone, or for on it alone. |
 | `.takes_clips(says: impl Fn(usize) -> String, a handler that gets Vec<ClipId>)` | Takes clips that are dropped on it; `says` stands under the pointer, for so many clips: `\|count\| t!("add_to", count, name)`. |
-| `.moves_clips(says: impl Fn(usize) -> String, a handler that gets Moved)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move 3 clips to Aces`. |
+| `.takes_moved_clips(says: impl Fn(usize) -> String, a handler that gets Moved)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move 3 clips to Aces`. |
 | `.on_double_click(a handler)` | What a double click does; a click happens before it. |
 | `.tip(what: impl IntoView)` | More about it, while the pointer rests on it or the keyboard is on it. |
 | `.opens(flag: &Flag, what: impl IntoView)` | Opens over it while the flag is on: `.opens(&more, menu)`. |

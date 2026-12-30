@@ -45,7 +45,16 @@ impl Coach {
             slider(&State::new(0.0), 0.0..=5.0)
                 .hint("Stars")
                 .on_change(move |count: f64| say(&stars, count)),
+            text("Account").on_arrive(Self::opened).on_return(Self::came_back),
         ))
+    }
+
+    fn opened(&self) {
+        say(&self.heard, "opened");
+    }
+
+    fn came_back(&self) {
+        say(&self.heard, "came back");
     }
 
     fn typed(&self, text: String) {
@@ -101,4 +110,13 @@ fn what_an_event_brings_can_be_left_out_everywhere() {
     page.does("Ace", On::Remove, Value::Text("Ace".into()));
     page.set("Stars", Value::Number(3.0));
     assert_eq!(heard(&mut app), ["something", "Ace", "3"]);
+}
+
+#[test]
+fn the_first_look_at_a_view_and_a_return_to_it_are_two_events() {
+    let mut app = TestApp::<Coach>::new();
+    app.page("others").does("Account", On::Arrive, Value::Bool(true));
+    assert_eq!(heard(&mut app), ["opened"]);
+    app.page("others").does("Account", On::Arrive, Value::Bool(false));
+    assert_eq!(heard(&mut app), ["came back"]);
 }

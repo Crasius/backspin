@@ -45,7 +45,7 @@ impl Matches {
         row((
             button("Reload").on_click(Self::reload),
             button("Open").on_click(Self::open.with(own.id)),
-            item(&own.champion, ()).renamed(Self::rename.with(own.id)),
+            item(&own.champion, ()).on_rename(Self::rename.with(own.id)),
         ))
     }
 
@@ -124,7 +124,7 @@ impl Keys {
             .step(11.0)
             .picked(self.chosen.get())
             .on_pick(Self::choose)
-            .on_place(Self::placed)
+            .on_change(Self::placed)
     }
 
     fn choose(&self, own: Picked) {

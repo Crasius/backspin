@@ -403,13 +403,15 @@ impl Cloud {
         self.visit.set(Visit { note: Some(Note::Ended), ..Visit::default() });
     }
 
-    /// The page opened, or the pointer came back to it.
-    pub(crate) fn arrived(&self, is_new: bool) {
-        if is_new {
-            self.page.opened();
-            self.visit.update(|visit| visit.has_added = false);
-            self.look();
-        } else if self.visit.read(|visit| visit.is_away) {
+    pub(crate) fn page_opened(&self) {
+        self.page.opened();
+        self.visit.update(|visit| visit.has_added = false);
+        self.look();
+    }
+
+    /// The pointer is back on the page, maybe from the account's own in the browser.
+    pub(crate) fn came_back(&self) {
+        if self.visit.read(|visit| visit.is_away) {
             self.look();
         }
     }

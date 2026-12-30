@@ -18,6 +18,7 @@ use bsp_cloud::target::{Problem, Target, TargetError};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, Text, text};
 use bsp_model::addon::AddonId;
+use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
 use ureq::http::Uri;
@@ -308,6 +309,13 @@ impl Place for Reached {
         };
         let reached = self.way.reach().map_err(|error| self.words.unusable(&label, error))?;
         Ok(reached.into_target())
+    }
+
+    fn unshare(&self, clip: ClipId, copy: &CloudCopy) -> Result<(), Kept> {
+        match self.way.reach()? {
+            Reach::Signed(own) => own.unshare(clip, &copy.object),
+            Reach::Bucket(_) | Reach::Folder(_) => Ok(()),
+        }
     }
 }
 

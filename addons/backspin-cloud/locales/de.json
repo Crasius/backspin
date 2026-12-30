@@ -99,6 +99,7 @@
     "signed_out": "Melde dich in den Einstellungen bei Backspin Cloud an, um Clips zu teilen.",
     "still_works": "Der Link funktioniert noch: {error}.",
     "not_made": "Es wurde kein Link erstellt: {error}.",
+    "unsure": "Backspin konnte nicht herausfinden, ob der Link erstellt wurde: {error}. Zeigt der Clip einen Link, beende das Teilen.",
     "being_made": "Ein Link zu diesem Clip wird gerade erstellt.",
     "none": "Dieser Clip hat keinen Link.",
     "ended": "Der Link funktioniert nicht mehr. Dein Clip bleibt.",

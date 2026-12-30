@@ -109,6 +109,10 @@ pub trait Place: Send + Sync + 'static {
 
     /// Why the copy of `entry` stays at the place when the clip comes back to this PC.
     fn keeps(&self, entry: &ClipEntry) -> Option<Text>;
+
+    /// Ends the public links of `clip`, whose copy is `copy`, before that is deleted. Why one may
+    /// still work, in the user's words: then nothing is deleted.
+    fn unshare(&self, clip: ClipId, copy: &CloudCopy) -> Result<(), Kept>;
 }
 
 /// Removes what earlier runs left at the place, given the folder of the journals and the time;
@@ -366,6 +370,10 @@ pub(crate) mod test_support {
 
         fn keeps(&self, _entry: &ClipEntry) -> Option<Text> {
             None
+        }
+
+        fn unshare(&self, _clip: ClipId, _copy: &CloudCopy) -> Result<(), Kept> {
+            Ok(())
         }
 
         fn current_copy(&self, _entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept> {

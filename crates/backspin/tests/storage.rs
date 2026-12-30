@@ -108,6 +108,9 @@ impl ProvideSigns for Cloud {
     async fn delete(&self, _: String) -> Result {
         Ok(())
     }
+    async fn unshare(&self, _: ClipId, _: String) -> Result {
+        Ok(())
+    }
 }
 
 #[test]

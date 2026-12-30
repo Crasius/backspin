@@ -109,6 +109,32 @@ fn net_no_action_on_a_copy_waits_for_a_game_or_costs_the_clip() {
     assert_eq!(fs::read(&rig.video).expect(OWN), rig.bytes);
 }
 
+/// Regression (a deleted clip stayed public): the clip's links end before anything of its copy goes.
+/// While one may still work the copy stays whole, for nobody could stop the link afterwards.
+#[test]
+fn net_a_copy_is_deleted_only_after_the_links_of_its_clip_ended() {
+    let service = Arc::new(Cloud::start());
+    let rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
+    rig.storage().declare(Some(signed(Rules::default())));
+    rig.recorder.heard(&rig.clock);
+    rig.until(is_open);
+    rig.app_does(UPLOAD_NOW).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
+    rig.until(|state| state.stored == Some(1) && state.going.is_empty());
+    let (files, copy) = (service.files(), rig.copy().expect("the clip went up"));
+
+    service.is_busy(true);
+    assert_eq!(rig.app_does(DELETE_REMOTE), Err("The service is busy".to_owned()));
+    assert_eq!((service.files(), rig.copy()), (files, Some(copy.clone())), "nothing went");
+    assert_eq!(service.unshared(), []);
+
+    service.is_busy(false);
+    rig.app_does(DELETE_REMOTE).unwrap();
+    assert_eq!((service.files(), rig.copy()), (0, None));
+    let object = copy.detail["object"].as_str().expect(OWN).to_owned();
+    assert_eq!(service.unshared(), [(rig.clip(), object)]);
+}
+
 /// Backspin ends with the first part of a clip up. The next start goes on with that upload, and
 /// begins a new one when its time ran out meanwhile.
 #[test]

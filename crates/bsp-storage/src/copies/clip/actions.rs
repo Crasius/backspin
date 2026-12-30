@@ -13,8 +13,9 @@
 //!   says "Move back" where the copy will go and "Bring back" where it stays.
 //! - **Remove from this PC**, only with a checked copy the place still holds as it was copied
 //!   (`bsp_cloud::transfer::release_copy`). The video alone goes, the sidecar and the picture stay.
-//! - **Delete at the place**: sidecar, picture, input track, layout, then the video, so a delete
-//!   that fails halfway leaves a clip that still plays from the copy.
+//! - **Delete at the place**: the clip's public links end first, and nothing is deleted while one may
+//!   still work, for nobody could stop it afterwards. Then the sidecar, picture, input track, layout
+//!   and last the video, so a delete that fails halfway leaves a clip that still plays from the copy.
 //! - **Fetch for a trim** or a move to another place: the video to its place through a stream over
 //!   the cache, with what is missing beside it, so the cut and the next place get all of it.
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
@@ -296,6 +297,7 @@ pub(in crate::copies) fn run(
             if !site.place.may_delete() {
                 return Err(words.nothing_deleted());
             }
+            site.place.unshare(entry.id, &copy)?;
             delete_copy(line.as_ref(), &copy).map_err(|error| words.not_deleted(error.what))?;
             let message = forget_copy(site, (&entry, &copy))
                 .map_err(|error| words.deleted_still_named(error.to_string()))?;

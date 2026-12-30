@@ -99,6 +99,7 @@
     "signed_out": "Inicia sesión en Backspin Cloud en los ajustes para compartir clips.",
     "still_works": "El enlace aún funciona: {error}.",
     "not_made": "No se creó ningún enlace: {error}.",
+    "unsure": "Backspin no pudo averiguar si el enlace se creó: {error}. Si el clip muestra un enlace, deja de compartirlo.",
     "being_made": "Se está creando un enlace a este clip.",
     "none": "Este clip no tiene enlace.",
     "ended": "El enlace ya no funciona. Tu clip se conserva.",

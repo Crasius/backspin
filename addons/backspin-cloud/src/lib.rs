@@ -180,6 +180,10 @@ impl ProvideSigns for Cloud {
         self.has_changed();
         Ok(())
     }
+
+    async fn unshare(&self, clip: ClipId, object: String) -> Result {
+        self.end_links_of(clip, &object).await
+    }
 }
 
 backspin::export!(Cloud);

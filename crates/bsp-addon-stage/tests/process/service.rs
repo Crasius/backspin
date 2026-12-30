@@ -58,6 +58,8 @@ pub enum Holds {
     Completions,
     /// To every upload that is given up: it is gone.
     GivenUp,
+    /// To every link that is made: it works.
+    Links,
 }
 
 /// What the stand-in holds and answers.
@@ -316,6 +318,9 @@ impl StandIn {
             let Some(reply) = reply else { return };
             if call.method == "POST" && call.path.ends_with("/storage/uploads") {
                 self.keep_back(Holds::Begun);
+            }
+            if call.method == "POST" && call.path.ends_with("/shares") {
+                self.keep_back(Holds::Links);
             }
             if call.path.ends_with("/complete") {
                 self.keep_back(Holds::Completions);

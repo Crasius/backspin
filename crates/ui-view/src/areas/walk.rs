@@ -240,10 +240,12 @@ impl Goes for Keys {
         let is_there =
             !d.stage.is_resting() && (d.high(ui, node, id, width) > 0.0 || d.gives_way(ui, node));
         menus::keys(&mut d.stage, ui, &node.look.menu, is_there);
+        menus::picked(d);
         is_there
     }
 
     fn sees<'d>(&mut self, ui: &Ui, d: &mut Drawer<'d, '_>, node: &'d Node) {
         menus::page_keys(d, ui, node);
+        menus::picked(d);
     }
 }

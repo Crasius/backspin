@@ -131,7 +131,7 @@ fn the_longest_line_is_far_below_what_a_layer_may_hold() {
     let row = |at: i32| {
         let turn = f64::from(at) / 40.0;
         #[expect(clippy::cast_possible_truncation, reason = "20 steps at most")]
-        let [x, y] = [turn.cos(), turn.sin()].map(|own| (own * 20.0) as i16);
+        let [x, y] = [turn.cos(), turn.sin()].map(|along| (along * 20.0) as i16);
         Moved { at, x, y, ..Moved::default() }
     };
     let mouse = (0..6_000).map(row).collect();

@@ -25,8 +25,9 @@ use super::clip::object_name;
 use super::small::{Place, Sent, Small};
 use super::{Transfer, TransferError};
 use crate::CloudCopy;
-use crate::beside::{SIDECAR, label, mark_of};
-use crate::target::{Problem, RemoteStat, TargetError, Whose, whose};
+use crate::beside::{SIDECAR, digest_of, label, mark_of};
+use crate::target::names::LARGEST_SIDECAR;
+use crate::target::{Problem, Recorded, RemoteStat, TargetError, Whose, read_named, whose};
 
 /// The changed files of a clip whose video is on a target (module doc).
 #[derive(Clone, Copy, Debug)]
@@ -131,6 +132,11 @@ impl Beside<'_, '_> {
                 if extension == SIDECAR && error.is(Problem::Taken) => {}
             sent => return sent,
         }
+        if own.is_none()
+            && let Some(there) = self.says_the_same(&name, path)?
+        {
+            return Ok(there);
+        }
         let video = copy.video();
         let look = || whose(self.transfer.target, self.clip, (copy, Some(&video)));
         let mut backoff = self.transfer.backoff();
@@ -139,6 +145,18 @@ impl Beside<'_, '_> {
             Whose::Clips(stat) => put(Some(&stat)),
             Whose::Others => Err(TargetError::taken(text!("call.file")).into()),
         }
+    }
+
+    /// The sidecar `name` at the target when it says what the one at `path` does: nothing has to go. An
+    /// earlier build recorded none of its sidecars, and whose each of them is takes a look at its video,
+    /// which on a share is read whole.
+    fn says_the_same(&self, name: &str, path: &Path) -> Result<Option<Sent>, TransferError> {
+        let mark = mark_of(SIDECAR, path);
+        let look = || read_named(self.transfer.target, name, LARGEST_SIDECAR);
+        let there =
+            self.transfer.attempt_on_lane(&mut self.transfer.backoff(), text!("call.ask"), look)?;
+        let same = there.filter(|(_, bytes)| mark.is_some() && digest_of(bytes) == mark);
+        Ok(same.map(|(stat, _)| Sent { own: Recorded { object: name.to_owned(), stat }, mark }))
     }
 }
 

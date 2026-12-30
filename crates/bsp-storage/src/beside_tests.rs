@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_cloud::Objects;
@@ -381,8 +382,9 @@ fn a_foreign_picture_is_said_once_and_holds_up_nothing() {
 
 /// Regression: a copy that 0.7.3 made on a share is recorded with the MD5s of its video, and nothing beside
 /// it is recorded. The video there was asked for without that record, answered with another kind of sum and
-/// was taken for somebody else's: the sidecar never went, and each try read the whole video again. It is
-/// held against its own record, once, and the next look at the library asks for nothing.
+/// was taken for somebody else's: the sidecar never went, and each try read the whole video again. While
+/// nothing changed here the sidecar alone is looked at and recorded, and a changed one is held against
+/// the video's own record, once. The next look at the library asks for nothing.
 #[test]
 fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
     let shelf = Shelf::new("share-0-7-3", &[]);
@@ -398,8 +400,20 @@ fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
     let recorded = CopyPatch::Record(copy.into_copy_of(shelf.addon.clone(), "Shelf"));
     library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
     let entry = library::read_listed(&shelf.entry.video_path).unwrap();
-    library::update_sidecar(&entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    let was = shelf.copy();
 
+    assert!(shelf.is_behind());
+    // Nobody could read the video now.
+    let open = fs::File::options().read(true).share_mode(0).open(&there).unwrap();
+    shelf.send_to(&share, &|_| false).unwrap();
+    drop(open);
+    let own = fs::read(there.with_extension("json")).unwrap();
+    assert!(own == serde_json::to_vec(&as_it_went).unwrap() && !shelf.is_behind());
+    assert!(shelf.copy().stored(SIDECAR).is_some(), "recorded from now on");
+
+    let recorded = CopyPatch::Record(was.into_copy_of(shelf.addon.clone(), "Shelf"));
+    library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
+    library::update_sidecar(&entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
     assert!(shelf.is_behind());
     shelf.send_to(&share, &|_| false).unwrap();
     let sidecar = fs::read_to_string(there.with_extension("json")).unwrap();

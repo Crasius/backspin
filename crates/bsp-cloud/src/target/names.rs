@@ -14,7 +14,7 @@ use crate::beside::SIDECAR;
 /// Names tried for one object (our own), as in the library.
 const MOST: u32 = 999;
 /// The largest sidecar that is read to see whose it is (our own).
-const LARGEST: u64 = 16 << 20;
+pub(crate) const LARGEST_SIDECAR: u64 = 16 << 20;
 
 /// An object's name without its extension, and that with its dot.
 pub(crate) fn split(name: &str) -> (&str, &str) {
@@ -73,7 +73,7 @@ pub fn whose(
     (copy, video): (&CloudCopy, Option<&Recorded>),
 ) -> Result<Whose, TargetError> {
     let Some(object) = copy.sibling(SIDECAR) else { return Ok(Whose::Nobodys) };
-    let Some((stat, bytes)) = read_named(line, &object, LARGEST)? else {
+    let Some((stat, bytes)) = read_named(line, &object, LARGEST_SIDECAR)? else {
         // There is none, or it is no sidecar by its length.
         let is_none = there(line, &object)?.is_none();
         return Ok(if is_none { Whose::Nobodys } else { Whose::Others });

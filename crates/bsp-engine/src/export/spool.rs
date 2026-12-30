@@ -13,7 +13,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use bsp_media::codec::sample_of;
+use bsp_media::codec::{Units, sample_of};
 use bsp_model::clip::VideoCodec;
 use bsp_model::units::ByteSize;
 
@@ -59,7 +59,7 @@ pub(crate) struct Spool {
     codec: VideoCodec,
     samples: Vec<Spooled>,
     bytes: u64,
-    scratch: Vec<u8>,
+    units: Units,
 }
 
 impl Spool {
@@ -73,16 +73,22 @@ impl Spool {
             codec,
             samples: Vec::with_capacity(frames),
             bytes: 0,
-            scratch: Vec::new(),
+            units: Units::new(),
         })
     }
 
     /// Appends one encoded frame as the encoder wrote it.
     pub(crate) fn push(&mut self, packet: &[u8], keyframe: bool) -> io::Result<()> {
-        let sample = sample_of(self.codec, packet, &mut self.scratch);
+        let sample = sample_of(self.codec, packet, &mut self.units);
         let size = u32::try_from(sample.len())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a frame above 4 GiB"))?;
-        self.out.write_all(sample)?;
+        let (out, mut written) = (&mut self.out, Ok(()));
+        sample.each(|part| {
+            if written.is_ok() {
+                written = out.write_all(part);
+            }
+        });
+        written?;
         self.samples.push(Spooled { offset: self.bytes, size, keyframe });
         self.bytes += u64::from(size);
         Ok(())

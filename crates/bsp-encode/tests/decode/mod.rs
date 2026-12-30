@@ -40,10 +40,9 @@ pub fn frames<'a>(
         each(usize::try_from(frame.pts()).expect("an index"), &frame);
         count += 1;
     };
-    let (mut scratch, mut sample) = (Vec::new(), Vec::new());
+    let mut units = Vec::new();
     for (index, packet) in packets.enumerate() {
-        sample.clear();
-        sample.extend_from_slice(sample_of(codec, packet, &mut scratch));
+        let mut sample = sample_of(codec, packet, &mut units).to_vec();
         let pts = i64::try_from(index).expect("an index");
         decoder.send(&mut sample, pts, EVERY).expect("the decoder takes the sample");
         while let Some(output) = decoder.receive(EVERY).expect("receive") {

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bsp_media::TrackSpec;
-use bsp_media::codec::sample_of;
+use bsp_media::codec::{Units, sample_of};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::time::Timestamp;
 
@@ -41,9 +41,9 @@ pub(crate) struct VideoRoute {
     expecting: bool,
     /// The codec of the encoder that runs.
     codec: VideoCodec,
-    /// The MP4 sample of the packet being routed, where it differs from the packet (`super`,
-    /// module doc, Packet bytes). Sized at the encoder's open, so routing allocates nothing.
-    sample: Vec<u8>,
+    /// The NAL units of the packet being routed (`super`, module doc, Packet bytes); it grows only
+    /// for a packet with more of them than any before.
+    units: Units,
 }
 
 impl VideoRoute {
@@ -58,7 +58,7 @@ impl VideoRoute {
             next: None,
             expecting: false,
             codec: VideoCodec::Av1,
-            sample: Vec::new(),
+            units: Units::with_capacity(16),
         }
     }
 
@@ -68,12 +68,6 @@ impl VideoRoute {
     pub(crate) fn opened(&mut self, spec: TrackSpec) {
         if let Some(video) = spec.as_video() {
             self.codec = video.config.codec();
-            if self.codec != VideoCodec::Av1 {
-                // Our own bound: no encoded frame is larger than its picture in NV12.
-                let picture = u64::from(video.width) * u64::from(video.height) * 3 / 2;
-                let wanted = usize::try_from(picture).unwrap_or(0);
-                self.sample.reserve(wanted.saturating_sub(self.sample.len()));
-            }
         }
         self.reconfigured(spec);
     }
@@ -152,14 +146,14 @@ impl VideoRoute {
             self.begin_generation(spec);
         }
         // The ring and a recording hold the MP4 sample (`super`, module doc, Packet bytes).
-        let data = sample_of(self.codec, data, &mut self.sample);
-        self.ring.push_video(pts, keyframe, data);
+        let sample = sample_of(self.codec, data, &mut self.units);
+        self.ring.push_video(pts, keyframe, sample);
         let Some(feed) = self.feed.as_mut() else { return false };
         if self.awaiting_key && (!keyframe || self.expecting) {
             return false;
         }
         self.awaiting_key = false;
-        let taken = feed.push(Stream::Video, pts, keyframe, data);
+        let taken = feed.push_video(pts, keyframe, sample);
         if !taken {
             self.feed = None;
         }
@@ -309,3 +303,7 @@ impl AudioRoute {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "route_measure_tests.rs"]
+mod measure_tests;

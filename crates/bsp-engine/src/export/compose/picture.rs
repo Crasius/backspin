@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use bsp_gpu::{ColourRange, Composer, Composition, GpuDevice, Layer};
+use bsp_gpu::{Colour, Composer, Composition, GpuDevice, Layer};
 use bsp_model::units::FrameSize;
 
 use crate::export::ExportError;
@@ -30,12 +30,12 @@ fn inside(from: FrameSize, to: FrameSize) -> FrameSize {
     }
 }
 
-/// What makes pictures of `from` pixels, whose codes have the range beside it, into the new video's of
+/// What makes pictures of `from` pixels, whose codes mean the colours beside it, into the new video's of
 /// `to` (module doc).
-pub(super) fn fitted((from, range): (FrameSize, ColourRange), to: FrameSize) -> Composition {
+pub(super) fn fitted((from, colour): (FrameSize, Colour), to: FrameSize) -> Composition {
     let size = if from == to { to } else { inside(from, to) };
     let origin = [to.width - size.width, to.height - size.height].map(|beside| beside / 4 * 2);
-    Composition { from, to, origin, size, range }
+    Composition { from, to, origin, size, colour }
 }
 
 /// A cover as its file has it.
@@ -78,7 +78,7 @@ impl Cover {
         device: &Arc<GpuDevice>,
         to: FrameSize,
     ) -> Result<Composer, ExportError> {
-        let own = (self.size, ColourRange::Limited);
+        let own = (self.size, Colour::RECORDED);
         let mut composer = Composer::new(device, fitted(own, to))?;
         let size = [self.size.width, self.size.height];
         composer.set_layer(
@@ -103,13 +103,14 @@ mod tests {
         // 1366 by 768 is not quite 16 to 9: no thin black line at its side.
         assert_eq!(inside(size(1366, 768), size(1920, 1080)), size(1920, 1080));
 
-        let fitted = |from, to| fitted((from, ColourRange::Full), to);
+        let theirs = Colour { weights: [0.299, 0.114], ..Colour::RECORDED };
+        let fitted = |from, to| fitted((from, theirs), to);
         let square = fitted(size(8, 8), size(32, 16));
         assert_eq!((square.origin, square.size), ([8, 0], size(16, 16)), "all of its height");
         let wide = fitted(size(3440, 1440), size(1920, 1080));
         assert_eq!((wide.origin, wide.size), ([0, 138], size(1920, 804)));
         let own = fitted(size(1920, 1080), size(1920, 1080));
         assert_eq!((own.origin, own.size, own.from), ([0, 0], own.to, own.to));
-        assert_eq!(own.range, ColourRange::Full, "the piece's own");
+        assert_eq!(own.colour, theirs, "the piece's own");
     }
 }

@@ -24,6 +24,7 @@ pub use device::{
     list_adapters,
 };
 pub use display::{card_of_display, software_device};
+pub use fence::Fence;
 pub use picture::{PictureArray, PictureFormat, PictureLayout, PictureLease};
 pub use priority::{GpuClass, gpu_class};
 pub use texture::{CaptureTexture, OutputFormat, OutputTexture};

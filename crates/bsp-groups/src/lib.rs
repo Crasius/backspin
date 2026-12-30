@@ -16,8 +16,12 @@
 //! - **Words** of a group Backspin knows are Backspin's, in the language in use. Else those of the
 //!   add-on whose key it is, else of the first that brings some. Where two groups beside each other
 //!   read the same, the name of the add-on each is from follows.
-//! - **What cannot stand is left out and named** ([`Merged::left_out`]): more than a menu may hold
-//!   all in all. An entry of a group that can be none stands as if it had named none.
+//! - **What cannot stand is left out and named** ([`Merged::left_out`]), for its author: an entry
+//!   that opens deeper than menus do, and one that is over what an add-on or all of them may have
+//!   ([`Budget`](backspin_contract::limits::budget::Budget)). It is counted as it will stand, with
+//!   the groups it brings, and only that one is left out: each add-on has a part nobody else gets.
+//!   An entry of a group that can be none stands as if it had named none.
+//! - **What comes later** into a menu that stands ([`later`]) counts on with what is there.
 
 mod hints;
 mod known;
@@ -27,6 +31,6 @@ mod tests;
 
 pub use hints::hints;
 pub use known::{icon, word};
-pub use merge::{LeftOut, Merged, Own, Row, merge};
+pub use merge::{Here, LeftOut, Merged, Own, Row, later, merge};
 
 bsp_i18n::catalog!("en", "de", "es");

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 
 use backspin_contract::op::{Fault, FaultKind};
-use bsp_ipc::{ExportFailure, JobNotice, ToWorker, Worker};
+use bsp_ipc::{Asked, ExportFailure, JobNotice, Words, Worker};
 use bsp_store::library::ClipName;
 
 use crate::{Cancel, Result, failed, fault};
@@ -39,20 +39,21 @@ pub(crate) fn cancelled() -> Fault {
 /// gives the outcome with the last.
 pub(crate) fn run<N: JobNotice, T>(
     program: &dyn Program,
-    (job, name): (ToWorker, Option<&ClipName>),
+    (job, name): (Asked, Option<&ClipName>),
     cancel: &Cancel,
     heard: &mut dyn FnMut(N) -> Option<Outcome<T>>,
 ) -> Result<T> {
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
+    let words = Words::default();
+    let cancels = words.clone();
+    cancel.on_cancel(move || cancels.cancel());
     let started = program.start(name).and_then(|mut worker| {
-        let words = worker.ask(job)?;
-        Ok((worker, words))
+        worker.ask(job, &words)?;
+        Ok(worker)
     });
-    let (mut worker, words) =
-        started.map_err(|error| failed("The export worker did not start", &error))?;
-    cancel.on_cancel(move || words.say(ToWorker::Cancel));
+    let mut worker = started.map_err(|error| failed("The export worker did not start", &error))?;
     let mut outcome = None;
     while let Some(notice) = worker.hear() {
         outcome = heard(notice).or(outcome);

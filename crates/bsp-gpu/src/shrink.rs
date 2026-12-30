@@ -12,7 +12,7 @@
 //!   a worker thread, never on a pipeline's. The device is free meanwhile (`platform::fence`), also
 //!   while a driver whose card is done still needs a moment for the copy ([`patiently`]).
 
-use bsp_model::time::{Clock, QpcClock, TimeSpan};
+use bsp_model::time::{Clock, QpcClock};
 use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
@@ -125,13 +125,9 @@ impl Shrinker {
             let words = words.get(..words_of(size)).unwrap_or_default();
             words.iter().flat_map(|word| word.to_le_bytes()).collect()
         };
-        let (fence, buffers) = (&mut self.fence, &self.buffers);
-        let mut own = Some(mark);
-        let catch_up = |patience| {
-            let mark = own.take().map_or_else(|| fence.mark(device), Ok)?;
-            fence.wait(mark, patience)
-        };
-        let pixels = patiently(&QpcClock, catch_up, || buffers.read(device, slot, bytes));
+        let look = || self.buffers.read(device, slot, bytes);
+        let past = self.fence.wait(mark, PATIENCE);
+        let pixels = past.and_then(|()| patiently(&QpcClock, look, Fence::rest));
         self.waiting.complete(slot);
         Ok(Some((size, pixels?)))
     }
@@ -141,23 +137,20 @@ fn words_of(size: FrameSize) -> usize {
     usize::try_from(u64::from(size.width) * u64::from(size.height)).unwrap_or(usize::MAX)
 }
 
-/// What `read` gives once it gives something: `catch_up` waits for the card before each try, for
-/// [`PATIENCE`] in all.
+/// What `look` gives once it gives something: it is asked behind a `rest` each, for [`PATIENCE`] in all.
 fn patiently<R>(
     clock: &dyn Clock,
-    mut catch_up: impl FnMut(TimeSpan) -> Result<(), GpuError>,
-    mut read: impl FnMut() -> Result<Option<R>, GpuError>,
+    mut look: impl FnMut() -> Result<Option<R>, GpuError>,
+    mut rest: impl FnMut(),
 ) -> Result<R, GpuError> {
     let started = clock.now();
     loop {
-        let left = PATIENCE - clock.now().since(started);
-        if left <= TimeSpan::ZERO {
+        if let Some(seen) = look()? {
+            return Ok(seen);
+        } else if clock.now().since(started) > PATIENCE {
             return Err(GpuError::Missing("the card's answer"));
         }
-        catch_up(left)?;
-        if let Some(read) = read()? {
-            return Ok(read);
-        }
+        rest();
     }
 }
 

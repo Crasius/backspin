@@ -106,7 +106,12 @@ impl VideoIndex {
     /// before it (a damaged file).
     pub(crate) fn new(timing: &Timing<'_>) -> Option<Self> {
         let presented = timing.presented_samples()?;
-        let times = timing.samples.iter().map(|sample| timing.time_of(sample.pts)).collect();
+        let time = |sample: &SampleInfo| timing.time_of(sample.pts);
+        let mut times: Vec<TimeSpan> = timing.samples.iter().map(time).collect();
+        // A clip may start in the middle of a frame: that one starts with it.
+        if let Some(first) = times.get_mut(*presented.start()) {
+            *first = (*first).max(timing.time_of(timing.presented.0));
+        }
         let keyframes: Vec<usize> = (0..timing.samples.len())
             .filter(|&index| timing.samples.get(index).is_some_and(|sample| sample.keyframe))
             .collect();
@@ -240,6 +245,13 @@ mod tests {
         // Past the out frame: the last presented one.
         assert_eq!(index.plan(frame(15), true), Some(VideoSeek { keyframe: 0, target: 20 }));
         assert_eq!(index.time(7), Some(TimeSpan::ZERO));
+        // The edit starts in the middle of frame 7: its rest shows from the start on.
+        let within = VideoIndex::new(&video(&table, (22_500, 63_000), -22_500)).unwrap();
+        assert_eq!(within.presented(), &(7..=20));
+        assert_eq!(
+            (within.time(7), within.time(8)),
+            (Some(TimeSpan::ZERO), Some(TimeSpan::from_hns(166_667)))
+        );
         // A stream that does not start on a keyframe is damaged.
         let broken: Vec<_> = table.iter().map(|s| SampleInfo { keyframe: false, ..*s }).collect();
         assert!(VideoIndex::new(&video(&broken, (0, 90_000), 0)).is_none());

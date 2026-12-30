@@ -28,7 +28,7 @@ use std::sync::Arc;
 use crate::error::GpuError;
 use crate::platform::GpuDevice;
 use crate::platform::event::EventQuery;
-use crate::platform::fence::PATIENCE;
+use crate::platform::fence::{Fence, PATIENCE};
 
 /// Module doc.
 pub struct Reads<T> {
@@ -111,7 +111,8 @@ impl<T> Reads<T> {
         if self.is_empty() {
             return Ok(());
         }
-        let caught_up = self.device.catch_up(PATIENCE);
+        let caught_up =
+            Fence::new(&self.device).and_then(|mut fence| fence.catch_up(&self.device, PATIENCE));
         self.out.clear();
         self.back = self.held;
         self.free.extend(self.marks.drain(..).map(|(_, query)| query));

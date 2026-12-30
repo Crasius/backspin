@@ -1,5 +1,5 @@
-//! Hand-written declarations of the parts of the oneVPL API 2.17 the oneVPL encoder and decoder use,
-//! transcribed from the vendored headers (`vendor/vpl/include/vpl/`: `mfxdefs.h`, `mfxcommon.h`,
+//! Hand-written declarations of the parts of the oneVPL API 2.17 the oneVPL encoder uses, transcribed
+//! from the vendored headers (`vendor/vpl/include/vpl/`: `mfxdefs.h`, `mfxcommon.h`,
 //! `mfxstructures.h`, `mfxsession.h`, `mfxvideo.h`). Only what is used is declared; a field the
 //! backend never touches is folded into a reserved array of the same size, so the offsets of the
 //! fields it does touch are the header's (`super::layout_tests`).
@@ -21,32 +21,14 @@ pub type Session = *mut c_void;
 pub type SyncPoint = *mut c_void;
 /// `mfxHDL` and `mfxMemId`.
 pub type Hdl = *mut c_void;
-/// `mfxIMPL`: the implementation a session runs on.
-pub type Impl = i32;
 
 /// The status codes the backend names (`mfxStatus`); `super::status` holds all of them.
 pub const MFX_ERR_NONE: Status = 0;
 pub const MFX_ERR_UNSUPPORTED: Status = -3;
 pub const MFX_ERR_MORE_DATA: Status = -10;
-pub const MFX_ERR_MORE_SURFACE: Status = -11;
 pub const MFX_ERR_INVALID_VIDEO_PARAM: Status = -15;
 pub const MFX_WRN_IN_EXECUTION: Status = 1;
 pub const MFX_WRN_DEVICE_BUSY: Status = 2;
-pub const MFX_WRN_VIDEO_PARAM_CHANGED: Status = 3;
-pub const MFX_WRN_PARTIAL_ACCELERATION: Status = 4;
-
-/// The base implementation types of `mfxIMPL` (`MFX_IMPL_BASETYPE` keeps the low byte).
-pub const MFX_IMPL_SOFTWARE: Impl = 0x0001;
-pub const MFX_IMPL_HARDWARE: Impl = 0x0002;
-pub const MFX_IMPL_HARDWARE_ANY: Impl = 0x0004;
-pub const MFX_IMPL_HARDWARE2: Impl = 0x0005;
-pub const MFX_IMPL_HARDWARE3: Impl = 0x0006;
-pub const MFX_IMPL_HARDWARE4: Impl = 0x0007;
-
-/// `MFX_IMPL_BASETYPE`: the implementation type without the acceleration flags.
-pub const fn impl_base_type(implementation: Impl) -> Impl {
-    implementation & 0x00ff
-}
 
 /// `mfxAccelerationMode::MFX_ACCEL_MODE_VIA_D3D11`.
 pub const MFX_ACCEL_MODE_VIA_D3D11: u32 = 0x0300;
@@ -60,8 +42,6 @@ const fn fourcc(code: [u8; 4]) -> u32 {
 
 pub const MFX_FOURCC_NV12: u32 = fourcc(*b"NV12");
 pub const MFX_FOURCC_P010: u32 = fourcc(*b"P010");
-pub const MFX_FOURCC_AYUV: u32 = fourcc(*b"AYUV");
-pub const MFX_FOURCC_Y410: u32 = fourcc(*b"Y410");
 pub const MFX_CODEC_AVC: u32 = fourcc(*b"AVC ");
 pub const MFX_CODEC_HEVC: u32 = fourcc(*b"HEVC");
 pub const MFX_CODEC_AV1: u32 = fourcc(*b"AV1 ");
@@ -88,14 +68,8 @@ pub const MFX_GOP_STRICT: u16 = 2;
 pub const MFX_CODINGOPTION_ON: u16 = 0x10;
 pub const MFX_CODINGOPTION_OFF: u16 = 0x20;
 pub const MFX_IOPATTERN_IN_VIDEO_MEMORY: u16 = 0x01;
-pub const MFX_IOPATTERN_OUT_SYSTEM_MEMORY: u16 = 0x20;
 pub const MFX_PICSTRUCT_PROGRESSIVE: u16 = 0x01;
 pub const MFX_CHROMAFORMAT_YUV420: u16 = 1;
-pub const MFX_CHROMAFORMAT_YUV444: u16 = 3;
-/// `mfxBitstreamDataFlag::MFX_BITSTREAM_COMPLETE_FRAME`: the bitstream holds whole frames.
-pub const MFX_BITSTREAM_COMPLETE_FRAME: u16 = 0x0001;
-/// `mfxMemoryFlags::MFX_MAP_READ`.
-pub const MFX_MAP_READ: u32 = 0x1;
 pub const MFX_FRAMETYPE_I: u16 = 0x0001;
 pub const MFX_FRAMETYPE_REF: u16 = 0x0040;
 pub const MFX_FRAMETYPE_IDR: u16 = 0x0080;
@@ -271,41 +245,15 @@ pub struct FrameData {
 }
 
 /// `mfxFrameSurface1`. The first member is a union of the surface interface pointer with two
-/// reserved words; a surface the runtime allocates (API 2.0) sets the interface.
+/// reserved words; only a surface the runtime allocates (API 2.0) sets it, so it is untyped here.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct FrameSurface1 {
-    pub frame_interface: *mut FrameSurfaceInterface,
+    pub frame_interface: Hdl,
     pub version: u16,
     pub reserved1: [u16; 3],
     pub info: FrameInfo,
     pub data: FrameData,
-}
-
-/// A function of `mfxFrameSurfaceInterface` on one surface: `AddRef`, `Release`, `Unmap`.
-pub type FnSurface = unsafe extern "C" fn(*mut FrameSurface1) -> Status;
-/// `Map` (with the access flags) and `Synchronize` (with the wait in milliseconds).
-pub type FnSurfaceWith = unsafe extern "C" fn(*mut FrameSurface1, u32) -> Status;
-
-/// `mfxFrameSurfaceInterface`, the runtime's functions on a surface it allocated. The functions
-/// the decoder does not call are untyped handles of the same size.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct FrameSurfaceInterface {
-    pub context: Hdl,
-    pub version: u16,
-    pub reserved1: [u16; 3],
-    pub add_ref: FnSurface,
-    pub release: FnSurface,
-    pub get_ref_counter: Hdl,
-    pub map: FnSurfaceWith,
-    pub unmap: FnSurface,
-    pub get_native_handle: Hdl,
-    pub get_device_handle: Hdl,
-    pub synchronize: FnSurfaceWith,
-    pub on_complete: Hdl,
-    pub query_interface: Hdl,
-    pub reserved2: [Hdl; 2],
 }
 
 /// `mfxBitstream`. The leading union holds the encrypted-data and extended-buffer pointers, the
@@ -494,15 +442,6 @@ pub type FnSetFrameAllocator = unsafe extern "C" fn(Session, *mut FrameAllocator
 pub type FnSyncOperation = unsafe extern "C" fn(Session, SyncPoint, u32) -> Status;
 pub type FnQuery = unsafe extern "C" fn(Session, *mut VideoParam, *mut VideoParam) -> Status;
 pub type FnVideoParam = unsafe extern "C" fn(Session, *mut VideoParam) -> Status;
-pub type FnQueryImpl = unsafe extern "C" fn(Session, *mut Impl) -> Status;
-pub type FnDecodeHeader = unsafe extern "C" fn(Session, *mut Bitstream, *mut VideoParam) -> Status;
-pub type FnDecodeFrameAsync = unsafe extern "C" fn(
-    Session,
-    *mut Bitstream,
-    *mut FrameSurface1,
-    *mut *mut FrameSurface1,
-    *mut SyncPoint,
-) -> Status;
 pub type FnEncodeFrameAsync = unsafe extern "C" fn(
     Session,
     *mut EncodeCtrl,

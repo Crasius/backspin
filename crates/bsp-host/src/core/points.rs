@@ -4,11 +4,12 @@
 use std::collections::VecDeque;
 use std::sync::PoisonError;
 
-use backspin_contract::link::{About, FromHost, Who};
+use backspin_contract::link::{About, Condition, FromHost, Who};
 use backspin_contract::message::{Level, ViewId};
 use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Place};
 use backspin_contract::{Blob, answer, decode};
+use bsp_store::packages::in_order;
 
 use super::clients::{Open, show};
 use super::operations::Doing;
@@ -17,43 +18,40 @@ use crate::points::{Asked, Step};
 use crate::runner::mail::Letter;
 use crate::work::Key;
 
-/// The numbers of the views that are asked for a point begin here; those of windows never get so
-/// far.
-const FIRST: u64 = 1 << 62;
-
-/// Whether what an add-on shows there is for a point and not for a window.
-pub(crate) const fn is_for_a_point(view: ViewId) -> bool {
-    view.0 >= FIRST
-}
-
 type Steps = Vec<Step<Key>>;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for points")]
 impl Core {
-    /// Those that are on and `fits`, in the user's language and order.
+    /// Those that are on and `fits`, in the user's language and order, without what the user hid.
     pub(super) fn packages_on(&self, fits: impl Fn(&Own) -> bool) -> Vec<Package> {
         let shared = &self.parts.shared;
         let language = shared.language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let is_there = |own: &&Own| own.choice.is_on(&own.found) && own.found.problem.is_none();
         let on = self.addons.values().filter(is_there).filter(|own| fits(own));
-        let mut on: Vec<Package> = on.map(|own| own.package.in_language(&language)).collect();
-        // As the app has them.
-        on.sort_by_key(|own| own.name.to_lowercase());
+        let mut on: Vec<Package> = on
+            .map(|own| {
+                let mut package = own.package.in_language(&language);
+                let hidden = &own.choice.hidden;
+                package.setup.contributions.retain(|own| !hidden.contains(&own.id));
+                package
+            })
+            .collect();
+        in_order(&mut on, &self.order, |own| &own.id);
         on
     }
 
-    /// Those that give something to any point.
+    /// Those that give something to any point. One that would not start gives nothing.
     fn givers(&self) -> Vec<Package> {
         self.packages_on(|own| {
             let mut all = own.package.setup.contributions.iter();
-            all.any(|own| matches!(own.place, Place::Point(_)))
+            !matches!(own.condition, Condition::Paused(_) | Condition::Cannot(_))
+                && all.any(|own| matches!(own.place, Place::Point(_)))
         })
     }
 
     pub(super) fn read_point(&mut self, key: &Key, asked: Asked) {
         let on = self.givers();
-        let number = &mut self.number;
-        let steps = self.points.reads((key.clone(), &key.addon), asked, &on, &mut || next(number));
+        let steps = self.points.reads((key.clone(), &key.addon), asked, &on);
         match steps {
             Ok(steps) => {
                 self.doing(key, Doing::Point);
@@ -66,6 +64,9 @@ impl Core {
     pub(super) fn leave_point(&mut self, key: &Key) {
         let steps = self.points.leaves(key);
         self.go(steps);
+        if self.points.is_short() {
+            self.tell_points();
+        }
     }
 
     /// Other add-ons are on, or are called something else.
@@ -74,8 +75,7 @@ impl Core {
             return;
         }
         let on = self.givers();
-        let number = &mut self.number;
-        let steps = self.points.there_are(&on, &mut || next(number));
+        let steps = self.points.there_are(&on);
         self.go(steps);
     }
 
@@ -89,9 +89,15 @@ impl Core {
         self.go(steps);
     }
 
-    /// What `addon` gave is gone with it; it is asked again when it `is_back`.
-    pub(super) fn gives_no_more(&mut self, addon: &str, is_back: bool) {
-        let steps = self.points.ended(addon, is_back);
+    /// `addon` is off, paused or another package from now on ([`crate::points`]).
+    pub(super) fn gives_no_more(&mut self, addon: &str) {
+        let steps = self.points.gone(addon);
+        self.go(steps);
+    }
+
+    /// What `addon` gave is gone with its last start, and the next one is asked for it.
+    pub(super) fn gives_again(&mut self, addon: &str) {
+        let steps = self.points.starts_again(addon);
         self.go(steps);
     }
 
@@ -106,16 +112,19 @@ impl Core {
                     self.views.insert(view, open);
                     match self.start(&addon) {
                         Some(mail) => _ = mail.send(letter),
-                        None => steps.extend(self.points.ended(&addon, false)),
+                        None => steps.extend(self.points.gone(&addon)),
                     }
                 }
                 Step::Close { addon, view } => {
                     self.views.remove(&view);
                     self.hidden(view, &addon);
                 }
-                Step::Tell { reader, gifts } => {
-                    let (ticket, gifts) = (reader.ticket, answer::GIFTS.write(&gifts));
-                    self.post(&reader, Letter::Gifts { ticket, gifts });
+                Step::Tell { readers, gifts } => {
+                    let gifts = answer::GIFTS.write(&gifts);
+                    for reader in readers {
+                        let (ticket, gifts) = (reader.ticket, gifts.clone());
+                        self.post(&reader, Letter::Gifts { ticket, gifts });
+                    }
                 }
                 Step::Say { addon, text } => {
                     tracing::warn!("{addon}: {text}");
@@ -133,9 +142,4 @@ impl Core {
             self.send(client, &line);
         }
     }
-}
-
-fn next(number: &mut u64) -> ViewId {
-    *number += 1;
-    ViewId(FIRST + *number)
 }

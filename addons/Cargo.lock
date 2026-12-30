@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "backspin"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "backspin-macros",
@@ -35,14 +35,14 @@ dependencies = [
 
 [[package]]
 name = "backspin-contract"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "backspin-macros"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "backspin-words",
  "proc-macro2",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-words"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "serde_json",
 ]
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-i18n"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "backspin-words",
  "fixed_decimal",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-integration"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "bsp-i18n",
  "bsp-model",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-model"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "bsp-i18n",
  "serde",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "game-aimlab"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "game-cs2"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "game-dota2"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "game-kovaaks"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "game-league"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "game-valorant"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64",
  "bsp-i18n",

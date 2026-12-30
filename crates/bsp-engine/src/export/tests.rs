@@ -35,14 +35,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use backspin_contract::drawing::{Color, Drawing};
 use bsp_decode::{Decoder, Gpu, test_support as decode_support};
 use bsp_draw::layer::{Painted, Painter};
 use bsp_draw::reel::{Reader, Reel, Stands, Stretch, Writer};
 use bsp_gpu::{
-    Adapter, AdapterChoice, ColourRange, Composer, Composition, GpuDevice, Layer, list_adapters,
+    Adapter, AdapterChoice, Colour, Composer, Composition, GpuDevice, Layer, list_adapters,
 };
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
@@ -57,7 +57,7 @@ use bsp_model::units::{Bitrate, ByteSize, FrameRate, FrameSize};
 use super::pass::beside::Packets;
 use super::pass::card::{Card, line_of};
 use super::pass::encode::{Stage, Stream};
-use super::pass::{decode, opened};
+use super::pass::{decode, opened, room_of};
 use super::pick::Pick;
 use super::platform::{Event as Ended, Line};
 use super::spool::{Spool, SpoolReader};
@@ -213,7 +213,7 @@ impl Shown {
 fn decoded(path: &Path, wanted: &[usize]) -> Vec<Shown> {
     let clip = Clip::open(path, None).unwrap();
     let gpu = Gpu::of(AdapterChoice::HighPerformance).unwrap();
-    let decoder = opened(Decoder::textures(&gpu, &clip.spec.config, 2));
+    let decoder = opened(Decoder::open(&gpu, &clip.spec.config, room_of(&clip)));
     let mut decoder = decoder.unwrap_or_else(|error| panic!("the card decodes it: {error}"));
     let last = clip.first + wanted.iter().max().copied().unwrap_or(0);
     let clip = Clip { last: last.min(clip.last), ..clip };
@@ -255,10 +255,10 @@ fn the_decode_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_pa
     let pick = Pick::at_rate(&starts, end, clip.track.timescale(), rate);
     let shown: Vec<usize> = (0..clip.frames()).filter(|frame| pick.shows(*frame) > 0).collect();
     assert_eq!(shown.len(), 15);
-    // A decoder that hands each frame out two sends late, as one may; the pattern backend fails a
-    // send that breaks the contract (a sample before the header or the keyframe, a gap).
-    let gpu = decode_support::counting(2, &DRAWN);
-    let mut decoder = Decoder::textures(&gpu, &clip.spec.config, 2).unwrap();
+    // The pattern backend fails a send that breaks the contract (a sample before the header or the
+    // keyframe, a gap).
+    let gpu = decode_support::counting(&DRAWN);
+    let mut decoder = Decoder::open(&gpu, &clip.spec.config, room_of(&clip)).unwrap();
     // The second pass of a size's fit loop runs on the same decoder, flushed.
     for again in [false, true] {
         let mut got = Vec::new();
@@ -300,7 +300,7 @@ fn a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal() {
         why: Refusal::FullChroma,
     };
     let refusing = decode_support::refusing(refusal);
-    let Err(failed) = opened(Decoder::textures(&refusing, &clip.spec.config, 2)) else {
+    let Err(failed) = opened(Decoder::open(&refusing, &clip.spec.config, room_of(&clip))) else {
         panic!("{refusal}: the open is refused");
     };
     assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");
@@ -495,7 +495,8 @@ fn the_written_file_holds_the_part_to_the_frame_and_a_mixed_track_that_hides_not
     let encoded = Encoded { spec: fixture().video.clone(), reader };
     let progress = Progress { step: Step::Writing, pass: 1, frames_done: 0, frames: 30 };
     let file = NewFile { clip: &clip, target: &target, tracks: &tracks, progress };
-    let summary = file.write(encoded, &destination, (&still(), &control), &mut told).unwrap();
+    let watch = (&still() as &dyn Clock, &control, &mut IdleCard::default());
+    let summary = file.write(encoded, &destination, watch, &mut told).unwrap();
     let reading = Progress { step: Step::Reading, pass: 1, frames_done: 30, frames: 30 };
     assert_eq!(heard.last(), Some(&Event::Progress(reading)), "the mix told its end");
     assert_eq!(files_in(&dir), ["clip.mp4", "part - Preset.mp4"], "the new file and no temp file");
@@ -559,11 +560,33 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
     let cancelled = Control::new();
     cancelled.cancel();
     let encoded = Encoded { spec: spec.clone(), reader: spooled(&destination, 0..45) };
-    assert!(file.write(encoded, &destination, (&still(), &cancelled), &mut |_| {}).is_err());
+    let watch = (&still() as &dyn Clock, &cancelled, &mut IdleCard::default());
+    assert!(file.write(encoded, &destination, watch, &mut |_| {}).is_err());
     assert_eq!(files_in(&dir), ["clip.mp4"]);
 
+    // Paused while it writes, it waits before the next sample.
     let encoded = Encoded { spec, reader: spooled(&destination, 0..45) };
-    let summary = file.write(encoded, &destination, (&still(), &control), &mut |_| {}).unwrap();
+    let (paused, is_paused) = mpsc::channel();
+    let seen = &Mutex::new(Vec::new());
+    let control = &control;
+    let summary = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            is_paused.recv().unwrap();
+            seen.lock().unwrap().push(0);
+            control.resume();
+        });
+        let watch = (&Stepping(still()) as &dyn Clock, control, &mut IdleCard::default());
+        file.write(encoded, &destination, watch, &mut |event| {
+            let Event::Progress(Progress { frames_done, .. }) = event else { return };
+            seen.lock().unwrap().push(frames_done);
+            if frames_done == 2 {
+                control.pause();
+                paused.send(()).unwrap();
+            }
+        })
+    });
+    let summary = summary.unwrap();
+    assert_eq!(seen.lock().unwrap()[..4], [1, 2, 0, 3], "the third sample came after the pause");
     let after = Mp4File::open(&destination).unwrap();
     let video = after.track(after.video_track().unwrap()).unwrap();
     let ticks = 2 * fixture().frame_ticks();
@@ -787,9 +810,21 @@ fn an_export_leaves_its_device_to_the_next_which_takes_it_on_the_same_card_alone
         assert_eq!(export(&mut idle, on).unwrap(), test_support::FRAMES as u64);
         assert_eq!(device_of(&idle).map(|device| device.1), Some(first.1), "{}", other.name);
     }
-    on.cancel();
-    assert!(matches!(export(&mut idle, on), Err(ExportError::Cancelled)));
+    // Cancelled as its pictures were made and the file was to be written.
+    let cancelled = super::run(&job, &mut idle, &still(), on, &mut |event| {
+        if matches!(event, Event::Progress(Progress { step: Step::Writing, .. })) {
+            on.cancel();
+        }
+    });
+    assert!(matches!(cancelled, Err(ExportError::Cancelled)), "{cancelled:?}");
     assert_eq!(device_of(&idle), None, "only an export that ended well leaves it");
+    // One without a picture to make has no use for it, and one that fails keeps it from no game.
+    let gone = Job { source: dir.join("gone.mp4"), ..job.clone() };
+    for (job, is_made) in [(Job { video: Video::Keep, ..job.clone() }, true), (gone, false)] {
+        idle = IdleCard(Some(Arc::new(GpuDevice::new(AdapterChoice::Luid(first.1)).unwrap())));
+        let made = super::run(&job, &mut idle, &still(), &Control::new(), &mut |_| {});
+        assert_eq!((made.is_ok(), device_of(&idle)), (is_made, None));
+    }
 }
 
 /// The second pass opens an encoder of its own: when the card is gone by then, that failure is the
@@ -895,7 +930,7 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
         let mut stage = Stage::open(stream, card.device())?;
         let header = stage.sequence_header()?;
         let packets = Packets::into_spool((path.to_path_buf(), stream.codec, frames), files, turn)?;
-        let whole = Composition::whole(size, size, ColourRange::Limited);
+        let whole = Composition::whole(size, size, Colour::RECORDED);
         let mut composer = Composer::new(card.device(), whole)?;
         for frame in 0..frames {
             pattern(&mut pixels, (width, height), &tile, frame);
@@ -907,7 +942,7 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
                 (&still(), turn),
             )?;
         }
-        stage.finish(&packets, turn)?;
+        stage.finish(&packets, (&still(), turn))?;
         Ok((header, packets.finish()?))
     });
     let (header, mut reader) = made.unwrap();

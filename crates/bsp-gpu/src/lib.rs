@@ -97,13 +97,13 @@ mod gpu_tests;
 #[cfg(test)]
 mod measure_tests;
 
-pub use compose::{ColourRange, Composer, Composition, Layer, MAX_LAYERS};
+pub use compose::{Colour, ColourRange, Composer, Composition, Layer, MAX_LAYERS};
 pub use convert::Converter;
 pub use error::GpuError;
 pub use later::reads::Reads;
 pub use platform::texture::surface_size;
 pub use platform::{
-    Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, GPU_CLASS, GpuClass,
+    Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, Fence, GPU_CLASS, GpuClass,
     GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray, PictureFormat, PictureLayout,
     PictureLease, Topology, card_of_display, gpu_class, list_adapters, software_device,
 };

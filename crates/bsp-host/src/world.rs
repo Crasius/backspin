@@ -40,10 +40,13 @@ impl Default for World {
 impl World {
     /// The one the storages go by.
     pub(crate) fn of(storages: Option<&Storages>) -> Self {
-        let real = Self::default();
-        let Some(own) = storages else { return real };
-        let limits = Limits::on(&own.clock, &own.pacing.timing());
-        Self { clock: Arc::clone(&own.clock), pacing: own.pacing.clone(), limits, ..real }
+        let mut world = Self::default();
+        if let Some(own) = storages {
+            world.clock = Arc::clone(&own.clock);
+            world.pacing = own.pacing.clone();
+            world.limits = Limits::on(&own.clock, &own.pacing.timing());
+        }
+        world
     }
 
     /// One whose clock a test steps.

@@ -72,7 +72,7 @@ impl Reading {
     /// a query comes a moment after the fence.
     fn settle(&mut self, left: usize) {
         while self.reads.len() > left {
-            self.device.catch_up(PATIENCE).unwrap();
+            Fence::new(&self.device).unwrap().catch_up(&self.device, PATIENCE).unwrap();
             self.reads.give_back();
         }
     }

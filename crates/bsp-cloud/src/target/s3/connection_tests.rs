@@ -81,7 +81,7 @@ fn store_with_a_clip() -> (Store, Lines, Vec<u8>, RemoteRef) {
     let store = Store::over(Ways::Md5, Some(server), None);
     let clip = bytes((3 << 20) | 7);
     let etag = store.put("clips/a.mp4", clip.clone());
-    let remote = RemoteRef { object: "clips/a.mp4".to_owned(), etag: Some(etag) };
+    let remote = RemoteRef { etag: Some(etag), ..RemoteRef::named("clips/a.mp4".to_owned()) };
     (store, lines_with(&trusting(certificate), LINES), clip, remote)
 }
 

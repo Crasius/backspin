@@ -166,7 +166,7 @@ mod tests {
         use bsp_cloud::target::fake::{Call, FakeTarget};
         use bsp_cloud::target::{Problem, TargetError};
         use bsp_cloud::wait::Timing;
-        use bsp_cloud::{CloudCopy, TargetId};
+        use bsp_cloud::{CloudCopy, Objects, TargetId};
         use bsp_model::ids::ClipId;
         use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
@@ -184,6 +184,7 @@ mod tests {
         let copy = CloudCopy {
             beside: std::collections::BTreeMap::new(),
             sent: std::collections::BTreeMap::new(),
+            objects: Objects::default(),
             target: TargetId::new("main").unwrap(),
             object: "clip.mp4".to_owned(),
             size: ByteSize::from_bytes(4096),
@@ -193,10 +194,14 @@ mod tests {
             uploaded: wall,
             verified: true,
         };
+        // The stream has it as long as a thread that fetches has the stream.
+        let (alive, gone) = std::sync::mpsc::channel::<std::convert::Infallible>();
         let env = StreamEnv {
             clock: Arc::new(ManualClock::new(Timestamp::from_hns(1), wall)),
             timing: Timing::real(),
-            placement: Arc::new(|| {}),
+            placement: Arc::new(move || {
+                let _held = &alive;
+            }),
             setup: StreamSetup { block: 1024, lanes: 2, ..StreamSetup::default() },
         };
         let clip = ClipId::from_u128(1);
@@ -211,6 +216,7 @@ mod tests {
         assert_eq!(Words::new(Kind::Bucket, "Test").ended(why.unwrap()).source(), sentence);
         opened.close();
         drop(cache);
-        let _left_behind = std::fs::remove_dir_all(&dir);
+        let _nobody = gone.recv();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

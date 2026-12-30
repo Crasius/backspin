@@ -3,7 +3,10 @@
 use std::fs;
 
 use bsp_media::codec::av1::strip_temporal_delimiters;
-use bsp_media::test_support::{PRIMING, TempDir, fixture, frames, top_level_boxes, write_clip};
+use bsp_media::test_support::{
+    PRIMING, TempDir, at_work, fixture, frames, killed_at_work, top_level_boxes, work_dir,
+    write_clip,
+};
 use bsp_media::{
     AudioSpec, ClipTrack, ClipWriter, Edit, MediaError, MediaTime, Mp4File, Sample, SampleMeta,
     SampleSource, SourcedClip, SourcedTrack, TrackSpec, Window,
@@ -116,7 +119,7 @@ fn writer_rejects_input_it_cannot_represent() {
     for (name, tracks) in cases {
         assert!(matches!(write(&tracks), Err(MediaError::InvalidInput(_))), "{name}");
     }
-    assert!(!dir.join("bad.mp4").exists() && !dir.join("bad.mp4.part").exists());
+    assert_eq!(dir.names(), [""; 0]);
     let empty = [Sample { data: &[], pts: 0, duration: 1, keyframe: true }];
     assert!(write(&[ClipTrack { spec: &fx.audio, samples: &empty }]).is_err());
 }
@@ -239,7 +242,36 @@ fn a_sourced_clip_is_the_clip_writers_file_with_each_sample_asked_once_in_file_o
 
     // A source that fails ends the write with its error and leaves no file behind.
     let mut failing = Lender { tracks: vec![Vec::new(), Vec::new()], asked: Vec::new() };
-    let broken = dir.join("broken.mp4");
-    assert!(clip.write(&broken, &mut failing).is_err());
-    assert!(!broken.exists() && !dir.join("broken.mp4.part").exists());
+    let before = dir.names();
+    assert!(clip.write(&dir.join("broken.mp4"), &mut failing).is_err());
+    assert_eq!(dir.names(), before);
+}
+
+/// Is in the middle of a sample when its program ends.
+struct Killed;
+
+impl SampleSource for Killed {
+    fn bytes(&mut self, _: usize, _: usize) -> bsp_media::Result<&[u8]> {
+        at_work()
+    }
+}
+
+#[test]
+#[ignore = "a part of the test after it, which starts it"]
+fn writes_a_clip_until_it_is_killed() {
+    let samples = [SampleMeta { size: 100, pts: 0, duration: 512, keyframe: true }];
+    let tracks = [SourcedTrack { spec: &fixture().video, samples: &samples }];
+    let clip = SourcedClip { tracks: &tracks, window: None, created: None };
+    clip.write(&work_dir().join("Ace.mp4"), &mut Killed).unwrap();
+}
+
+/// Regression: the half video of a program that died stayed in the clips folder, gigabytes at times,
+/// and nobody deleted it.
+#[test]
+fn a_program_that_dies_while_it_writes_a_clip_leaves_nothing() {
+    let dir = TempDir::new("clip-killed");
+    let test = "clip::writes_a_clip_until_it_is_killed";
+    let there = killed_at_work(test, &dir, || dir.names());
+    assert!(matches!(there.as_slice(), [half] if half != "Ace.mp4"), "{there:?}");
+    assert_eq!(dir.names(), [""; 0]);
 }

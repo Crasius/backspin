@@ -25,13 +25,13 @@
 //! each entry for the selection that another selected clip offers: an upload as soon as any of them
 //! can go up, a Bring back as soon as any of them is away. Picked, the entry acts on every selected
 //! clip whose offer holds it, enabled: the app sends one `Invoke`, under a job of its own, per clip,
-//! and none for a clip whose offer lacks it. A clip whose offer has not come yet when the user picks
-//! gets the `Invoke` too, so the storage checks each clip as if its own menu had offered the entry:
-//! a clip it has nothing to do for (an upload of a clip that is up or whose video is away, a Bring
-//! back of a clip whose video is here) ends its job with `Done`, [`Outcome::Nothing`] and no
-//! sentence, never with `Failed`. A storage bounds how many of such jobs run at once itself and lets
-//! the others wait. Every other entry acts on the one clip: removing or deleting stays a choice per
-//! clip.
+//! and none for a clip whose offer lacks it; the entry rests until every clip's offer has come. A
+//! clip can have changed since its offer, so the storage checks each as if its own menu had offered
+//! the entry: a clip it has nothing to do for (an upload of a clip that is up or whose video is
+//! away, a Bring back of a clip whose video is here) ends its job with `Done`, [`Outcome::Nothing`]
+//! and no sentence, never with `Failed`. A storage bounds how many of such jobs run at once itself
+//! and lets the others wait. Every other entry acts on the one clip: removing or deleting stays a
+//! choice per clip.
 
 use serde::{Deserialize, Serialize};
 

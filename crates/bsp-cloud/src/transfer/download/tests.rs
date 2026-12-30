@@ -11,8 +11,8 @@ use super::super::{TransferError, file_stamp};
 use super::*;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ObjectPlan, Piece, PieceDone, Probe, RemoteStat, Resume, Session, Target, TargetError,
-    TargetTraits, Unfinished,
+    ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
+    TargetError, TargetTraits, Unfinished,
 };
 
 const VIDEO: &str = "cs2/clip.mp4";
@@ -100,8 +100,8 @@ impl Target for Watched<'_> {
         (self.on_read)(range)?;
         self.inner.read(remote, range, into)
     }
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.inner.delete(remote)
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.inner.delete(own)
     }
     fn hang_up(&self) {
         self.inner.hang_up();

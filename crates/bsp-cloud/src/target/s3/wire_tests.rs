@@ -264,7 +264,7 @@ fn send(
 }
 
 fn remote(etag: Option<&str>) -> RemoteRef {
-    RemoteRef { object: "clips/cs2/a.mp4".to_owned(), etag: etag.map(str::to_owned) }
+    RemoteRef { etag: etag.map(str::to_owned), ..RemoteRef::named("clips/cs2/a.mp4".to_owned()) }
 }
 
 fn has_header(request: &str, header: &str) -> bool {
@@ -453,6 +453,7 @@ fn a_finish_and_every_failure_are_read_as_what_they_mean() {
         md5: Some(Md5::of(b"x")),
         etag: format!("\"p{number}\""),
         crc64nvme: Some(u64::from(number)),
+        version: None,
     });
     let session = session(Some("up-1"), true);
     let finished = target.finish(&session, &pieces, Some(77)).unwrap();
@@ -593,147 +594,27 @@ fn hanging_up_fails_a_call_in_flight_at_once_and_later_calls_connect_anew() {
     assert_eq!(canned.requests().len(), 2);
 }
 
-fn versions(truncated: bool, entries: &[(&str, &str, &str)]) -> Step {
-    let mut body = format!("<ListVersionsResult><IsTruncated>{truncated}</IsTruncated>");
-    if truncated {
-        body.push_str("<NextKeyMarker>clips/cs2/a.mp4</NextKeyMarker>");
-        body.push_str("<NextVersionIdMarker>v1</NextVersionIdMarker>");
-    }
-    for (tag, key, id) in entries {
-        write!(body, "<{tag}><Key>{key}</Key><VersionId>{id}</VersionId></{tag}>").unwrap();
-    }
-    body.push_str("</ListVersionsResult>");
-    answer("200 OK", &[], &body)
-}
-
 #[test]
-fn a_delete_removes_every_version_and_marker_of_the_name_and_no_other() {
-    let canned = serve(vec![
-        versions(
-            true,
-            &[("Version", "clips/cs2/a.mp4", "v1"), ("Version", "clips/cs2/a.mp4.bak", "other")],
-        ),
-        versions(false, &[("DeleteMarker", "clips/cs2/a.mp4", "v2")]),
-        answer("204 No Content", &[], ""),
-        answer("204 No Content", &[], ""),
-    ]);
-    target(&canned, false).delete(&remote(None)).unwrap();
-
-    let requests = canned.requests();
-    let request = |at: usize| &requests[at];
-    assert_eq!(requests.len(), 4, "two pages, then one delete per version of the name");
-    assert!(request(0).starts_with("GET /bucket"), "{}", request(0));
-    assert!(request(0).contains("versions=") && request(0).contains("prefix=clips%2Fcs2%2Fa.mp4&"));
-    assert!(request(1).contains("key-marker=clips%2Fcs2%2Fa.mp4&"), "{}", request(1));
-    assert!(request(1).contains("version-id-marker=v1&"), "{}", request(1));
-    for (at, id) in [(2, "versionId=v1&"), (3, "versionId=v2&")] {
-        assert!(request(at).starts_with("DELETE /bucket/clips/cs2/a.mp4?"), "{}", request(at));
-        assert!(request(at).contains(id), "{}", request(at));
-    }
-}
-
-/// Two PCs on one bucket: what the other one put under the name after our object stays.
-#[test]
-fn a_delete_leaves_what_another_pc_put_in_the_objects_place() {
-    let listed = |entries: &[(&str, &str)]| {
-        let mut body = "<ListVersionsResult><IsTruncated>false</IsTruncated>".to_owned();
-        for (id, etag) in entries {
-            write!(
-                body,
-                "<Version><Key>clips/cs2/a.mp4</Key><VersionId>{id}</VersionId>\
-                 <ETag>&quot;{etag}&quot;</ETag></Version>"
-            )
-            .unwrap();
-        }
-        body.push_str("<DeleteMarker><Key>clips/cs2/a.mp4</Key><VersionId>m</VersionId>");
-        body.push_str("</DeleteMarker></ListVersionsResult>");
-        answer("200 OK", &[], &body)
-    };
-    let gone = || answer("204 No Content", &[], "");
-    let canned = serve(vec![
-        // Ours is the newest: it goes with what it replaced and the marker.
-        listed(&[("v3", "ours"), ("v2", "before")]),
-        gone(),
-        gone(),
-        gone(),
-        // Another PC wrote after us.
-        listed(&[("v5", "theirs"), ("v4", "ours"), ("v2", "before")]),
-        gone(),
-        gone(),
-        // Ours is no longer there.
-        listed(&[("v5", "theirs")]),
-        // A target that lists no versions.
-        s3_error("501 Not Implemented", "NotImplemented"),
-        answer("200 OK", &[("Content-Length", "10"), ("ETag", "\"theirs\"")], ""),
-    ]);
-    let target = target(&canned, false);
-    let ours = remote(Some("\"ours\""));
-    target.delete(&ours).unwrap();
-    for _case in 0..3 {
-        assert_eq!(target.delete(&ours).unwrap_err().problem, Problem::Replaced);
-    }
-    let requests = canned.requests();
-    let deleted: Vec<_> = requests
-        .iter()
-        .filter(|request| request.starts_with("DELETE "))
-        .filter_map(|request| request.split("versionId=").nth(1)?.split('&').next())
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(deleted, ["v3", "v2", "m", "v4", "v2"]);
-    assert_eq!(requests.len(), 10);
-}
-
-#[test]
-fn a_target_that_lists_no_versions_deletes_the_version_the_object_names_or_by_name() {
-    let canned = serve(vec![
-        // No such listing: the object names its version.
-        s3_error("501 Not Implemented", "NotImplemented"),
-        answer("200 OK", &[("Content-Length", "10"), ("x-amz-version-id", "v9")], ""),
-        answer("204 No Content", &[], ""),
-        // A bucket without versioning lists the id `null`: a delete by name.
-        versions(false, &[("Version", "clips/cs2/a.mp4", "null")]),
-        answer("204 No Content", &[], ""),
-        // The key may not list, and the object is gone already: deleted.
-        s3_error("403 Forbidden", "AccessDenied"),
-        answer("404 Not Found", &[], ""),
-        s3_error("404 Not Found", "NoSuchKey"),
-        // Something that may pass is the delete's failure.
-        s3_error("503 Service Unavailable", "SlowDown"),
-    ]);
-    let target = target(&canned, false);
-    for _delete in 0..3 {
-        target.delete(&remote(None)).unwrap();
-    }
-    assert_eq!(target.delete(&remote(None)).unwrap_err().problem, Problem::Busy);
-
-    let requests = canned.requests();
-    let request = |at: usize| &requests[at];
-    assert!(request(1).starts_with("HEAD /bucket/clips/cs2/a.mp4?"), "{}", request(1));
-    assert!(request(2).starts_with("DELETE ") && request(2).contains("versionId=v9&"));
-    for by_name in [4, 7] {
-        assert!(request(by_name).starts_with("DELETE /bucket/clips/cs2/a.mp4?"));
-        assert!(!request(by_name).contains("versionId"), "{}", request(by_name));
-    }
-}
-
-#[test]
-fn the_connection_test_deletes_every_version_of_its_object() {
+fn the_connection_test_deletes_each_version_it_made() {
     let bytes = check::PROBE_BYTES;
     let etag = format!("\"{}\"", Md5::of(bytes));
     let crc = crate::verify::crc64_to_base64(crate::verify::Crc64Nvme::of(bytes));
     let range = std::str::from_utf8(&bytes[9..25]).unwrap();
     let len = bytes.len().to_string();
     let held = format!("bytes 9-24/{len}");
-    let object = "clips/.backspin-connection-test";
     let begun = "<InitiateMultipartUploadResult><UploadId>up-1</UploadId>\
         </InitiateMultipartUploadResult>";
     let ended = "<CompleteMultipartUploadResult><ETag>&quot;e-1&quot;</ETag>\
         </CompleteMultipartUploadResult>";
-    let written = || {
-        let of_object =
-            [("Content-Length", len.as_str()), ("ETag", &etag), (CHECKSUM_HEADER, &crc)];
+    let written = |first: &'static str, second: &'static str| {
+        let of_object = [
+            ("Content-Length", len.as_str()),
+            ("ETag", &etag),
+            (CHECKSUM_HEADER, &crc),
+            ("x-amz-version-id", second),
+        ];
         vec![
-            answer("200 OK", &[("ETag", etag.as_str())], ""),
+            answer("200 OK", &[("ETag", etag.as_str()), ("x-amz-version-id", first)], ""),
             answer(
                 "206 Partial Content",
                 &[("ETag", etag.as_str()), ("Content-Range", held.as_str())],
@@ -747,13 +628,10 @@ fn the_connection_test_deletes_every_version_of_its_object() {
             answer("200 OK", &of_object, ""),
         ]
     };
-    let mut steps = written();
-    // This test's version and the marker an earlier delete by name left.
-    steps.push(versions(false, &[("Version", object, "v2"), ("DeleteMarker", object, "v1")]));
+    let mut steps = written("v1", "v2");
     steps.extend([answer("204 No Content", &[], ""), answer("204 No Content", &[], "")]);
     // A key that may not delete a version.
-    steps.extend(written());
-    steps.push(versions(false, &[("Version", object, "v3")]));
+    steps.extend(written("v3", "v4"));
     steps.push(s3_error("403 Forbidden", "AccessDenied"));
     let canned = serve(steps);
     let target = target(&canned, false);
@@ -762,14 +640,14 @@ fn the_connection_test_deletes_every_version_of_its_object() {
     assert_eq!(target.check().unwrap(), Probe { can_delete: true, stores_crc64nvme: true, proof });
     assert_eq!(target.check().unwrap(), Probe { can_delete: false, stores_crc64nvme: true, proof });
     let requests = canned.requests();
-    assert_eq!(requests.len(), 19);
+    assert_eq!(requests.len(), 17);
     for of_parts in &requests[3..7] {
         let is_asked = of_parts.to_ascii_lowercase().contains("x-amz-checksum-mode");
         assert_eq!(is_asked, of_parts.starts_with("HEAD "), "{of_parts}");
         assert!(!of_parts.to_ascii_lowercase().contains("content-md5"), "{of_parts}");
     }
-    assert!(requests[8].contains("versionId=v2&") && requests[9].contains("versionId=v1&"));
-    assert!(requests[18].starts_with("DELETE ") && requests[18].contains("versionId=v3&"));
+    assert!(requests[7].contains("versionId=v1&") && requests[8].contains("versionId=v2&"));
+    assert!(requests[16].starts_with("DELETE ") && requests[16].contains("versionId=v3&"));
 }
 
 #[test]

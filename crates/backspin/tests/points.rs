@@ -187,12 +187,17 @@ fn who_gives_says_it_in_a_method_with_the_types_of_the_point() {
 }
 
 #[test]
-fn who_gives_can_read_another_point_and_says_for_which() {
+fn who_gives_can_read_another_point_and_says_for_what() {
     let mut app = TestApp::<Tips>::named("build-tips");
     app.has_gifts::<MatchGold>(&MatchId(7), [("Gold", Some(vec![900, 1200]))]);
     assert_eq!(app.gives::<MatchMarks>(&MatchId(7)), [mark(1200, "Rich")]);
-    let is_within = |op: &Op| matches!(op, Op::Point { within, .. } if within == "league-of-legends.match-marks/1");
-    assert!(app.did().iter().any(is_within), "so that nobody reads in a circle");
+    let within = app.did().iter().find_map(|op| match op {
+        Op::Point { within, about, .. } => Some((within.clone()?, about.clone())),
+        _ => None,
+    });
+    let (within, about) = within.expect("so that nobody reads in a circle");
+    assert_eq!(within.point, "league-of-legends.match-marks/1");
+    assert_eq!(within.about, about, "the same match on both sides");
 }
 
 #[test]

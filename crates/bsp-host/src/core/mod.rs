@@ -62,7 +62,6 @@ pub(crate) use guests::Guests;
 #[cfg(feature = "test-support")]
 pub(crate) use guests::guests;
 pub(crate) use outside::Telling;
-pub(crate) use points::is_for_a_point;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};
@@ -280,6 +279,8 @@ pub(crate) struct Core {
     parts: Parts,
     lanes: Lanes,
     addons: BTreeMap<String, Own>,
+    /// The order the user put them in (`bsp_store::packages::in_order`).
+    order: Vec<String>,
     clients: HashMap<ClientId, Peer>,
     /// By the host's own number.
     views: HashMap<ViewId, Open>,
@@ -340,6 +341,7 @@ impl Core {
             parts,
             lanes: Lanes::default(),
             addons: BTreeMap::new(),
+            order: Vec::new(),
             clients: HashMap::new(),
             views: HashMap::new(),
             view_of: HashMap::new(),
@@ -386,6 +388,11 @@ impl Core {
             }
             self.tell();
         }
+        self.end(events);
+    }
+
+    /// Ends every add-on and every storage; `events` is what may still wait for an answer.
+    fn end(&mut self, events: &Receiver<Event>) {
         self.end_calls();
         let ids: Vec<String> = self.addons.keys().cloned().collect();
         for id in ids {

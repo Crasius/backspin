@@ -57,13 +57,13 @@ use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_view::Pictures;
-use ui_view::menu::Choice;
+use ui_view::menu::{Choice, Whose};
 use ui_widgets::elide;
 use ui_widgets::feedback::skeleton::Loading;
 
 use super::added::cards::{self, Face};
 use super::added::heading::{self, Said};
-use super::card::{self, Copies, Mark, Offer};
+use super::card::{self, Copies, Mark};
 use super::menu;
 use super::picture;
 use crate::logic::derived::ClipTexts;
@@ -214,7 +214,7 @@ pub(super) enum Ask {
     /// Shift+arrow: extend the range to the tile in that direction.
     Extend(Step),
     /// What a storage offers in the menu (`super::menu::stored`).
-    Addon(Offer),
+    Stored(Whose),
     /// What an add-on has in the menu (`super::added::menu`).
     Added(Choice),
     /// A click on a clip that needs its add-on: the way to the add-ons.

@@ -110,9 +110,8 @@ pub struct Settings {
     pub overlay: OverlaySettings,
     /// What the app's player found its hardware decoder to play in 4:4:4, per GPU and driver
     /// version. Not a choice of the user's and on no settings page: the app measures it
-    /// and keeps it here because the recorder reads this file and never asks the decoder itself
-    /// (the question costs a CUDA context). A session reads it when it starts; a new answer
-    /// changes nothing that runs.
+    /// and keeps it here because the recorder reads this file and never asks the decoder itself. A
+    /// session reads it when it starts; a new answer changes nothing that runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub playback: Vec<PlaybackSupport>,
     /// The add-ons' switches, by id; every add-on is off by default.

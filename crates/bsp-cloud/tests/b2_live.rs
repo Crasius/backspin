@@ -262,7 +262,7 @@ fn net_b2_6_clips_go_up_verified_and_read_back_in_ranges() {
     };
     count("after the replace");
     let named = RemoteRef::named(old.object.clone());
-    rig.live.hold("Target::delete", target.delete(&named));
+    rig.live.hold("Target::delete", target.delete(&old.video()));
     match target.stat(&named) {
         Ok(stat) => rig.say(format!("after Target::delete the object is still there: {stat:?}")),
         Err(error) => rig.say(format!("after Target::delete, HeadObject: {:?}", error.problem)),

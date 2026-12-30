@@ -18,7 +18,7 @@ use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
 use crate::beside::{INPUT, SIDECAR, digest_of};
 use crate::pace::Watched;
-use crate::target::{ObjectPlan, Piece, PieceDone, RemoteRef, Session};
+use crate::target::{ObjectPlan, Piece, PieceDone, Recorded, RemoteRef, RemoteStat, Session};
 use crate::verify::{Crc64Nvme, Md5, crc64_of_parts};
 
 /// The name an object gets.
@@ -40,7 +40,7 @@ struct Part {
 
 /// A file that went up.
 pub(super) struct Sent {
-    pub(super) object: String,
+    pub(super) own: Recorded,
     /// What the copy records of it (`crate::CloudCopy::sent`); `None` for a sidecar that does not
     /// read.
     pub(super) mark: Option<u64>,
@@ -71,7 +71,7 @@ impl Small<'_, '_> {
         let bytes = std::fs::read(path).map_err(TransferError::file(text!("file.read")))?;
         let mark =
             if extension == SIDECAR { digest_of(&bytes) } else { u64::try_from(bytes.len()).ok() };
-        Ok(Sent { object: self.bytes(bytes, name, checksum)?, mark })
+        Ok(Sent { own: self.bytes(bytes, name, checksum)?, mark })
     }
 
     /// Uploads the input track at `path`, which may be several parts long.
@@ -79,9 +79,9 @@ impl Small<'_, '_> {
         let file = File::open(path).map_err(TransferError::file(text!("file.open")))?;
         let len = file.metadata().map_err(TransferError::file(text!("file.stamp")))?.len();
         let plan = PartPlan::cut(ByteSize::from_bytes(len), self.part_size.as_bytes());
-        let object =
+        let own =
             self.parts(&plan, name, checksum, |number| read_part(&file, &plan, number, checksum))?;
-        Ok(Sent { object, mark: Some(len) })
+        Ok(Sent { own, mark: Some(len) })
     }
 
     /// Uploads `bytes` in one piece; the object it became.
@@ -90,7 +90,7 @@ impl Small<'_, '_> {
         bytes: Vec<u8>,
         name: Name<'_>,
         checksum: bool,
-    ) -> Result<String, TransferError> {
+    ) -> Result<Recorded, TransferError> {
         let size = ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let plan = PartPlan::cut(size, size.as_bytes());
         let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
@@ -105,7 +105,7 @@ impl Small<'_, '_> {
         name: Name<'_>,
         checksum: bool,
         mut read: impl FnMut(u32) -> Result<Part, TransferError>,
-    ) -> Result<String, TransferError> {
+    ) -> Result<Recorded, TransferError> {
         let (name, is_full_name) = match name {
             Name::New(name) => (name, false),
             Name::Full(name) => (name, true),
@@ -132,7 +132,13 @@ impl Small<'_, '_> {
         {
             tracing::warn!("The unfinished upload of {name} stays on the target: {error}");
         }
-        sent.map(|remote| remote.object)
+        sent.map(|RemoteRef { object, etag, version }| {
+            let etag = etag.unwrap_or_default();
+            Recorded {
+                object,
+                stat: RemoteStat { size: plan.size(), etag, version, crc64nvme: None },
+            }
+        })
     }
 
     fn part(

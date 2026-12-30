@@ -14,7 +14,6 @@
     "sweep": "Aborting unfinished uploads",
     "unfinished": "Listing the unfinished uploads",
     "objects": "Listing the objects in the bucket",
-    "versions": "Listing the object's versions",
     "delete": "Deleting the object",
     "read_test": "Reading the test object",
     "ask_test": "Asking for the test object"
@@ -63,7 +62,6 @@
     "answer": "the answer was not understood ({why})",
     "other_bytes": "a range read returned other bytes",
     "not_written": "its size or ETag is not the one written",
-    "no_version_list": "not a list of versions",
     "no_part_list": "not a part list",
     "no_upload_list": "not a list of uploads",
     "no_object_list": "not a list of objects",

@@ -187,7 +187,8 @@ impl Bench {
         let host = Host::default();
         let places = Rc::new(Places::new(Box::new(host.clone()), Box::new(NothingKept)));
         let contribution = Contribution::new("view", place, "Sample");
-        let added = Added { addon: "sample".into(), addon_name: "Sample".into(), contribution };
+        let added =
+            Added { addon: "sample".into(), addon_name: "Sample".into(), stamp: 0, contribution };
         let about = About::None;
         places.show(&added, about.clone());
         let (pictures, stage) = (Painted::default(), Stage::default());

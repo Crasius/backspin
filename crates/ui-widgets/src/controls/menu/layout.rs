@@ -226,11 +226,39 @@ pub(super) fn place_sub(parent: Rect, row: Rect, size: Vec2, window: Rect) -> Re
     inside(Rect::from_min_size(pos2(x, row.top() - MENU_PADDING), size), room)
 }
 
-/// The rect of a menu that stood at `rect` and needs `size` by now: its corner stays, and it only
-/// grows.
-pub(super) fn grown(rect: Rect, size: Vec2, window: Rect) -> Rect {
-    let size = rect.size().max(size);
+/// The size a menu that needs `size` opens with: no larger than there is room in `window`.
+pub(super) fn within(size: Vec2, window: Rect) -> Vec2 {
+    size.min(window.shrink(WINDOW_MARGIN).size())
+}
+
+/// Where a menu that opened at `rect` stands now: there, while `window` still has that place.
+pub(super) fn kept(rect: Rect, window: Rect) -> Rect {
+    let size = within(rect.size(), window);
     inside(Rect::from_min_size(rect.min, size), window.shrink(WINDOW_MARGIN))
+}
+
+/// The slots of a menu that is `width` wide and needs `needed`: where values came that it was not
+/// opened for, their columns take what the longest label leaves, or half a row.
+pub(super) fn fitted(shape: &Shape, needed: f32, width: f32) -> Slots {
+    let slots = slots(&shape.rows, shape.has_icons);
+    if needed <= width || slots.columns.is_none() {
+        return slots;
+    }
+    let (mut label, mut widest, mut others) = (0.0_f32, [0.0_f32; 2], 0.0_f32);
+    for row in &shape.rows {
+        let Row::Item(needs) = row else { continue };
+        let [first, second] = needs.columns.unwrap_or_default();
+        widest = [widest[0].max(first), widest[1].max(second)];
+        label = label.max(needs.label);
+        // No room, but the gaps beside them.
+        let bare = Slots { columns: slots.columns.map(|_| [f32::EPSILON; 2]), ..slots };
+        others = others.max(trailing(needs, &bare).width);
+    }
+    let icon = if shape.has_icons { icons::SIZE + ICON_GAP } else { 0.0 };
+    let row = width - 2.0 * (MENU_PADDING + ITEM_PADDING) - icon;
+    let room = ((row - label).max(row / 2.0) - others).max(0.0);
+    let first = widest[0].min(room / 2.0);
+    Slots { columns: Some([first, widest[1].min(room - first)]), ..slots }
 }
 
 /// Whether a pointer that left an item at `from` is on its way to `sub`, the menu that item opened:

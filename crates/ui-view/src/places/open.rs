@@ -19,6 +19,9 @@ pub(super) struct Open {
     /// `content` is from before a pause in the asking.
     pub(super) is_old: bool,
     pub(super) asked_in: u64,
+    /// The last frame in which it stood in an open menu, for one of a clip's menu; at first the one
+    /// it was asked in.
+    pub(super) menu_in: u64,
     /// The revision `content` answers to; zero while no action may be sent for it.
     pub(super) revision: u64,
     /// The first of those of this run that came one after the other.

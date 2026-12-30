@@ -287,6 +287,7 @@
     "trim": "Zuschneiden",
     "reveal": "Im Ordner anzeigen",
     "split": "In Clips aufteilen",
+    "copy_on": "Kopie auf {name}",
     "edit_presets": "Vorlagen bearbeiten…",
     "own_settings": "Die des jeweiligen Spiels",
     "many": {

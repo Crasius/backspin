@@ -7,7 +7,7 @@ use bsp_model::clip::{ClipKind, InputOverlay};
 
 use super::*;
 use crate::library::catalogue::seams::{self, Moment};
-use crate::library::{CopyPatch, patch_copy, read_entry, replace_video, scan, update_sidecar};
+use crate::library::{CopyPatch, cut_video, patch_copy, read_entry, scan, update_sidecar};
 use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
 
 /// A clip with an input track and an overlay of its own.
@@ -54,8 +54,8 @@ fn a_removal_that_fails_leaves_the_clip_as_it_was() {
     assert!(track.exists());
 }
 
-/// The process died after it wrote the mark: the next scan deletes the file, and a cut or a
-/// re-encode before that makes no track of the clip from it.
+/// The process died after it wrote the mark: the next scan deletes the file, and a cut before that
+/// makes no track of the clip from it.
 #[test]
 fn a_removal_that_died_is_finished() {
     let scratch = Scratch::new("input-died");
@@ -64,9 +64,10 @@ fn a_removal_that_died_is_finished() {
     let marked = update_sidecar(&entry, |sidecar| sidecar.input_removed = true).unwrap();
     let new = entry.video_path.with_file_name("new.tmp");
     fs::write(&new, b"shorter").unwrap();
-    fs::write(input_path(&new), b"a part").unwrap();
-    let cut = replace_video(&marked, &new, |_| {}).unwrap();
-    assert!(cut.sidecar.input_removed && !track.exists() && !input_path(&new).exists());
+    let part = Part::new(&marked.video_path).unwrap();
+    let staged = part.path().to_owned();
+    let cut = cut_video(&marked, (&new, Some(part)), |_| {}).unwrap();
+    assert!(cut.sidecar.input_removed && !track.exists() && !staged.exists());
 
     fs::write(&track, b"track").unwrap();
     assert_eq!(scan(&scratch.paths()).entries, [cut]);
@@ -82,10 +83,12 @@ fn a_new_video_without_a_track_takes_none_of_the_old_one() {
     let new = entry.video_path.with_file_name("new.tmp");
     let replace = |entry: &ClipEntry, track: Option<&[u8]>| {
         fs::write(&new, b"shorter").unwrap();
-        if let Some(track) = track {
-            fs::write(input_path(&new), track).unwrap();
-        }
-        replace_video(entry, &new, |_| {}).unwrap()
+        let part = track.map(|track| {
+            let part = Part::new(&entry.video_path).unwrap();
+            part.file().write_all(track).unwrap();
+            part
+        });
+        cut_video(entry, (&new, part), |_| {}).unwrap()
     };
     let cut = replace(&entry, Some(b"a part"));
     assert!(!cut.sidecar.input_removed);

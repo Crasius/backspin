@@ -95,8 +95,9 @@ own_turns! {
     /// settings is drawn again without it.
     SettingsChanged: "own/settings-changed";
     /// The user is about to open a clip's menu that has entries of this add-on which depend on the
-    /// clip ([`crate::Setup::clip_entries`]): for one that asks somebody whether what it knows still
-    /// holds. The menu waits for nothing; what comes of it changes its entries.
+    /// clip ([`crate::Setup::clip_entries`]), or came to the clip with the keyboard, where their
+    /// keys work: for one that asks somebody whether what it knows still holds. The menu waits for
+    /// nothing; what comes of it changes its entries.
     MenuAsked: "own/menu-asked";
 }
 

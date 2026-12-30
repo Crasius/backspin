@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, UNIX_EPOCH};
 
-use backspin_contract::link::{About, FromHost, ToHost, Who};
+use backspin_contract::link::{About, FromHost, ToHost, Who, Whose};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
 use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
@@ -193,6 +193,12 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     let tell =
         Op::Tell { text: "looked".to_owned(), tone: Tone::Good, opens: None, asks_again: false };
     let by_itself = vec![does(1, Op::Storage(StorageOp::Check)), does(2, tell)];
+    // Not whenever its storage does something else: no number may be used twice.
+    let unless = format!(
+        "(if (i32.eqz (call $names (i64.const {})))
+           (then (return (call $answer (i32.const 0) (i32.const 0)))))",
+        i64::from_le_bytes(*b"Language")
+    );
     let setup = may(
         &[
             Permission::Storage,
@@ -206,7 +212,7 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     );
     let module = Module::new(setup.clone())
         .on("Show", "", vec![FromAddon::Shown { view, revision: 1, content }])
-        .on("Changed", "", by_itself)
+        .on("Changed", &unless, by_itself)
         .on("Run", "", vec![does(3, Op::Storage(StorageOp::TryAgain))])
         .made();
     write_package(&place.paths.user_packages_dir().join("cloudy"), "cloudy", &module, setup);
@@ -228,7 +234,7 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     });
 
     let (addon, contribution) = ("cloudy".to_owned(), "again".to_owned());
-    app.send(ToHost::Run { addon, contribution, about: About::None });
+    app.send(ToHost::Run(Whose { addon, contribution, ..Whose::default() }));
     assert_eq!(asked(&app).1, "store.example");
 }
 
@@ -674,7 +680,7 @@ fn a_sign_in_in_the_browser_gives_requests_a_token_that_is_renewed() {
     let app = place.app(Who::App);
     app.switch("cloud", true);
     let (addon, contribution) = ("cloud".to_owned(), "sign-in".to_owned());
-    app.send(ToHost::Run { addon, contribution, about: About::None });
+    app.send(ToHost::Run(Whose { addon, contribution, ..Whose::default() }));
 
     let (ask, address) = app.until(|notice| match notice {
         FromHost::Ask { ask, op: Op::Open(Target::Url(address)), .. } => Some((ask, address)),

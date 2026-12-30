@@ -53,7 +53,9 @@ pub use decode::{AudioDecoder, Frame, Plane, PlaneRef};
 pub use edit::Edit;
 pub use error::{MediaError, Result};
 pub use probe::{ClipProbe, probe};
-pub use read::{ByteSource, FileSource, Layout, Mp4File, SampleInfo, SourceIdentity, Track};
+pub use read::{
+    ByteSource, FileSource, FrameData, Layout, Mp4File, SampleInfo, SourceIdentity, Track,
+};
 pub use still::{RgbaImage, box_means};
 pub use track::{AudioSpec, MediaTime, Sample, TrackSpec, VideoSpec};
 pub use trim::{TrimReport, Trimmer, trim};

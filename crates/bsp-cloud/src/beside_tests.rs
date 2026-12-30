@@ -5,6 +5,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 
 use super::*;
+use crate::Objects;
 use crate::TargetId;
 use crate::transfer::test_support::Bench;
 
@@ -51,6 +52,7 @@ fn only_what_is_here_and_changed_is_behind() {
         object: "cs2/clip.mp4".to_owned(),
         beside: BTreeMap::new(),
         sent: BTreeMap::new(),
+        objects: Objects::default(),
         size,
         file_modified: modified,
         etag: String::new(),

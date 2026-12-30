@@ -65,6 +65,6 @@ fn a_clip_into_a_folder() {
         let stat = target.stat(&RemoteRef::of_copy(&copy)).unwrap();
         assert_eq!(stat.crc64nvme, copy.crc64nvme);
         told(&format!("round {round}, and let go"), len, &began);
-        target.delete(&RemoteRef::of_copy(&copy)).unwrap();
+        target.delete(&copy.video()).unwrap();
     }
 }

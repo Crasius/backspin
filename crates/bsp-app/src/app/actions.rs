@@ -209,8 +209,10 @@ pub fn run_library_actions(
 fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
     let now = ctx.input(|input| input.time);
     let clip = ask.clip.to_string();
-    if ask.action == super::addons::ui::STOP {
-        app.addons_kept.stopped.extend(app.addons.stop_job(&clip));
+    if let Some(job) = ask.job {
+        if app.addons.stop_job(&ask.addon, &clip, job) {
+            app.addons_kept.stopped.push(job);
+        }
         return;
     }
     if ask.then_delete {
@@ -233,8 +235,13 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
 /// it again, as the card's "Try again" asks.
 fn try_upload_again(app: &mut App, ctx: &egui::Context, id: ClipId) {
     let Some(on) = app.addons.live(&id.to_string()) else { return };
-    let ask =
-        AddonAsk { clip: id, addon: on.addon, action: UPLOAD_NOW.to_owned(), then_delete: false };
+    let ask = AddonAsk {
+        clip: id,
+        addon: on.addon,
+        action: UPLOAD_NOW.to_owned(),
+        then_delete: false,
+        job: None,
+    };
     run_addon(app, ctx, ask);
 }
 

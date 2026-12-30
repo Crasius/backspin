@@ -14,12 +14,13 @@
 //!   After that, and at once when the add-on stopped, the area is as it was without it
 //!   ([`Places::stands_now`]). What a run of an add-on showed ends with that run.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use backspin_contract::area;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place, Stands};
+use backspin_contract::view::Kind;
 use bsp_view::Id;
 use serde::{Deserialize, Serialize};
 
@@ -350,22 +351,52 @@ impl Places {
 
     /// What add-ons have in `area` by an older way stands among the others in what replaced it.
     pub(crate) fn moves(&self, area: &str) {
-        self.moved.borrow_mut().insert(area.to_owned(), self.frame.get());
+        self.moved.borrow_mut().insert(area.to_owned(), (self.frame.get(), true));
     }
 
-    /// Whether it does, as far as this frame or the last one found out: who asks those for what they
-    /// show before anything is composed leaves that to whoever arranges them.
-    pub fn has_moved(&self, area: &str) -> bool {
-        self.moved.borrow().get(area).is_some_and(|frame| frame + 1 >= self.frame.get())
+    /// What add-ons have in `area` by an older way stands where it always did.
+    pub(crate) fn stays(&self, area: &str) {
+        self.moved.borrow_mut().insert(area.to_owned(), (self.frame.get(), false));
+    }
+
+    /// Whether what add-ons have in `area` by an older way stands among the others in what replaced
+    /// it: who asks those for what they show before anything is composed leaves that to whoever
+    /// arranges them. As this frame or the last one found out, and where neither drew the area, as
+    /// what the replacement for `game` knows about this says.
+    pub fn has_moved(&self, area: &str, game: Option<&str>, about: &About) -> bool {
+        let found = self.moved.borrow().get(area).copied();
+        if let Some((_, has_moved)) = found.filter(|(frame, _)| frame + 1 >= self.frame.get()) {
+            return has_moved;
+        }
+        let Some(here) = self.here(area) else { return false };
+        let picked = here.instead.iter().filter(|added| is_for(added, game));
+        let picked = picked.min_by_key(|added| added.contribution.game.is_none());
+        let known = picked.and_then(|added| self.known(added, about));
+        known.is_some_and(|known| match &*known {
+            Content::View(node) => node.holds(&Kind::Added),
+            _ => false,
+        })
     }
 
     /// Whose tab the user picked last in the area or region `name`.
     pub(crate) fn tab_of(&self, name: &str) -> Option<String> {
-        String::from_utf8(self.kept.load(&tab_of(name))?).ok()
+        self.tabs.borrow().get(name).cloned()
     }
 
     pub(crate) fn picks_tab(&self, name: &str, whose: &str) {
-        self.kept.keep(&tab_of(name), whose.as_bytes());
+        let mut tabs = self.tabs.borrow_mut();
+        Rc::make_mut(&mut tabs).insert(name.to_owned(), whose.to_owned());
+    }
+
+    /// The tabs the user picked, as the app kept them.
+    pub fn set_tabs(&self, tabs: BTreeMap<String, String>) {
+        self.tabs.replace(Rc::new(tabs));
+    }
+
+    /// Those that hold now, one for an area or region: whose part it is, or `#` and its number for one
+    /// of the view itself. The same `Rc` until one changes.
+    pub fn tabs(&self) -> Rc<BTreeMap<String, String>> {
+        Rc::clone(&self.tabs.borrow())
     }
 
     /// The view of `level` was drawn at the place `id`.
@@ -407,7 +438,7 @@ impl Places {
         let frame = self.frame.get();
         self.composed.borrow_mut().clear();
         self.last.borrow_mut().retain(|_, own| own.frame + 1 >= frame);
-        self.moved.borrow_mut().retain(|_, own| *own + 1 >= frame);
+        self.moved.borrow_mut().retain(|_, (own, _)| *own + 1 >= frame);
     }
 
     /// Whether the add-on is on and does not run: it crashed, or it cannot run at all.
@@ -416,11 +447,6 @@ impl Places {
         let own = addons.iter().find(|own| own.package.id == addon);
         own.is_none_or(|own| is_stopped(&own.condition))
     }
-}
-
-/// What the pick of a tab is kept under, beside the views of the last run.
-fn tab_of(name: &str) -> String {
-    format!("tab/{name}")
 }
 
 /// What a contribution at a place is remembered by.

@@ -5,8 +5,8 @@
 //!   NAL units, each behind its length in four bytes, and for the sample entries `avc1` and
 //!   `hvc1` this crate writes the parameter sets live in the sample entry only, so
 //!   [`sample_of`](super::sample_of) drops them (and access unit delimiters, which a sample does
-//!   not need) on the way in. A decoder that wants the byte stream back gets it from [`to_annex_b`]
-//!   and [`NalConfig::parameter_sets`].
+//!   not need) on the way in. Whoever reads the stream back has them from
+//!   [`NalConfig::parameter_sets`].
 //! - **The record** ([`NalConfig`]): `avcC` (`AVCDecoderConfigurationRecord`, 5.3.3.1) or
 //!   `hvcC` (`HEVCDecoderConfigurationRecord`, 8.3.3.1), built from the encoder's parameter
 //!   sets or read from a file, with the picture facts of its sequence parameter set ([`h264`], [`hevc`]).
@@ -141,23 +141,6 @@ pub fn sample_units(sample: &[u8]) -> impl Iterator<Item = Result<&[u8]>> {
         rest = tail;
         Some(Ok(nal))
     })
-}
-
-/// Turns an MP4 sample into an Annex B byte stream in place: a start code of four bytes takes
-/// the place of each length. A sample whose lengths do not add up is left as it was.
-pub fn to_annex_b(sample: &mut [u8]) -> Result<()> {
-    for nal in sample_units(sample) {
-        nal?;
-    }
-    let mut at = 0;
-    while let Some(length) =
-        sample.get_mut(at..).and_then(|rest| rest.first_chunk_mut::<LENGTH_BYTES>())
-    {
-        let size = usize::try_from(u32::from_be_bytes(*length)).unwrap_or(usize::MAX);
-        *length = START_CODE;
-        at = at.saturating_add(LENGTH_BYTES).saturating_add(size);
-    }
-    Ok(())
 }
 
 /// The `avcC` or `hvcC` record of a track, the parameter sets it holds and what they say about

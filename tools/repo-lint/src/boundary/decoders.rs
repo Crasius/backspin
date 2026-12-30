@@ -1,6 +1,6 @@
 //! RL020 software-decoder: every video frame is decoded by the graphics card, through Windows' D3D11
-//! video interface or its vendor's SDK, never on the CPU, not as a fallback and not in tests. Two
-//! checks keep a CPU decoder out:
+//! video interface, never on the CPU, not as a fallback and not in tests. Two checks keep a CPU decoder
+//! out:
 //!
 //! - **What ships links none.** No package in the closure of the base ([`BASE_ROOTS`], read from
 //!   the base's graph as RL019 reads it) or of the add-on host ([`HOST_ROOT`], read from its own
@@ -59,8 +59,8 @@ pub fn check_links(crates: &[Crate], base: &Links, host: &Links) -> Vec<Finding>
                 &format!("{}/Cargo.toml", krate.dir),
                 format!(
                     "{root} links {}; {} decodes video on the CPU. Every video frame is decoded \
-                     by the graphics card, through Windows' D3D11 video interface or its vendor's \
-                     SDK (bsp-decode), and a clip it cannot decode is refused with the reason",
+                     by the graphics card, through Windows' D3D11 video interface (bsp-decode), \
+                     and a clip it cannot decode is refused with the reason",
                     linked.chain.join(" -> "),
                     linked.name
                 ),

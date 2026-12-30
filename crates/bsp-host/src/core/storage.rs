@@ -377,6 +377,7 @@ impl Core {
         let named = format!("{in_sidecars}{}", storages.named);
         let addon = id.to_owned();
         let limits = self.parts.shared.world.limits.clone();
+        let alive = self.parts.shared.alive.clone();
         let ground = || -> io::Result<Ground> {
             let none = || io::Error::new(io::ErrorKind::InvalidInput, "its id is none for clips");
             Ok(Ground {
@@ -408,6 +409,7 @@ impl Core {
                 changed: Arc::new(move |clip| {
                     librarian.look(vec![backspin_contract::clip::ClipId(clip.as_u128())]);
                 }),
+                alive,
             })
         };
         Some(ground().and_then(Storage::new))

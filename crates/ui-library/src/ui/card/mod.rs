@@ -74,6 +74,8 @@ pub struct Offer {
     /// clip offers it (`super::menu`), and picked there it acts on every selected clip that
     /// offers it, each on its own (`answer`). Any other entry acts on the one clip.
     pub for_selection: bool,
+    /// The app's job this stops: exactly that one, and none that came after it.
+    pub job: Option<u64>,
 }
 
 /// A storage that is on.

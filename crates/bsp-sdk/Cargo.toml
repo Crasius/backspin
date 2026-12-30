@@ -1,6 +1,6 @@
 [package]
 name = "bsp-sdk"
-description = "What the hardware encoders and decoders share of a GPU vendor's runtime: AMF's and oneVPL's loaders, FFI declarations, objects and status names."
+description = "The vendor runtimes behind the hardware encoder on AMD and Intel: AMF's and oneVPL's loaders, FFI declarations, objects and status names."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

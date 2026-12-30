@@ -14,11 +14,11 @@ use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::verify::Md5;
 use bsp_model::scratch;
 use bsp_store::library::input::{input_path, remove_input};
-use bsp_store::library::{read_listed, rename, replace_video, update_sidecar};
+use bsp_store::library::{cut_video, read_listed, rename, update_sidecar};
 
 use super::*;
-use crate::beside::delete_copy;
 use crate::copies::test_support::Uploader;
+use crate::deletes::delete_copy;
 
 const NOW: WallTime = WallTime::from_unix_millis(1_795_000_000_000);
 
@@ -159,6 +159,7 @@ fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
         wanted: Wanted::Everything,
         now: NOW,
         stop: Arc::default(),
+        _alive: std::sync::mpsc::channel().0,
     };
     let steps = Mutex::new(Vec::new());
     look.run(&|step| steps.lock().unwrap().push(step));
@@ -388,7 +389,7 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
 
     let new = video.with_file_name("new.tmp");
     fs::write(&new, b"a part").unwrap();
-    replace_video(&library::read_entry(&video).unwrap(), &new, |_| {}).unwrap();
+    cut_video(&library::read_entry(&video).unwrap(), (&new, None), |_| {}).unwrap();
     let looks = || {
         let steps = restored(&paths, &target);
         assert_eq!(added(&steps), Some(0), "{steps:?}");

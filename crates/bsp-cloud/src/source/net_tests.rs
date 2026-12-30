@@ -10,7 +10,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::{CloudCopy, TargetId};
+use crate::{CloudCopy, Objects, TargetId};
 use bsp_media::Mp4File;
 use bsp_media::test_support::fixture;
 use bsp_model::ids::ClipId;
@@ -20,8 +20,8 @@ use bsp_model::units::{Bitrate, ByteSize};
 use super::test_target::{Slow, TestDir, video_ranges, write_long_clip};
 use super::{Cache, Ended, Near, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::pace::{Pace, Progress};
+use crate::target::Target;
 use crate::target::s3::S3Target;
-use crate::target::{RemoteRef, Target};
 use crate::transfer::{FileUpload, Transfer};
 use crate::verify::Verdict;
 use crate::wait::{StepClock, StopSignal};
@@ -61,6 +61,7 @@ impl Stored {
         let copy = CloudCopy {
             beside: std::collections::BTreeMap::new(),
             sent: std::collections::BTreeMap::new(),
+            objects: Objects::default(),
             target: id,
             object: uploaded.remote.object.clone(),
             size: uploaded.file.size,
@@ -82,7 +83,7 @@ impl Stored {
 
 impl Drop for Stored {
     fn drop(&mut self) {
-        if let Err(error) = self.target.delete(&RemoteRef::named(self.copy.object.clone())) {
+        if let Err(error) = self.target.delete(&self.copy.video()) {
             println!("the test object stays in the test bucket: {error}");
         }
     }

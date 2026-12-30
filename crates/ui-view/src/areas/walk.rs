@@ -2,23 +2,30 @@
 //! views, the nodes that take room in them, and what the app draws between them.
 //!
 //! It is how a frame begins. The same walk finds out whether a view holds what it stands around,
-//! before that view counts at all ([`There`]), and then takes the keys of what is there ([`Keys`]):
-//! before the app takes its own, and before anything is drawn. It goes by the composition the
-//! drawing goes by, so a part that was replaced, one that is folded away and what stands in it are
-//! nowhere on its way.
+//! before that view counts at all ([`There`]), whom an arrangement of an add-on's own really shows,
+//! and then takes the keys of what is there ([`Keys`]): before the app takes its own, and before
+//! anything is drawn. It goes by the composition the drawing goes by, so a part that was replaced,
+//! one whose condition says no, and what is behind a line that is closed are nowhere on its way.
+//!
+//! **What is behind a closed line or a tab** is not there, and still has its place: the user opens it
+//! where it stands. So the walk names such a line ([`Goes::passes`]), and "More" does not offer
+//! what is in it.
 
 use std::iter::once;
 
 use backspin_contract::area::is_inside;
+use backspin_contract::link::About;
 use backspin_contract::view::{Kind, Node};
 use bsp_view::Id;
 use egui::Ui;
 
+use super::arranged::{Arranged, Arranger};
 use super::composed::Level;
 use super::{At, Spot, Surface, ask_view, region};
 use crate::controls::menus;
 use crate::nodes::items;
 use crate::painter::{Drawer, Painter, Paints};
+use crate::places::Added;
 
 /// Who goes along.
 pub(crate) trait Goes {
@@ -33,14 +40,23 @@ pub(crate) trait Goes {
         true
     }
 
+    /// Whether to go into the views of those an add-on arranges.
+    fn asks_guests(&self) -> bool {
+        true
+    }
+
     /// A node of the view it is in.
     fn sees<'d>(&mut self, ui: &Ui, d: &mut Drawer<'d, '_>, node: &'d Node);
 
-    /// The line that stands for a view that is not shown.
+    /// The line that stands for a view that is not shown, or a view it does not go into.
     fn reads(&mut self) {}
 
-    /// A node for what the view stands around, while nobody knows yet what that is.
-    fn stops_at(&mut self, _: &Node) {}
+    /// A closed line, with what is behind it.
+    fn passes(&mut self, _: &Node) {}
+
+    /// A node for what the view stands around, or for the others, while nobody knows yet what that
+    /// is; it is so wide.
+    fn stops_at(&mut self, _: &Node, _width: f32) {}
 }
 
 /// A walk that goes on through what the app draws itself ([`Surface::walk`]).
@@ -96,12 +112,16 @@ impl Walk<'_> {
                 d.high(ui, node, id, width);
             }
             d.each_there(node, id, &mut |d, node, id| {
-                let is_its_own = region::walk(d, ui, (node, id), self);
-                if is_its_own {
-                    self.by.sees(ui, d, node);
+                if !region::walk(d, ui, (node, id), self) {
+                    return false;
                 }
-                // Somebody who is folded away is not even asked.
-                is_its_own && !(holds_one(node) && items::is_folded(d, ui, node, id))
+                self.by.sees(ui, d, node);
+                let is_closed = items::is_folded(d, ui, node, id);
+                if is_closed {
+                    region::passes(d, node);
+                    self.by.passes(node);
+                }
+                !is_closed
             });
         }
     }
@@ -117,11 +137,6 @@ fn has_guests(d: &Drawer<'_, '_>, node: &Node) -> bool {
     has_own || node.children.iter().any(|child| has_guests(d, child))
 }
 
-/// Whether `node` has a part of an arrangement in it.
-fn holds_one(node: &Node) -> bool {
-    node.children.iter().any(|own| matches!(own.kind, Kind::Guest(_)))
-}
-
 /// What of a view is there now.
 pub(super) struct There<'s> {
     surface: &'s dyn Surface,
@@ -133,11 +148,33 @@ pub(super) struct There<'s> {
     has_own: bool,
     /// The areas it puts somewhere that lie in the one it stands in.
     pub areas: Vec<String>,
-    /// Whether it has a place for the others in it.
-    pub has_added: bool,
+    /// How wide its place for the others is, where it has one.
+    pub added: Option<f32>,
+    /// What the user finds in it behind a closed line or a tab.
+    pub behind: Behind,
+}
+
+/// What of the original somebody has to open first, where it stands.
+#[derive(Debug, Default)]
+pub(super) struct Behind {
+    pub has_original: bool,
+    pub areas: Vec<String>,
+}
+
+impl Behind {
+    pub fn holds(&mut self, node: &Node) {
+        self.has_original |= node.holds_original();
+        self.areas.extend(node.regions().into_iter().map(|(name, _)| name.to_owned()));
+    }
 }
 
 impl<'s> There<'s> {
+    /// Nothing so far, in `area`.
+    pub fn nothing(surface: &'s dyn Surface, area: &'s str) -> Self {
+        let (has_original, has_own, areas, added) = (false, false, Vec::new(), None);
+        Self { surface, area, has_original, has_own, areas, added, behind: Behind::default() }
+    }
+
     /// Of `level`, in an area that is `width` wide.
     pub fn of(
         ui: &Ui,
@@ -146,15 +183,7 @@ impl<'s> There<'s> {
         (at, level): (&At<'s>, &Level),
         width: f32,
     ) -> Self {
-        let area = at.spot.area;
-        let mut own = Self {
-            surface,
-            area,
-            has_original: false,
-            has_own: false,
-            areas: Vec::new(),
-            has_added: false,
-        };
+        let mut own = Self::nothing(surface, at.spot.area);
         let mut walk = Walk { by: &mut own };
         let mut painter = Painter { paints: Paints::Nothing, ..painter.borrowed() };
         let look = (at.now.palette, at.id_of(level));
@@ -164,12 +193,41 @@ impl<'s> There<'s> {
         own
     }
 
+    /// Goes on in what `by` makes of the others at the place `at`, `width` wide: what it puts there
+    /// of its own counts as well, and `own` knows then whom the user finds in it.
+    pub fn goes_on(
+        &mut self,
+        ui: &Ui,
+        painter: &mut Painter<'_>,
+        (at, own): (&At<'_>, &Arranged),
+        by: &Arranger<'_>,
+        width: f32,
+    ) {
+        if !own.is_to_be_seen() {
+            self.has_own = true;
+            return;
+        }
+        self.behind.has_original |= own.behind.has_original;
+        self.behind.areas.extend_from_slice(&own.behind.areas);
+        let mut walk = Walk { by: self };
+        let mut painter = Painter { paints: Paints::Nothing, ..painter.borrowed() };
+        own.ask(&mut painter, by, (at, None), |d, (node, id)| {
+            d.begin(ui, node, id, width);
+            walk.tree(ui, d, once((node, id)), width);
+        });
+    }
+
     pub const fn is_something(&self) -> bool {
         self.has_original || self.has_own || !self.areas.is_empty()
     }
 }
 
 impl Goes for There<'_> {
+    /// What they stand around is not what this one does.
+    fn asks_guests(&self) -> bool {
+        false
+    }
+
     fn sees<'d>(&mut self, _: &Ui, _: &mut Drawer<'d, '_>, node: &'d Node) {
         self.has_own |= is_seen(node);
     }
@@ -178,25 +236,17 @@ impl Goes for There<'_> {
         self.has_own = true;
     }
 
-    fn stops_at(&mut self, node: &Node) {
+    fn passes(&mut self, node: &Node) {
+        self.behind.holds(node);
+    }
+
+    fn stops_at(&mut self, node: &Node, width: f32) {
         match &node.kind {
             Kind::Original => self.has_original = true,
             Kind::Region { name, .. } if is_inside(name, self.area) && self.surface.knows(name) => {
                 self.areas.push(name.clone());
             }
-            Kind::Added => {
-                self.has_added = true;
-                // Where it puts the others, it can put these too.
-                let is_said = |own: &&Node| matches!(own.kind, Kind::Arranged(_));
-                for own in node.children.iter().filter(is_said) {
-                    self.has_original |= own.holds_original();
-                    let here = own.regions().into_iter().map(|(name, _)| name);
-                    let here = here
-                        .filter(|name| is_inside(name, self.area) && self.surface.knows(name))
-                        .map(str::to_owned);
-                    self.areas.extend(here);
-                }
-            }
+            Kind::Added => _ = self.added.get_or_insert(width),
             _ => {}
         }
     }
@@ -223,6 +273,15 @@ fn is_seen(node: &Node) -> bool {
             | Kind::Spacer
     );
     !is_room || node.look.paint.is_some()
+}
+
+/// Tells somebody of every node there is, and whose it is.
+pub(crate) struct Seen<'l>(pub &'l mut dyn FnMut(&Added, &About, &Node));
+
+impl Goes for Seen<'_> {
+    fn sees<'d>(&mut self, _: &Ui, d: &mut Drawer<'d, '_>, node: &'d Node) {
+        (self.0)(d.stage.added, d.stage.about, node);
+    }
 }
 
 /// The keys of the views that stand there and are about what they stand in now, the outer one's

@@ -180,14 +180,13 @@ fn added(ui: &mut Ui, stage: &mut Stage<'_>, at: usize, rect: Rect) {
         }
         ui.push_id(adds::name_of(added), |ui| {
             super::detail_scroll(ui, rect, about.clone(), false).show(ui, |ui| {
-                let pad = vec2(SIDE_PAD, tokens::SPACE_M);
-                let width = rect.width() - 2.0 * pad.x;
-                let height = painter.height(ui, (added, &about), node, width);
-                let (whole, _) = ui
-                    .allocate_exact_size(vec2(rect.width(), height + 2.0 * pad.y), Sense::hover());
-                ui_widgets::within(ui, whole.shrink2(pad), |ui| {
-                    painter.node(ui, added, &about, node);
-                });
+                let own = (&**added, &about, node);
+                super::added::under(
+                    ui,
+                    painter,
+                    own,
+                    (rect.width(), vec2(SIDE_PAD, tokens::SPACE_M)),
+                );
             });
         });
     };

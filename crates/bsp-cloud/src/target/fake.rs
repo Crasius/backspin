@@ -8,7 +8,9 @@
 //! of one kind fail with a given error), [`FakeTarget::forget_uploads`] (the target lost its
 //! unfinished uploads), [`FakeTarget::opaque_etags`] (an `ETag` that is no MD5, as with
 //! server-side encryption) and [`FakeTarget::set_traits`], and reads what happened from
-//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`].
+//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`]. It keeps no versions and its names are
+//! keys, unless [`FakeTarget::keep_versions`] or [`FakeTarget::go_by_id`] say so. Another PC does
+//! something in the very moment before a call with [`FakeTarget::meanwhile`].
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
@@ -18,7 +20,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
@@ -38,10 +40,19 @@ pub enum Call {
 /// The root the fake puts every object under, as an S3 target puts its prefix.
 pub const ROOT: &str = "fake-root";
 
+/// Something another PC does before a call of the kind.
+type Between = (Call, Box<dyn FnOnce(&FakeTarget) + Send>);
+
 struct State {
     /// What its clock says.
     now: WallTime,
-    objects: BTreeMap<String, Stored>,
+    /// The objects under each name, the newest last; more than one where versions are kept.
+    objects: BTreeMap<String, Vec<Stored>>,
+    /// The versions so far, where they are kept.
+    versions: Option<u32>,
+    /// An object's name is an id nobody else ever has.
+    by_id: bool,
+    between: Vec<Between>,
     uploads: BTreeMap<String, Upload>,
     failures: VecDeque<(Call, TargetError)>,
     sent_parts: Vec<u32>,
@@ -58,6 +69,37 @@ struct State {
 struct Stored {
     bytes: Vec<u8>,
     etag: String,
+    version: Option<String>,
+}
+
+impl State {
+    /// The object that has the name `object` now.
+    fn current(&self, object: &str) -> Option<&Stored> {
+        self.objects.get(object)?.last()
+    }
+
+    /// Stores an object under `object`; the version it is.
+    fn store(&mut self, object: &str, bytes: Vec<u8>, etag: String) -> Option<String> {
+        let version = self.versions.as_mut().map(|versions| {
+            *versions += 1;
+            format!("v{versions}")
+        });
+        let under = self.objects.entry(object.to_owned()).or_default();
+        if version.is_none() {
+            under.clear();
+        }
+        under.push(Stored { bytes, etag, version: version.clone() });
+        version
+    }
+
+    fn stat(&self, stored: &Stored) -> RemoteStat {
+        RemoteStat {
+            size: ByteSize::from_bytes(u64::try_from(stored.bytes.len()).unwrap_or(u64::MAX)),
+            etag: stored.etag.clone(),
+            crc64nvme: (!self.no_checksums).then(|| Crc64Nvme::of(&stored.bytes)),
+            version: stored.version.clone(),
+        }
+    }
 }
 
 struct Upload {
@@ -95,6 +137,9 @@ impl FakeTarget {
         let state = State {
             now: WallTime::from_unix_millis(0),
             objects: BTreeMap::new(),
+            versions: None,
+            by_id: false,
+            between: Vec::new(),
             uploads: BTreeMap::new(),
             failures: VecDeque::new(),
             sent_parts: Vec::new(),
@@ -121,6 +166,22 @@ impl FakeTarget {
     pub fn fail_next(&self, call: Call, times: usize, error: &TargetError) {
         let mut state = self.state();
         state.failures.extend(std::iter::repeat_n((call, error.clone()), times));
+    }
+
+    /// It keeps every version of an object from now on.
+    pub fn keep_versions(&self) {
+        self.state().versions.get_or_insert(0);
+    }
+
+    /// It takes a name for an id that only one object ever has, as a service that names each itself.
+    pub fn go_by_id(&self) {
+        self.state().by_id = true;
+    }
+
+    /// `does` happens once, right before the next call of `call` is answered: what another PC does in
+    /// that moment.
+    pub fn meanwhile(&self, call: Call, does: impl FnOnce(&Self) + Send + 'static) {
+        self.state().between.push((call, Box::new(does)));
     }
 
     /// The target loses every unfinished upload.
@@ -162,16 +223,24 @@ impl FakeTarget {
         }
     }
 
-    /// Stores `bytes` as `object` (its full name), in place of what was there.
-    pub fn put_object(&self, object: &str, bytes: &[u8]) {
+    /// Stores `bytes` as `object` (its full name), in place of what was there; what a copy records of
+    /// it.
+    pub fn put_object(&self, object: &str, bytes: &[u8]) -> Recorded {
         let mut state = self.state();
         let etag = etag_for(&state, &[Md5::of(bytes)], true);
-        state.objects.insert(object.to_owned(), Stored { bytes: bytes.to_vec(), etag });
+        state.store(object, bytes.to_vec(), etag);
+        let stat = state.current(object).map(|stored| state.stat(stored));
+        Recorded { object: object.to_owned(), stat: stat.unwrap_or_default() }
     }
 
     /// The bytes of `object` (its full name).
     pub fn object(&self, object: &str) -> Option<Vec<u8>> {
-        self.state().objects.get(object).map(|stored| stored.bytes.clone())
+        self.state().current(object).map(|stored| stored.bytes.clone())
+    }
+
+    /// How many versions of `object` there are.
+    pub fn versions_of(&self, object: &str) -> usize {
+        self.state().objects.get(object).map_or(0, Vec::len)
     }
 
     /// The full names of the stored objects.
@@ -190,7 +259,7 @@ impl FakeTarget {
         drop(held.unwrap_or_else(PoisonError::into_inner));
     }
 
-    /// How often [`Target::delete`] and [`Target::hang_up`] were called.
+    /// How many objects were deleted, and how often [`Target::hang_up`] was called.
     pub fn deleted(&self) -> u32 {
         self.state().deleted
     }
@@ -200,6 +269,11 @@ impl FakeTarget {
     }
 
     fn failing(&self, call: Call) -> Result<(), TargetError> {
+        let at = self.state().between.iter().position(|(kind, _)| *kind == call);
+        let between = at.map(|at| self.state().between.remove(at));
+        if let Some((_, does)) = between {
+            does(self);
+        }
         let mut state = self.state();
         match state.failures.iter().position(|(failing, _)| *failing == call) {
             Some(at) => {
@@ -212,6 +286,10 @@ impl FakeTarget {
 
 fn missing(what: &str) -> TargetError {
     TargetError::new(Problem::Missing, format!("the {what} is not there"))
+}
+
+fn replaced() -> TargetError {
+    TargetError::new(Problem::Replaced, "another object took its place")
 }
 
 fn etag_for(state: &State, md5s: &[Md5], single: bool) -> String {
@@ -292,18 +370,20 @@ impl Target for FakeTarget {
         let mut state = self.state();
         let is_silent = damaged == Some(false);
         let own = (state.proof == Proof::Checksum && !is_silent).then(|| Crc64Nvme::of(&bytes));
-        let etag = format!("\"{md5}\"");
-        if let Some(upload_id) = &session.upload_id {
+        let (number, len) = (piece.number, piece.len);
+        let (etag, version) = if let Some(upload_id) = &session.upload_id {
+            let etag = format!("\"{md5}\"");
             let upload = state.uploads.get_mut(upload_id).ok_or_else(|| missing("upload"))?;
-            upload.parts.insert(piece.number, (bytes, etag.clone()));
+            upload.parts.insert(number, (bytes, etag.clone()));
+            (etag, None)
         } else {
             let etag = etag_for(&state, &[md5], true);
-            state.objects.insert(session.object.clone(), Stored { bytes, etag });
-        }
-        state.sent_parts.push(piece.number);
+            (etag.clone(), state.store(&session.object, bytes, etag))
+        };
+        state.sent_parts.push(number);
         self.arrived.notify_all();
         let crc64nvme = piece.crc64nvme.or(own);
-        Ok(PieceDone { number: piece.number, len: piece.len, md5: piece.md5, etag, crc64nvme })
+        Ok(PieceDone { number, len, md5: piece.md5, etag, crc64nvme, version })
     }
 
     fn finish(
@@ -315,11 +395,9 @@ impl Target for FakeTarget {
         self.failing(Call::Finish)?;
         let mut state = self.state();
         let Some(upload_id) = &session.upload_id else {
-            let stored = state.objects.get(&session.object).ok_or_else(|| missing("object"))?;
-            return Ok(RemoteRef {
-                object: session.object.clone(),
-                etag: Some(stored.etag.clone()),
-            });
+            let only = pieces.first().ok_or_else(|| missing("object"))?;
+            let (etag, version) = (Some(only.etag.clone()), only.version.clone());
+            return Ok(RemoteRef { object: session.object.clone(), etag, version });
         };
         let upload = state.uploads.get(upload_id).ok_or_else(|| missing("upload"))?;
         let (mut bytes, mut md5s) = (Vec::new(), Vec::new());
@@ -340,8 +418,8 @@ impl Target for FakeTarget {
         let etag = etag_for(&state, &md5s, false);
         let object = upload.object.clone();
         state.uploads.remove(upload_id);
-        state.objects.insert(object.clone(), Stored { bytes, etag: etag.clone() });
-        Ok(RemoteRef { object, etag: Some(etag) })
+        let version = state.store(&object, bytes, etag.clone());
+        Ok(RemoteRef { object, etag: Some(etag), version })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
@@ -373,12 +451,12 @@ impl Target for FakeTarget {
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
         self.failing(Call::Stat)?;
         let state = self.state();
-        let stored = state.objects.get(&remote.object).ok_or_else(|| missing("object"))?;
-        Ok(RemoteStat {
-            size: ByteSize::from_bytes(u64::try_from(stored.bytes.len()).unwrap_or(u64::MAX)),
-            etag: stored.etag.clone(),
-            crc64nvme: (!state.no_checksums).then(|| Crc64Nvme::of(&stored.bytes)),
-        })
+        let stat = state.stat(state.current(&remote.object).ok_or_else(|| missing("object"))?);
+        let is_other = |(own, now): (&String, &String)| own != now;
+        if remote.version.as_ref().zip(stat.version.as_ref()).is_some_and(is_other) {
+            return Err(replaced());
+        }
+        Ok(stat)
     }
 
     fn read(
@@ -389,9 +467,9 @@ impl Target for FakeTarget {
     ) -> Result<usize, TargetError> {
         self.failing(Call::Read)?;
         let state = self.state();
-        let stored = state.objects.get(&remote.object).ok_or_else(|| missing("object"))?;
+        let stored = state.current(&remote.object).ok_or_else(|| missing("object"))?;
         if remote.etag.as_ref().is_some_and(|etag| bare_etag(etag) != bare_etag(&stored.etag)) {
-            return Err(TargetError::new(Problem::Replaced, "the object was replaced"));
+            return Err(replaced());
         }
         let start = usize::try_from(range.start).unwrap_or(usize::MAX).min(stored.bytes.len());
         let wanted = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
@@ -400,18 +478,25 @@ impl Target for FakeTarget {
             .map_err(|error| TargetError::new(Problem::Unreachable, error.to_string()))
     }
 
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.failing(Call::Delete)?;
         let mut state = self.state();
-        let is_other = |own: &String| {
-            let found = state.objects.get(&remote.object);
-            found.is_some_and(|found| bare_etag(&found.etag) != bare_etag(own))
+        let under = state.objects.get(&own.object).map(Vec::as_slice).unwrap_or_default();
+        let at = match &own.stat.version {
+            Some(version) => under.iter().position(|one| one.version.as_ref() == Some(version)),
+            None => under.len().checked_sub(1),
         };
-        if remote.etag.as_ref().is_some_and(is_other) {
-            return Err(TargetError::new(Problem::Replaced, "another object took its place"));
+        let one = at.and_then(|at| Some((at, under.get(at)?)));
+        let (at, one) = one.ok_or_else(|| missing("object"))?;
+        if !state.by_id && !own.stat.matches(&state.stat(one)) {
+            return Err(replaced());
         }
+        if let Some(under) = state.objects.get_mut(&own.object) {
+            under.remove(at);
+        }
+        state.objects.retain(|_, under| !under.is_empty());
         state.deleted += 1;
-        state.objects.remove(&remote.object).map(|_| ()).ok_or_else(|| missing("object"))
+        Ok(())
     }
 
     fn hang_up(&self) {

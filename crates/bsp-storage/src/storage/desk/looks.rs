@@ -67,6 +67,7 @@ impl PlaceDesk {
             wanted,
             now: moves.wall(),
             stop,
+            _alive: self.way.alive.clone(),
         };
         let (post, at) = (self.post.clone(), self.way.standing().place());
         let told = move |step| post.own(Mail::Looked { place: at.clone(), step });

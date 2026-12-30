@@ -13,7 +13,11 @@
 //! The menu does not scroll, so a page has at most [`MOST`] lines of add-ons (our own bound). What
 //! is more stands on a page of its own behind the last line, "More".
 
+use std::collections::VecDeque;
+
 use backspin_contract::group::Known;
+use backspin_contract::limits::budget::Share;
+use backspin_contract::link::Whose;
 use backspin_contract::package::Package;
 use backspin_contract::place::{Contribution, Place};
 use bsp_groups::{Own, Row};
@@ -30,31 +34,33 @@ pub const MOST: usize = 12;
 /// An entry of an add-on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Added {
-    pub addon: String,
-    pub contribution: String,
+    pub whose: Whose,
     /// What the user reads.
     pub title: String,
 }
 
-/// What the add-ons `on` put into the menu, in the language `tag`.
-pub fn entries<'a>(on: impl IntoIterator<Item = &'a Package>, tag: &str) -> Vec<Row<Added>> {
+/// What the add-ons `on`, in the user's order of them, put into the menu, each with its stamp
+/// (`bsp_store::packages`), in the language `tag`.
+pub fn entries<'a>(on: impl IntoIterator<Item = (&'a Package, u64)>, tag: &str) -> Vec<Row<Added>> {
     let is_own = |own: &&Contribution| own.place == Place::Tray;
-    let has_own = |package: &&Package| package.setup.contributions.iter().any(|own| is_own(&own));
-    let mut packages: Vec<Package> =
-        on.into_iter().filter(has_own).map(|own| own.in_language(tag)).collect();
-    packages.sort_by_key(|own| own.name.to_lowercase());
-    let own = packages.iter().flat_map(|package| {
+    let has_own =
+        |(package, _): &(&Package, u64)| package.setup.contributions.iter().any(|own| is_own(&own));
+    let on = on.into_iter().filter(has_own);
+    let packages: Vec<(Package, u64)> =
+        on.map(|(own, stamp)| (own.in_language(tag), stamp)).collect();
+    let own = packages.iter().flat_map(|(package, stamp)| {
         let own = package.setup.contributions.iter().filter(is_own);
-        own.map(move |own| (package, own))
+        own.map(move |own| (package, *stamp, own))
     });
-    let merged = bsp_groups::merge(own.map(|(package, own)| Own {
+    let merged = bsp_groups::merge(own.map(|(package, stamp, own)| Own {
         addon: &package.id,
         addon_name: &package.name,
         order: own.order,
         group: own.group.as_ref(),
         can_stand_alone: !own.alone.is_empty(),
-        size: 1,
-        what: Some((package, own)),
+        size: Share::new(1, own.title.len() + own.alone.len()),
+        levels: 0,
+        what: Some((package, stamp, own)),
     }));
     for left in &merged.left_out {
         tracing::warn!(addon = left.addon, why = left.why, "an entry or its group is left out");
@@ -63,13 +69,14 @@ pub fn entries<'a>(on: impl IntoIterator<Item = &'a Package>, tag: &str) -> Vec<
 }
 
 /// `row` with the words its entries have where they stand.
-fn called(row: Row<(&Package, &Contribution)>) -> Row<Added> {
+fn called(row: Row<(&Package, u64, &Contribution)>) -> Row<Added> {
     match row {
-        Row::One { what: (package, own), is_alone } => {
+        Row::One { what: (package, stamp, own), is_alone } => {
             let stands_alone = is_alone && !own.alone.is_empty();
             let title = if stands_alone { &own.alone } else { &own.title };
             let (addon, contribution) = (package.id.clone(), own.id.clone());
-            Row::One { what: Added { addon, contribution, title: title.clone() }, is_alone }
+            let whose = Whose { addon, stamp, contribution, ..Whose::default() };
+            Row::One { what: Added { whose, title: title.clone() }, is_alone }
         }
         Row::Group { key, word, icon, rows } => {
             let rows = rows.into_iter().map(called).collect();
@@ -96,11 +103,18 @@ impl Pages {
         if added.is_empty() {
             return pages;
         }
-        let at = menu.iter().position(MenuEntry::is_quit).unwrap_or(menu.len());
-        let mut lines = pages.lines(added, 0);
+        let mut open = VecDeque::new();
+        let mut lines = pages.lines((0, added), &mut open);
         lines.push(MenuEntry::Separator);
+        let at = menu.iter().position(MenuEntry::is_quit).unwrap_or(menu.len());
         if let Some(own) = pages.all.first_mut() {
             own.splice(at..at, lines);
+        }
+        while let Some((at, rows)) = open.pop_front() {
+            let lines = pages.lines((at, rows), &mut open);
+            if let Some(page) = pages.all.get_mut(at) {
+                page.extend(lines);
+            }
         }
         pages
     }
@@ -121,8 +135,13 @@ impl Pages {
         self.entries.into_iter().nth(index)
     }
 
-    /// The lines of `rows` on the page `at`.
-    fn lines(&mut self, rows: &[Row<Added>], at: usize) -> Vec<MenuEntry> {
+    /// The lines of `rows` on the page `at`. What one of them opens is a page of its own, whose rows
+    /// go behind those that are `open` already.
+    fn lines<'r>(
+        &mut self,
+        (at, rows): (usize, &'r [Row<Added>]),
+        open: &mut VecDeque<(usize, &'r [Row<Added>])>,
+    ) -> Vec<MenuEntry> {
         let count = if rows.len() > MOST { MOST - 1 } else { rows.len() };
         let (shown, more) = rows.split_at(count);
         let mut lines = Vec::with_capacity(count + 1);
@@ -135,28 +154,24 @@ impl Pages {
                 }
                 Row::Group { key, word, rows, .. } => {
                     let known = Known::ALL.into_iter().find(|known| known.key() == key);
-                    self.opens(word, MenuIcon::Group(known), rows, at)
+                    open.push_back((self.all.len(), rows));
+                    self.opens(word, MenuIcon::Group(known), at)
                 }
             };
             lines.push(MenuEntry::Item(line));
         }
         if !more.is_empty() {
-            lines.push(MenuEntry::Item(self.opens(t!("tray.more"), MenuIcon::More, more, at)));
+            open.push_back((self.all.len(), more));
+            lines.push(MenuEntry::Item(self.opens(t!("tray.more"), MenuIcon::More, at)));
         }
         lines
     }
 
-    /// Puts `rows` on a page of their own, and returns the line on the page `from` that opens it.
-    fn opens(&mut self, word: &str, icon: MenuIcon, rows: &[Row<Added>], from: usize) -> MenuItem {
-        let at = self.all.len();
-        self.all.push(Vec::new());
+    /// The line on the page `from` that opens the next one, which has only its head yet.
+    fn opens(&mut self, word: &str, icon: MenuIcon, from: usize) -> MenuItem {
         let back = MenuItem { primary: true, ..line(Does::Back(from), word, MenuIcon::Back) };
-        let mut lines = vec![MenuEntry::Item(back), MenuEntry::Separator];
-        lines.extend(self.lines(rows, at));
-        if let Some(page) = self.all.get_mut(at) {
-            *page = lines;
-        }
-        line(Does::Opens(at), word, icon)
+        self.all.push(vec![MenuEntry::Item(back), MenuEntry::Separator]);
+        line(Does::Opens(self.all.len() - 1), word, icon)
     }
 }
 
@@ -245,10 +260,10 @@ mod tests {
             panic!("{label} runs no add-on")
         };
         let own = pages.clone().into_entry(index).unwrap();
-        [own.addon, own.contribution]
+        [own.whose.addon, own.whose.contribution]
     }
 
-    /// Add-ons by their names, their entries by the order they give, and nothing of another place;
+    /// Add-ons as they come, their entries by the order they give, and nothing of another place;
     /// in the user's language, before Quit, each with a command that names it.
     #[test]
     fn entries_of_add_ons_stand_together_before_quit() {
@@ -259,7 +274,7 @@ mod tests {
         let lamp = package("Lamp", vec![entry("off", "Off", 2), page, entry("on", "On", 1)]);
 
         let menu = own_menu();
-        let pages = Pages::new(&menu, &entries([&party, &lamp], "de"));
+        let pages = Pages::new(&menu, &entries([(&lamp, 2), (&party, 1)], "de"));
         let own = labels(&menu);
         let [head @ .., quit] = own.as_slice() else { panic!("a menu ends with Quit") };
         let expected = [head, &["On", "Off", "Party starten", "-"], &[*quit]].concat();
@@ -281,8 +296,8 @@ mod tests {
             within(Known::Uploads, "Cloud", "Upload to the cloud"),
         ];
         let lamp = package("Lamp", vec![entry("off", "Lamp off", 0)]);
-        let on = [&three[0], &lamp, &three[1], &three[2]];
-        let mut pages = Pages::new(&own_menu(), &entries(on, "en"));
+        let on = [&three[0], &three[2], &lamp, &three[1]];
+        let mut pages = Pages::new(&own_menu(), &entries(on.map(|own| (own, 0)), "en"));
         assert_eq!(added(&pages), ["Uploads", "Lamp off", "-"], "where the first of them stands");
         let menu = pages.here().to_vec();
 
@@ -296,7 +311,7 @@ mod tests {
         assert_eq!(picked(&pages, "Lamp off"), ["lamp", "off"]);
 
         // Two of them switched off: the last one says it all itself.
-        let pages = Pages::new(&own_menu(), &entries([&lamp, &three[1]], "en"));
+        let pages = Pages::new(&own_menu(), &entries([(&lamp, 0), (&three[1], 0)], "en"));
         assert_eq!(added(&pages), ["Lamp off", "Copy to the NAS", "-"]);
     }
 
@@ -305,7 +320,7 @@ mod tests {
     fn a_group_backspin_knows_reads_in_the_language_in_use() {
         bsp_i18n::set_language(bsp_i18n::Language::of_tag("de").unwrap());
         let two = [within(Known::Export, "YouTube", ""), within(Known::Export, "Discord", "")];
-        let pages = Pages::new(&own_menu(), &entries(&two, "de"));
+        let pages = Pages::new(&own_menu(), &entries(two.iter().map(|own| (own, 0)), "de"));
         assert_eq!(added(&pages), ["Exportieren", "-"]);
     }
 
@@ -314,7 +329,7 @@ mod tests {
     #[test]
     fn what_is_too_much_for_a_page_stands_under_more() {
         let many = (0..30).map(|at| entry(&format!("e{at}"), &format!("Entry {at}"), at)).collect();
-        let mut pages = Pages::new(&own_menu(), &entries([&package("Many", many)], "en"));
+        let mut pages = Pages::new(&own_menu(), &entries([(&package("Many", many), 0)], "en"));
         let mut found = Vec::new();
         for from in [own_menu().len() - 1, 2, 2] {
             let page = labels(pages.here());
@@ -335,5 +350,27 @@ mod tests {
         let all: Vec<String> = (0..30).map(|at| format!("Entry {at}")).collect();
         assert_eq!(found, all);
         assert_eq!(picked(&pages, "Entry 29"), ["many", "e29"]);
+    }
+
+    /// Regression: each "More" was made within the one before it, on the thread of the recorder's
+    /// window, however many there were. One add-on alone never gets that many lines now.
+    #[test]
+    fn thousands_of_entries_neither_nest_the_pages_nor_take_the_others_place() {
+        let what = |at: usize| {
+            let whose = Whose { contribution: at.to_string(), ..Whose::default() };
+            Row::One { what: Added { whose, title: format!("Entry {at}") }, is_alone: true }
+        };
+        let rows: Vec<_> = (0..100_000).map(what).collect();
+        let small = std::thread::Builder::new().stack_size(256 << 10);
+        let pages = small.spawn(move || Pages::new(&own_menu(), &rows)).unwrap().join().unwrap();
+        assert_eq!(pages.entries.len(), 100_000);
+        assert_eq!(pages.all.len(), 100_000_usize.div_ceil(MOST - 1));
+        assert_eq!(pages.entries.last().unwrap().title, "Entry 99999");
+
+        let many = (0..5_000).map(|at| entry(&format!("e{at}"), "Entry", at)).collect();
+        let (many, last) = (package("A lot", many), package("Last", vec![entry("on", "On", 0)]));
+        let rows = entries([(&many, 0), (&last, 0)], "en");
+        assert_eq!(rows.len(), 501, "as much as one add-on may have, and the other one");
+        assert!(matches!(rows.last(), Some(Row::One { what, .. }) if what.title == "On"));
     }
 }

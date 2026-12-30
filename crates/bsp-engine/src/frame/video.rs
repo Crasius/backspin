@@ -24,8 +24,9 @@
 //!   the control thread waits for a place, and the thread takes what came before its stop.
 //! - **Device loss** (`frame::encode`, Device loss). The thread abandons the encoder, drops what
 //!   arrives, counted, and waits for its stop.
-//! - **Stop.** The pacer's last slot is closed, the encoder drained into the route, and the
-//!   recording's feed handed back.
+//! - **Stop.** The pacer's last slot is closed, the encoder drained into the route, every surface
+//!   of the capture given back once the card has read it, and the recording's feed handed back. The
+//!   capture hands on nothing more by then (`control::live`, Stop).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -147,11 +148,14 @@ impl VideoThread {
             self.conversion.finish(&mut |item| self.encoding.encode(item));
         }
         self.conversion.publish();
-        self.encoding.finish()
+        let feed = self.encoding.finish();
+        self.conversion.end();
+        feed
     }
 
     /// The frames of one round (module doc): the ones that wait, then the slot that is due.
     fn frames(&mut self) {
+        self.conversion.give_back();
         for _ in 0..CAPTURE_DEPTH {
             let Some(arrival) = self.conversion.next_arrival() else { break };
             self.encoding.take_done();

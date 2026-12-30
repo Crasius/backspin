@@ -66,6 +66,7 @@ impl Live {
             detector_on: Arc::new(AtomicBool::new(false)),
             detector_watch: None,
             content: Arc::new(ContentWatch::default()),
+            newest: Arc::default(),
             tone: Arc::new(ToneLatch::default()),
             capture: None,
             video: None,

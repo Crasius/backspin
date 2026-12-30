@@ -1,9 +1,10 @@
 //! The two texture kinds the passes work on and their views.
 //!
 //! - [`CaptureTexture`]: a WGC surface, BGRA8 (SDR) or FP16 scRGB (HDR), read where it is through
-//!   a shader resource view, which WGC's surfaces allow \[measured\]. Until it was read in place
-//!   each frame was copied into a texture of our own, a second render packet a frame on the engine
-//!   the game draws with (`bsp-engine`, `frame::capture`).
+//!   a shader resource view, which WGC's surfaces allow \[measured\]: a copy is a second render
+//!   packet a frame on the engine the game draws with (`bsp-engine`, `frame::capture`). No
+//!   document promises that a surface may be read so, and one that may not is read from a copy in a
+//!   texture of our own ([`CaptureTexture::to_copy_into`]).
 //! - [`OutputTexture`]: the conversion's output and NVENC's input. `D3D11_USAGE_DEFAULT`, no CPU
 //!   access, bound as render target (as NVIDIA's own D3D11 encoder sample creates its inputs; the
 //!   NVENC guide names no bind flag for D3D11 inputs) and as unordered access for the compute
@@ -19,10 +20,10 @@
 #![expect(unsafe_code, reason = "D3D11 texture and view creation")]
 
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_UNORDERED_ACCESS, D3D11_TEX2D_UAV1, D3D11_TEXTURE2D_DESC,
-    D3D11_UAV_DIMENSION_TEXTURE2D, D3D11_UNORDERED_ACCESS_VIEW_DESC1,
-    D3D11_UNORDERED_ACCESS_VIEW_DESC1_0, D3D11_USAGE_DEFAULT, ID3D11ShaderResourceView,
-    ID3D11Texture2D, ID3D11UnorderedAccessView,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_UNORDERED_ACCESS,
+    D3D11_TEX2D_UAV1, D3D11_TEXTURE2D_DESC, D3D11_UAV_DIMENSION_TEXTURE2D,
+    D3D11_UNORDERED_ACCESS_VIEW_DESC1, D3D11_UNORDERED_ACCESS_VIEW_DESC1_0, D3D11_USAGE_DEFAULT,
+    ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11UnorderedAccessView,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_AYUV, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12,
@@ -44,6 +45,14 @@ const NVENC_ROWS: u32 = 64;
 /// The rows of an output texture for a picture of `height` rows.
 fn output_rows(device: &GpuDevice, height: u32) -> u32 {
     if device.adapter().vendor == NVIDIA { height.next_multiple_of(NVENC_ROWS) } else { height }
+}
+
+/// The whole size of `surface`.
+pub fn surface_size(surface: &ID3D11Texture2D) -> FrameSize {
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    // SAFETY: a valid texture; the call fills the local struct.
+    unsafe { surface.GetDesc(&raw mut desc) };
+    FrameSize::new(desc.Width, desc.Height)
 }
 
 /// The DXGI format of a capture texture; it matches the WGC frame pool's format.
@@ -106,12 +115,49 @@ impl CaptureTexture {
         if whole.width < size.width || whole.height < size.height {
             return Err(GpuError::SizeMismatch { expected: size, actual: whole });
         }
+        if desc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0.cast_unsigned() == 0 {
+            return Err(GpuError::Unsupported("a surface a shader may read"));
+        }
         let mut srv = None;
         // SAFETY: a valid texture of this device; no desc views the whole resource.
         unsafe { device.device().CreateShaderResourceView(surface, None, Some(&raw mut srv)) }
             .context("CreateShaderResourceView")?;
         let srv = created("CreateShaderResourceView", srv)?;
         Ok(Self { texture: surface.clone(), srv: [Some(srv)], size, surface: whole, format })
+    }
+
+    /// A texture of our own in the size and format of `surface`, for the copies of surfaces like it
+    /// ([`Self::copy_from`]).
+    pub fn to_copy_into(
+        device: &GpuDevice,
+        surface: &ID3D11Texture2D,
+        format: CaptureFormat,
+    ) -> Result<Self, GpuError> {
+        let whole = surface_size(surface);
+        let bind = D3D11_BIND_SHADER_RESOURCE.0;
+        let texture = create_texture(device, whole, dxgi(format), bind)?;
+        Self::of_surface(device, &texture, whole, format)
+    }
+
+    /// Queues a copy of `surface`, whose top-left `size` pixels are the picture. The surface is
+    /// read until the card ran it.
+    pub fn copy_from(
+        &mut self,
+        device: &GpuDevice,
+        surface: &ID3D11Texture2D,
+        size: FrameSize,
+    ) -> Result<(), GpuError> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: a valid texture; the call fills the local struct.
+        unsafe { surface.GetDesc(&raw mut desc) };
+        let whole = FrameSize::new(desc.Width, desc.Height);
+        if desc.Format != dxgi(self.format) || whole != self.surface {
+            return Err(GpuError::SizeMismatch { expected: self.surface, actual: whole });
+        }
+        // SAFETY: two textures of this device with the same size, format and one subresource.
+        unsafe { device.context().CopyResource(&self.texture, surface) };
+        self.size = size;
+        Ok(())
     }
 
     /// The surface this reads.
@@ -125,7 +171,7 @@ impl CaptureTexture {
     }
 
     /// The whole surface's size, at least the picture's.
-    pub(crate) fn surface_size(&self) -> FrameSize {
+    pub fn surface_size(&self) -> FrameSize {
         self.surface
     }
 
@@ -144,7 +190,7 @@ impl CaptureTexture {
         size: FrameSize,
         format: CaptureFormat,
     ) -> Result<Self, GpuError> {
-        let bind = windows::Win32::Graphics::Direct3D11::D3D11_BIND_SHADER_RESOURCE.0;
+        let bind = D3D11_BIND_SHADER_RESOURCE.0;
         let texture = create_texture(device, size, dxgi(format), bind)?;
         Self::of_surface(device, &texture, size, format)
     }

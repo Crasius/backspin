@@ -291,12 +291,13 @@ struct FramePath {
 /// The thread of a [`FramePath`].
 enum Stage {
     Whole(VideoStage),
-    /// The conversion without an encoder: its frames go nowhere.
+    /// The conversion without an encoder: its frames go nowhere, and the thread sends the card its
+    /// work, which an encoder's submit does otherwise.
     Converting(Arc<AtomicBool>, std::thread::JoinHandle<()>),
 }
 
 impl Stage {
-    fn converting(mut conversion: Conversion) -> Self {
+    fn converting(mut conversion: Conversion, device: Arc<GpuDevice>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let run = move || {
@@ -304,9 +305,12 @@ impl Stage {
             while !stopped.load(Ordering::Acquire) {
                 while let Some(arrival) = conversion.next_arrival() {
                     conversion.arrive(arrival, &mut drop);
+                    device.flush();
                 }
+                conversion.give_back();
                 std::thread::park();
             }
+            conversion.end();
         };
         Self::Converting(stop, std::thread::spawn(run))
     }
@@ -360,9 +364,14 @@ impl FramePath {
         let stage = if whole {
             Stage::Whole(VideoStage::spawn(conversion, encoder).unwrap())
         } else {
-            Stage::converting(conversion)
+            Stage::converting(conversion, Arc::clone(&device))
         };
-        let sink = CaptureSink::new(Arc::clone(&device), Arc::clone(&input), Arc::clone(&counters));
+        let sink = CaptureSink::new(
+            Arc::clone(&device),
+            Arc::clone(&input),
+            Arc::default(),
+            Arc::clone(&counters),
+        );
         Self { device, sink, input, ring, specs, size, counters, stage: Some(stage) }
     }
 

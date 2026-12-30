@@ -39,7 +39,7 @@
 //! | detector read-backs | GPU to video | 3 staging buffers (`bsp_gpu::READBACK_SLOTS`) | the oldest unread pass is overwritten | `detector_results_lost` |
 //! | video commands | control to video | 8 | the control thread waits for room | none |
 //! | audio commands | control to audio encoder | 4 | the control thread waits for room | none |
-//! | capture surfaces | WGC to video | WGC's 7 buffers: 4 in the hand-off, 2 in the pacer, 1 WGC composes into | WGC composes no frame until one is back | none; the pacer repeats the last frame (`frames_duplicated`) |
+//! | capture surfaces | WGC to video | WGC's 7 buffers: 1 WGC composes into, the others in the hand-off (at most 4), in the pacer (at most 2) or read by the card | WGC composes no frame until one is back | none; the pacer repeats the last frame (`frames_duplicated`) |
 //! | capture hand-off | WGC callback to video | 4 frames | the oldest frame is dropped | `frames_dropped` |
 //! | pacer | video | 1 pending arrival and the last frame | the newest arrival per slot wins; a late one is dropped | `frames_paced_out`, `frames_duplicated` |
 //! | output pool | video | 4 NV12 textures (2 in NVENC, 1 shown, 1 being written) | the slot repeats the last frame | `frames_dropped` |

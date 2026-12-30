@@ -54,12 +54,14 @@
 //!   are spent, the waiting video feed is cut with its own reason, the capture of the game did
 //!   not come back (`recording::feed::Cut::CaptureLost`; no GPU was lost), and the writer
 //!   finishes the file it has.
-//! - **Stop** ([`Live::stop`]), from the start of the data flow: the capture (its session ends),
-//!   the video thread (it closes the pacer's last slot and drains the encoder into the ring and a
-//!   recording's feed), the audio (the captures end, the encoder thread flushes), the
-//!   ring and in SSD mode its spill thread, whose file is deleted (`crate::ring::spill`). A
-//!   recording's writer then sees both feeds end and finishes its file. A parked buffer stops the
-//!   same way, with nothing left running but its spill thread and its parked capture session.
+//! - **Stop** ([`Live::stop`]), from the start of the data flow: the capture hands on no frame
+//!   more, the video thread (it closes the pacer's last slot and drains the encoder into the ring
+//!   and a recording's feed, and gives every surface back), the capture's session
+//!   (`bsp_capture::session`, Order at an end), the audio (the captures end, the encoder thread
+//!   flushes), the ring and in SSD mode its spill thread, whose file is deleted
+//!   (`crate::ring::spill`). A recording's writer then sees both feeds end and finishes its file. A
+//!   parked buffer stops the same way, with nothing left running but its spill thread and its
+//!   parked capture session.
 //! - **Device loss** (PL-09, `frame::encode`, Device loss). The control thread looks at every
 //!   wake ([`Live::follow_device`]). Once a stage saw the device lost, the video stages stop
 //!   (the video thread hands back a recording's feed, kept here meanwhile; the capture session
@@ -98,7 +100,7 @@ use crate::clock::SharedClock;
 use crate::config;
 use crate::control::ControlMessage;
 use crate::detect::{self, DetectorWatch, GpuRegions, Hud, Wiring};
-use crate::frame::capture::{CaptureHandOff, CaptureSink};
+use crate::frame::capture::{CaptureHandOff, CaptureSink, NewestFrame};
 use crate::frame::convert::{Conversion, ConvertParts, SessionDetector};
 use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth};
 use crate::frame::pacing::OutputSize;
@@ -221,6 +223,8 @@ pub(crate) struct Live {
     detector_watch: Option<DetectorWatch>,
     /// The black-capture check's run, written by the video thread (`crate::frame::content`).
     content: Arc<ContentWatch>,
+    /// When the newest frame was captured, for the stuck check (`crate::frame::capture`).
+    newest: Arc<NewestFrame>,
     /// The run's HDR tone latch, kept by rebuilds, parks and resumes (`crate::frame::tone`).
     tone: Arc<ToneLatch>,
     /// The capture session and its device, running or kept while parked ([`capture`]).
@@ -279,6 +283,7 @@ impl Live {
             detector_on: Arc::new(AtomicBool::new(false)),
             detector_watch: None,
             content: Arc::new(ContentWatch::default()),
+            newest: Arc::default(),
             tone: Arc::new(ToneLatch::default()),
             capture: None,
             video: None,
@@ -350,6 +355,7 @@ impl Live {
             let mut sink = CaptureSink::new(
                 Arc::clone(device),
                 Arc::clone(&input),
+                Arc::clone(&self.newest),
                 Arc::clone(start.counters),
             );
             move |frame: CapturedFrame| sink.on_frame(frame)
@@ -363,9 +369,10 @@ impl Live {
             .map_err(|e| t!("video.capture", error = e))
     }
 
-    /// Stops the capture and the video thread, in the order of the data flow; the recording's
-    /// feed the thread held comes back.
+    /// Parks the capture and ends the video thread, then ends the capture's session (module doc,
+    /// Stop); the recording's feed the thread held comes back.
     fn stop_video(&mut self) -> Option<FeedProducer> {
+        let feed = self.park_video();
         if let Some(capture) = self.capture.take() {
             capture.stop();
         }
@@ -373,10 +380,11 @@ impl Live {
         if let Some(fake) = self.fake_capture.as_mut() {
             fake.stop();
         }
-        self.end_stages()
+        feed
     }
 
-    /// [`Live::stop_video`] with the capture parked, not stopped (module doc, Park).
+    /// Stops the stages and keeps the capture's session, parked (module doc, Park); the recording's
+    /// feed the video thread held comes back.
     fn park_video(&mut self) -> Option<FeedProducer> {
         if let Some(capture) = self.capture.as_mut() {
             capture.park();
@@ -646,7 +654,7 @@ impl Live {
         Some(CaptureHealth {
             visible,
             // A kept session's last frame may be from before its park: the stages began later.
-            last_frame: capture.stats().last_frame.map_or(self.started, |at| at.max(self.started)),
+            last_frame: self.newest.get().map_or(self.started, |at| at.max(self.started)),
             uniform_for: self.content.uniform_for(),
         })
     }

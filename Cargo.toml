@@ -214,6 +214,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
 # The MD5 of every part an upload sends (`Content-MD5`, the expected ETag); rusty-s3's own.
 md-5 = { version = "0.11", default-features = false }
+# The CRC64NVME of what goes up and comes back, by the processor's carry-less multiplication.
+crc-fast = { version = "1.10", default-features = false, features = ["std"] }
 # The digest an account's copies are named by, computed again by the tests of the Backspin Cloud add-on.
 sha2 = { version = "0.11", default-features = false }
 # `Content-MD5` and the checksum headers are base64; the crate ureq already links.

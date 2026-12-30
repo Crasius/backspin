@@ -431,6 +431,8 @@ fn release_b(multi: &mut Multi, paths: &AppPaths, settings: Settings, begun: &[p
     };
     await_status(&multi.engine, &multi.events, &mut multi.seen, released);
     assert!(b.ring.upgrade().is_none(), "B's parked buffer is gone with its pipeline");
+    // A's file, where the rings are on the SSD.
+    crate::ring::spill::seam::await_open(1);
     let files = std::fs::read_dir(paths.replay_buffer_dir()).map_or(0, Iterator::count);
     println!("released B's parked buffer; ring files left: {files}");
     if std::env::var("BSP_E2E_RING").as_deref() == Ok("ssd") {

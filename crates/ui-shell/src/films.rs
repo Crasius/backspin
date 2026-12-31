@@ -214,7 +214,8 @@ pub(crate) mod tests {
         assert_eq!(page(&gpu, &film, at)(20, 20), RED, "its clip closed");
     }
 
-    /// It is asked anew for each frame of the same shapes, stands in the page's order and fades with it.
+    /// It is asked anew for each frame of the same shapes, stands in the page's order and fades with it, and
+    /// each shape is cut where it says.
     #[test]
     fn a_part_that_moves_is_drawn_where_it_is_now() {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -226,10 +227,11 @@ pub(crate) mod tests {
             painter.rect_filled(square(0.0, 64.0), 0, Color32::RED);
             let left = Arc::clone(&left);
             painter.set_opacity(0.5);
-            crate::live::paint(&painter, square(0.0, 64.0), move || {
+            crate::live::paint_cut(&painter, square(0.0, 64.0), move || {
                 let from = f32::from(u8::try_from(left.load(Ordering::Relaxed)).expect("a place"));
                 let at = Rect::from_min_max(pos2(from, 0.0), pos2(from + 16.0, 64.0));
-                vec![egui::Shape::rect_filled(at, 0, Color32::BLUE)]
+                let cut = Rect::from_min_max(pos2(0.0, 0.0), pos2(64.0, 48.0));
+                vec![(cut, egui::Shape::rect_filled(at, 0, Color32::BLUE))]
             });
             painter.set_opacity(1.0);
             painter.rect_filled(square(28.0, 36.0), 0, Color32::BLUE);
@@ -242,6 +244,7 @@ pub(crate) mod tests {
             let pixels = card.frame(&mut out.textures_delta, CANVAS, &jobs).expect("a picture");
             let at = |x: usize, y: usize| pixels[(y * 64 + x) * 4..][..4].to_vec();
             assert_eq!([at(8, 8), at(32, 8), at(32, 32)], expected.map(Vec::from), "at {place}");
+            assert_eq!([at(8, 56), at(32, 56)], [RED; 2].map(Vec::from), "cut, at {place}");
         }
     }
 

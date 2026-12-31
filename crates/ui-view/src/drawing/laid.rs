@@ -9,8 +9,8 @@
 //!   light may reach out of it. The caller's clip is the picture.
 //! - **Without the page** ([`Laid::of`]): while a clip plays, a drawing can be laid out where no pass of egui
 //!   runs. Triangles need none. A letter's picture is made in a pass alone, so one lays the words of
-//!   the drawings to come out before ([`Letters`]). What only a pass can paint, an icon, a picture, a text
-//!   or a word that something cuts, has no way around it ([`needs_page`]).
+//!   the drawings to come out before ([`Letters`]). What only a pass can paint, an icon, a picture or a
+//!   text, has no way around it ([`needs_page`]).
 //! - **Cost.** Laying out is the dear part; whoever shows a layer keeps the [`Laid`] and lays out
 //!   again when the drawing, its room, the pixels of a point or the theme change.
 //!
@@ -207,7 +207,7 @@ pub fn needs_page(drawing: &Drawing) -> bool {
     let mut needs_page = false;
     let shapes = (drawing.size, drawing.shapes.as_slice());
     mesh::without_triangles(shapes, 1.0, &mut |next| {
-        needs_page |= !matches!(next, Between::Word(word) if word.cut == Cut::NONE);
+        needs_page |= matches!(next, Between::Other(..));
     });
     needs_page
 }
@@ -311,12 +311,13 @@ impl Laid {
         self.parts.push(Part::Word { at, galley, ink, clip: way.clip(word.cut) });
     }
 
-    /// What was laid out without a pass ([`Self::of`]), to be painted by none.
-    pub fn shapes(&self) -> Vec<egui::Shape> {
+    /// What was laid out without a pass ([`Self::of`]), to be painted by none, each with the rectangle it is
+    /// cut at.
+    pub fn shapes(&self) -> Vec<(Rect, egui::Shape)> {
         let shape = |part: &Part| match part {
-            Part::Triangles(mesh) => Some(egui::Shape::mesh(Arc::clone(mesh))),
-            Part::Word { at, galley, ink, .. } => {
-                Some(egui::Shape::galley(*at, Arc::clone(galley), *ink))
+            Part::Triangles(mesh) => Some((Rect::EVERYTHING, egui::Shape::mesh(Arc::clone(mesh)))),
+            Part::Word { at, galley, ink, clip } => {
+                Some((*clip, egui::Shape::galley(*at, Arc::clone(galley), *ink)))
             }
             Part::Other(..) => None,
         };

@@ -25,8 +25,11 @@ use egui::{Color32, Context, Id, PaintCallback, Painter, Rect, Shape};
 pub(crate) struct Live {
     ctx: Context,
     opacity: f32,
-    shapes: Box<dyn Fn() -> Vec<Shape> + Send + Sync>,
+    shapes: Box<dyn Fn() -> Vec<Cut> + Send + Sync>,
 }
+
+/// A shape and the rectangle it is cut at.
+pub type Cut = (Rect, Shape);
 
 /// Paints what `shapes` gives, anew with every frame. It is cut at `rect`, and a redraw touches nothing
 /// outside, nor what the shapes do not reach.
@@ -34,6 +37,16 @@ pub fn paint(
     painter: &Painter,
     rect: Rect,
     shapes: impl Fn() -> Vec<Shape> + Send + Sync + 'static,
+) {
+    let whole = |shape| (Rect::EVERYTHING, shape);
+    paint_cut(painter, rect, move || shapes().into_iter().map(whole).collect());
+}
+
+/// [`paint`] for shapes that are also cut each by itself.
+pub fn paint_cut(
+    painter: &Painter,
+    rect: Rect,
+    shapes: impl Fn() -> Vec<Cut> + Send + Sync + 'static,
 ) {
     let (ctx, opacity) = (painter.ctx().clone(), painter.opacity());
     let live = Live { ctx, opacity, shapes: Box::new(shapes) };
@@ -49,7 +62,7 @@ impl Live {
     /// Its shapes as they are now.
     pub(crate) fn shapes(&self, clip_rect: Rect) -> Vec<ClippedShape> {
         let opacity = self.opacity;
-        let clipped = |mut shape| {
+        let clipped = |(own, mut shape): Cut| {
             if opacity < 1.0 {
                 shape_transform::adjust_colors(&mut shape, move |color| {
                     // Letters laid out without a colour take the galley's own later.
@@ -58,6 +71,7 @@ impl Live {
                     }
                 });
             }
+            let clip_rect = own.intersect(clip_rect);
             ClippedShape { clip_rect, shape, transform_after_tessellation: TSTransform::IDENTITY }
         };
         (self.shapes)().into_iter().map(clipped).collect()

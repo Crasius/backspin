@@ -28,8 +28,9 @@ use ui_view::drawing::{Laid, Letters, needs_page};
 
 use crate::frames::Moment;
 
-/// What of a layer belongs to a picture of the clip, by that picture's time.
-pub type Shapes = Box<dyn Fn(TimeSpan) -> Vec<Shape> + Send + Sync>;
+/// What of a layer belongs to a picture of the clip, by that picture's time, each with the rectangle it is
+/// cut at.
+pub type Shapes = Box<dyn Fn(TimeSpan) -> Vec<(Rect, Shape)> + Send + Sync>;
 /// Paints a layer, cut at a rectangle, that goes on with the pictures of a clip that plays while the page
 /// stands still.
 pub type Plays = Box<dyn Fn(&Painter, Rect, Shapes)>;
@@ -196,7 +197,7 @@ fn changes(stretches: &[Stretch], moment: &Moment) -> (Vec<TimeSpan>, Vec<TimeSp
 }
 
 impl Held {
-    fn shapes(&mut self, at: TimeSpan, ctx: &Context) -> Vec<Shape> {
+    fn shapes(&mut self, at: TimeSpan, ctx: &Context) -> Vec<(Rect, Shape)> {
         // For a request at once egui draws two frames.
         const ONE_FRAME: Duration = Duration::from_nanos(1);
         let Some(stands) = &self.stands else { return Vec::new() };

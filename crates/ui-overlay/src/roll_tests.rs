@@ -16,6 +16,7 @@ use ui_view::NoPictures;
 
 use super::*;
 use crate::Source;
+use crate::arrange::Board;
 use crate::drawn::{self, PICTURE, Scene};
 use crate::frames::{Runs, Steps};
 use crate::layers::LayerOf;
@@ -43,12 +44,20 @@ fn painted(
     drawn: &mut drawn::Drawn,
     moment: Moment,
     plays: Option<&Plays>,
-) -> Vec<Shape> {
+) -> Vec<(Rect, Shape)> {
     let (input, look) = (support::sample(), layer.look(&InputOverlay::default()).clone());
     let source = Source { clip: ClipId::SAMPLE, input: &input, moment, places: &desk.places };
     let _box = drawn.arranged(layer, &look);
-    let scene =
-        Scene { source, layer, look: &look, board: None, plays, surface: PICTURE, scale: 1.0 };
+    let board = layer.pieces().map(|all| Board::new(layer, all, (ClipId::SAMPLE, &input)));
+    let scene = Scene {
+        source,
+        layer,
+        look: &look,
+        board: board.as_ref(),
+        plays,
+        surface: PICTURE,
+        scale: 1.0,
+    };
     let mut shapes = Vec::new();
     // The answers to a frame's questions are there with the next frame, a megabyte of them with each.
     for _ in 0..5 {
@@ -57,7 +66,7 @@ fn painted(
             drawn.paint(ui, scene, (AT, Rect::EVERYTHING), &mut NoPictures);
         });
         output.textures_delta.clear();
-        shapes = output.shapes.into_iter().map(|own| own.shape).collect();
+        shapes = output.shapes.into_iter().map(|own| (own.clip_rect, own.shape)).collect();
     }
     shapes
 }
@@ -68,26 +77,30 @@ fn a_layer_that_goes_on_without_the_page_looks_as_a_pass_of_it_paints_each_pictu
     let layers = desk.layers_in("en");
     let ctx = Context::default();
     for layer in &layers {
-        let gone_on: Rc<RefCell<Option<Shapes>>> = Rc::default();
+        let gone_on: Rc<RefCell<Option<(Rect, Shapes)>>> = Rc::default();
         let keeps = Rc::clone(&gone_on);
-        let plays: Plays = Box::new(move |_, _, shapes| *keeps.borrow_mut() = Some(shapes));
+        let plays: Plays = Box::new(move |_, at, shapes| *keeps.borrow_mut() = Some((at, shapes)));
         let (mut playing, mut paused) = (drawn::Drawn::default(), drawn::Drawn::default());
         let by_page =
             painted((&desk, layer, &ctx), &mut playing, moment(700, Runs::Forward), Some(&plays));
         assert_eq!(by_page, [], "{}: the page leaves it to whoever shows the pictures", layer.name);
-        let shapes = gone_on.borrow_mut().take().expect("it goes on");
-        let mut looks: Vec<Vec<Shape>> = Vec::new();
+        let (within, shapes) = gone_on.borrow_mut().take().expect("it goes on");
+        let mut looks: Vec<Vec<(Rect, Shape)>> = Vec::new();
         // To the end of what was asked for ahead.
         for frame in (42..150_i64).step_by(3) {
             let at = moment(frame * 1_000 / 60, Runs::Stands);
             let wanted = painted((&desk, layer, &ctx), &mut paused, at, None);
             assert!(!wanted.is_empty(), "{}", layer.name);
-            assert_eq!(shapes(at.at), wanted, "{}: frame {frame}", layer.name);
+            let own = shapes(at.at).into_iter().map(|(cut, own)| (cut.intersect(within), own));
+            assert_eq!(own.collect::<Vec<_>>(), wanted, "{}: frame {frame}", layer.name);
             if looks.last() != Some(&wanted) {
                 looks.push(wanted);
             }
         }
         assert!(looks.len() > 3, "{}: it moves", layer.name);
+        // A cap that fills has its word in two colours, each cut where the other begins.
+        let is_cut = looks.iter().flatten().any(|(at, _)| *at != within);
+        assert_eq!(is_cut, layer.part == support::keys(), "{}", layer.name);
     }
 }
 
@@ -171,7 +184,7 @@ fn a_layer_with_something_only_a_page_can_paint_needs_one_for_each_picture() {
         (words, Drawing::new(10.0, 10.0).shape(if cut { part } else { one }))
     };
     let ctx = Context::default();
-    for (own, needs) in [(word(false).1, false), (word(true).1, true), (word(false).0, true)] {
+    for (own, needs) in [(word(false).1, false), (word(true).1, false), (word(false).0, true)] {
         let mut roll = Roll::default();
         roll.take(vec![come(0, &[&dot(1.0), &own])], &moment(0, Runs::Forward));
         assert_eq!(roll.needs_page, needs, "{own:?}");

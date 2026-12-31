@@ -116,7 +116,7 @@ pub fn run(
     let (pieces, places) = (&pieces[..], &places[..]);
     let film = &Film { job, shape, cover, pieces, total };
     let ((spec, reader), sounds) = std::thread::scope(|scope| {
-        let asked = (&job.tracks[..], job.fade_out, shape.frame_rate);
+        let asked = (job.tracks.as_deref(), job.fade_out, shape.frame_rate);
         let read = move || sound::read((pieces, places, total), asked, control);
         let mut reading = None;
         let made = control.on_the_card(&mut None::<()>, |files, turn, _| {

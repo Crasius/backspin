@@ -753,7 +753,7 @@ Compose
   game?: String
   parts?: Vec<Part>
   cover?: Option<Cover>
-  tracks?: Vec<Track>
+  tracks?: Option<Vec<Track>>
   fade_out?: Span
 Part
   clip?: ClipId

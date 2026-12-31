@@ -80,9 +80,10 @@ pub struct Compose {
     /// Stands before the first part.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cover: Option<Cover>,
-    /// The tracks it keeps; none named means all.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub tracks: Vec<Track>,
+    /// The tracks it keeps, `None` for all. An empty list is a video without sound: leaving out the
+    /// microphone of a clip that has nothing else must not bring it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracks: Option<Vec<Track>>,
     /// How long the last picture takes to go dark.
     #[serde(skip_serializing_if = "is_default")]
     pub fade_out: Span,

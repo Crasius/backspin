@@ -144,7 +144,7 @@ impl PlaceDesk {
         (state, threads): (Arc<Mutex<StorageState>>, super::Threads),
     ) -> Self {
         let standing = way.standing();
-        let is_test_due = standing.is_test_due();
+        let is_untested = standing.is_untested();
         let (limits, is_networked) = (standing.limits(), standing.said.line.is_some());
         let looks = Looks { due: by_itself(&standing.said), ..Looks::default() };
         links::clear_left_folders(&own.paths, &way.id);
@@ -166,7 +166,7 @@ impl PlaceDesk {
             way,
             post: own.post.clone(),
             clock: Arc::clone(&own.clock),
-            test: if is_test_due { Test::Due } else { Test::Idle },
+            test: if is_untested { Test::Due } else { Test::Idle },
             tested: None,
             waiting: Vec::new(),
             again: None,
@@ -198,7 +198,7 @@ impl PlaceDesk {
         let has_more_room = room(standing.said.space) > room(space);
         let has_other_rules = standing.said.rules != rules;
         self.limits = standing.limits();
-        let is_test_due = standing.is_test_due();
+        let is_untested = standing.is_untested();
         drop(standing);
         if has_let_go {
             self.links_are_due();
@@ -217,7 +217,7 @@ impl PlaceDesk {
             (self.looks.because, self.looks.not_before) = (String::new(), None);
             self.looks.due = by_itself(&self.way.standing().said);
         }
-        if is_moved || (is_test_due && self.tested.is_none() && self.test == Test::Idle) {
+        if is_moved || (is_untested && self.tested.is_none() && self.test == Test::Idle) {
             self.test = Test::Due;
         }
         if has_more_room && self.again.take().is_some() {
@@ -324,7 +324,6 @@ impl PlaceDesk {
                     can_delete: found.can_delete,
                     stores_crc64nvme: found.stores_crc64nvme,
                     proof: found.proof,
-                    knows_proof: true,
                 });
                 self.board.changed();
                 moves.go_on();

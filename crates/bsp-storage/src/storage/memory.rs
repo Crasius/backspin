@@ -238,15 +238,6 @@ impl Standing {
         !self.is_signed() && self.memory.check().is_none()
     }
 
-    /// Whether the test is to run by itself: before the first clip goes there, and once more for a bucket that
-    /// an earlier build tested, which did not look for the faster way to prove an upload. Clips go there
-    /// meanwhile.
-    pub(super) fn is_test_due(&self) -> bool {
-        let is_old = |check: TargetCheck| !check.knows_proof;
-        let is_bucket = matches!(self.said.target, Target::S3(_));
-        self.is_untested() || (is_bucket && self.memory.check().is_some_and(is_old))
-    }
-
     /// Whether files can be deleted there; `None` before the test found out. A service that signs
     /// addresses deletes too.
     pub(super) fn can_delete(&self) -> Option<bool> {
@@ -383,7 +374,6 @@ mod tests {
                     can_delete: true,
                     stores_crc64nvme: false,
                     proof: Proof::Ahead,
-                    knows_proof: true,
                 }),
                 ..File::default()
             };
@@ -395,25 +385,6 @@ mod tests {
         assert_eq!(gate(false, &S3::default(), false, false), Some(WaitReason::NoTarget));
         assert_eq!(gate(false, &set_up, false, false), Some(WaitReason::KeysMissing));
         assert_eq!(gate(false, &set_up, true, false), Some(WaitReason::NotTested));
-    }
-
-    /// Regression (uploads to a bucket that 0.7.3 had tested stayed slow until the user tested it again):
-    /// what that test wrote down lets clips go and asks for a new one.
-    #[test]
-    fn a_bucket_an_earlier_build_tested_is_tested_once_more_while_clips_go_there() {
-        let old = r#"{"at": 1, "can_delete": true, "stores_crc64nvme": true, "proof": "ahead"}"#;
-        let old: TargetCheck = serde_json::from_str(old).unwrap();
-        let bucket = S3 { endpoint: "https://e".into(), bucket: "b".into(), ..S3::default() };
-        let folder = Folder { path: r"\\nas\clips".into(), ..Folder::default() };
-        let due = |target: Target, check: TargetCheck| {
-            let own = File { check: Some(check), ..File::default() };
-            let memory = Memory { path: PathBuf::new(), own };
-            let standing = Standing::new(Storage::new("Place", target), memory);
-            (standing.is_test_due(), standing.is_untested())
-        };
-        assert_eq!(due(bucket.clone().into(), old), (true, false));
-        assert_eq!(due(bucket.into(), TargetCheck { knows_proof: true, ..old }), (false, false));
-        assert_eq!(due(folder.into(), old), (false, false), "a folder is read back");
     }
 
     /// Regression (clips in the folder before could not be played or brought back): another folder of
@@ -441,7 +412,6 @@ mod tests {
             can_delete: true,
             stores_crc64nvme: false,
             proof: Proof::Ahead,
-            knows_proof: true,
         };
         standing.passed(check);
         assert!(standing.declare(Storage::new("Bucket", of("clips", "games"))));

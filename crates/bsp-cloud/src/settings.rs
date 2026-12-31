@@ -340,13 +340,9 @@ pub struct TargetCheck {
     pub can_delete: bool,
     /// The target stores a full-object CRC64NVME, so an upload sends it and checks it.
     pub stores_crc64nvme: bool,
-    /// What proves an upload in parts.
+    /// What proves an upload in parts; the test of an earlier build did not look.
     #[serde(default)]
     pub proof: Proof,
-    /// Whether the test looked for `proof`. One of an earlier build did not, and the slower way every
-    /// target takes stood there.
-    #[serde(default)]
-    pub knows_proof: bool,
 }
 
 /// When the uploads may use the line.

@@ -108,6 +108,13 @@ impl<S: Source> Follower<S> {
         })
     }
 
+    /// The clip's time at which another picture takes the place of the one that shows, for a clip that plays
+    /// forward; none after the film's last.
+    pub(super) fn next_at(&self, course: &Course) -> Option<TimeSpan> {
+        let next = self.shown.filter(|_| course.pace > 0)? + 1;
+        self.is_part(next).then(|| self.start + self.source.lasts(next).0)
+    }
+
     /// Lets go of what shows and what was to come; whether something showed.
     fn forget(&mut self) -> bool {
         self.ready.clear();
@@ -219,4 +226,4 @@ impl<S: Source> Follower<S> {
 
 #[cfg(test)]
 #[path = "follower_tests.rs"]
-mod tests;
+pub(super) mod tests;

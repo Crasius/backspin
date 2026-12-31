@@ -281,7 +281,7 @@ fn held(draft: &Settings, applied: &Settings, games: &[GameId]) -> Settings {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::settings::{RateControl, RatePreset};
+    use bsp_model::settings::{OutputResolution, RateControl, RatePreset};
     use bsp_model::time::TimeSpan;
     use bsp_model::units::Bitrate;
 
@@ -539,6 +539,12 @@ mod tests {
         assert!(Bitrate::from_mbps(30) < start.recording.planned_bitrate());
         live.changed(&draft);
         assert_eq!(live.hold(), Some(Hold::MayRestart));
+        // A small game under a taller chosen height is not scaled up to it.
+        let mut tall = start;
+        tall.recording.resolution = OutputResolution::Height(1440);
+        let mut own = tall.clone();
+        own.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(20));
+        assert!(raises_bitrate(&tall, &own), "Balanced's own rate at 1440p");
         draft.recording.rate_control = RateControl::Preset(RatePreset::High);
         live.changed(&draft);
         assert_eq!(live.hold(), Some(Hold::MayRestart), "the higher preset");

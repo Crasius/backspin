@@ -481,14 +481,15 @@ fn a_setup_closed_in_the_middle_begins_again_and_keeps_what_was_chosen() {
     let recording = &mut parts.settings.settings.recording;
     let taken = (recording.codec, recording.buffer_storage);
     assert_eq!(taken, (VideoCodec::Hevc, BufferStorage::Memory), "saved so far");
-    recording.buffer_storage = BufferStorage::Ssd;
+    (recording.codec, recording.buffer_storage) = (VideoCodec::Av1, BufferStorage::Ssd);
+    assert_eq!(*recording, Settings::default().recording, "back at every default");
     parts.ui_state.value.setup_seen = false;
     let mut again = world.start_with(parts);
     again.until("the recorder's GPUs", |app| app.settings.gpus().is_some());
     again.settle();
     assert!(shows(&again, SET_UP), "it begins again");
-    let storage = again.harness.state().settings.settings().recording.buffer_storage;
-    assert_eq!(storage, BufferStorage::Ssd, "the default, and chosen");
+    let recording = again.harness.state().settings.settings().recording;
+    assert_eq!(recording, Settings::default().recording, "the defaults, and chosen");
 }
 
 #[test]

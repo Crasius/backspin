@@ -183,9 +183,9 @@ impl RecordingSettings {
     pub const PLANNED_NATIVE: FrameSize = FrameSize::new(3840, 2160);
     /// The widest screen a chosen height is planned for: 32 to 9 makes twice the pixels of 16 to 9.
     pub const WIDEST: FrameSize = FrameSize::new(5120, 1440);
-    /// The smallest game picture a running preset is taken to have where nobody knows it
-    /// ([`Self::least_bitrate`]).
-    const SMALLEST_NATIVE: FrameSize = FrameSize::new(1280, 720);
+    /// The smallest picture a running preset is taken to have where nobody knows it
+    /// ([`Self::least_bitrate`]): a chosen height only scales down, so a small game stays small.
+    const SMALLEST: FrameSize = FrameSize::new(960, 720);
     /// A replay buffer's byte budget over its nominal bytes, in percent (our own): keyframe
     /// peaks and the ring's block tails.
     pub const BUFFER_HEADROOM_PERCENT: u64 = 125;
@@ -222,7 +222,9 @@ impl RecordingSettings {
     /// under to be no raise for sure.
     pub fn least_bitrate(&self) -> Bitrate {
         match self.rate_control {
-            RateControl::Preset(_) => self.expected_bitrate(Self::SMALLEST_NATIVE),
+            RateControl::Preset(preset) => {
+                preset.bitrate(self.codec, Self::SMALLEST, self.frame_rate)
+            }
             _ => self.planned_bitrate(),
         }
     }

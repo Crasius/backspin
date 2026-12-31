@@ -350,6 +350,11 @@ pub const fn first_start(page: &mut SettingsPage) {
     page.advice.waits = Waits::ForTests;
 }
 
+/// Whether a first start still waits to take its values.
+pub fn is_waiting(page: &SettingsPage) -> bool {
+    page.advice.waits != Waits::No
+}
+
 /// The setup is over: a first start that still waits for the codec test takes the values without it
 /// (module doc).
 pub fn setup_ended(page: &mut SettingsPage) {

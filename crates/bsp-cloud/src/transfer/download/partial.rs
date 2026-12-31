@@ -24,6 +24,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use bsp_i18n::text;
 use bsp_model::time::WallTime;
+use bsp_store::library::{FileIdentity, wall_time};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_SHARE_DELETE, FILE_SHARE_READ,
@@ -293,11 +294,16 @@ impl Partial {
         Ok(())
     }
 
-    /// The whole file takes its place, with the time the copy records.
-    pub(super) fn place(&self, copy: &CloudCopy) -> Result<(), TransferError> {
+    /// The whole file takes its place, with the time the copy records as far as its drive keeps it. Which
+    /// file it is, and that time.
+    pub(super) fn place(
+        &self,
+        copy: &CloudCopy,
+    ) -> Result<(FileIdentity, WallTime), TransferError> {
         let millis = u64::try_from(copy.file_modified.as_unix_millis()).unwrap_or(0);
         let modified = UNIX_EPOCH + Duration::from_millis(millis);
-        self.file
+        let modified = self
+            .file
             .set_len(self.ranges.size().as_bytes())
             .and_then(|()| {
                 // Every range is there, so it is a file like any other.
@@ -305,12 +311,14 @@ impl Partial {
                     tracing::debug!("The file of a download stays marked as sparse: {error}");
                 }
                 self.file.set_modified(modified)?;
-                self.file.sync_all()
+                self.file.sync_all()?;
+                self.file.metadata()?.modified()
             })
             .map_err(TransferError::file(text!("file.finish")))?;
         move_to_free(&self.path, &self.dest).map_err(TransferError::file(text!("file.place")))?;
         self.forget_map();
-        Ok(())
+        let own = FileIdentity::of(&self.file).map_err(TransferError::file(text!("file.place")))?;
+        Ok((own, wall_time(modified)))
     }
 
     /// The download ended without its file; `goes_on` keeps what came for the next try.

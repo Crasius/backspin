@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
+use crate::moving::{MoveAsk, MovePage, MoveState};
 use crate::op::{Fault, Op, RecorderOp};
 use crate::package::{Opening, Package, Permission, Wish};
 use crate::place::WallFilter;
@@ -27,11 +28,13 @@ use crate::view::Value;
 use crate::{Blob, is_default};
 
 /// How far this Backspin speaks on the pipe (module doc).
-pub const SPEAKS: u32 = WANTS_MORE;
+pub const SPEAKS: u32 = MOVES;
 /// Whoever speaks so far knows [`FromHost::Stand`].
 pub const STAND: u32 = 1;
 /// Whoever speaks so far knows [`FromHost::WantsMore`].
 pub const WANTS_MORE: u32 = 2;
+/// Whoever speaks so far knows [`FromHost::Moves`] and [`ToHost::Move`].
+pub const MOVES: u32 = 3;
 
 /// The interface a game's add-on provides for [`ToHost::Heard`]: its method [`GAME_ASK`] takes an
 /// encoded `bsp_integration::GameAsk` and gives an encoded `GameAnswer`, at once. The host calls it
@@ -208,6 +211,8 @@ pub enum ToHost {
         values: Vec<(String, String)>,
     },
     CancelJob(u64),
+    /// What the user asks of the move of clips between storages.
+    Move(MoveAsk),
     /// Puts a package into the user's add-ons: a folder, or a `.bspaddon` file of ours.
     Install {
         path: String,
@@ -325,6 +330,11 @@ pub enum FromHost {
         name: String,
     },
     Jobs(Vec<JobState>),
+    /// How the move of clips stands, whenever that changes and right after the welcome; none while there
+    /// is no move.
+    Moves(Option<Box<MoveState>>),
+    /// The clips a window asked for with [`MoveAsk::Tell`].
+    MovePage(MovePage),
     /// Something the user started in an add-on did not work.
     Failed {
         addon: String,

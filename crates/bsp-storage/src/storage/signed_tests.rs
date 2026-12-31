@@ -1,7 +1,7 @@
 //! How long a signed address is used, against a store on loopback that takes one no more when the
 //! test says.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
 
 use backspin_contract::clip::mins;

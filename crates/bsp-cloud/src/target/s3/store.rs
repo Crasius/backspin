@@ -316,6 +316,28 @@ impl Store {
         Reply::new("204 No Content")
     }
 
+    /// [`Self::delete`] of each object the body names.
+    fn delete_many(&self, asked: &Asked) -> Reply {
+        if asked.header("content-md5").is_none() {
+            return Reply::error("400 Bad Request", "InvalidRequest");
+        }
+        let body = String::from_utf8_lossy(&asked.body);
+        let mut said = String::from("<DeleteResult>");
+        for own in elements(&body, "Object") {
+            let version = field(own, "VersionId").map(|id| ("versionId".to_owned(), id));
+            let one = Asked {
+                object: field(own, "Key").expect(OWN),
+                query: version.into_iter().collect(),
+                headers: BTreeMap::new(),
+                body: Vec::new(),
+                ..asked.clone()
+            };
+            self.delete(&one);
+            write!(said, "<Deleted>{own}</Deleted>").expect(OWN);
+        }
+        Reply::new("200 OK").with(said + "</DeleteResult>")
+    }
+
     /// The uploads that neither ended nor were given up.
     pub fn unfinished(&self) -> usize {
         self.inside().uploads.len()
@@ -495,6 +517,7 @@ impl Store {
         }
         let id = asked.query.get("uploadId").cloned();
         match (asked.method.as_str(), id) {
+            ("POST", None) if asked.query.contains_key("delete") => self.delete_many(&asked),
             ("POST", None) => self.begin(&asked),
             ("PUT", Some(id)) => self.part(&id, asked),
             ("POST", Some(id)) => self.finish(&id, &asked),
@@ -699,7 +722,7 @@ impl Store {
 }
 
 /// What the head of a request says; its first folder is the bucket.
-fn asked_in(head: &str, connection: usize) -> Asked {
+pub(super) fn asked_in(head: &str, connection: usize) -> Asked {
     let mut lines = head.lines();
     let mut first = lines.next().unwrap_or_default().split(' ');
     let method = first.next().unwrap_or_default().to_owned();

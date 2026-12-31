@@ -33,6 +33,7 @@
 mod calls;
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -43,7 +44,7 @@ use backspin_contract::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
 };
 use backspin_contract::{Blob, decode, encode};
-use bsp_cloud::http::{Calls, Lines, fetch_range, read_into, read_range, read_text};
+use bsp_cloud::http::{Calls, Line, Lines, Ranged, fetch_range, read_into, read_range, read_text};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
@@ -376,6 +377,18 @@ fn failed(what: Text, fault: &Fault) -> TargetError {
     TargetError::of_call(problem, what, why_of(fault))
 }
 
+/// Bytes that are being read. The line goes back after them.
+struct Opened {
+    bytes: Ranged,
+    _line: Line,
+}
+
+impl Read for Opened {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.bytes.read(into)
+    }
+}
+
 /// The add-on's words, or that it had none.
 fn why_of(fault: &Fault) -> Kept {
     if fault.text.is_empty() {
@@ -578,6 +591,19 @@ impl Target for SignedTarget {
             fetch_range(READ, (head.status, &head.headers), body, (range, into))
         });
         self.told_of(fetched)
+    }
+
+    fn open<'a>(
+        &'a self,
+        remote: &'a RemoteRef,
+        range: ByteRange,
+    ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
+        let opened = self.range_of(remote, range).and_then(|(answer, line)| {
+            let (head, body) = answer.into_parts();
+            let bytes = Ranged::new(READ, (head.status, &head.headers), (body, range))?;
+            Ok(Opened { bytes, _line: line })
+        });
+        self.told_of(opened).map(|own| Box::new(own) as Box<dyn Read + Send>)
     }
 
     /// By its name alone, which the service gives to one object and never again.

@@ -15,6 +15,7 @@
 //!   measured here\]; 1 Gbit/s then takes 14. Sixteen cover both.
 //! - One file alone may take every lane: its parts in flight are bounded by the lanes, not by
 //!   a number of their own.
+//! - Whoever sees how fast the line is may change the number ([`Lanes::set_cap`]).
 //!
 //! # First
 //! A taker that says `first` (an upload the user started by hand) gets the next free lane
@@ -37,7 +38,7 @@
 //! wants those threads below normal priority hands [`Lanes::entering`] what a new thread does
 //! first.
 
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::wait::Wait;
 
@@ -46,7 +47,8 @@ pub const CONNECTIONS: usize = 16;
 
 #[derive(Debug)]
 struct State {
-    free: usize,
+    cap: usize,
+    taken: usize,
     /// Takers that said `first` and wait.
     first_waiting: usize,
 }
@@ -56,7 +58,6 @@ type Enter = Box<dyn Fn() + Send + Sync>;
 
 /// The lanes of every upload of a process (module doc).
 pub struct Lanes {
-    cap: usize,
     state: Mutex<State>,
     /// Notified under the lock when a lane comes free, when the last taker that said `first` is
     /// served, and by [`Lanes::wake`].
@@ -69,7 +70,7 @@ pub struct Lanes {
 
 impl std::fmt::Debug for Lanes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Lanes").field("cap", &self.cap).finish_non_exhaustive()
+        f.debug_struct("Lanes").field("cap", &self.cap()).finish_non_exhaustive()
     }
 }
 
@@ -83,10 +84,8 @@ impl Default for Lanes {
 impl Lanes {
     /// `cap` lanes, at least one.
     pub fn new(cap: usize) -> Self {
-        let cap = cap.max(1);
         Self {
-            cap,
-            state: Mutex::new(State { free: cap, first_waiting: 0 }),
+            state: Mutex::new(State { cap: cap.max(1), taken: 0, first_waiting: 0 }),
             freed: Condvar::new(),
             #[cfg(test)]
             first_counted: Condvar::new(),
@@ -102,13 +101,24 @@ impl Lanes {
     }
 
     /// How many lanes there are.
-    pub const fn cap(&self) -> usize {
-        self.cap
+    pub fn cap(&self) -> usize {
+        self.state().cap
+    }
+
+    /// From now on there are `cap` lanes, at least one. Of more that are taken, each goes once it is
+    /// given back.
+    pub fn set_cap(&self, cap: usize) {
+        self.state().cap = cap.max(1);
+        self.freed.notify_all();
     }
 
     /// Lanes that are taken now.
     pub fn taken(&self) -> usize {
-        self.cap - self.state.lock().unwrap_or_else(PoisonError::into_inner).free
+        self.state().taken
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A thread that carries a part begins (module doc, Threads).
@@ -120,7 +130,7 @@ impl Lanes {
 
     /// Waits for a free lane and takes it; `None` when `wait` says stop (module doc).
     pub fn take(&self, wait: &dyn Wait, first: bool) -> Option<Lane<'_>> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state();
         state.first_waiting += usize::from(first);
         #[cfg(test)]
         self.first_counted.notify_all();
@@ -128,8 +138,8 @@ impl Lanes {
             if wait.stopped() {
                 break false;
             }
-            if state.free > 0 && (first || state.first_waiting == 0) {
-                state.free -= 1;
+            if state.taken < state.cap && (first || state.first_waiting == 0) {
+                state.taken += 1;
                 break true;
             }
             // A poisoned lock means a taker panicked between two counts it had not begun to
@@ -137,7 +147,7 @@ impl Lanes {
             state = self.freed.wait(state).unwrap_or_else(PoisonError::into_inner);
         };
         state.first_waiting -= usize::from(first);
-        if first && state.free > 0 {
+        if first && state.taken < state.cap {
             // The takers that stood back for this one may go.
             self.freed.notify_all();
         }
@@ -149,7 +159,7 @@ impl Lanes {
     /// Makes every waiting taker look at its stop now; called after the stop was set (module doc,
     /// Stopping).
     pub fn wake(&self) {
-        let _held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let _held = self.state();
         self.freed.notify_all();
     }
 }
@@ -162,7 +172,7 @@ pub struct Lane<'a> {
 
 impl Drop for Lane<'_> {
     fn drop(&mut self) {
-        self.lanes.state.lock().unwrap_or_else(PoisonError::into_inner).free += 1;
+        self.lanes.state().taken -= 1;
         // All of them: the next lane is the first taker's, whoever wakes.
         self.lanes.freed.notify_all();
     }
@@ -222,5 +232,21 @@ mod tests {
         drop(held);
         assert!(lanes.take(&holder, false).is_some(), "the first taker's count is gone with it");
         assert!(lanes.take(&*stop, false).is_none(), "a stopped taker takes no free lane either");
+    }
+
+    #[test]
+    fn fewer_lanes_let_the_taken_ones_end_and_more_let_a_waiting_taker_go() {
+        let (lanes, stop) = (Arc::new(Lanes::new(2)), StopSignal::new());
+        let both = [lanes.take(&stop, false).unwrap(), lanes.take(&stop, false).unwrap()];
+        lanes.set_cap(1);
+        assert_eq!((lanes.cap(), lanes.taken()), (1, 2));
+        let waiter = {
+            let lanes = Arc::clone(&lanes);
+            std::thread::spawn(move || lanes.take(&StopSignal::new(), false).is_some())
+        };
+        lanes.set_cap(3);
+        assert!(waiter.join().unwrap());
+        drop(both);
+        assert_eq!(lanes.taken(), 0);
     }
 }

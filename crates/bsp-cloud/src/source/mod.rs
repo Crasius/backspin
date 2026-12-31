@@ -73,7 +73,9 @@ use bsp_model::time::{Clock, TimeSpan};
 use crate::wait::Timing;
 
 pub use cache::Cache;
-pub use layout::{LAYOUT_EXTENSION, fetch_layout, identity_of, layout_object, layout_to_store};
+pub use layout::{
+    LAYOUT_EXTENSION, fetch_layout, identity_of, layout_from, layout_object, layout_to_store,
+};
 pub use near::Near;
 pub use parts::HeldParts;
 pub use stream::{Ended, Stream, StreamStats, StreamedClip};

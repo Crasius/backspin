@@ -36,6 +36,6 @@ pub use looks::Looks;
 pub use nodes::clips::order::{At, Order};
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Own, Parts, Pictures, Shown};
-pub use places::{Added, Around, Asked, For, Kept, Link, Pick, Picked, Places};
+pub use places::{Added, Around, Asked, For, Kept, Link, MoveSaid, Pick, Picked, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

@@ -368,6 +368,7 @@ ToHost
   | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
+  | Move (MoveAsk)
   | Install path: String agreed?: Option<Agreed>
   | GoBack addon: String
   | Remove addon: String
@@ -393,6 +394,8 @@ FromHost
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
+  | Moves (Option<Box<MoveState>>)
+  | MovePage (MovePage)
   | Failed addon: String what: String text: String detail?: String
   | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish> opens: Vec<Opening>
   | Log addon: String level: crate::message::Level text: String
@@ -486,6 +489,57 @@ GameRun
   game_name?: String
   started?: crate::clip::Time
   ended?: crate::clip::Time
+
+== moving
+MoveAsk
+  | Start (MoveWay) (Vec<(ClipId, u64)>)
+  | Stop
+  | GoOn
+  | Close
+  | Tell (MoveTells) (u64)
+MoveTells
+  | Stayed
+  | Left
+  | Twice
+MovePage
+  of: MoveTells
+  from: u64
+  clips: Vec<(ClipId, String)>
+MoveWay
+  from: String
+  to: MoveTo
+  deletes: bool
+MoveTo
+  | Storage (String)
+  | ThisPc
+  | Folder (String)
+MoveState
+  way: MoveWay
+  clips: u64
+  bytes: u64
+  done: u64
+  done_bytes: u64
+  rate?: u64
+  left_s?: Option<u64>
+  took_s?: Option<u64>
+  under_way?: Vec<ClipUnderWay>
+  failed?: u64
+  why?: Option<String>
+  left_there?: u64
+  why_left?: Option<String>
+  twice?: u64
+  stand: MoveStand
+  waits?: Option<String>
+  is_stopping?: bool
+ClipUnderWay
+  clip: ClipId
+  bytes: u64
+  done: u64
+MoveStand
+  | Goes
+  | Holds (String)
+  | Stopped
+  | Ended
 
 == op
 Question

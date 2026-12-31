@@ -51,6 +51,16 @@
 //! A resumed upload reads the parts that are at the target already once more and holds them against
 //! the sums they went with: a file whose length and time are the same may still be another one.
 //!
+//! # From another target
+//! A video that is not on this PC goes up right from a copy of it elsewhere ([`Transfer::reading`],
+//! `super::stored`), through the same journal and the same parts. The copy names its object, so nothing
+//! has to be read again when the upload goes on.
+//!
+//! # A video that has to be a certain one
+//! Before the object is made, and before one that was made earlier counts, the parts are held against the
+//! sums of the copy the video has to be of ([`Transfer::like`]). The journal names that copy too, so an
+//! upload goes on only for the same one.
+//!
 //! # A stuck upload
 //! A target can refuse the parts of one upload for good while it answers that upload's other calls
 //! and takes the parts of uploads begun later. A B2 upload id names a storage unit (its
@@ -96,29 +106,32 @@
 //! their sums: 2 MiB from an SSD, 32 MiB from a hard disk (`super::file`).
 
 mod book;
+mod bytes;
 mod resume;
 
-use std::io;
+use std::io::Read as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::TargetId;
+use crate::{CloudCopy, TargetId};
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
 use self::book::Book;
+use self::bytes::{Bytes, Unread, held_against};
 use self::resume::{Resuming, Start};
-use super::file::Source;
 use super::small::arrived;
-use super::summing::{Sum, Summing, unread_as};
+use super::stored::{cut_of, holds, holds_piece, room};
+use super::summing::{Sum, Summing};
 use super::{Lane, PartPlan, Transfer, TransferError, spawn};
 use crate::journal::{self, Journal, Opening};
 use crate::pace::Watched;
 use crate::target::{
     ByteRange, ErrorClass, ObjectPlan, Piece, PieceDone, Problem, Proof, RemoteRef, Session,
-    TargetError,
+    TargetError, failure_of,
 };
 use crate::transfer::Backoff;
-use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
+use crate::verify::{FileStamp, Mismatch, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -126,6 +139,7 @@ pub struct FileUpload<'a> {
     /// The clip the file belongs to; the journal names it.
     pub clip: ClipId,
     pub target: &'a TargetId,
+    /// The file, unless its bytes come from another target.
     pub path: &'a Path,
     /// The name the object is to have under the target's root (module doc, Under a name of its own).
     pub name: &'a str,
@@ -195,8 +209,8 @@ impl Uploading<'_, '_> {
     /// Uploads one file (module doc, One file); [`Problem::Taken`] when somebody else took the name
     /// it had chosen.
     pub(super) fn upload_file(&self, upload: &FileUpload<'_>) -> Result<Uploaded, TransferError> {
-        let file = Source::open(upload.path).map_err(TransferError::file(text!("file.open")))?;
-        let stamp = file.stamp().map_err(TransferError::file(text!("file.stamp")))?;
+        let file = Bytes::of(upload, self.stored)?;
+        let stamp = file.stamp()?;
         let mut backoff = self.backoff();
         let (mut run, before) = match self.start(upload, stamp, &mut backoff)? {
             Start::Run(run) => (*run, None),
@@ -211,6 +225,8 @@ impl Uploading<'_, '_> {
         {
             note_stalled(upload, &mut run);
         }
+        // Also of an upload that was finished before: the program may have ended before this look.
+        let sent = sent.and_then(|()| self.like.map_or(Ok(()), |copy| holds(copy, &run.parts)));
         let finished = sent.and_then(|()| {
             before.map_or_else(|| self.finish(upload, stamp, &run, &mut backoff), Ok)
         });
@@ -236,7 +252,16 @@ impl Uploading<'_, '_> {
             journal::remove(upload.journal)
                 .map_err(TransferError::file(text!("file.remove_journal")))?;
         }
-        let plan = PartPlan::cut(stamp.size, self.part_size.as_bytes());
+        let part_size = self.part_size.as_bytes();
+        let plan = match self.like {
+            Some(copy) if copy.size != stamp.size => {
+                return Err(TransferError::OtherVideo(Mismatch::Size));
+            }
+            Some(copy) => {
+                cut_of(copy, part_size).ok_or(TransferError::OtherVideo(Mismatch::Etag))?
+            }
+            None => PartPlan::cut(stamp.size, part_size),
+        };
         let proof = self.proof_of(&plan);
         let free = || self.target.free_name(upload.name);
         let object = self.attempt_on_lane(backoff, text!("call.objects"), free)?;
@@ -249,9 +274,11 @@ impl Uploading<'_, '_> {
             place: self.target.place(),
             name: upload.name.to_owned(),
             object: session.object.clone(),
+            is_once: self.target.is_once(&session.object),
             upload_id: session.upload_id.clone(),
             part_size: plan.part_size().as_bytes(),
             file: stamp,
+            like: self.like.map(CloudCopy::video),
             started: self.pace.clock.wall_now(),
             checksum: upload.checksum,
             proof,
@@ -265,7 +292,13 @@ impl Uploading<'_, '_> {
     /// What proves the parts of `plan`. One piece alone goes with its sums: they cost it little, and
     /// the target refuses it before there is an object.
     fn proof_of(&self, plan: &PartPlan) -> Proof {
-        if plan.is_single() { Proof::Ahead } else { self.target.proof() }
+        match self.stored {
+            Some(stored) => stored.proof(plan, self.target),
+            // The copy it has to be like is known by its `ETag` alone, which takes MD5s.
+            None if self.like.is_some_and(|copy| copy.crc64nvme.is_none()) => Proof::Ahead,
+            None if plan.is_single() => Proof::Ahead,
+            None => self.target.proof(),
+        }
     }
 
     /// Sends the parts the run does not have yet, side by side, and sums up what has to be (module
@@ -273,28 +306,41 @@ impl Uploading<'_, '_> {
     fn send_parts(
         &self,
         upload: &FileUpload<'_>,
-        file: &Source,
+        bytes: &Bytes<'_>,
         stamp: FileStamp,
         run: &mut Run,
     ) -> Result<(), TransferError> {
         let (session, is_resumed) = (&run.session, run.is_resumed);
-        let sending = Sending { file, plan: run.plan, session, proof: run.proof, is_resumed };
+        let is_held = AtomicBool::new(false);
+        let (plan, proof) = (run.plan, run.proof);
+        let sending = Sending { bytes, plan, session, proof, is_resumed, is_held };
         let held: Vec<u32> = run.parts.iter().map(|part| part.number).collect();
         let missing: Vec<u32> =
             (1..=run.plan.count()).filter(|number| !held.contains(number)).collect();
         let is_ahead = run.proof == Proof::Ahead;
-        // First those that wait for their sums.
-        let summed = [if is_ahead { missing.as_slice() } else { &[] }, &held].concat();
-        let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, self.lanes.cap());
-        let is_over = || book.failed();
-        let summing = Summing {
-            source: file,
-            plan: run.plan,
-            is_md5: is_ahead,
-            is_crc: !is_ahead || upload.checksum,
-            is_over: &is_over,
+        // First those that wait for their sums. A copy's parts are not read before they go.
+        let summed = match bytes {
+            Bytes::File(_) => [if is_ahead { missing.as_slice() } else { &[] }, &held].concat(),
+            Bytes::Stored { .. } => Vec::new(),
         };
+        let start = (self.lanes.cap(), self.pace.clock.now());
+        let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, start);
+        let is_over = || book.failed();
         let sums = || {
+            let source = match bytes {
+                Bytes::File(source) => source,
+                Bytes::Stored { copy, .. } if is_ahead => return book.summed(1, copy.sum()),
+                Bytes::Stored { .. } => return,
+            };
+            let summing = Summing {
+                source,
+                plan,
+                is_md5: is_ahead,
+                is_crc: !is_ahead
+                    || upload.checksum
+                    || self.like.is_some_and(|copy| copy.crc64nvme.is_some()),
+                is_over: &is_over,
+            };
             let is_near = |group: &[u32]| group.first().is_some_and(|own| book.waits_for(*own));
             let ended = summing.run(&summed, &is_near, &mut |part, sum| book.summed(part, sum));
             if let Err(error) = ended {
@@ -332,8 +378,7 @@ impl Uploading<'_, '_> {
             });
         }
         book.ended()?;
-        let now = file.stamp().map_err(TransferError::file(text!("file.stamp")))?;
-        if now == stamp { Ok(()) } else { Err(TransferError::FileChanged) }
+        if bytes.stamp()? == stamp { Ok(()) } else { Err(TransferError::FileChanged) }
     }
 
     /// A lane for one more part, unless the upload ended.
@@ -357,11 +402,16 @@ impl Uploading<'_, '_> {
         let Some(range) = sending.plan.part(number) else {
             return book.fail(TransferError::FileChanged);
         };
+        // A whole object is there after a try whose answer was lost.
+        let is_whole = sending.session.upload_id.is_none();
+        // What goes as one piece is an object at once.
+        let like = self.like.filter(|_| is_whole && sending.proof == Proof::Ahead);
+        if let Err(error) = like.map_or(Ok(()), |copy| holds_piece(copy, (range.len, sum))) {
+            return book.fail(error);
+        }
         let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ u64::from(number);
         let mut backoff = Backoff::new(seed);
         let mut unread = None;
-        // A whole object is there after a try whose answer was lost.
-        let is_whole = sending.session.upload_id.is_none();
         let mut may_be_there = sending.is_resumed;
         let sent = self.attempt(&mut backoff, text!("call.part"), || {
             if is_whole
@@ -375,42 +425,92 @@ impl Uploading<'_, '_> {
             sent
         });
         match (sent, unread) {
-            (Ok(done), _) => book.record(done),
-            // A file that does not read says so itself.
-            (Err(_), Some(error)) => book.fail(unread_as(error)),
-            (Err(error), None) => book.fail(error),
+            (Ok(done), _) => book.record(done, self.pace.clock.now()),
+            // What does not read says so itself, unless the upload was stopped.
+            (Err(error), Some(unread)) if !matches!(error, TransferError::Stopped) => {
+                book.fail(unread.into());
+            }
+            (Err(error), _) => book.fail(error),
         }
     }
 
-    /// One try of a part; with it why the file could not be read, if it was that.
+    /// One try of a part; with it why its bytes could not be read, if it was that.
     fn send_once(
         &self,
         sending: &Sending<'_>,
         (number, range): (u32, ByteRange),
         sum: Sum,
-    ) -> (Result<PieceDone, TargetError>, Option<io::Error>) {
-        let ByteRange { start, len } = range;
-        let is_after = sending.proof == Proof::Checksum;
-        let bytes = sending.file.body((start, start + len), is_after);
-        let mut body = Watched::new(bytes, self.pace, self.progress);
+    ) -> (Result<PieceDone, TargetError>, Option<Unread>) {
+        let is_passing = sending.proof == Proof::Passing;
+        if is_passing && sending.is_held.load(Ordering::Relaxed) {
+            return self.send_held(sending, (number, range));
+        }
+        let mut passing = match sending.bytes.part(range, sending.proof == Proof::Checksum) {
+            Ok(passing) => passing,
+            Err(error) => return (Err(error.clone()), Some(Unread::Copy(error))),
+        };
+        let mut body = Watched::new(&mut passing, self.pace, self.progress);
         let Sum { md5, crc64nvme } = sum;
-        let piece = Piece { number, len, md5, crc64nvme, body: &mut body };
+        let piece = Piece { number, len: range.len, md5, crc64nvme, body: &mut body };
         let sent = self.target.send(sending.session, piece);
         let passed = body.passed();
-        let mut bytes = body.into_inner();
-        let sent = sent.and_then(|done| match bytes.crc64nvme() {
-            // What the target says it got is not what went.
-            Some(own) if done.crc64nvme.is_some_and(|came| came != own) => {
-                let why = text!("s3.damaged");
-                Err(TargetError::of_call(Problem::Damaged, text!("call.part"), why))
+        let (own, mut unread) = passing.ended();
+        let is_other_crc = crc64nvme.zip(own.crc64nvme).is_some_and(|(told, own)| told != own);
+        if is_other_crc || md5.zip(own.md5).is_some_and(|(told, own)| told != own) {
+            unread = Some(Unread::Other);
+        }
+        let sent = match (sent, &unread) {
+            // It decides what follows, not what the target made of half a part.
+            (Err(_), Some(Unread::Copy(error))) => Err(error.clone()),
+            (Err(_), Some(Unread::Other)) => {
+                Err(TargetError::new(Problem::Replaced, text!("copy.etag")))
             }
-            Some(own) => Ok(PieceDone { crc64nvme: Some(own), ..done }),
-            None => Ok(done),
-        });
+            (sent, _) => sent.and_then(|done| held_against(done, own)),
+        };
         if sent.is_err() {
             self.progress.take_back(passed);
         }
-        (sent, bytes.failed())
+        match sent {
+            // It may want the MD5 ahead (`super::stored`, Sums).
+            Err(error)
+                if is_passing
+                    && unread.is_none()
+                    && matches!(error.problem, Problem::Rejected | Problem::Unsupported) =>
+            {
+                tracing::info!("A part goes again with its MD5 ahead: {error}");
+                sending.is_held.store(true, Ordering::Relaxed);
+                self.send_held(sending, (number, range))
+            }
+            sent => (sent, unread),
+        }
+    }
+
+    /// The same with the part in memory, so its MD5 goes ahead of it.
+    fn send_held(
+        &self,
+        sending: &Sending<'_>,
+        (number, range): (u32, ByteRange),
+    ) -> (Result<PieceDone, TargetError>, Option<Unread>) {
+        let Some(_room) = room(self.pace.wait, range.len) else {
+            return (Err(TargetError::stopped(text!("call.part"))), None);
+        };
+        let held = sending.bytes.part(range, true).and_then(|mut passing| {
+            let mut held = Vec::with_capacity(usize::try_from(range.len).unwrap_or(0));
+            let read = passing.read_to_end(&mut held);
+            read.map_err(|error| failure_of(text!("call.read"), &error))?;
+            Ok((held, passing.ended().0))
+        });
+        let (held, Sum { md5, crc64nvme }) = match held {
+            Ok(held) => held,
+            Err(error) => return (Err(error.clone()), Some(Unread::Copy(error))),
+        };
+        let mut body = Watched::new(held.as_slice(), self.pace, self.progress);
+        let piece = Piece { number, len: range.len, md5, crc64nvme: None, body: &mut body };
+        let sent = self.target.send(sending.session, piece);
+        if sent.is_err() {
+            self.progress.take_back(body.passed());
+        }
+        (sent.map(|done| PieceDone { crc64nvme, ..done }), None)
     }
 
     /// Makes the object and holds it against what was sent (module doc, One file, step 4).
@@ -502,12 +602,14 @@ impl Uploading<'_, '_> {
 
 /// What the threads of a file's parts send.
 struct Sending<'a> {
-    file: &'a Source,
+    bytes: &'a Bytes<'a>,
     plan: PartPlan,
     session: &'a Session,
     proof: Proof,
     /// As [`Run::is_resumed`].
     is_resumed: bool,
+    /// The target wants the MD5 ahead of a part (`super::stored`, Sums).
+    is_held: AtomicBool,
 }
 
 /// A round that reached the parts landed none (module doc, A stuck upload): the journal
@@ -552,8 +654,12 @@ fn ran_out_of_tries(error: &TransferError) -> bool {
 /// `crate::journal::MAX_AGE` is not resumed, and its upload is aborted then.
 fn gives_up(error: &TransferError) -> bool {
     match error {
-        TransferError::Target(error) => error.class() == ErrorClass::Clip,
-        TransferError::FileChanged | TransferError::WrongCopy(_) => true,
+        TransferError::Target(error) | TransferError::Source(error) => {
+            error.class() == ErrorClass::Clip
+        }
+        TransferError::FileChanged | TransferError::WrongCopy(_) | TransferError::OtherVideo(_) => {
+            true
+        }
         TransferError::File { .. } | TransferError::Stopped => false,
     }
 }

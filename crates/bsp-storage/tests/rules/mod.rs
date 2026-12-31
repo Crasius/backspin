@@ -15,6 +15,7 @@ use bsp_ipc::storage::message::action::{
     BRING_BACK, CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
 };
 use bsp_model::stats::RecorderState;
+use bsp_model::time::TimeSpan;
 use tracing::level_filters::LevelFilter;
 
 use crate::is_open;
@@ -169,8 +170,12 @@ fn net_an_upload_goes_on_after_a_restart_and_one_that_ran_out_starts_over() {
         rig.recorder.heard(&rig.clock);
         rig.until(is_open);
         service.stalls_after(1);
+        service.holds_parts(true);
         rig.app_does(UPLOAD_NOW).unwrap();
         service.until_stalled(2);
+        // The journal is written by the second.
+        rig.clock.advance(TimeSpan::from_secs(1));
+        service.holds_parts(false);
         rig.until_journaled();
         let first = service.videos();
         assert_eq!((first.len(), service.puts()), (1, 3));

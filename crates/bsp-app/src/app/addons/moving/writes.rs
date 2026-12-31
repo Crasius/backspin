@@ -1,8 +1,8 @@
-//! The library's and the editor's writes next to a clip, with the clip a move has on its way left
-//! alone ([`Guarded`]), and the next one: it is not renamed or deleted, because an add-on fetches its video to the
-//! path it has now, or uploads it from there. The writes run on workers, so the app tells them
-//! which clip that is ([`Held`]). Every other write goes through: a sidecar's change does not
-//! disturb a move, and a cut makes a new video, which goes up as one.
+//! The library's and the editor's writes next to a clip, with the clips a move has on their way left
+//! alone ([`Guarded`]): none of them is renamed or deleted, because its video may go up from the path it
+//! has now. The writes run on workers, so the app tells them which clips those are ([`Held`]). Every
+//! other write goes through: a sidecar's change does not disturb a move, and a cut makes a new video,
+//! which goes up as one.
 
 use std::io;
 use std::path::Path;
@@ -23,7 +23,7 @@ use crate::app::parts::Parts;
 /// Why a clip on its way stays as it is.
 pub const MOVING: Text = text!("moves.busy");
 
-/// The clips a move has on their way, two at most, for every thread.
+/// The clips a move has on their way, for every thread.
 #[derive(Clone, Default)]
 pub struct Held(Arc<Mutex<Vec<ClipId>>>);
 
@@ -42,9 +42,14 @@ impl Held {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = clips;
     }
 
+    /// Whether `clip` is one of them.
+    pub fn has(&self, clip: ClipId) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).contains(&clip)
+    }
+
     /// The refusal for a write that `clip` does not take now.
     fn check(&self, clip: ClipId) -> io::Result<()> {
-        if self.0.lock().unwrap_or_else(PoisonError::into_inner).contains(&clip) {
+        if self.has(clip) {
             return Err(io::Error::new(io::ErrorKind::ResourceBusy, MOVING.get()));
         }
         Ok(())

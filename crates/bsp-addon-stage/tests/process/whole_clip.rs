@@ -102,11 +102,11 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     let begun = begun_of(&rig);
     let running = sending(&rig);
     // The sidecar of clip 1; the picture, the track and the sidecar of clip 2. What they replace
-    // goes once the copy names the new ones. A call counts before it is answered, so the sidecar of
-    // clip 1 has to be there itself.
+    // goes once the copy names the new ones. A call counts before it is answered, so the first sidecar
+    // of clip 1 has to be gone too.
     rig.service.until("what changed is up", |state| {
-        let is_up = names(state).contains_key(&label("json")) && begun_in(state) - begun >= 4;
-        is_up && state.objects.len() == 8 && state.uploads.is_empty()
+        let is_up = begun_in(state) - begun >= 4 && state.uploads.is_empty();
+        is_up && state.objects.len() == 8 && !state.objects.contains_key(&first.beside["json"])
     });
     running.stop();
     assert_eq!(names(&rig.service.now()).get(&label("json")), Some(&1));
@@ -208,7 +208,7 @@ fn net_a_look_leaves_what_is_just_sent_from_here_to_its_upload() {
     assert!(named.iter().all(|object| rig.service.now().objects.contains_key(object)));
     assert_ne!(copy.beside["json"], first.beside["json"]);
     let entry = library::read_entry(&video).expect(OWN);
-    assert_eq!(behind(&entry, &copy, true), [], "the copy says what was sent");
+    assert_eq!(behind(&entry, &copy, true), [""; 0], "the copy says what was sent");
 }
 
 /// Regression: input data the user removed stayed in the cloud, and the next look there brought it

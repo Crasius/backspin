@@ -18,15 +18,23 @@
 //! - A video here that is not the copy's any more, or whose copy is gone, takes its files along when it goes
 //!   up itself.
 //!
+//! # Which version sent a sidecar
+//! Versions up to 0.7.3 sent it once, with the video, and never again whatever the user changed. A sidecar
+//! at a place with a version before [`SENT_AGAIN`] is therefore the one the clip had when it went there, and
+//! what the user gave the clip since is newer. From [`SENT_AGAIN`] on a sidecar follows every change, so one
+//! that this PC does not know may be newer than what is here. That holds because everything this version
+//! sends says its own version ([`bsp_store::library::of_today`]), also where the file on the disk still says
+//! an older one.
+//!
 //! # Labels
 //! A target that names objects by itself takes a name as a label, and two uploads may have the
 //! same. What goes beside a video names that video in it ([`label`], [`video_of`]), or it could be the
 //! other one's. Up to 0.7.3 only what went later did.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use bsp_model::clip::Sidecar;
-use bsp_store::library::{ClipEntry, input, picture};
+use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
+use bsp_store::library::{ClipEntry, input};
 
 use crate::CloudCopy;
 use crate::verify::Crc64Nvme;
@@ -37,6 +45,11 @@ pub const PICTURE: &str = "jpg";
 pub const INPUT: &str = input::EXTENSION;
 /// The sidecar's. It is sent last: one that is there says that the clip beside it is whole.
 pub const SIDECAR: &str = "json";
+/// The first version of a sidecar whose builds send it again when it changes (module doc, Which version sent
+/// a sidecar).
+pub const SENT_AGAIN: u32 = 8;
+const _: () =
+    assert!(SIDECAR_VERSION >= SENT_AGAIN, "what goes from here says that it is sent again");
 
 /// What of `sidecar` a target has, as a number to compare (module doc).
 pub fn digest(sidecar: &Sidecar) -> u64 {
@@ -56,28 +69,31 @@ pub fn digest_of(json: &[u8]) -> Option<u64> {
     serde_json::from_slice(json).ok().map(|sidecar| digest(&sidecar))
 }
 
+/// The files beside a video in the order they are sent.
+pub const BESIDE: [&str; 3] = [PICTURE, INPUT, SIDECAR];
+
+/// What the clip of `entry` has of the file with this `extension` beside its video, as a copy records it once
+/// it went ([`CloudCopy::sent`]); `None` when it has none.
+pub fn mark(entry: &ClipEntry, extension: &str) -> Option<u64> {
+    match extension {
+        SIDECAR => Some(digest(&entry.sidecar)),
+        INPUT if entry.sidecar.input_removed => None,
+        extension => len_of(&entry.video_path.with_extension(extension)),
+    }
+}
+
 /// The files of `entry` that changed since `copy` took them, in the order they are sent, by their
 /// extension; `is_here` while its video is on this PC (module doc).
-pub fn behind(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Vec<(&'static str, PathBuf)> {
+pub fn behind(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Vec<&'static str> {
     if is_here && (copy.objects.gone || !copy.matches_video(entry.size, entry.modified)) {
         return Vec::new();
     }
-    let sent = |extension: &str| copy.sent.get(extension).copied();
-    let files = [
-        (PICTURE, picture::picture_path(&entry.video_path)),
-        (INPUT, input::input_path(&entry.video_path)),
-    ];
-    let removed = entry.sidecar.input_removed;
-    let mut behind: Vec<_> = files
-        .into_iter()
-        .filter(|(extension, _)| !(removed && *extension == INPUT))
-        .filter(|(extension, path)| len_of(path).is_some_and(|len| sent(extension) != Some(len)))
-        .collect();
-    // Without a proof of the video none lies there (`crate::transfer`).
-    if copy.verified && sent(SIDECAR) != Some(digest(&entry.sidecar)) {
-        behind.push((SIDECAR, entry.sidecar_path.clone()));
-    }
-    behind
+    let has_changed = |extension: &&str| {
+        // Without a proof of the video no sidecar lies there (`crate::transfer`).
+        (copy.verified || *extension != SIDECAR)
+            && mark(entry, extension).is_some_and(|own| copy.sent.get(*extension) != Some(&own))
+    };
+    BESIDE.into_iter().filter(has_changed).collect()
 }
 
 /// Whether the place of `copy` still has the input track that was removed from the clip of `entry`

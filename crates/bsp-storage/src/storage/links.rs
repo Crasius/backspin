@@ -66,9 +66,27 @@ use self::quality::{
 };
 use super::DrawsLayers;
 use super::place::Way;
+use crate::beside::StaysInUse;
 use crate::copies::hands::{FilmStrip, Hands};
 use crate::copies::sends::Upload;
 use crate::export::{Exporter, NotMade, export};
+
+/// Which objects at the place of `way` stay when a file goes in their place: a clip that gets another picture
+/// leaves the one a link shows, which exists for that link alone from then on.
+pub(super) fn stays_in_use(way: &Way, files: &Arc<LinkFiles>) -> Arc<StaysInUse> {
+    let (keeps, place) = {
+        let standing = way.standing();
+        (standing.said.keeps.clone(), standing.target_id())
+    };
+    let files = Arc::clone(files);
+    Arc::new(move |object| {
+        let is_kept = keeps.iter().any(|own| own == object);
+        if is_kept {
+            files.made(&place, object);
+        }
+        is_kept
+    })
+}
 
 /// The pictures of a preview strip and their widest (Backspin Cloud's bounds are 60 and 320).
 const PREVIEWS: u32 = 20;

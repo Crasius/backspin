@@ -135,6 +135,7 @@
   "transfer": {
     "file_changed": "the file changed while it was uploaded",
     "wrong_copy": "the copy on the target is not the file: {why}",
+    "other_video": "the video there is another one: {why}",
     "stopped": "the transfer was stopped",
     "no_object_name": "the clip's file has no folder and name that can name an object"
   },

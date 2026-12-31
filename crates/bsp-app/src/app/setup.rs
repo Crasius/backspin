@@ -26,7 +26,7 @@ use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::codec_test::CodecVerdict;
-use bsp_model::settings::HotkeyAction;
+use bsp_model::settings::{HotkeyAction, RecordingSettings};
 use bsp_store::json_file::JsonLoad;
 use egui::accesskit::Role;
 use egui::{
@@ -142,7 +142,9 @@ enum Asked {
 /// on a first start it sets itself up for the PC (module doc).
 pub fn settings_page(setup: Setup, ui_state: &JsonLoad<UiState>) -> SettingsPage {
     let mut page = SettingsPage::new(setup);
-    if !ui_state.value.setup_seen {
+    // A window closed in the middle begins again, but what was taken or chosen by then stays.
+    let is_untouched = page.settings().recording == RecordingSettings::default();
+    if !ui_state.value.setup_seen && is_untouched {
         recommended::first_start(&mut page);
     }
     if let Some(note) = &ui_state.note {
@@ -237,6 +239,9 @@ fn show_welcome(
         let strip = Rect::from_min_size(pos2(left, top + columns + gap), vec2(width, STRIP));
         show_strip(ui, strip, settings, since);
         room = Rect::from_min_size(pos2(room.left(), top), vec2(room.width(), columns));
+    } else {
+        // The window's own buttons stand over a short window's words.
+        room = room.with_min_y(body.top() + tokens::HEADER_HEIGHT);
     }
     let words =
         Rect::from_min_max(pos2(left, room.top()), pos2(left + WORDS_WIDTH * share, room.bottom()));

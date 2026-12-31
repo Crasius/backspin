@@ -33,22 +33,10 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     let (steps, ready) = (games(true), games(false));
     let width = ui.available_width();
 
-    panel::group_title(ui, t!("setup.one_step"));
-    let tile = tile_width(width, 2, COLUMN_GAP).min(TILE_MOST);
-    let size = vec2(tile, (tile - 2.0) * ART_RATIO + 1.0 + FOOTER + 2.0);
-    let top = ui.cursor().min;
-    for (index, game) in steps.iter().enumerate() {
-        #[expect(clippy::cast_precision_loss, reason = "0 or 1")]
-        let at = pos2(top.x + (index % 2) as f32 * (tile + COLUMN_GAP), top.y);
-        // The page stays: Set up shows on the tile that it is done.
-        let _opens_later = tile_ui(ui, page, game, (Rect::from_min_size(at, size), false), now);
+    if !steps.is_empty() {
+        with_a_step(ui, page, &steps, now);
+        ui.add_space(tokens::SPACE_XL);
     }
-    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(width, size.y)));
-    for game in &steps {
-        launch_option(ui, page, game);
-    }
-
-    ui.add_space(tokens::SPACE_XL);
     panel::group_title(ui, t!("setup.ready"));
     let per_line = (1..=5).rev().find(|n| tile_width(width, *n, SMALL_GAP) >= SMALL_MIN);
     let per_line = per_line.unwrap_or(1);
@@ -65,6 +53,29 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
         end = end.max(place.bottom());
     }
     ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + width, end)));
+}
+
+/// The games that need a step, two in a line, and the launch option of those set up.
+fn with_a_step(ui: &mut Ui, page: &mut SettingsPage, steps: &[GameId], now: f64) {
+    let width = ui.available_width();
+    panel::group_title(ui, t!("setup.one_step"));
+    let tile = tile_width(width, 2, COLUMN_GAP).min(TILE_MOST);
+    let size = vec2(tile, (tile - 2.0) * ART_RATIO + 1.0 + FOOTER + 2.0);
+    let top = ui.cursor().min;
+    let mut end = top.y;
+    for (index, game) in steps.iter().enumerate() {
+        #[expect(clippy::cast_precision_loss, reason = "a handful of tiles")]
+        let (line, column) = ((index / 2) as f32, (index % 2) as f32);
+        let at = top + vec2(column, line) * (size + egui::Vec2::splat(COLUMN_GAP));
+        let place = Rect::from_min_size(at, size);
+        // The page stays: Set up shows on the tile that it is done.
+        let _opens_later = tile_ui(ui, page, game, (place, false), now);
+        end = place.bottom();
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + width, end)));
+    for game in steps {
+        launch_option(ui, page, game);
+    }
 }
 
 /// The step `game` still asks for once it is set up, if any: its launch option.

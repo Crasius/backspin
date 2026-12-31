@@ -192,10 +192,12 @@ fn a_state_file_from_before_it_shows_none_and_general_shows_it_without_a_change(
     let old: UiState = serde_json::from_str(r#"{"details_open":true}"#).unwrap();
     assert!(old.setup_seen);
     let world = World::new("setup-again");
+    world.recorder.set_gpus(card(ALL_WORK, None));
     world.recorder.serve();
     let mut parts = world.parts();
     parts.machine.refresh_hz = Some(60);
     let mut stage = world.start_with(parts);
+    stage.until("the recorder's GPUs", |app| app.settings.gpus().is_some());
     stage.settle();
     assert!(!shows(&stage, SET_UP));
     stage.open(Page::Settings(Section::General));
@@ -435,4 +437,48 @@ fn a_card_that_records_nothing_gets_no_recommendation() {
     assert!(stage.harness.query_by_label_contains("We recommend").is_none());
     assert!(!shows(&stage, "Use recommended"));
     stage.check_frame();
+}
+
+/// Regression: a card without an encoder counted as one nobody knows, and got the values of a guess.
+/// Those a card brings after the setup must not apply what the user has waiting for Apply by then.
+#[test]
+fn a_card_without_an_encoder_changes_nothing_and_a_late_one_applies_nothing_of_the_user() {
+    let mut none = card([None; 3], None);
+    none[0].encode = EncodeSupport::default();
+    let mut stage = first_start_on("setup-no-encoder", none, |_| ());
+    press(&mut stage, SET_UP);
+    assert!(!shows(&stage, "Use recommended"));
+    assert!(stage.harness.query_by_label_contains("We recommend").is_none());
+    press(&mut stage, "Skip");
+    let recording = |stage: &Stage| stage.harness.state().settings.settings().recording;
+    assert_eq!(recording(&stage), Settings::default().recording);
+    stage.open(Page::Settings(Section::Recording));
+    stage.harness.get_by_role_and_label(Role::RadioButton, "120").click();
+    stage.settle();
+    let is_held = |stage: &Stage| ui_settings::quick::is_held(&stage.harness.state().settings);
+    assert!(is_held(&stage), "a game runs");
+    stage.world.recorder.set_gpus(card(ALL_WORK, None));
+    let codec = |app: &crate::app::App| app.settings.settings().recording.codec;
+    stage.until("the values", move |app| codec(app) == VideoCodec::Hevc);
+    assert!(is_held(&stage), "it waits for the user's Apply");
+    assert_eq!(recording(&stage).frame_rate, 120);
+}
+
+/// Regression: a setup closed in the middle took its values anew over what the user had chosen, where
+/// that is the default.
+#[test]
+fn a_setup_closed_in_the_middle_begins_again_and_keeps_what_was_chosen() {
+    let mut stage = first_start("setup-closed");
+    press(&mut stage, SET_UP);
+    let world = stage.into_world();
+    let mut parts = world.parts();
+    let recording = &mut parts.settings.settings.recording;
+    assert_eq!((recording.codec, recording.frame_rate), (VideoCodec::Hevc, 60), "saved so far");
+    recording.frame_rate = Settings::default().recording.frame_rate;
+    parts.ui_state.value.setup_seen = false;
+    let mut again = world.start_with(parts);
+    again.until("the recorder's GPUs", |app| app.settings.gpus().is_some());
+    again.settle();
+    assert!(shows(&again, SET_UP), "it begins again");
+    assert_eq!(again.harness.state().settings.settings().recording.frame_rate, 144);
 }

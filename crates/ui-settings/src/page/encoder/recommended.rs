@@ -315,13 +315,20 @@ pub(crate) fn take_preset(page: &mut SettingsPage, preset: Preset, now: f64) {
     commit(page, changed, now);
 }
 
+/// Whether the card and the drive are known, which the values follow from.
+fn is_known(page: &SettingsPage) -> bool {
+    page.gpus().is_some() && page.ssd.is_known()
+}
+
 /// Takes the values a first start waits for, once what they follow from is known (module doc).
 pub(crate) fn poll(page: &mut SettingsPage, ctx: &egui::Context) {
-    if page.advice.waits == Waits::No || page.gpus().is_none() || !page.ssd.is_known() {
+    if page.advice.waits == Waits::No || !is_known(page) || no_codec(page).is_some() {
         return;
     }
     let tests = super::encoder(page).map_or_default(|encoder| encoder.tests);
     let is_tested = tests.is_complete() && tests.running.is_none();
+    // After the setup, what is held is the user's own and waits for their Apply.
+    let may_apply = page.advice.waits == Waits::ForTests || !page.live.is_held();
     if is_tested || page.advice.waits == Waits::ForCard {
         page.advice.waits = Waits::No;
         // The welcome shows no row, so nothing else asked for the monitor's size yet.
@@ -329,7 +336,7 @@ pub(crate) fn poll(page: &mut SettingsPage, ctx: &egui::Context) {
         let now = ctx.input(|input| input.time);
         take(page, true, now);
         // Nobody has a clip to lose yet, and the setup has no Apply.
-        if page.live.is_held() {
+        if may_apply && page.live.is_held() {
             page.apply_held(now);
         }
     }
@@ -372,16 +379,15 @@ pub fn language(page: &mut SettingsPage, ui: &mut egui::Ui) {
 
 /// Why there is no codec to recommend: the card that records encodes none, or each one failed its test.
 fn no_codec(page: &SettingsPage) -> Option<String> {
-    let encoder = super::encoder(page)?;
-    if encoder.is_all_broken() {
-        return Some(t!("codec_test.none_works").to_owned());
-    }
-    encoder.offered().next().is_none().then(|| super::backend_words(page))
+    page.gpus()?;
+    // A card without an encoder is none here (`fields::gpu_of`).
+    let Some(encoder) = super::encoder(page) else { return Some(super::backend_words(page)) };
+    encoder.is_all_broken().then(|| t!("codec_test.none_works").to_owned())
 }
 
-/// Whether the recording settings are the recommended ones, or nothing can be recommended.
+/// Whether the recording settings are the recommended ones, or nothing can be recommended (yet).
 pub fn is_taken(page: &SettingsPage) -> bool {
-    if no_codec(page).is_some() {
+    if !is_known(page) || no_codec(page).is_some() {
         return true;
     }
     let (wanted, recording) = (of(page), &page.settings().recording);

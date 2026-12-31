@@ -42,6 +42,8 @@ const LIST: Way = 1;
 const PAGE: Way = 2;
 const CHOSEN: Way = 3;
 const CHOSEN_PAGE: Way = 4;
+const TOOL: Way = 5;
+const POPOVER: Way = 6;
 
 #[derive(Default)]
 struct Team<const WAY: Way> {
@@ -72,6 +74,14 @@ impl<const WAY: Way> Team<WAY> {
             }
             CHOSEN => column((self.buttons(), Chosen::new(names[0]).on_change(Self::change))),
             CHOSEN_PAGE => Chosen::new(names[0]).on_change(Self::change).into_view(),
+            TOOL => {
+                let chosen = Chosen::new(names[0]).on_change(Self::change);
+                section("Players", text("The team")).tools(chosen)
+            }
+            POPOVER => {
+                let (is_open, chosen) = (flag("is open").starts_on(), Chosen::new(names[0]));
+                column(button("Player").opens(&is_open, chosen.on_change(Self::change)))
+            }
             _ => self.player(names[0]).into_view(),
         }
     }
@@ -144,4 +154,11 @@ fn a_row_in_the_place_of_another_is_new() {
 fn whom_a_component_hands_the_place_to_is_new_too() {
     is_new(&mut page::<CHOSEN>());
     is_new(&mut page::<CHOSEN_PAGE>());
+}
+
+/// Regression: a tool of a section and what opens over a button were known by their places alone.
+#[test]
+fn who_stands_in_a_tool_or_a_popover_is_new_too() {
+    is_new(&mut page::<TOOL>());
+    is_new(&mut page::<POPOVER>());
 }

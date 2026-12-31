@@ -22,5 +22,14 @@
     "too_large": "Sein Code ist größer als 16 MB: such nach einer neueren Version davon",
     "unknown": "Dieses Backspin kennt seine Signatur nicht: aktualisiere Backspin und installiere es dann neu",
     "wrong": "Seine Beschreibung muss sein Autor beheben: {problem}"
+  },
+  "rests": {
+    "circle": "{is_itself, select, true {es} other {{own}}} und {other} brauchen sich gegenseitig",
+    "line": "Ruht: {lack}",
+    "missing": "{is_itself, select, true {{other} ist nicht installiert} other {{own} braucht {other}, und das ist nicht installiert}}",
+    "new": "{other} {has} ist zu neu, {is_itself, select, true {es} other {{own}}} ist für {from} gemacht",
+    "nobody": "{is_itself, select, true {es braucht} other {{own} braucht}} ein Add-on, das `{interface}` anbietet",
+    "off": "{is_itself, select, true {{other} ist aus} other {{own} braucht {other}, und das ist aus}}",
+    "old": "{other} {has} ist zu alt, {is_itself, select, true {es} other {{own}}} braucht {from}"
   }
 }

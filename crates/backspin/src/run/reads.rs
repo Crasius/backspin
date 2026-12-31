@@ -22,6 +22,7 @@ pub(crate) enum Source {
     Storage,
     Day,
     Guests,
+    Addons,
 }
 
 #[derive(Default)]

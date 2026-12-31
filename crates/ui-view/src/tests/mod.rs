@@ -385,6 +385,27 @@ fn tree() -> Node {
     )
 }
 
+/// Regression: a line with a key was known by that alone, so the name the user began for one player was
+/// given to the next one that the component around it showed.
+#[test]
+fn a_name_that_was_begun_belongs_to_the_line_and_whoever_drew_it() {
+    let profile = |player: &str| {
+        let mut profile = line(player, 10, Vec::new());
+        profile.key = "profile".into();
+        profile.drawn_by = format!("Player={player}");
+        node(Kind::Column, vec![profile])
+    };
+    let mut harness = bench(profile("Ana"));
+    harness.get_by_label("Ana").focus();
+    harness.run();
+    press(&mut harness, Key::F2);
+    write(&mut harness, "Anabel");
+    assert_eq!(harness.get_by_label("Name").value().as_deref(), Some("Anabel"));
+    answers(&mut harness, profile("Ben"));
+    assert!(harness.query_by_label("Ben").is_some());
+    assert!(harness.query_by_label("Name").is_none(), "nobody began a name for Ben");
+}
+
 fn press(harness: &mut Harness<'_, Bench>, key: Key) {
     harness.key_press(key);
     harness.run();

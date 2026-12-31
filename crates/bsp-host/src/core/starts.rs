@@ -42,7 +42,7 @@ const FAULTS_IN: TimeSpan = TimeSpan::from_secs(600);
 impl Core {
     pub(super) fn start_background(&mut self) {
         let works = |own: &Own| own.package.setup.works_in_background;
-        let all = self.addons.iter().filter(|(id, own)| works(own) && self.is_on(id));
+        let all = self.addons.iter().filter(|(id, own)| works(own) && self.works(id));
         let ids: Vec<String> = all.map(|(id, _)| id.clone()).collect();
         for id in ids {
             self.start(&id);
@@ -61,14 +61,14 @@ impl Core {
         }
     }
 
-    /// Its mail, once it runs; `None` for one that is off, paused, or has no code.
+    /// Its mail, once it runs; `None` for one that is off, paused, lacks something, or has no code.
     pub(super) fn start(&mut self, id: &str) -> Option<Arc<Mail>> {
-        let is_on = self.is_on(id);
+        let works = self.works(id);
         let own = self.addons.get(id)?;
         if let Some(up) = &own.up {
             return Some(Arc::clone(&up.mail));
         }
-        if !is_on || !own.package.has_code || matches!(own.condition, Condition::Paused(_)) {
+        if !works || !own.package.has_code || matches!(own.condition, Condition::Paused(_)) {
             return None;
         }
         // Before it runs: what it shows goes straight to the window, and once it is up nobody hears

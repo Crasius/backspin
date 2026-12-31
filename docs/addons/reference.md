@@ -164,6 +164,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `app::now() -> Time` | What time it is. |
 | `app::running_game() -> Option<String>` | The game that runs, by its id; the one in front when several do. |
 | `app::running_games() -> Vec<GameRun>` | Every game that runs, the one in front first. |
+| `app::has(addon: &str) -> bool` | Whether another add-on, by its id, works here in a version this one was made for. |
 | `app::run_of(game: &str) -> Option<GameRun>` | The run of `game`, while it runs. |
 
 ## Clips
@@ -1207,7 +1208,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, what it gives to a point this one reads, clips it changed. |
 | `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
 | `.setup() -> Setup` | What `setup` says. |
-| `TestApp::component(component: impl Component) -> Shown<'static, Nobody>` | Opens one component alone, in an app of its own. |
+| `TestApp::component(mut component: impl Component) -> Shown<'static, Nobody>` | Opens one component alone, in an app of its own. |
 | `.replaced(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on shows instead of an area (`app.replace(..)`), about a clip where it is an area of the player. |
 | `.wrapped(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts around an area (`app.wrap(..)`). |
 | `.beside(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.beside(..)`). |
@@ -1226,6 +1227,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a group (`Group::of`) says those of its entries. |
 | `.pick_in_group(game: &str, key: &str, label: &str)` | Picks an entry from the menu of a group on the wall. |
 | `.use_tool(title: &str, filter: WallFilter, clips: impl IntoIterator<Item = ClipId>)` | Uses a button above the wall while it shows these clips, narrowed so. |
+| `.has_addon(addon: &str, version: &str)` | Another add-on works in the app from now on, in this version. |
+| `.loses_addon(addon: &str)` | The other add-on is off or uninstalled from now on. |
 | `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |
 | `.saves_clip(mut clip: Clip) -> ClipId` | The recorder saves a clip: it carries what the game says now, and the add-on hears of it. |
 | `.described(described: Described)` | The words of the clips' moments and sessions (`crate::clips::described`); a kind that is not among them reads as its moments do. |

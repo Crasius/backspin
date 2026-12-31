@@ -32,7 +32,7 @@ use crate::kind::item;
 use crate::paint::Seen;
 use crate::probe::Probe;
 use crate::stage::Stage;
-use crate::view::{ByNode, View, address, child_id, is_control};
+use crate::view::{ByNode, View, address, child_id, is_control, root_id, tool_id};
 
 /// What is around a view in this frame, as far as only the painter knows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -206,6 +206,8 @@ pub(crate) struct Alive<'d> {
 
 /// Beside the id of a node: what is in the hand in place of it.
 const IN_HAND: &str = "in the hand";
+/// The same for what opens over a node.
+pub(crate) const ABOVE: &str = "above";
 
 /// Whether a look says something only this part of the core knows.
 fn is_said(look: &Look) -> bool {
@@ -278,16 +280,16 @@ impl<'d> Alive<'d> {
             self.enter(child, child_id((node, id), child, at), around);
         }
         for (at, tool) in node.tools.iter().enumerate() {
-            self.enter(tool, id.with(("tool", at)), around);
+            self.enter(tool, tool_id(id, tool, at), around);
         }
         if let Kind::Drawing(Drawing { shapes, .. }) = &node.kind {
             self.parts(shapes, id.with("parts"), (around, &node.source));
         }
         if let Some(above) = &look.above {
-            self.enter(&above.node, id.with("above"), around);
+            self.enter(&above.node, root_id(id.with(ABOVE), &above.node), around);
         }
         if let Some(own) = &look.drags_as {
-            self.enter(own, id.with(IN_HAND), around);
+            self.enter(own, root_id(id.with(IN_HAND), own), around);
         }
     }
 
@@ -336,7 +338,7 @@ impl<'d> Alive<'d> {
         self.entries.iter().find_map(|own| {
             let look = own.what.look();
             let node = look.drags_as.as_deref().filter(|_| look.drags.as_deref() == Some(item))?;
-            Some((node, own.id.with(IN_HAND)))
+            Some((node, root_id(own.id.with(IN_HAND), node)))
         })
     }
 

@@ -55,7 +55,7 @@ struct Game {
 impl Addon for Game {
     fn setup(app: &mut Setup<Self>) {
         app.command("End", Self::end);
-        app.needs::<Count>();
+        app.needs_interface::<Count>();
     }
 }
 

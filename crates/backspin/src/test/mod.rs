@@ -246,6 +246,8 @@ impl<T: Addon> TestApp<T> {
     /// are quiet: events the other listens to, calls of what it provides, what it gives to a point
     /// this one reads, clips it changed.
     pub fn meet<U: Addon>(&mut self, other: &mut TestApp<U>) {
+        self.meets(&other.id);
+        other.meets(&self.id);
         while self.hand_to(other) | other.hand_to(self) {}
     }
 
@@ -338,6 +340,7 @@ impl<T: Addon> TestApp<T> {
         own.library.may.replace(wishes.collect());
         let problems = own.setup.problems();
         assert!(problems.is_empty(), "`setup` cannot be like this: {}", problems.join("; "));
+        own.library.takes_in(id, &own.setup);
         own.library.world.provided.borrow_mut().extend(own.setup.provides.iter().cloned());
         own.tell(ToAddon::Changed(Changed::Language));
         own

@@ -10,8 +10,13 @@
 //!
 //! By the whole name the add-on knows a component again when the view is drawn anew. The app draws the
 //! components in each other and needs only the step from one to the next ([`Name::step`]).
+//!
+//! **No two things have one name.** Each kind of step begins with a sign of its own ([`Step`]), and no
+//! word of an author has a `/` in it by then ([`word`]).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::panic::Location;
 
 use crate::run::with;
@@ -36,6 +41,43 @@ pub(super) struct Here {
     scopes: String,
     /// How many components are around.
     depth: i32,
+}
+
+/// A step on the way to something in a view, with a `/` behind it.
+pub(crate) enum Step<'a> {
+    /// A row of an [`each`](crate::view::each), by its id.
+    Row(&'a str),
+    /// A [`list`](crate::view::list), by its key.
+    List(&'a str),
+    /// A row of a list: by its key, or else its number.
+    Keyed(&'a str),
+    Numbered(usize),
+    /// A [`scope`](crate::view::scope).
+    Scope(&'a str),
+    /// So many components further out.
+    FurtherOut(i32),
+}
+
+impl fmt::Display for Step<'_> {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Row(id) => write!(to, "-{}/", word(id)),
+            Self::List(key) => write!(to, "|{}/", word(key)),
+            Self::Keyed(key) => write!(to, "={}/", word(key)),
+            Self::Numbered(at) => write!(to, "{at}/"),
+            Self::Scope(id) => write!(to, "@{}/", word(id)),
+            Self::FurtherOut(count) => write!(to, "^{count}/"),
+        }
+    }
+}
+
+/// What an author wrote, as a part of a name: without the `/` that parts the steps.
+pub(super) fn word(said: &str) -> Cow<'_, str> {
+    if said.contains(['/', '~']) {
+        Cow::Owned(said.replace('~', "~0").replace('/', "~1"))
+    } else {
+        Cow::Borrowed(said)
+    }
 }
 
 /// Where a component was made.
@@ -74,7 +116,7 @@ impl Names {
 
 /// The whole name of a value that is made here and called so.
 pub(crate) fn name_here(name: &str) -> String {
-    with(|own| format!("{}{name}", own.names.borrow().here.room))
+    with(|own| format!("{}{}", own.names.borrow().here.room, word(name)))
 }
 
 pub(super) fn origin() -> Origin {
@@ -90,7 +132,7 @@ pub(super) fn name_of(origin: &Origin, name: &str) -> Name {
         let Here { room, begins, depth, .. } = &own.names.borrow().here;
         let further_out = match depth - origin.depth {
             0 => String::new(),
-            count => format!("^{count}/"),
+            count => Step::FurtherOut(count).to_string(),
         };
         let whole = format!("{room}{further_out}{}{name}", origin.scopes);
         Name { whole, begins: *begins }
@@ -109,34 +151,25 @@ pub(super) fn number_of(line: &'static Location<'static>) -> usize {
 /// Runs `make` in the scope `id`, which nothing that is sent knows of: what is made in it says so
 /// itself.
 pub(crate) fn scoped<R>(id: &str, make: impl FnOnce() -> R) -> R {
+    let step = Step::Scope(id).to_string();
     let before = with(|own| {
         let scopes = &mut own.names.borrow_mut().here.scopes;
         let before = scopes.len();
-        push(scopes, id);
+        scopes.push_str(&step);
         before
     });
-    let answer = in_row(id, make);
+    let answer = in_step(&step, make);
     with(|own| own.names.borrow_mut().here.scopes.truncate(before));
     answer
 }
 
-/// Runs `make` for a row that is called `id`. The view it makes has to say so where it is sent
+/// Runs `make` in a [`Step`] of the view, such as a row. What it makes has to say so where it is sent
 /// ([`go_to_row`]), since what stands in the row may have been made elsewhere.
-pub(crate) fn in_row<R>(id: &str, make: impl FnOnce() -> R) -> R {
-    let before = with(|own| {
-        let room = &mut own.names.borrow_mut().here.room;
-        let before = room.len();
-        push(room, id);
-        before
-    });
+pub(crate) fn in_step<R>(step: &str, make: impl FnOnce() -> R) -> R {
+    let before = go_to_row(step);
     let answer = make();
     leave_row(before);
     answer
-}
-
-fn push(room: &mut String, id: &str) {
-    room.push_str(id);
-    room.push('/');
 }
 
 /// Runs `work` as if it stood in no component. What a [`Memo`](crate::Memo) holds is made by whoever

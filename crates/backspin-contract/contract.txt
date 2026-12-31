@@ -414,6 +414,7 @@ AddonState
   folder?: String
   is_on?: bool
   condition?: Condition
+  rests?: Option<Rests>
   refused?: Vec<Permission>
   hidden?: Vec<String>
   settings?: Blob
@@ -466,6 +467,7 @@ Changed
   | Day
   | Storage
   | Guests
+  | Addons
   | Newer (and whatever is newer)
 FromAddon
   | Setup contract: u32 setup: Box<Setup>
@@ -559,6 +561,7 @@ Question
   | Described
   | OnWall wall: u64 first: u32 count: u32
   | Guests (String)
+  | Has (String)
 Answer
   | Now (Time)
   | Offset (i32)
@@ -576,6 +579,7 @@ Answer
   | Described (Box<Described>)
   | OnWall (Vec<Option<Clip>>)
   | Guests (Vec<Guest>)
+  | Has (bool)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -743,6 +747,8 @@ Setup
   listens?: Vec<String>
   provides?: Vec<String>
   needs?: Vec<String>
+  needs_addons?: Vec<Other>
+  goes_with?: Vec<Other>
   settings?: Vec<Setting>
   regions?: Vec<String>
   works_in_background?: bool
@@ -764,6 +770,23 @@ Opens
   | Port (Option<u16>)
   | Reads (String)
   | Writes (String)
+Other
+  addon?: String
+  name?: String
+  from?: String
+  why?: String
+Rests
+  addon?: String
+  name?: String
+  lack?: Lack
+Lack
+  | Missing (Other)
+  | Off (Other)
+  | Old (Other) (String)
+  | New (Other) (String)
+  | Circle (Other)
+  | Unprovided interface: String by: Vec<String>
+  | Newer (and whatever is newer)
 Entered = BTreeMap<String, String>
 Wish
   permission: Permission

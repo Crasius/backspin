@@ -103,6 +103,8 @@ pub struct Inside {
     lists: Option<Listed>,
     /// What says how others in it stand to each other ([`arrange`]).
     arranges: Option<arrange::Arranging>,
+    /// Which list it is.
+    list: Option<run::List>,
     /// It is what this one draws, once it is sent; the rest is what whoever uses it said of it.
     component: Option<run::Described>,
     /// The rows it stands in, each with a `/` behind it: those of an [`each`] or a [`list`] around it.
@@ -152,6 +154,7 @@ impl<V> View<V> {
             handlers: Vec::new(),
             lists: None,
             arranges: None,
+            list: None,
             component: None,
             rows: String::new(),
             made: Location::caller(),

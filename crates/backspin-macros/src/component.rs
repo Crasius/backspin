@@ -57,6 +57,13 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
     let (names, kinds): (Vec<_>, Vec<_>) = states.iter().map(|own| (&own.name, &own.kind)).unzip();
     let places = (0..names.len()).map(syn::Index::from);
     let memos = states.iter().filter(|own| matches!(own.role, Role::Memo)).map(|own| &own.name);
+    let put_away = states.iter().map(|Part { name, role, .. }| {
+        if matches!(role, Role::Memo) {
+            quote! { ::core::default::Default::default() }
+        } else {
+            quote! { ::core::clone::Clone::clone(&self.#name) }
+        }
+    });
     Ok(quote! {
         #input
 
@@ -92,6 +99,10 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
                 (#(::core::clone::Clone::clone(&self.#names),)*)
             }
 
+            fn states_to_put_away(&self) -> Self::States {
+                (#(#put_away,)*)
+            }
+
             fn go_on_with(&mut self, states: &Self::States) {
                 #(self.#names = ::core::clone::Clone::clone(&states.#places);)*
             }
@@ -100,8 +111,8 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
                 #(#begun)*
             }
 
-            fn forget_memos(&self) {
-                #(self.#memos.forget();)*
+            fn retire_memos(&self) {
+                #(self.#memos.retire();)*
             }
 
             #another

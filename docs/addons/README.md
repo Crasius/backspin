@@ -8,6 +8,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 | [places.md](places.md) | Where an add-on can add something, with the line that does it |
 | [regions.md](regions.md) | How you add to a part of Backspin itself, wrap it or show it your own way, and how others add to yours |
 | [views.md](views.md) | How a view is built, and why it is always up to date |
+| [components.md](components.md) | Parts of a view that you use again: a function, or a component with inputs, outputs and a state |
 | [design.md](design.md) | Your own look: states such as hover, motion, layout, every kind of click, controls and drawings of your own |
 | [reference.md](reference.md) | What a `Clip`, a `Heading`, an error and the others hold, and the names of the icons |
 | [games.md](games.md) | What each game writes on its clips, and how you read it |
@@ -17,18 +18,25 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 
 ## Your first add-on
 
-You need Rust ([rustup.rs](https://rustup.rs)). In this repository the tool is `addons\backspin.cmd`; anywhere else `cargo install --git https://github.com/Crasius/backspin backspin-tool` makes it `cargo backspin`.
+You need Rust ([rustup.rs](https://rustup.rs)). Two commands set it up for add-ons; the second builds the tool and takes a few minutes:
 
 ```
-cd addons
-.\backspin.cmd new clip-goal page
-.\backspin.cmd test clip-goal
-.\backspin.cmd dev clip-goal
+rustup target add wasm32-wasip1
+cargo install --git https://github.com/Crasius/backspin backspin-tool
 ```
 
-The first call builds the tool, which takes a few minutes once.
+Then, in any folder:
 
-Backspin now has a page `Clip goal`. Leave `dev` running, open `addons/clip-goal/src/lib.rs`, change something in it and save: the page changes a moment later. Its words are in `locales/en.json`, and a changed word shows as fast.
+```
+cargo backspin new clip-goal page
+cd clip-goal
+cargo backspin test
+cargo backspin dev
+```
+
+Backspin now has a page `Clip goal`. Leave `dev` running, open `src/lib.rs`, change something in it and save: the page changes a moment later. Its words are in `locales/en.json`, and a changed word shows as fast.
+
+In Backspin's own repository the tool is there already: `cd addons`, then `.\backspin.cmd dev clip-goal`, with the name of the add-on.
 
 This is all of it:
 
@@ -103,7 +111,7 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 | `backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
 | `backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
 | `backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
-| `backspin check [name..]` | Says what is wrong with it, what it adds, and what of that this Backspin does not show yet. Makes nothing |
+| `backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes nothing |
 | `backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do |
 
 Without a name it is the add-on whose folder you are in.
@@ -144,7 +152,7 @@ clip-goal/
 
 ## What an add-on may do
 
-It runs in a process of its own, apart from the app and the recorder. A view that takes long never holds up a frame, and an add-on that crashes is started again with what it had saved. After three crashes in ten minutes it pauses until the user starts it.
+It runs in a sandbox of its own, in a program apart from the app and the recorder. A view that takes long never holds up a frame, and an add-on that crashes is started again with what it had saved. After three crashes in ten minutes it pauses until the user starts it.
 
 It has no access to the PC beyond what `setup` asks for with a reason the user reads:
 
@@ -154,3 +162,20 @@ app.may(Permission::SendClips, "when you pick Send to Discord");
 ```
 
 A password or a key is a `Secret`: Windows keeps it, and it goes into a request at the moment it is sent. The add-on itself never sees it.
+
+## While Backspin runs
+
+Nothing about an add-on needs a restart. The app stays open and a recording goes on.
+
+| What happens | What it means for yours |
+|---|---|
+| Switched on | It starts with the first thing it is needed for |
+| Switched off | Its views, jobs and requests end at once |
+| Updated, or saved under `backspin dev` | The new version is checked beside the old one and then takes its place. An event the old one had not heard yet reaches the new one |
+| A permission taken back | It holds from that moment on |
+| Crashed | It starts again by itself |
+| Removed | It is gone from the app at once |
+
+What is `Saved`, its settings and its facts outlast all of these, a removal too. What stood in a `State` begins anew.
+
+The one thing that waits is what the recorder looks for on the screen of a game: it reads those rules when it starts ([games.md](games.md)).

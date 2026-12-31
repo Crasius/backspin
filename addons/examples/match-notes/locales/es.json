@@ -3,6 +3,7 @@
     "name": "Notas de partida",
     "description": "Un ejemplo: tus notas sobre una partida, en su línea de tiempo."
   },
+  "needs_timeline": "para mostrar allí tus notas",
   "notes": "Notas",
   "minute": "El minuto del que trata",
   "minutes": "min",

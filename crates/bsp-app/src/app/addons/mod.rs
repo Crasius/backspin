@@ -125,17 +125,19 @@ impl Storage {
 /// on counts as set up.
 pub fn on_disk(paths: &AppPaths, programs: &Path) -> Vec<Storage> {
     let (choices, _) = Choices::load(paths, false);
+    let found = packages::find(paths, programs);
+    let works = packages::working(&found, &choices);
     let storage = |own: &packages::Found| {
         let standing = match (&own.problem, choices.is_on(own)) {
-            (None, true) => Standing::On,
+            _ if works(own) => Standing::On,
             (None, false) => Standing::Off,
-            (Some(_), true) => Standing::Broken,
+            (_, true) => Standing::Broken,
             // Nobody can switch it on: it is no place to pick.
             (Some(_), false) => return None,
         };
         Storage::of(&own.package, standing)
     };
-    packages::find(paths, programs).iter().filter_map(storage).collect()
+    found.iter().filter_map(storage).collect()
 }
 
 /// The shell's storages (module doc).

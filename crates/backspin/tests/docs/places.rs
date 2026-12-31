@@ -40,8 +40,8 @@ impl Addon for Matches {
 
 impl Matches {
     fn matches(&self) -> View {
-        let own = Match { id: 1 };
-        column((title("Matches"), region("match").about(&own.id)))
+        let this_match = Match { id: 1 };
+        column((title("Matches"), region("match").about(&this_match.id)))
     }
 
     fn send(&self, clip: Clip) {
@@ -75,8 +75,8 @@ impl Matches {
     fn panel(&self, clip: &Clip) -> Option<View> {
         let scenario = clip.session("scenario")?;
         let runs = clips::find().game(&clip.game).all();
-        let runs = runs.iter().filter(|own| own.session("scenario") == Some(scenario));
-        Some(column((heading(scenario), clip_grid(runs.map(|own| own.id)))))
+        let runs = runs.iter().filter(|run| run.session("scenario") == Some(scenario));
+        Some(column((heading(scenario), clip_grid(runs.map(|run| run.id)))))
     }
 
     fn best(&self) -> Vec<ClipId> {
@@ -130,9 +130,9 @@ mod league {
         }
     }
 
-    fn page(own: &Match) -> impl IntoView {
+    fn page(this_match: &Match) -> impl IntoView {
         // .. and says in its view what it is about
-        region("match").about(&own.id)
+        region("match").about(&this_match.id)
     }
 }
 
@@ -146,6 +146,7 @@ mod tips {
 
     impl Addon for Tips {
         fn setup(app: &mut Setup<Self>) {
+            app.needs("league-of-legends", "1.2", "to show tips beside each match");
             app.beside("league-of-legends/match", Self::tips);
         }
     }

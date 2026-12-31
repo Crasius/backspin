@@ -536,6 +536,32 @@ fn the_rows_of_a_list_that_is_gone_are_forgotten() {
     assert_eq!(run::ranges(), 0);
 }
 
+/// Regression: a list that was made and left out of the view kept its rows, although the app had
+/// forgotten it.
+#[test]
+fn the_rows_of_a_list_that_is_not_sent_are_forgotten() {
+    #[derive(Default)]
+    struct Scores {
+        is_hidden: State<bool>,
+    }
+    impl Addon for Scores {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("count", "Count", |own: &Self| {
+                let scores = list(300, 20.0, |at| text(at.to_string()));
+                column((!own.is_hidden.get()).then_some(scores))
+            });
+        }
+    }
+    program::begin::<Scores>("scores", std::rc::Rc::new(|question| question.unanswered()));
+    let [(revision, _)] = shown(&show(VIEW))[..] else { panic!("nothing is shown") };
+    let value = Value::Range { first: 100, count: 40 };
+    run::handle(ToAddon::Act { view: VIEW, revision, action: 0, value });
+    assert_eq!(run::ranges(), 1);
+    inject::<Scores>().is_hidden.set(true);
+    run::go_on();
+    assert_eq!(run::ranges(), 0);
+}
+
 /// Regression: a component that was handed on had the whole name of where it was made put behind that of
 /// where it was shown. In each other that doubled the name every time, up to megabytes.
 #[test]

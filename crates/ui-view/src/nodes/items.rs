@@ -17,7 +17,7 @@ mod naming;
 
 use backspin_contract::view::{Kind, Node, On, Value};
 use bsp_i18n::t;
-use bsp_view::{Id, takes_click};
+use bsp_view::{Id, id_of, takes_click, tool_id};
 use egui::accesskit::Role;
 use egui::{Color32, DragAndDrop, EventFilter, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -114,7 +114,7 @@ fn set_open(ui: &Ui, id: Id, is_open: bool) {
 
 /// What the state of a line hangs on (module doc).
 fn line_id(d: &Drawer<'_, '_>, node: &Node, id: Id) -> Id {
-    if node.key.is_empty() { id } else { d.stage.id.with(("line", &node.key)) }
+    if node.key.is_empty() { id } else { id_of(node, d.stage.id.with("lines"), || id) }
 }
 
 /// Puts the keyboard on the line `id` when it is drawn next.
@@ -390,7 +390,7 @@ fn tools<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, line: 
     let mut right = rect.right() - tokens::SPACE_XS;
     let mut is_open = false;
     for (at, tool) in node.tools.iter().enumerate().rev() {
-        let tool_id = id.with(("tool", at));
+        let tool_id = tool_id(id, tool, at);
         let icon = match &tool.kind {
             Kind::Button { label, icon: Some(icon), .. }
             | Kind::Menu { label, icon: Some(icon), .. }

@@ -23,6 +23,7 @@ use bsp_store::packages::{self, proof};
 use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
+use crate::others;
 use crate::pack::{self, Made};
 use crate::project;
 use crate::saves::Saves;
@@ -171,7 +172,7 @@ fn is_in(folder: &Path, package: &str) -> bool {
 fn tell_changes(before: Option<&Setup>, made: &Made) {
     let now = &made.package.setup;
     let gone = before.into_iter().flat_map(|before| pack::gone(before, now));
-    gone.chain(pack::hints(now)).for_each(say);
+    gone.chain(pack::hints(now)).chain(others::hints(&made.package)).for_each(say);
 }
 
 /// What the author sees of what the host says.

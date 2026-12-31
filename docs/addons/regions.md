@@ -51,7 +51,7 @@ Return `None`, and the area is as it was. The same happens while your add-on has
 
 ```rust
 fn after_an_ace(&self, clip: &Clip) -> Option<View> {
-    let is_ace = clip.moments.iter().any(|own| own.is("ace"));
+    let is_ace = clip.moments.iter().any(|moment| moment.is("ace"));
     is_ace.then(|| column((heading("Ace"), original().grow())))
 }
 ```
@@ -61,7 +61,7 @@ fn after_an_ace(&self, clip: &Clip) -> Option<View> {
 Open one in `setup`, and put it into a view. `.about(..)` says what it is about, `.or(..)` what stands there by itself:
 
 ```rust
-region("match").about(&own.id).or(self.scoreboard(own))
+region("match").about(&this_match.id).or(self.scoreboard(this_match))
 ```
 
 Anybody can now add to it, wrap it or replace it, and you do nothing more for that:
@@ -87,7 +87,7 @@ fn bracket(&self, id: MatchId) -> View {
 What add-ons put beside each other stands one below the other. Whoever opens a region says it differently with one line, and the app does the rest at once:
 
 ```rust
-region("match").about(&own.id).arrange(Arrange::Tabs)
+region("match").about(&this_match.id).arrange(Arrange::Tabs)
 ```
 
 | Way | How they stand |
@@ -108,7 +108,7 @@ fn two_columns(&self, parts: &Parts) -> View {
 ```
 
 ```rust
-region("match").about(&own.id).arrange(Self::two_columns)
+region("match").about(&this_match.id).arrange(Self::two_columns)
 ```
 
 - It runs again when an add-on comes or goes, and when a value it reads changes.

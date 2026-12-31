@@ -46,6 +46,30 @@
     "page_off": "Este add-on está desactivado.",
     "page_starting": "Iniciando el add-on…"
   },
+  "others": {
+    "switch_on": "Activar",
+    "switch_it_on": "Activarlo",
+    "switch_on_named": "Activar {name}",
+    "on": "¿Activar {name}?",
+    "off": "¿Desactivar {name}?",
+    "needs": "{is_itself, select, true {Necesita} other {{own} necesita}} {other} {why}.",
+    "needs_any": "{is_itself, select, true {Necesita} other {{own} necesita}} {other} u otro complemento que haga lo mismo.",
+    "lacks": "{name} necesita {other}",
+    "cannot": "{name} aún no puede funcionar",
+    "both": "Activar ambos",
+    "all": "Activar los {count}",
+    "switch_off": "Desactivar",
+    "rest_until": "{count, plural, one {{names} lo necesita y queda en reposo hasta que vuelva a estar activado.} many {{count} complementos lo necesitan y quedan en reposo hasta que vuelva a estar activado: {names}.} other {{count} complementos lo necesitan y quedan en reposo hasta que vuelva a estar activado: {names}.}}",
+    "rest_without": "{count, plural, one {{names} lo necesita y sin él queda en reposo.} many {{count} complementos lo necesitan y sin él quedan en reposo: {names}.} other {{count} complementos lo necesitan y sin él quedan en reposo: {names}.}}",
+    "may": "Qué puede hacer",
+    "kind": {
+      "needs": "Necesita",
+      "goes_with": "Va bien con",
+      "needed_by": "Lo necesita"
+    },
+    "reason": "{name}, {why}.",
+    "reason_missing": "{name}, {why}. No está instalado."
+  },
   "stream": {
     "no_answer": "{name} no respondió.",
     "too_slow": "{name} no abrió el clip a tiempo.",

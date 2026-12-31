@@ -45,12 +45,11 @@ use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
 pub(crate) use components::{
-    Described, Standing, appear, begin_anew, go_to_row, in_row, leave_row, name_here, remembers,
-    scoped, stand, stood,
+    Described, Standing, Step, appear, begin_anew, go_to_row, in_step, leave_row, name_here,
+    remembers, scoped, stand, stood,
 };
 pub(crate) use held::{
-    close_sheet, injected, keep_instance, live, local, only_reads, open_sheet, rows_handler,
-    rows_of,
+    List, close_sheet, injected, keep_instance, live, local, only_reads, open_sheet,
 };
 pub(crate) use notes::{log, misused, misused_outside, out_of_place, say_once, warn_once};
 pub(crate) use owners::{Owned, Owners, nearest, owned, owners};
@@ -82,6 +81,8 @@ pub(crate) trait Program {
     fn gives_to(&self, contribution: &str) -> Option<String>;
     /// Whether `setup` opens the region of this full name.
     fn opens(&self, region: &str) -> bool;
+    /// Whether `setup` says it needs the add-on `id` or goes well with it.
+    fn names(&self, id: &str) -> bool;
     fn draw(&self, contribution: &str) -> Option<Draw>;
     /// Whether these are entries of a clip's menu that depend on the clip.
     fn is_menu(&self, contribution: &str) -> bool;
@@ -139,6 +140,8 @@ pub(crate) struct Runtime {
     /// The values in the app that the view being drawn has named, and the room its names stand in.
     lives: RefCell<Vec<Rc<RefCell<Draft>>>>,
     names: RefCell<components::Names>,
+    /// What went while a view is being drawn, until that is done.
+    gone: RefCell<Vec<components::Gone>>,
     /// The component a place shows, by the place's name, while it is not open.
     put_away: RefCell<BTreeMap<String, components::PutAway>>,
     /// Whose handler runs or whose view is drawn, besides the add-on itself.
@@ -365,6 +368,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Storage => Source::Storage,
         Changed::Day => Source::Day,
         Changed::Guests => Source::Guests,
+        Changed::Addons => Source::Addons,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
         Changed::Newer => return passed_over("a change"),
@@ -440,6 +444,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Storage => Some(Source::Storage),
         Question::Now => Some(Source::Day),
         Question::Guests(_) => Some(Source::Guests),
+        Question::Has(_) => Some(Source::Addons),
         // What was recorded changes only with its clip, and the view is about that.
         Question::Offset(_)
         | Question::Saved(_)
@@ -484,6 +489,11 @@ fn area() -> Option<(String, Stands)> {
 /// Whether the add-on opens the region of this full name to others.
 pub(crate) fn opens(region: &str) -> bool {
     with(|own| own.program.borrow().as_ref().is_some_and(|own| own.opens(region)))
+}
+
+/// Whether the add-on says it needs the add-on `id` or goes well with it.
+pub(crate) fn names(id: &str) -> bool {
+    with(|own| own.program.borrow().as_ref().is_some_and(|own| own.names(id)))
 }
 
 /// A number no other ticket, task or sheet of this add-on has.

@@ -1,7 +1,9 @@
 //! Whose handler runs: a handler remembers whose view it was made in ([`Owners`]). It runs on the
-//! nearest struct it fits, from the component outwards, also after it waited.
+//! nearest struct it fits, from the component outwards, also after it waited. What it starts is that
+//! struct's and not of the component whose view it was made in ([`home`]): a dialog's work goes on when the
+//! step whose button started it makes room for the next one.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -50,7 +52,15 @@ impl EndsWith {
     }
 }
 
+/// A view, for what in it belongs to no component and no sheet.
+struct Open;
+
 impl Owners {
+    /// A view that is open, around all that stands in it.
+    pub(super) fn of_view() -> Self {
+        Self::of(Rc::new(Open))
+    }
+
     /// `this`, with nobody around it.
     pub(crate) fn of(this: Rc<dyn Any>) -> Self {
         Self::among(this, None, EndsWith::default())
@@ -90,11 +100,25 @@ pub(crate) fn owned<R>(owners: Option<Owners>, work: impl FnOnce() -> R) -> R {
     result
 }
 
+/// Those for whom something runs, from the innermost outwards.
+fn each() -> impl Iterator<Item = Owners> {
+    std::iter::successors(owners(), |Owners(owner)| owner.around.clone())
+}
+
 /// The nearest `T` of those for whom something runs.
 pub(crate) fn nearest<T: 'static>() -> Option<Rc<T>> {
-    let all = owners();
-    let mut each = std::iter::successors(all.as_ref(), |Owners(owner)| owner.around.as_ref());
-    each.find_map(|Owners(owner)| Rc::clone(&owner.this).downcast().ok())
+    each().find_map(|Owners(owner)| Rc::clone(&owner.this).downcast().ok())
+}
+
+/// For whom a handler of `T` does what it does: the nearest `T` and those around it. What stands nowhere
+/// among them, as the add-on itself, does it for the whole view, and a closure without a value for whose view
+/// it was made in.
+pub(crate) fn home<T: 'static>() -> Option<Owners> {
+    if TypeId::of::<T>() == TypeId::of::<()>() {
+        return owners();
+    }
+    let is_it = |Owners(owner): &Owners| owner.this.is::<T>();
+    each().find(is_it).or_else(|| each().last())
 }
 
 /// Work that goes on for its own `owners`, whoever polls it.

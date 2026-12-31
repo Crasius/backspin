@@ -7,8 +7,9 @@
 //! [`Look::now`]: backspin_contract::view::Look::now
 
 mod eyes;
-mod hands;
+pub(in crate::test) mod hands;
 pub(in crate::test) mod names;
+pub(in crate::test) mod usable;
 
 use std::borrow::Cow;
 

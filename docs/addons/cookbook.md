@@ -246,7 +246,7 @@ impl Sheet for Phone {}
 sheet::open("Send to your phone", Phone::new(clip));
 ```
 
-`sheet::close()` in a handler of the sheet, or in its `run`, closes that sheet and no other, also when one opened the next.
+`sheet::close()` in a handler of the sheet, in its `run`, or in work that one of them spawned closes that sheet and no other, also when one opened the next.
 
 ## Several structs
 

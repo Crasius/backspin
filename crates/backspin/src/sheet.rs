@@ -230,8 +230,9 @@ fn has_surface(node: &Node) -> bool {
     matches!(node.kind, Kind::Surface) || node.children.iter().any(has_surface)
 }
 
-/// Closes the sheet this is called in: from a handler of its view or from its `run`. Another one
-/// that is open below it, or was opened from it, stays. Anywhere else it closes nothing.
+/// Closes the sheet this is called in: from a handler of its view, from its `run`, or from work that one of
+/// them [`spawn`](crate::spawn)ed. Another one that is open below it, or was opened from it, stays. Anywhere
+/// else it closes nothing.
 pub fn close() {
     let id = run::at_work();
     if id.starts_with(SHEET) {

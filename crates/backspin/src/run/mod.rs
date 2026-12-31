@@ -52,7 +52,7 @@ pub(crate) use held::{
     List, close_sheet, injected, keep_instance, live, local, only_reads, open_sheet,
 };
 pub(crate) use notes::{log, misused, misused_outside, out_of_place, say_once, warn_once};
-pub(crate) use owners::{Owned, Owners, ends_with_owner, nearest, owned, owners};
+pub(crate) use owners::{Owned, Owners, ends_with_owner, home, nearest, owned, owners};
 pub(crate) use points::gifts;
 #[cfg(test)]
 use reads::readers;

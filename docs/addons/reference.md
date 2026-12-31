@@ -191,8 +191,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `clips::untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Takes words off clips. |
 | `clips::set_facts(facts: impl IntoIterator<Item = (ClipId, F)>)` | Keeps something about several clips at once, each with its own: one change of the library, not one for every clip. |
 | `clips::facts_of(facts: impl IntoIterator<Item = (ClipId, F)>) -> ClipOp` | The change `set_facts` makes, for `change`. |
-| `clips::change(op: ClipOp).await -> crate::Result` | Changes clips and waits for it, for whoever has more to do when one does not take it than let the app say so. |
-| `clips::delete(clips: Vec<ClipId>).await -> crate::Result` | Moves clips to the bin, after the app asked the user. |
+| `clips::change(op: ClipOp).await -> Result` | Changes clips and waits for it, for whoever has more to do when one does not take it than let the app say so. |
+| `clips::delete(clips: Vec<ClipId>).await -> Result` | Moves clips to the bin, after the app asked the user. |
 
 ## The recorder
 
@@ -239,7 +239,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `sheet::open(title: impl Into<String>, sheet: S)` | Opens a dialog. |
 | `sheet::popup(title: impl Into<String>, sheet: S)` | Opens a small one at what the user just clicked: a list to pick from, one setting. |
 | `sheet::stage(title: impl Into<String>, sheet: S)` | Opens it over all of the app, as the clip viewer opens: its cards are the `surface`s of the view, and a view without one stands on one. |
-| `sheet::close()` | Closes the sheet this is called in: from a handler of its view or from its `run`. |
+| `sheet::close()` | Closes the sheet this is called in: from a handler of its view, from its `run`, or from work that one of them `spawn`ed. |
 
 ## Settings
 
@@ -558,7 +558,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## How words are set: `.letters(..)`
 
-`Letters`: How words are set, beyond their `TextStyle`. What is not said is the style's.
+`Letters`: How words are set, beyond what `text`, `small` or `title` makes of them. What is not said is as there.
 
 | | |
 |---|---|
@@ -566,7 +566,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `weight: Option<u16>` | 400 is plain, 700 bold. |
 | `spacing: Option<f32>` | Between two letters, in shares of their size: `-0.02` for a large head. |
 | `is_slanted: Option<bool>` |  |
-| `face: Option<crate::drawing::Face>` |  |
+| `face: Option<Face>` |  |
 | `most_lines: Option<u16>` | No more lines than these; the last one ends in an ellipsis. |
 | `stands: Option<Align>` | Where a line stands in its room. |
 | `can_be_marked: Option<bool>` | The user can mark and copy them. |
@@ -575,7 +575,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.weight(weight: u16)` | 400 is plain, 700 bold. |
 | `.spacing(spacing: f32)` | Between two letters, in shares of their size. |
 | `.slanted()` |  |
-| `.face(face: crate::drawing::Face)` |  |
+| `.face(face: Face)` |  |
 | `.most_lines(count: u16)` | The last of so many lines ends in an ellipsis. |
 | `.stands(align: Align)` | Where a line stands in its room. |
 | `.markable()` | The user can mark and copy them. |
@@ -619,7 +619,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.line(points: Vec<[f32; 2]>, width: f32, color: impl Into<Color>)` | A line through these points. |
 | `.rect(at: [f32; 2], size: [f32; 2], round: f32, fill: impl Into<Color>)` | A filled rectangle: its top left, its size, how round its corners are. |
 | `.circle(at: [f32; 2], radius: f32, fill: impl Into<Color>)` | A filled circle around `at`. |
-| `.shade(at: [f32; 2], size: [f32; 2], strength: f32)` | Goes dark towards its foot, to `strength` from 0 to 1, so that words stand out on a picture. |
+| `.shade(at: [f32; 2], size: [f32; 2], round: f32, strength: f32)` | Goes dark towards its foot, to `strength` from 0 to 1, so that words stand out on a picture. |
 | `.text(at: [f32; 2], text: impl Into<String>, size: f32, color: impl Into<Color>)` | Words whose top left is `at`. |
 
 ## A colour in it
@@ -662,6 +662,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Shape::Circle { at: [f32; 2], radius: f32, fill: Option<Color>, line: Option<Stroke>, dashes: u8 }` | The same as a circle. |
 | `Shape::Ink { points: Packed<Dot> }` | A smooth line whose width and colour change from point to point: ink, the trail of a mouse. |
 | `Shape::Glow { at: [f32; 2], size: [f32; 2], round: f32, reach: f32, color: Color }` | Light around a rectangle: `color` at its edge, gone `reach` points outside it. |
+| `Shape::Shade { at: [f32; 2], size: [f32; 2], round: f32, strength: f32 }` | Black that begins as nothing and is as strong as `strength` at its foot, from 0 to 1. |
 | `Shape::Blur { at: [f32; 2], size: [f32; 2], round: f32 }` | What lies under the drawing there, the picture, out of focus: frosted glass. |
 | `Shape::Cut { at: [f32; 2], size: [f32; 2], shapes: Vec<Shape> }` | Shapes of which only what lies in a rectangle shows: a glass filled half way. |
 | `Shape::Word { center: [f32; 2], text: String, size: f32, most: f32, color: Color, face: Face, is_bold: bool, is_number: bool }` | What stands on a key or a badge: the middle of its capitals is `center`, and it is drawn smaller when it is wider than `most`. |
@@ -985,7 +986,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.stop()` | Ends the work where it waits; what it holds is dropped, and it says nothing. |
-| `.while_shown()` | The same work, which ends by itself as soon as the dialog or the component whose handler started it is not shown any more. |
+| `.while_shown()` | The same work, which ends by itself as soon as the dialog or the component whose handler started it is not shown any more; what a handler of the add-on itself started, with the view it was started in. |
 
 ## A clip
 
@@ -1169,7 +1170,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.lasts(length: Span)` | How long it goes on. |
 | `.icon(icon: Icon)` |  |
 | `.tone(tone: Tone)` |  |
-| `.detail(view: impl crate::view::IntoView)` | Stands below the preview while the pointer rests on it. |
+| `.detail(view: impl IntoView)` | Stands below the preview while the pointer rests on it. |
 
 ## An entry in a menu: `entry(words, method)`
 
@@ -1177,7 +1178,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `.group(group: Group)` | What it belongs to, so it stands with what is alike in the menu, of other add-ons too: `.group(group::SHARE)` (`mod@crate::group`). |
+| `.group(group: Group)` | What it belongs to, so it stands with what is alike in the menu, of other add-ons too: `.group(group::SHARE)` (`group`). |
 | `.alone(words: impl Into<String>)` | Its words while no other add-on is in its group (`More::alone`). |
 | `.variants(entries: impl IntoIterator<Item = Entry>)` | The other ways to do what the entry does by itself, beside it: the one it runs as is `Entry::checked`. |
 | `.detail(detail: impl Into<String>)` | A quiet word at its end: what it comes to, `1080p60 · 12 MB`. |
@@ -1241,7 +1242,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.group(group: impl Into<String>)` | The heading it stands under. |
 | `.icon(icon: Icon)` |  |
 
-## A part of a board: `board_part(key, words, at, size)`
+## A part of a board: `board_part((key, words), at, size, drawing)`
 
 `BoardPart`: A part of a `Kind::Board`, in the board's units.
 
@@ -1289,8 +1290,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `id: RunId` | This run and no other; the same game started again has another one. |
 | `game: String` |  |
 | `game_name: String` |  |
-| `started: crate::clip::Time` |  |
-| `ended: crate::clip::Time` | Zero while it runs. |
+| `started: Time` |  |
+| `ended: Time` | Zero while it runs. |
 
 ## Colours of your own: `app.theme(..)`
 
@@ -1355,13 +1356,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `Secret::named(name: impl Into<String>)` | The secret of this name. |
 | `.is_set() -> bool` | Whether the user has given it. |
-| `.ask_if_missing().await -> crate::Result` | Asks the user to enter it when it is not set, and goes on once it is; when they close the dialog, the handler ends there. |
+| `.ask_if_missing().await -> Result` | Asks the user to enter it when it is not set, and goes on once it is; when they close the dialog, the handler ends there. |
 | `.forget()` | Forgets it, as when a server no longer knows it: `Secret::ask_if_missing` then asks anew. |
 | `.name() -> String` | The name it is kept under, for a place that takes one: `storage::S3::key`. |
-| `.sign_in(service: SignIn).await -> crate::Result` | Has the user sign in to a service in the browser. |
+| `.sign_in(service: SignIn).await -> Result` | Has the user sign in to a service in the browser. |
 | `.lead_on(page: Option<String>)` | Where the browser goes that waits at the end of a sign-in with `SignIn::leads_on`: a page of the service, or none to say that the user can go back to Backspin. |
 | `.open_again()` | Opens the page of a sign-in that still waits for the browser once more. |
-| `.sign_out().await -> crate::Result` | Ends a sign-in, at the service and here. |
+| `.sign_out().await -> Result` | Ends a sign-in, at the service and here. |
 
 ## Work the user sees and can stop: `jobs::start(title)`
 
@@ -1506,7 +1507,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.gives(about: &P::About) -> P::Value` | What the add-on gives to a point of another one (`app.gives::<MatchMarks>(..)`), about what that says it is about. |
 | `.has_gifts(about: &P::About, gifts: impl IntoIterator<Item = (&'static str, Option<P::Value>)>)` | Other add-ons give to a point this one reads, each by its name; `None` is still on its way. |
 | `.event(event: &impl Event)` |  |
-| `.other(work: impl Future<Output = crate::Result<R>> + 'static) -> crate::Result<R>` | What another add-on does with this one, over an interface it provides. |
+| `.other(work: impl Future<Output = Result<R>> + 'static) -> Result<R>` | What another add-on does with this one, over an interface it provides. |
 | `.game_closes(game: &str)` | A game closes while its last clips are still being written: it runs no more, and that it ended is told at `TestApp::game_ends`. |
 | `.game_ends(game: &str)` | The end of a game is told: of the run that closed before (`TestApp::game_closes`), else of the one that runs, which closes with this. |
 | `.addon(use_it: impl FnOnce(&T) -> R) -> R` | Does something with the add-on itself that no place leads to, or looks at what it holds: `app.addon(\|counter\| counter.count.get())`. |

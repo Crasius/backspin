@@ -1,17 +1,27 @@
 //! What the user does to a view with the pointer, a key, or by waiting.
 
 use backspin_contract::clip::Span;
+use backspin_contract::place::Place;
 use backspin_contract::view::{
-    Behaviour, Button, Effect, Gesture, HandAt, Heard, Keys, Kind, MenuEntry, Need, On, Spot, Value,
+    Behaviour, Button, Effect, Gesture, HandAt, Heard, Keys, Kind, MenuEntry, Need, Node, On, Spot,
+    Value,
 };
 
 use super::eyes::Eyes;
-use super::names::{OrSay, all_for, all_that_do, can, not_there};
+use super::names::{OrSay, all_for, all_that_do, can};
+use super::usable::cannot;
 use super::{Answer, Found, Met, What, answer, hears, is_called, meets};
 use crate::Addon;
 use crate::test::shown::{carries, find_node, is_field, takes_there};
 use crate::test::{InHand, Shown};
 use crate::view::Trigger;
+
+const CLICK: Gesture = Gesture::Click(Button::Left);
+
+/// Whether a click on what is called so does something.
+pub(in crate::test) fn can_be_clicked(tree: &Node, name: &str) -> bool {
+    matches!(meets(tree, name, (&CLICK, Keys::default())), Found::Answers(_))
+}
 
 /// What a key does in a test.
 enum Pressed {
@@ -72,14 +82,25 @@ impl<T: Addon> Shown<'_, T> {
 
     /// The keyboard goes to what is called so. Until then a field that is
     /// [`focused`](crate::view::View::focused) has it as it appears, and nothing without one.
+    ///
+    /// # Panics
+    /// When nothing is called so, or it is disabled.
+    #[track_caller]
     pub fn focuses(&mut self, name: &str) -> &mut Self {
+        let tree = self.usable();
+        let own = named(What::Node(&tree), name);
+        let is_there = own.is_some_and(|own| own.look().disabled_because.is_none());
+        is_there.then_some(()).or_say(|| {
+            let all = all_for(&tree, (&CLICK, Keys::default()));
+            cannot(&tree, name, "is there for the keyboard", all)
+        });
         let eyes = self.eyes();
         (eyes.focused, eyes.types_in) = (Some(name.to_owned()), None);
         self
     }
 
     /// The user presses a key, `page.presses(Key::N)`. As in the app what has the keyboard hears it, then what
-    /// that lies in; while nothing has it, the outermost view of a page does, and the
+    /// that lies in; while nothing has it, the outermost view of a page or of a page of settings does, and the
     /// [`keys`](crate::sheet::Sheet::keys) of a sheet. What is typed into a field is heard by nobody else.
     ///
     /// # Panics
@@ -96,7 +117,8 @@ impl<T: Addon> Shown<'_, T> {
         let keys = Keys { ctrl, shift, alt };
         let has_it = self.eyes().keyboard().map(str::to_owned);
         let is_unnamed = has_it.is_none() && self.eyes().types_in.is_some();
-        let tree = self.tree();
+        let is_page = matches!(self.stands_as().0.place, Place::Page | Place::Settings);
+        let tree = &self.usable();
         let node = has_it.as_deref().and_then(|name| named(What::Node(tree), name));
         let is_typing = is_unnamed || matches!(node, Some(What::Node(own)) if is_field(own));
         if is_typing && is_typed(key, keys) {
@@ -109,8 +131,9 @@ impl<T: Addon> Shown<'_, T> {
             _ => None,
         };
         let is_click = node.is_some_and(|own| {
-            let click = (&Gesture::Click(Button::Left), Keys::default());
-            matches!(key.as_str(), "Enter" | "Space") && !hears(own, hand) && hears(own, click)
+            let click = (&CLICK, Keys::default());
+            let is_pressed = hears(own, click) || !own.look().keeps.is_empty();
+            matches!(key.as_str(), "Enter" | "Space") && !hears(own, hand) && is_pressed
         });
         let own = own.or_else(|| {
             if is_click {
@@ -120,7 +143,7 @@ impl<T: Addon> Shown<'_, T> {
             if let Some(Found::Answers(own)) = around {
                 return Some(Pressed::Entry(own));
             }
-            if hears(What::Node(tree), hand) {
+            if is_page && hears(What::Node(tree), hand) {
                 return answer(&Met { look: &tree.look, on: &tree.on }, hand).map(Pressed::Entry);
             }
             let Kind::Sheet(own) = &tree.kind else { return None };
@@ -128,9 +151,13 @@ impl<T: Addon> Shown<'_, T> {
         });
         let own = own.or_say(|| match &has_it {
             Some(name) => format!("nothing hears the key {key}: `{name}` has the keyboard"),
-            None => format!(
+            None if is_page => format!(
                 "nothing hears the key {key}: nothing has the keyboard, and the outermost view does not hear \
                  it. `.focuses(\"..\")` gives the keyboard to something"
+            ),
+            None => format!(
+                "nothing hears the key {key}: nothing has the keyboard, and only a page hears keys then. \
+                 `.focuses(\"..\")` gives the keyboard to something"
             ),
         });
         match own {
@@ -163,10 +190,11 @@ impl<T: Addon> Shown<'_, T> {
     /// When the one cannot be dragged or the other takes nothing there.
     #[track_caller]
     pub fn drags_over(&mut self, item: &str, spot: Spot, name: &str) -> &mut Self {
-        let own = carries(self.tree(), item).and_then(|own| own.look.carries());
+        let tree = self.usable();
+        let own = carries(&tree, item).and_then(|own| own.look.carries());
         let (first, others) = own.or_say(|| format!("`{item}` cannot be dragged"));
         let keys = std::iter::once(first).chain(others).map(str::to_owned).collect();
-        assert!(takes_there(self.tree(), name, spot).is_some(), "`{name}` takes nothing there");
+        assert!(takes_there(&tree, name, spot).is_some(), "`{name}` takes nothing there");
         self.eyes().held = Some((InHand { item: item.into(), spot, over: name.into() }, keys));
         self
     }
@@ -254,9 +282,15 @@ impl<T: Addon> Shown<'_, T> {
     /// When nothing of that name answers it.
     #[track_caller]
     pub fn by_hand(&mut self, name: &str, trigger: impl Trigger) -> &mut Self {
+        let at = self.hand_over(name);
+        self.by_hand_at(name, trigger, at)
+    }
+
+    /// The hand where the pointer is over what is called so.
+    pub(in crate::test) fn hand_over(&mut self, name: &str) -> HandAt {
         let hovered = self.eyes().hovered.as_ref().filter(|own| own.name == name);
         let part = hovered.and_then(|own| own.at).unwrap_or_default();
-        self.by_hand_at(name, trigger, HandAt { part, ..HandAt::default() })
+        HandAt { part, ..HandAt::default() }
     }
 
     /// [`Shown::by_hand`] with what the handler gets: where, how far, which part of a drag.
@@ -268,20 +302,40 @@ impl<T: Addon> Shown<'_, T> {
         let (what, held) = trigger.into_gesture();
         let [ctrl, shift, alt] = [held.ctrl, held.shift, held.alt].map(|own| own == Need::Yes);
         at.keys = Keys { ctrl, shift, alt };
-        let Found::Answers((action, does)) = meets(self.tree(), name, (&what, at.keys)) else {
-            let all = all_for(self.tree(), (&what, at.keys));
-            panic!("{}", not_there(&format!("nothing called `{name}` {}", can(&what)), all))
+        let before = (&self.usable(), self.revision());
+        self.by_hand_on(before, name, (&what, at))
+    }
+
+    /// The same to what is called so in the usable `tree` of an answer that may be older than the last.
+    #[track_caller]
+    pub(in crate::test) fn by_hand_on(
+        &mut self,
+        (tree, revision): (&Node, u64),
+        name: &str,
+        (what, at): (&Gesture, HandAt),
+    ) -> &mut Self {
+        let Found::Answers((action, does)) = meets(tree, name, (what, at.keys)) else {
+            panic!("{}", cannot(tree, name, &can(what), all_for(tree, (what, at.keys))))
         };
         let eyes = self.eyes();
         let said = eyes.lives.says(&does, eyes.now);
         let heard = eyes.does_by(&does, what.is_press());
         self.hears(heard);
-        let value = if what == Gesture::Hover { Value::Bool(true) } else { Value::Hand(at) };
+        let value = if *what == Gesture::Hover { Value::Bool(true) } else { Value::Hand(at) };
         let value = said.unwrap_or(value);
         match action {
-            Some(action) => self.act(action, value),
+            Some(action) => self.act_on(revision, action, value),
             None => self,
         }
+    }
+
+    /// What is called so and behaves so, or the sentence that nothing does.
+    #[track_caller]
+    fn that_does(&self, name: &str, is_it: fn(&Behaviour) -> bool, what: &str) -> Node {
+        let tree = self.usable();
+        let does = |own: &Node| own.look.does.as_deref().is_some_and(is_it);
+        let found = find_node(&tree, &|own| is_called(own, name) && does(own));
+        found.or_say(|| cannot(&tree, name, what, all_that_do(&tree, &is_it))).clone()
     }
 
     /// Moves what is called so to a place: a `point(..)`.
@@ -290,14 +344,8 @@ impl<T: Addon> Shown<'_, T> {
     /// When there is none of that name.
     #[track_caller]
     pub fn points(&mut self, name: &str, to: [f64; 2]) -> &mut Self {
-        let found = find_node(self.tree(), &|own| {
-            is_called(own, name) && matches!(own.look.does.as_deref(), Some(Behaviour::Point(_)))
-        });
-        let node = found.or_say(|| {
-            let is_it = |own: &Behaviour| matches!(own, Behaviour::Point(_));
-            let all = all_that_do(self.tree(), &is_it);
-            not_there(&format!("nothing called `{name}` can be moved"), all)
-        });
+        let is_point = |own: &Behaviour| matches!(own, Behaviour::Point(_));
+        let node = self.that_does(name, is_point, "can be moved");
         let Some(Behaviour::Point(own)) = node.look.does.as_deref() else { return self };
         let (live, action) = (own.live.clone(), node.action(On::Change));
         let heard = self.eyes().turned(&live, to);
@@ -314,14 +362,8 @@ impl<T: Addon> Shown<'_, T> {
     /// When there is none of that name.
     #[track_caller]
     pub fn turns(&mut self, name: &str, to: f64) -> &mut Self {
-        let found = find_node(self.tree(), &|own| {
-            is_called(own, name) && matches!(own.look.does.as_deref(), Some(Behaviour::Range(_)))
-        });
-        let node = found.or_say(|| {
-            let is_it = |own: &Behaviour| matches!(own, Behaviour::Range(_));
-            let all = all_that_do(self.tree(), &is_it);
-            not_there(&format!("nothing called `{name}` can be turned"), all)
-        });
+        let is_range = |own: &Behaviour| matches!(own, Behaviour::Range(_));
+        let node = self.that_does(name, is_range, "can be turned");
         let Some(Behaviour::Range(own)) = node.look.does.as_deref() else { return self };
         let (live, action) = (own.live.clone(), node.action(On::Change));
         let heard = self.eyes().does(&[Effect::Set(live, to)]);

@@ -42,6 +42,18 @@ fn ahead(time: Time) -> i64 {
     }
 }
 
+/// When `day` begins on a PC whose clock is so far `ahead` of UTC at a time.
+fn midnight(day: Day, ahead: impl Fn(Time) -> i64) -> Time {
+    // The clock may be changed in that very night: as it goes a day before, and as it does a day after.
+    let there = day.0 * DAY;
+    let both = [there - DAY, there + DAY].map(|at| there - ahead(Time(at)));
+    // One that is put back at midnight shows it twice, and one that is put forward there never does: then
+    // the day begins where it jumps.
+    let shows_it = |at: &i64| at + ahead(Time(*at)) == there;
+    let first = both.into_iter().filter(shows_it).min();
+    Time(first.unwrap_or_else(|| both[0].max(both[1])))
+}
+
 /// The time as if the PC stood in UTC.
 fn local(time: Time) -> i64 {
     time.0 + ahead(time)
@@ -134,10 +146,7 @@ impl Day {
 
     /// Its midnight on the user's PC.
     pub fn start(self) -> Time {
-        let there = self.0 * DAY;
-        // How far the PC is ahead changes twice a year, so it is asked for the moment itself.
-        let first = there - ahead(Time(there));
-        Time(there - ahead(Time(first)))
+        midnight(self, ahead)
     }
 
     /// Year, month and day, each as people count them.
@@ -213,7 +222,37 @@ impl fmt::Display for Day {
 
 #[cfg(test)]
 mod tests {
-    use super::Day;
+    use super::{DAY, Day, MINUTE, Time, midnight};
+
+    /// Regression: where the clock is changed at midnight, as in Chile and Cuba, a day began an hour before
+    /// it did, on the day before, or an hour late.
+    #[test]
+    fn a_day_begins_with_its_first_moment_also_where_the_clock_is_changed_at_midnight() {
+        const HOUR: i64 = 60 * MINUTE;
+        let night = 20_000 * DAY;
+        // By how many hours the clock is ahead before and after, and when the later one begins, from the
+        // midnight of UTC.
+        let cases = [
+            ("no change", (2, 2), 0, -2),
+            ("put forward at midnight, west", (-4, -3), 4, 4),
+            ("put forward at midnight, east", (2, 3), -2, -2),
+            ("put back from one to midnight", (2, 1), -1, -2),
+            ("put back from midnight to eleven", (-3, -4), 3, 4),
+            ("put forward at two of that night", (1, 2), 1, -1),
+            ("put forward at two of the night before", (1, 2), 1 - 24, -2),
+            ("furthest east", (14, 14), 0, -14),
+            ("furthest west", (-12, -12), 0, 12),
+        ];
+        for (what, (before, after), at, begins) in cases {
+            let ahead = |time: Time| {
+                if time.0 < night + at * HOUR { before * HOUR } else { after * HOUR }
+            };
+            let own = midnight(Day(20_000), ahead);
+            assert_eq!((own.0 - night) / HOUR, begins, "{what}");
+            let day_at = |time: i64| (time + ahead(Time(time))).div_euclid(DAY);
+            assert_eq!((day_at(own.0 - 1), day_at(own.0)), (19_999, 20_000), "{what}");
+        }
+    }
 
     #[test]
     fn a_day_has_its_date_and_its_name() {

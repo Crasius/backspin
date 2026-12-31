@@ -9,10 +9,12 @@ use backspin_contract::message::{ToAddon, ViewId};
 use backspin_contract::op::{Op, SheetKind};
 use backspin_contract::place::{Content, Contribution};
 use backspin_contract::view::{
-    self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Takes, Value,
+    self, BoardPart, Button, Gesture, Kind, MenuEntry, Node, On, PickRow, Spot, Takes, Value,
 };
 
+use super::seen::hands::can_be_clicked;
 use super::seen::names::{OrSay, all_that_answer, choice, choices, clicked, not_there};
+use super::seen::usable::{cannot, usable};
 use super::seen::{Eyes, words};
 use super::{Around, Place, SHOTS, TestApp};
 use crate::Addon;
@@ -44,6 +46,12 @@ impl<T: Addon> Shown<'_, T> {
             Some((_, Content::Nothing)) => &NOTHING,
             other => panic!("no view is shown here: {other:?}"),
         }
+    }
+
+    /// The tree as a hand meets it: what is disabled answers nothing.
+    #[track_caller]
+    pub(super) fn usable(&self) -> Node {
+        usable(self.tree())
     }
 
     /// The words the user sees from top to bottom, one text to a line: none of what is folded or
@@ -94,7 +102,7 @@ impl<T: Addon> Shown<'_, T> {
     }
 
     /// What the view is in `setup`, or which sheet, and how that stands over the app.
-    fn stands_as(&self) -> (Contribution, Option<SheetKind>) {
+    pub(super) fn stands_as(&self) -> (Contribution, Option<SheetKind>) {
         let id = self.app.subjects.get(&self.view).map_or("", |(own, _)| own.as_str());
         if let Some(own) = self.app.setup.contributions.iter().find(|own| own.id == id) {
             return (own.clone(), None);
@@ -160,34 +168,44 @@ impl<T: Addon> Shown<'_, T> {
     /// When nothing of that name can be clicked.
     #[track_caller]
     pub fn click(&mut self, name: &str) -> &mut Self {
-        self.keeps_typed(name);
-        if let Some(action) = find(self.tree(), name, On::Click) {
-            return self.act(action, Value::None);
+        // What the user clicked is what was there before the button kept anything.
+        let (tree, revision) = (self.usable(), self.revision());
+        let has_kept = self.keeps_typed(&tree, name);
+        if let Some(action) = find(&tree, name, On::Click) {
+            return self.act_on(revision, action, Value::None);
         }
-        let control = clicked(self.tree(), name);
+        let control = clicked(&tree, name);
         match control.and_then(|(own, value)| Some((own.action(On::Change)?, value))) {
-            Some((action, value)) => self.act(action, value),
-            None => self.by_hand(name, crate::view::Click),
+            Some((action, value)) => self.act_on(revision, action, value),
+            None if has_kept && !can_be_clicked(&tree, name) => self,
+            None => {
+                let at = self.hand_over(name);
+                let click = Gesture::Click(Button::Left);
+                self.by_hand_on((&tree, revision), name, (&click, at))
+            }
         }
     }
 
-    /// The button called `name` keeps the secrets it says, all of them or, while one is empty, none.
-    fn keeps_typed(&mut self, name: &str) {
+    /// The button called `name` keeps the secrets it says, all of them or, while the app takes one of them
+    /// for none, not any. Whether there is such a button.
+    fn keeps_typed(&mut self, tree: &Node, name: &str) -> bool {
         let is_it = |own: &Node| {
             let is_called = is_called(own, name) || own.words().first() == Some(&name);
-            is_called && !own.look.keeps.is_empty() && own.look.disabled_because.is_none()
+            is_called && !own.look.keeps.is_empty()
         };
-        let Some(button) = find_node(self.tree(), &is_it) else { return };
-        let secrets = button.look.keeps.clone();
-        let typed = &mut self.eyes().typed;
-        if !secrets.iter().all(|own| typed.get(own).is_some_and(|words| !words.is_empty())) {
-            return;
+        let Some(button) = find_node(tree, &is_it) else { return false };
+        // The fields are empty then, whatever comes of it.
+        let secrets = button.look.keeps.iter();
+        let typed: Vec<_> =
+            secrets.map(|own| (own, self.eyes().typed.remove(own).unwrap_or_default())).collect();
+        if typed.iter().any(|(_, words)| words.is_empty() || words.contains(['\n', '\r'])) {
+            return true;
         }
-        for name in secrets {
-            let value = self.eyes().typed.remove(&name);
-            self.app.library.give_secret(&name, value.as_deref());
+        for (name, words) in typed {
+            self.app.library.give_secret(name, Some(&words));
         }
         self.app.tell(ToAddon::Changed(Changed::Settings));
+        true
     }
 
     /// Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line.
@@ -196,8 +214,14 @@ impl<T: Addon> Shown<'_, T> {
     /// When it has none.
     #[track_caller]
     pub fn click_in(&mut self, name: &str, what: &str) -> &mut Self {
-        let action = find(self.node(name), what, On::Click);
-        let action = action.or_say(|| format!("`{name}` has no `{what}` to click"));
+        self.node(name);
+        let tree = self.usable();
+        let own = named(&tree, name);
+        let action = own.and_then(|own| find(own, what, On::Click));
+        let action = action.or_say(|| match own.map(|own| cannot(own, what, "", [])) {
+            Some(why) if why.starts_with(&format!("`{what}`")) => why,
+            _ => format!("`{name}` has no `{what}` to click"),
+        });
         self.act(action, Value::None)
     }
 
@@ -207,11 +231,9 @@ impl<T: Addon> Shown<'_, T> {
     /// When it cannot be done to it.
     #[track_caller]
     pub fn does(&mut self, name: &str, on: On, value: Value) -> &mut Self {
-        let action = find(self.tree(), name, on);
-        let action = action.or_say(|| {
-            let all = all_that_answer(self.tree(), on);
-            not_there(&format!("nothing called `{name}` answers {on:?}"), all)
-        });
+        let tree = self.usable();
+        let action = find(&tree, name, on)
+            .or_say(|| cannot(&tree, name, &format!("answers {on:?}"), all_that_answer(&tree, on)));
         self.act(action, value)
     }
 
@@ -222,7 +244,8 @@ impl<T: Addon> Shown<'_, T> {
     #[track_caller]
     pub fn drop_clips(&mut self, name: &str, clips: impl IntoIterator<Item = ClipId>) -> &mut Self {
         let takes = |own: &Node| own.look.takes.as_ref().is_some_and(|own| !own.clips.is_empty());
-        let target = around(self.tree(), name, &takes).and_then(|own| own.action(On::Drop));
+        let tree = self.usable();
+        let target = around(&tree, name, &takes).and_then(|own| own.action(On::Drop));
         let action = target.or_say(|| format!("`{name}` takes no clips"));
         let dropped = view::Drop { clips: clips.into_iter().collect(), ..view::Drop::default() };
         self.act(action, Value::Drop(dropped))
@@ -236,11 +259,12 @@ impl<T: Addon> Shown<'_, T> {
     /// When the one cannot be dragged or the other takes nothing there.
     #[track_caller]
     pub fn drag(&mut self, item: &str, spot: Spot, name: &str) -> Result<(), String> {
-        let carried = carries(self.tree(), item).and_then(|own| own.look.carries());
+        let tree = self.usable();
+        let carried = carries(&tree, item).and_then(|own| own.look.carries());
         let (item, others) = carried.or_say(|| format!("`{item}` cannot be dragged"));
         let (item, others) = (item.to_owned(), others.into_iter().map(str::to_owned).collect());
         let all = Carried { item, others, spot };
-        let target = takes_there(self.tree(), name, spot);
+        let target = takes_there(&tree, name, spot);
         let target = target.or_say(|| format!("`{name}` takes nothing there"));
         let action = target.action(On::Drop).expect("what takes something says what happens then");
         let takes = target.look.takes.clone().unwrap_or_default();
@@ -309,7 +333,7 @@ impl<T: Addon> Shown<'_, T> {
     /// When there is none.
     #[track_caller]
     pub fn change(&mut self, on: On, value: Value) -> &mut Self {
-        let action = first(self.tree(), on);
+        let action = first(&self.usable(), on);
         let action = action.or_say(|| format!("nothing here answers {on:?}"));
         self.act(action, value)
     }
@@ -322,10 +346,9 @@ impl<T: Addon> Shown<'_, T> {
     /// When nothing of that name can be changed, or it has no such choice.
     #[track_caller]
     pub fn set(&mut self, name: &str, value: impl Into<Value>) -> &mut Self {
-        let own = changes(self.tree(), name).or_say(|| {
-            let all = all_that_answer(self.tree(), On::Change);
-            not_there(&format!("nothing called `{name}` can be changed"), all)
-        });
+        let tree = self.usable();
+        let own = changes(&tree, name)
+            .or_say(|| cannot(&tree, name, "can be changed", all_that_answer(&tree, On::Change)));
         let value = match value.into() {
             Value::Text(words) if !choices(own).is_empty() => choice(own, &words).or_say(|| {
                 let all = choices(own).into_iter().map(str::to_owned);
@@ -343,8 +366,9 @@ impl<T: Addon> Shown<'_, T> {
     /// When there is none.
     #[track_caller]
     pub fn types(&mut self, text: &str) -> &mut Self {
-        let field = find_node(self.tree(), &is_field).expect("there is no field to type into");
-        let into = into(field);
+        let is_open = |own: &Node| is_field(own) && own.look.disabled_because.is_none();
+        let tree = self.usable();
+        let into = into(find_node(&tree, &is_open).expect("there is no field to type into"));
         self.writes(into, text)
     }
 
@@ -370,11 +394,15 @@ impl<T: Addon> Shown<'_, T> {
     /// When there is none.
     #[track_caller]
     pub fn types_in(&mut self, name: &str, text: &str) -> &mut Self {
-        let field = field(self.tree(), name).or_say(|| {
+        let tree = self.usable();
+        let field = field(&tree, name).or_say(|| {
             let mut all = Vec::new();
-            each_field(self.tree(), "", &mut |_, own| all.push(own.to_owned()));
+            each_field(&tree, "", &mut |_, own| all.push(own.to_owned()));
             not_there(&format!("no field is called `{name}`"), all)
         });
+        if let Some(because) = &field.look.disabled_because {
+            panic!("`{name}` is disabled: {because}");
+        }
         let into = into(field);
         self.writes(into, text)
     }

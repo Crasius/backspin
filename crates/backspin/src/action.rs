@@ -546,10 +546,10 @@ where
 
 /// Runs `work` on its struct, of those whose handler this is.
 pub(crate) fn start<T: 'static, A>(work: &Work<T, A>, value: A) -> Option<Task> {
-    match this_of::<T>() {
-        Some(this) => work(this, value),
-        None => ended(Err(stranger::<T>())),
-    }
+    let Some(this) = this_of::<T>() else { return ended(Err(stranger::<T>())) };
+    let owners = run::home::<T>();
+    let task = run::owned(owners.clone(), || work(this, value))?;
+    Some(Box::pin(run::Owned { owners, task }))
 }
 
 /// The struct a method of a view runs on.

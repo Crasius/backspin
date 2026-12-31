@@ -81,7 +81,8 @@ impl Shelves {
     fn tags(&self, clip: &Clip) -> View {
         let box_of = tokens(&clip.tags).placeholder("Add tag").on_submit(Self::add);
         let found = tick("ace", true).by_itself("Auto").hue(2).on_change(Self::ticked);
-        let finder = finder(&self.search, (found,))
+        let other = tick("flick", false).on_change(Self::ticked);
+        let finder = finder(&self.search, (found, other))
             .placeholder("Find")
             .on_submit(Self::add)
             .on_leave(Self::add_one)
@@ -177,6 +178,6 @@ fn words_come_into_a_box_and_leave_it_one_by_one() {
     let mut tags = app.place(&Place::Details, subject);
     tags.change(On::Submit, Value::Text("clutch".into()));
     tags.change(On::Remove, Value::Text("ace".into()));
-    tags.does("ace", On::Change, Value::Bool(false)).change(On::Leave, Value::None);
-    assert_eq!(heard(), ["adds clutch", "without ace", "ticked false", "new"]);
+    tags.does("flick", On::Change, Value::Bool(true)).change(On::Leave, Value::None);
+    assert_eq!(heard(), ["adds clutch", "without ace", "ticked true", "new"]);
 }

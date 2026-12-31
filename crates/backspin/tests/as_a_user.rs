@@ -9,6 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use backspin::contract::clip::Time;
 use backspin::contract::op::Op;
+use backspin::contract::place::Place;
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip, guest};
 
@@ -41,6 +42,7 @@ impl Addon for Coach {
         app.page("form", "Form", Self::form);
         app.page("clip", "Clip", Self::clip_page);
         app.page("others", "Others", Self::others);
+        app.page("busy", "Busy", Self::busy);
         app.command(t!("weekday.friday"), Self::friday);
         app.command("Send", Self::send);
         app.command("Fail", Self::fail);
@@ -56,8 +58,28 @@ impl Coach {
             setting("Title", field(&self.title)),
             setting("Secret", secret_field(&prefs.token)),
             button("Keep").keeps([&prefs.token]).on_click(Self::kept),
+            button("Just keep").keeps([&prefs.token]),
+            (!prefs.token.is_set())
+                .then(|| button("Keep once").keeps([&prefs.token]).on_click(Self::kept)),
+            button("Load").on_click(Self::load),
             text(if prefs.token.is_set() { "There is a secret" } else { "No secret" }),
         ))
+    }
+
+    fn load(&self) {
+        let work = async {
+            let _job = jobs::start("Load");
+            app::sleep(mins(5)).await
+        };
+        spawn(work).while_shown();
+    }
+
+    fn busy(&self) -> View {
+        let inside = (
+            button("Go").on_click(Self::rewind),
+            setting("Loud", switch(self.is_loud.get()).on_change(Self::loud)),
+        );
+        column(inside).disabled("It is being sent")
     }
 
     fn loud(&self, is_loud: bool) {
@@ -218,7 +240,7 @@ fn what_is_not_there_is_said_at_the_line_of_the_test_with_what_is() {
     );
     says(
         |app| _ = app.page("cilp"),
-        "`setup` adds nothing called `cilp` to Page; there is `Form`, `Clip` and `Others`",
+        "`setup` adds nothing called `cilp` to Page; there is `Form`, `Clip`, `Others` and `Busy`",
     );
     says(
         |app| app.pick("Sned", []),
@@ -285,6 +307,7 @@ struct Film {
 impl Component for Film {
     fn view(&self) -> View {
         column((button("Make").on_click(Self::make), button("Stop").on_click(Self::stop)))
+            .on(Key::M, Self::make)
     }
 }
 
@@ -318,6 +341,106 @@ fn work_ends_with_the_dialog_that_started_it_and_with_its_button() {
     app.sheet().click("Make");
     app.close_sheet();
     assert!(app.jobs().is_empty(), "and so does the end of the dialog");
+}
+
+/// A dialog whose first step has the button of the dialog itself, and makes room once that was clicked.
+#[derive(Default)]
+struct Sending {
+    is_sending: State<bool>,
+}
+
+#[component]
+struct Step;
+
+impl Component for Step {
+    fn view(&self) -> View {
+        button("Send").on_click(Sending::send)
+    }
+}
+
+impl Component for Sending {
+    fn view(&self) -> View {
+        if self.is_sending.get() { text("On its way") } else { Step::new().into_view() }
+    }
+}
+
+impl Sending {
+    fn send(&self) {
+        self.is_sending.set(true);
+        let work = async {
+            app::sleep(secs(5)).await?;
+            sheet::close();
+            Ok(())
+        };
+        spawn(work).while_shown();
+    }
+}
+
+impl Sheet for Sending {}
+
+/// Regression: such work ended with the step whose button had started it, and could not close the dialog.
+#[test]
+fn work_of_a_dialog_outlives_the_step_that_started_it_and_closes_the_dialog() {
+    let mut app = TestApp::<Coach>::new();
+    app.addon(|_| sheet::open("Send", Sending::default()));
+    assert!(app.sheet().click("Send").sees("On its way"));
+    let is_open = |app: &TestApp<Coach>| app.holds(|op| matches!(op, Op::Sheet { .. }));
+    app.passes(secs(4));
+    assert!(is_open(&app), "it goes on without the step");
+    app.passes(secs(1));
+    assert!(!is_open(&app), "it is sent");
+}
+
+/// Regression: what a page without components started went on when the user had left it.
+#[test]
+fn work_of_a_page_ends_when_the_user_leaves_it() {
+    let mut app = TestApp::<Coach>::new();
+    app.page("form").click("Load");
+    assert_eq!(app.jobs(), ["Load"]);
+    app.leaves(&Place::Page);
+    assert!(app.jobs().is_empty(), "nobody waits for it");
+}
+
+/// Regression: a test could use what was disabled with what it lies in, which nobody can in the app.
+#[test]
+fn what_lies_in_something_disabled_cannot_be_used() {
+    let tries: [fn(&mut TestApp<Coach>); 4] = [
+        |app| _ = app.page("busy").click("Go"),
+        |app| _ = app.page("busy").by_hand("Go", Click),
+        |app| _ = app.page("busy").focuses("Go"),
+        |app| _ = app.page("busy").set("Loud", true),
+    ];
+    for (at, attempt) in tries.into_iter().enumerate() {
+        let said = ends(attempt);
+        assert!(said.contains("is disabled: It is being sent"), "{at}: {said}");
+    }
+    let said = ends(|app| _ = app.page("busy").focuses("Stay"));
+    assert!(said.contains("nothing called `Stay` is there for the keyboard"), "{said}");
+}
+
+/// Regression: a button that does nothing but keep a secret could not be clicked in a test, nor one that is
+/// gone once there is a secret.
+#[test]
+fn a_button_that_only_keeps_a_secret_or_goes_with_it_can_be_clicked() {
+    for (name, told) in [("Just keep", &[][..]), ("Keep once", &["kept"])] {
+        let mut app = TestApp::<Coach>::new();
+        let mut page = app.page("form");
+        page.types_in("Secret", "two\nlines").click("Just keep");
+        assert!(page.sees("No secret"), "the app keeps no such secret");
+        page.types_in("Secret", "hunter2");
+        assert!(page.click(name).sees("There is a secret"));
+        assert_eq!(done(&mut app), told);
+    }
+}
+
+/// Only a page hears its keys while nothing has the keyboard: a dialog names its own in `keys`.
+#[test]
+fn a_dialog_hears_no_key_of_its_view_that_nothing_has_the_keyboard_for() {
+    let said = ends(|app| {
+        app.addon(|_| sheet::open("Film", Film::default()));
+        app.sheet().presses(Key::M);
+    });
+    assert!(said.contains("only a page hears keys then"), "{said}");
 }
 
 /// What tells which one was picked, without a handler of its own.

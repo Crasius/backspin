@@ -236,7 +236,7 @@ Your handler gets a `Carried`: `.item`, or `.all()` with what was picked and wen
 | `.takes_items("Move to Sunday", ..)` | drop on it |
 | `.takes_order("Move here", ..)` | drop before and after it |
 | both, with `.takes_beside("Move here")` for the order | do either: at the edges beside it, in the middle on it |
-| `.refuses([this_match.id], None, "It cannot go into itself")` | read why not; with `""` it is left to what is around it |
+| `.refuses([this_match.id], "It cannot go into itself")` | read why not; with `""` it is left to what is around it. `.refuses_on` and `.refuses_beside` say it for one of the two |
 | `.takes_clips(\|count\| format!("Add {count}"), ..)` | drop clips from the wall |
 
 - Before and after are above and below in a column, left and right in a row, a `wrap` and a `grid`. You do not say which.

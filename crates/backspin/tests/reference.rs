@@ -76,7 +76,7 @@ const TYPES: [(&str, &str, &[&str]); 76] = [
     ("A picture", "Picture", &[]),
     ("How long a change takes: `.eases(..)`", "Ease", &[]),
     ("A row to pick: `pick_action(key, words)`", "PickRow", &[]),
-    ("A part of a board: `board_part(key, words, at, size)`", "BoardPart", &[]),
+    ("A part of a board: `board_part((key, words), at, size, drawing)`", "BoardPart", &[]),
     ("What the wall shows: with `area::LIBRARY`", "OnWall", &[]),
     ("What belongs together on the wall: `.group(..)`", "Group", &[]),
     ("A run of a game: `app::running_games()`", "GameRun", &[]),
@@ -555,7 +555,22 @@ fn plain(tokens: &impl ToTokens) -> String {
     ] {
         text = text.replace(from, to);
     }
-    text
+    short(&text)
+}
+
+/// The names of a type as an add-on writes them: without the way through this crate, which leads nowhere there.
+fn short(text: &str) -> String {
+    let mut parts = text.split("crate::");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |mut out, mut part| {
+        while let Some((module, rest)) = part.split_once("::")
+            && module.chars().all(|own| own.is_ascii_lowercase() || own == '_')
+        {
+            part = rest;
+        }
+        out.push_str(part);
+        out
+    })
 }
 
 /// Everything said about something, as one paragraph, without its examples and what leads to them.
@@ -609,5 +624,5 @@ fn unlinked(text: &str) -> String {
             rest = link.split_once(')').map_or("", |(_, after)| after);
         }
     }
-    (out + rest).replace("`crate::", "`").replace("`super::", "`")
+    (out + rest).replace("`mod@crate::", "`").replace("`crate::", "`").replace("`super::", "`")
 }

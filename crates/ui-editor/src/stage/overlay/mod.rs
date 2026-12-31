@@ -40,7 +40,7 @@
 //!   what is still open.
 //! - **Cost.** A part's mesh is built only when the frame on screen, the look or the part's
 //!   place changes; a paused clip draws the meshes it has. The add-ons draw ahead of a clip that
-//!   plays (`ui_overlay::frames`). Nothing here asks for a repaint but
+//!   plays (`ui_overlay::frames`), and the layers go on without the page then ([`over`]). Nothing here asks for a repaint but
 //!   the dwell that shows a part's outline (`ui_overlay::part`).
 
 pub(super) mod export;
@@ -59,7 +59,7 @@ use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
-use egui::{Context, Rect, Ui};
+use egui::{Context, Painter, Rect, Ui};
 use ui_overlay::adding::{Adding, Seen, Wants};
 use ui_overlay::canvas::Ground;
 use ui_overlay::drawn::LayerShown;
@@ -67,7 +67,7 @@ use ui_overlay::film;
 use ui_overlay::frames::{Moment, Runs, Steps};
 use ui_overlay::layers::{LayerOf, Layers};
 use ui_overlay::rules::{self, Whose};
-use ui_overlay::{Ctx, Editing, Source, Target};
+use ui_overlay::{Ctx, Editing, Plays, Source, Target};
 use ui_player::{Player, PlayerState, fit};
 use ui_view::Added;
 
@@ -286,7 +286,7 @@ pub(super) fn change(stage: &mut Stage<'_>, change: impl FnOnce(&mut InputOverla
 /// The editing of the open clip's overlay for this frame (`ui_overlay::Ctx`) and the picture on its way; `None`
 /// while the app has no add-ons.
 pub(super) fn ctx<'s>(stage: &'s mut Stage<'_>) -> Option<(Ctx<'s, Aim<'s>>, &'s Adding<Whose>)> {
-    let (moment, at) = (moment(stage), time_shown(stage.player));
+    let (moment, at, plays) = (moment(stage), time_shown(stage.player), plays(stage));
     let painter = stage.painter.as_mut()?;
     let session = &mut *stage.session;
     let sidecar = &session.entry.sidecar;
@@ -299,6 +299,7 @@ pub(super) fn ctx<'s>(stage: &'s mut Stage<'_>) -> Option<(Ctx<'s, Aim<'s>>, &'s
         edit,
         layers: stage.layers,
         source: layer.ready().map(source),
+        plays,
         films: film::Shown { at: Some((at, sidecar.duration)), screens: shown },
         pictures: &mut *painter.pictures,
         sliders: &mut *stage.sliders,
@@ -306,6 +307,16 @@ pub(super) fn ctx<'s>(stage: &'s mut Stage<'_>) -> Option<(Ctx<'s, Aim<'s>>, &'s
         recorded: stage.recorded_keys,
     };
     Some((ctx, adding))
+}
+
+/// How the layers go on with the pictures of a clip that plays while the page stands still; `None` while the
+/// clip stands or the user arranges a layer.
+fn plays(stage: &Stage<'_>) -> Option<Plays> {
+    let is_playing = stage.player.state() == PlayerState::Playing;
+    let is_editing = stage.session.overlay.as_ref()?.edit.selected.is_some();
+    let head = stage.player.head();
+    let paint = move |painter: &Painter, rect, shapes| head.paint_over(painter, rect, shapes);
+    (is_playing && !is_editing).then(|| Box::new(paint) as Plays)
 }
 
 /// What of the open clip is on the screen, and how it runs.
@@ -542,15 +553,37 @@ pub(super) fn escape(session: &mut Session, defaults: &mut OverlaySettings) -> b
     back_to_details(session)
 }
 
-/// Whether a layer stands over the open clip's picture, which is drawn with every picture then.
-pub(super) fn stands_over(editor: &Editor) -> bool {
-    let Some(session) = editor.session.as_ref().filter(|own| own.shows != Shows::Nothing) else {
-        return false;
+/// When what add-ons draw over a clip changes, in the clip's time.
+#[derive(Default)]
+pub(super) struct Over {
+    /// Another drawing shows, for which the window needs no page.
+    pub changes: Vec<TimeSpan>,
+    /// Those with which a layer comes or goes, which the page has to see.
+    pub turns: Vec<TimeSpan>,
+}
+
+/// When the layers over the open clip change while it plays, in order. `None` while the page has to be drawn with
+/// every picture: the user arranges a layer, or only a page can paint one (`ui_overlay::Editing::changes`).
+pub(super) fn over(editor: &Editor) -> Option<Over> {
+    let mut over = Over::default();
+    let session = editor.session.as_ref().filter(|own| own.shows != Shows::Nothing);
+    let Some((session, overlay)) = session.and_then(|own| Some((own, own.overlay.as_ref()?)))
+    else {
+        return Some(over);
     };
-    let Some(Overlay { own, scope, edit, .. }) = session.overlay.as_ref() else { return false };
+    let Overlay { own, scope, edit, .. } = overlay;
+    if edit.selected.is_some() && !editor.layers.is_empty() {
+        return None;
+    }
     let shows = home(own.as_ref(), *scope, &session.entry.sidecar.game, &editor.overlay_defaults);
-    let is_seen = |layer| edit.selected.is_some() || (shows.on && LayerOf::look(layer, shows).on);
-    editor.layers.iter().any(is_seen)
+    for layer in editor.layers.iter().filter(|layer| layer.is_on(shows)) {
+        let (changes, turns) = edit.changes(layer.part)?;
+        over.changes.extend_from_slice(changes);
+        over.turns.extend_from_slice(turns);
+    }
+    over.changes.sort_unstable();
+    over.turns.sort_unstable();
+    Some(over)
 }
 
 /// The times at which a picture over the open clip comes and goes: the page draws then, also while nothing else

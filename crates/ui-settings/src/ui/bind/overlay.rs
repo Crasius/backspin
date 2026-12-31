@@ -408,6 +408,7 @@ fn draw(
         edit: &mut board.edit,
         layers: &page.layers,
         source: board.demo.as_ref().map(|demo| demo.source(painter.places, moment)),
+        plays: None,
         films: film::Shown { at: None, screens: &mut board.stills },
         pictures: &mut *painter.pictures,
         sliders: &mut board.sliders,

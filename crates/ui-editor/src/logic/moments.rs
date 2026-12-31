@@ -32,6 +32,7 @@
 //!   as they are too close for two (`filmstrip::plates`).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::place::{Content, Mark as Told};
 use backspin_contract::view::{Node, Tone as TheirTone};
@@ -62,7 +63,7 @@ pub const MOST_TOLD: usize = 400;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tells {
     pub added: Rc<Added>,
-    pub content: Rc<Content>,
+    pub content: Arc<Content>,
 }
 
 impl Tells {
@@ -439,7 +440,7 @@ mod tests {
             stamp: 0,
             contribution: serde_json::from_value(contribution).unwrap(),
         };
-        Tells { added: Rc::new(added), content: Rc::new(Content::Marks(marks)) }
+        Tells { added: Rc::new(added), content: Arc::new(Content::Marks(marks)) }
     }
 
     fn told(kind: &str, label: &str, at: i64) -> Told {

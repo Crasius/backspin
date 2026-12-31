@@ -7,7 +7,7 @@
 //! tooltips, the moments, the details) or rewritten into the same buffer only when its value
 //! changes ([`TimeText`], [`Readout`]), so a frame allocates no string (UR-02).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use bsp_i18n::{language, t};
 use bsp_model::clip::Trim;
@@ -472,7 +472,7 @@ impl Session {
 
     /// Takes what add-ons tell on the clip's time now.
     pub fn hear(&mut self, told: Vec<Tells>) {
-        let is_same = |(new, old): (&Tells, &Tells)| Rc::ptr_eq(&new.content, &old.content);
+        let is_same = |(new, old): (&Tells, &Tells)| Arc::ptr_eq(&new.content, &old.content);
         if told.len() != self.told.len() || !told.iter().zip(&self.told).all(is_same) {
             self.told = told;
             self.gather_moments();

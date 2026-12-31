@@ -199,7 +199,7 @@ impl Placed {
 
 impl Call {
     /// The device its picture lies on.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn gpu(&self) -> Option<Arc<GpuDevice>> {
         self.over.0.lock().picture.as_ref().map(|own| Arc::clone(own.gpu()))
     }

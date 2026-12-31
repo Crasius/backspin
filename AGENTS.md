@@ -25,6 +25,7 @@ Done: every requirement works in the maintainer's installed copy, not only on `m
 - An external API gets only its documented parameters; unsupported ones fail.
 - Login, sessions, passwords, crypto, tokens and payments come from the platform or a maintained library, never self-built.
 - Every cache or in-memory store states its bound and what it holds at idle.
+- Until version 1 nothing is kept compatible with an earlier build: the SDK, add-on packages, wire types, settings, caches and journals change freely, without a step over. A player's clips and their sidecars are data and stay readable.
 - New code matches the surrounding comment density, naming and idiom.
 - An external limit (API caps, encoder session limits, codec levels) is stated or enforced only when its docs name it or it was measured at the exact boundary.
 - Public text (the app, the website, release notes, the README) states what the product does. Internal test status, evidence notes and doubts never appear there.

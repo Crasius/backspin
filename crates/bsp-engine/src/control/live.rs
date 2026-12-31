@@ -7,7 +7,8 @@
 //!   ring in the storage the settings and the drive allow (`crate::ring::spill`) and the track
 //!   specs, the game's detector (`crate::detect`, its flag
 //!   set from the settings) and the video thread (`frame::video`), the capture (the game's window,
-//!   or its monitor when the settings say so or the window cannot be captured), the audio tracks. A
+//!   or its monitor when the settings say so or the window cannot be captured). The audio tracks
+//!   open beside the encoder and the conversion, and the capture begins behind them ([`sound`]). A
 //!   video step that fails stops what started and fails the start; an audio track that does not
 //!   open is left out and reported; a detector that does not set up is left out and logged, and
 //!   why stays in its watch for the integration status (`crate::detect`, Report). The codec and
@@ -23,9 +24,8 @@
 //!   starts no stage of a parked buffer, and the resume opens a new encoder at the kept level
 //!   anyway. Its detector reports nothing until it runs again.
 //! - **Resume** ([`Live::want_resume`], then [`Live::follow_device`]): the run holds the capture
-//!   again. The reverse order: the audio tracks first (they need no device; a stretch's first
-//!   keyframe is the capture's first arrival, and audio opened after it would leave the
-//!   stretch's start silent), then the video stages on the kept capture's device (a new device
+//!   again. As at the start, the audio tracks open beside the video stages and before their
+//!   capture begins ([`sound`]); the stages run on the kept capture's device (a new device
 //!   for the run's adapter and a new session when the kept one cannot serve the resume:
 //!   [`capture`], When a new session starts), the kept session handed the new conversion's sink,
 //!   on the run's codec and chroma, not asked again (a settings change that alters them
@@ -91,7 +91,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 
-use crate::audio::{AudioEncoding, AudioStart, AudioTracks};
+use crate::audio::AudioTracks;
 use crate::clips::timeline::SessionSpecs;
 use crate::clock::SharedClock;
 use crate::config;
@@ -117,6 +117,7 @@ pub(crate) mod feeds;
 #[cfg(test)]
 pub(crate) mod probe;
 mod resume;
+mod sound;
 pub(crate) mod stages;
 #[cfg(test)]
 mod threadless;
@@ -295,37 +296,26 @@ impl Live {
             video: None,
             audio: None,
         };
-        let recording = resume::session_recording(&mut live, &device, start);
-        if let Err(error) = live.start_video(&device, start, recording) {
+        let open = sound::tracks(&live, start);
+        let (began, failed) = sound::beside(&mut live, open, |live, sound| {
+            let recording = resume::session_recording(live, &device, start);
+            live.start_video(&device, start, recording, Some(sound))
+        });
+        if let Err(error) = began {
             live.stop(start.counters);
             return Err(error);
         }
-        let failed = live.start_audio(start);
         Ok((live, failed))
     }
 
-    /// Starts the audio tracks of `start`'s game; the ones that did not open come back with
-    /// their error.
-    fn start_audio(&mut self, start: LiveStart<'_>) -> Vec<(AudioTrackKind, String)> {
-        let (audio, failed) = AudioTracks::start(AudioStart {
-            sources: config::audio_sources(&start.settings.audio, start.sighting.pid),
-            encoding: AudioEncoding {
-                bitrate: start.settings.audio.bitrate,
-                clock: start.clock.clone(),
-                ring: Arc::clone(&self.ring),
-                specs: Arc::clone(&self.specs),
-                counters: Arc::clone(start.counters),
-            },
-        });
-        self.audio = Some(audio);
-        failed
-    }
-
+    /// Starts the video stages; their capture begins behind `sound`, the one that opens meanwhile
+    /// ([`sound`], The wait).
     fn start_video(
         &mut self,
         device: &Arc<GpuDevice>,
         start: LiveStart<'_>,
         recording: RecordingSettings,
+        sound: Option<&sound::Opening>,
     ) -> Result<(), String> {
         self.started = start.clock.now();
         self.loss = Arc::new(DeviceLoss::default());
@@ -372,8 +362,10 @@ impl Live {
                 .inspect(|_| capture::started())
                 .map_err(|e| e.to_string())
         };
-        capture::take(&mut self.capture, Arc::clone(device), &wanted, sink, begin)
-            .map_err(|e| t!("video.capture", error = e))
+        sound::first(sound, sound::SOUND_FIRST, || {
+            capture::take(&mut self.capture, Arc::clone(device), &wanted, sink, begin)
+        })
+        .map_err(|e| t!("video.capture", error = e))
     }
 
     /// Ends the video thread and the capture's session for a rebuild (module doc, Device loss); the
@@ -503,7 +495,7 @@ impl Live {
         let rebuilt = rebuilt.and_then(|device| {
             // The encoder's health may name a fallback codec now (module doc, Device loss).
             let recording = resume::session_recording(self, &device, start);
-            self.start_video(&device, start, recording)?;
+            self.start_video(&device, start, recording, None)?;
             Ok(device.luid())
         });
         match rebuilt {

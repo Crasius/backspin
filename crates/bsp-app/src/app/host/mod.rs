@@ -434,13 +434,13 @@ mod tests {
     #[test]
     fn a_word_of_the_add_on_host_has_the_page_drawn_once() {
         let (ctx, wakes) = (Context::default(), Rc::new(RefCell::new(None::<Wake>)));
-        let HostParts { line, kept, .. } = fake::FakeHost::default().parts();
-        let keeps = Rc::clone(&wakes);
+        let parts = fake::FakeHost::default().parts();
+        let (line, keeps) = (parts.line, Rc::clone(&wakes));
         let line = Box::new(move |wake: Wake| {
             *keeps.borrow_mut() = Some(Arc::clone(&wake));
             line(wake)
         });
-        let _host = Host::new(HostParts { line, kept, starts: false, programs: None }, &ctx, false);
+        let _host = Host::new(HostParts { line, ..parts }, &ctx, false);
         let is_drawn_again = || {
             let mut output = ctx.run_ui(RawInput::default(), |_| {});
             output.textures_delta.clear();

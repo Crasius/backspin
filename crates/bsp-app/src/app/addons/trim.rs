@@ -124,17 +124,6 @@ impl Trims {
         self.jobs.iter().find(|job| job.clip == clip)
     }
 
-    /// Whether a trim works on `clip`.
-    pub fn works_on(&self, clip: ClipId) -> bool {
-        self.job(clip).is_some_and(|job| !matches!(job.step, Step::Done { .. }))
-    }
-
-    /// The stage opens `clip` again once the library has its video here, or no longer (module
-    /// doc, The stage): for a move that took the clip off it (`super::moving`).
-    pub fn open_again(&mut self, clip: ClipId, is_here: bool) {
-        self.reopen = Some((clip, is_here));
-    }
-
     /// The editor's line for the job on `clip` at frame time `now` (module doc, What shows).
     pub fn line(&self, addons: &Addons, clip: ClipId, now: f64) -> Option<CopyJob> {
         let job = self.job(clip)?;

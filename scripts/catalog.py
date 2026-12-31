@@ -127,6 +127,23 @@ def functions(lines):
     return all
 
 
+def types(lines):
+    """Every struct of a file by its name, with the `impl`s of it: their lines, first and last. The
+    functions in them belong to it and not to the chapter."""
+    all, at = {}, 0
+    while at < len(lines):
+        begins = re.match(r"(?:pub(?:\(crate\))? )?(?:struct|impl(?: \w+ for)?) (\w+)", lines[at])
+        if begins and begins[1] != "Gallery":
+            last = at if lines[at].endswith(("}", ";")) else lines.index("}", at)
+            first = at
+            while re.match(r"///|#\[", lines[first - 1]):
+                first -= 1
+            all.setdefault(begins[1], []).append((first, last))
+            at = last
+        at += 1
+    return all
+
+
 def fields():
     """What the gallery holds, by its name: the line that declares it."""
     source = (GALLERY / "src/lib.rs").read_text(encoding="utf-8")
@@ -138,7 +155,9 @@ def read_chapter(name):
     path = GALLERY / "src" / f"{name}.rs"
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines()
-    here = functions(lines)
+    here, structs = functions(lines), types(lines)
+    of_structs = {line for blocks in structs.values() for first, last in blocks for line in range(first, last)}
+    here = {name: lasts for name, lasts in here.items() if lasts[0] not in of_structs}
     held = fields()
     table = source[source.index("ALL:"):source.index("];")]
     all = []
@@ -161,6 +180,12 @@ def read_chapter(name):
                 if called in here and called not in seen and is_called(called, text):
                     seen.add(called)
                     part = dedent(lines[here[called][0]:here[called][1] + 1])
+                    parts.append(part)
+                    waiting.append(part)
+            for struct, blocks in structs.items():
+                if struct not in seen and re.search(rf"\b{struct}\b", text):
+                    seen.add(struct)
+                    part = "\n\n".join("\n".join(lines[begins:ends + 1]) for begins, ends in blocks)
                     parts.append(part)
                     waiting.append(part)
         constants = [line for line in lines if (word := re.match(r"const (\w+)", line)) and
@@ -217,6 +242,8 @@ class Reference:
         for line in text.splitlines():
             if line.startswith("## "):
                 section = line[3:]
+            if about := re.match(r"`(\w+)`: (.+)", line):
+                self.rows.setdefault(about[1], (about[1], about[2]))
             row = re.match(r"\| `(.+?)` \| (.*) \|$", line)
             if not row:
                 continue
@@ -305,8 +332,7 @@ def cut(own, out):
               if key[0] == "rest" or differs(image, images[("rest", key[1])])}
     size = images[("rest", "dark")].size
     box = around([seen(image) for (state, _), image in images.items() if state not in LARGER], size)
-    boxes = {state: around([seen(image) for (other, _), image in images.items() if other in (state, "rest")], size)
-             for state, _ in images if state in LARGER}
+    boxes = {state: larger(state, images) for state, _ in images if state in LARGER}
     order = sorted(images, key=lambda key: (key[0] != "rest", key[0], key[1]))
     pictures = []
     for state, theme in order:
@@ -316,6 +342,16 @@ def cut(own, out):
         save(images[(state, theme)].crop(room), out / name)
         pictures.append(described(name, theme, called, room))
     return pictures, moving(own["id"], [("dark", film), ("light", film_light)], out)
+
+
+def larger(state, images):
+    """The box of a picture that shows more than the block at rest. What opens over all of the app stands
+    alone there, on a ground of its own; anything else is seen with the block."""
+    shown = {theme: image for (other, theme), image in images.items() if other == state}
+    theme, image = next(iter(shown.items()))
+    is_over_all = corner(image) != corner(images[("rest", theme)])
+    beside = [] if is_over_all else [images[("rest", theme)] for theme in shown]
+    return around([seen(own) for own in [*shown.values(), *beside]], image.size)
 
 
 def is_forced_well(own, state, paths):
@@ -347,8 +383,12 @@ def page(image):
     return image.crop((edge, edge, image.width - edge, image.height - edge)).convert("RGB")
 
 
+def corner(image):
+    return image.getpixel((image.width - 1, image.height - 1))
+
+
 def ground(image):
-    return Image.new("RGB", image.size, image.getpixel((image.width - 1, image.height - 1)))
+    return Image.new("RGB", image.size, corner(image))
 
 
 def seen(image):
@@ -429,7 +469,7 @@ SEEN = ("Widgets", "What follows a widget", "How a view, an area", "The room of 
 # What of them needs no specimen, by the reason.
 UNSEEN = {
     "it answers the user, and nothing of it is seen":
-        "on_arrive on_leave on_place on_double_click on_remove on_change on_set on_end moves_clips",
+        "on_arrive on_return on_leave on_double_click on_remove on_change on_set on_end takes_moved_clips",
     "it says what a hand or a key may do, and the picture is the same":
         "drags_with takes_beside overlapping picks_one keeps by_itself found_within told_at_the_end "
         "snapping following markable cursor comes_into_view focused shortcut listed_as create_hint signs "

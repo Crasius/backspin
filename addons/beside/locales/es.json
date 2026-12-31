@@ -1,0 +1,7 @@
+{
+  "addon": {
+    "name": "Imágenes",
+    "description": "Pone tus propias imágenes sobre un clip, como un logotipo."
+  },
+  "picture": "Imagen"
+}

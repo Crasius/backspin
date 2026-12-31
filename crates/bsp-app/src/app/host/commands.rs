@@ -85,7 +85,7 @@ struct Entry {
 /// At the end of a frame, after the pages read their keys: opens the search, draws it, and runs an
 /// add-on's action by its key.
 pub fn show(app: &mut App, ctx: &Context) {
-    let is_asked = app.host.asks.is_open() || app.host.uninstalls.is_asking();
+    let is_asked = app.host.is_asking();
     if is_offered(app) && ctx.input_mut(|input| consume_shortcut(input, OPEN)) && !is_asked {
         app.host.commands.open = match app.host.commands.open.take() {
             Some(_) => None,
@@ -113,7 +113,7 @@ pub fn show(app: &mut App, ctx: &Context) {
 /// At the start of a frame, before Backspin reads its own keys: the add-ons' keys that one of those
 /// would take as well.
 pub fn first_keys(app: &mut App, ctx: &Context) {
-    let is_asked = app.host.asks.is_open() || app.host.uninstalls.is_asking();
+    let is_asked = app.host.is_asking();
     let is_modal = ctx.memory(|memory| memory.top_modal_layer().is_some());
     if !is_asked && !is_modal && !is_typing(ctx) && !surfaces::capture_listens(ctx) {
         by_key(app, ctx, KeyTurn::First);

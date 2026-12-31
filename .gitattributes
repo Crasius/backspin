@@ -28,3 +28,4 @@
 *.dll binary
 *.cso binary
 *.snk binary
+*.der binary

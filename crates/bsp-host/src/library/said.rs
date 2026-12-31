@@ -128,6 +128,7 @@ mod tests {
 
     use bsp_model::time::WallTime;
     use bsp_model::units::ByteSize;
+    use bsp_store::library::ClipFiles;
 
     use super::*;
 
@@ -156,6 +157,7 @@ mod tests {
                 sidecar_path: PathBuf::from("1.json"),
                 size: ByteSize::from_bytes(1),
                 modified: WallTime::default(),
+                files: ClipFiles::default(),
             };
             assert_eq!(clip_of(&entry, true).created, Time(created), "{kind:?} {began:?}");
         }

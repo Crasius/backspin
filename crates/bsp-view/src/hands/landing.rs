@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use backspin_contract::link::Cause;
 use backspin_contract::view::{Kind, Look, Node, On, Reaction, Spot, State, Takes, Value};
 
 use super::drops::{Beside, Landing, Mark, Target, Use};
@@ -195,7 +196,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         }
         if let Some(action) = over.action.filter(|_| is_let_go) {
             // One that is refused is told as well: what refused it says so aloud.
-            self.stage.send(action, Value::Drop(landing.drop.clone()), false);
+            self.stage.send(action, Value::Drop(landing.drop.clone()), Cause::User);
         }
         Some(landing)
     }

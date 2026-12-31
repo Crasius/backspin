@@ -13,6 +13,9 @@
   },
   "custom": "Eigene",
   "whose": {
+    "keeps": "{name} behält seinen eigenen Look.",
+    "both_keep": "{one} und {other} behalten ihren eigenen Look.",
+    "many_keep": "{count} Spiele behalten ihren eigenen Look.",
     "own": "Eigener Look",
     "built_in": "Standard-Look",
     "reset_built_in": "Auf den Standard-Look zurücksetzen",
@@ -45,7 +48,38 @@
       "undo": "Rückgängig; Strg+Y wiederholt",
       "back": "Abbrechen, dann eine Ebene zurück",
       "name": "Tastenkürzel"
-    },
-    "size": "Größe {percent}"
+    }
+  },
+  "film": {
+    "corner": "Größe von {title}",
+    "size": "Größe",
+    "corners": "Ecken",
+    "time": "Zeit",
+    "whole": "Ganzer Clip",
+    "from": "Von",
+    "to": "Bis",
+    "from_here": "Ab hier",
+    "to_here": "Bis hier",
+    "back": "Nach hinten",
+    "forward": "Nach vorne",
+    "change": "Bild ändern",
+    "remove": "Entfernen",
+    "end": "Ende"
+  },
+  "picture_file": {
+    "unread": "Die Datei ließ sich nicht lesen: {error}.",
+    "heavy": "Die Datei ist zu groß. Ein Bild darf bis zu {most} MB haben.",
+    "large": "Das Bild ist zu groß. Es darf bis zu {most} Pixel breit und hoch sein.",
+    "none": "Diese Datei ist kein PNG- oder JPEG-Bild, oder sie ist beschädigt.",
+    "no_picker": "Windows hat die Dateiauswahl nicht geöffnet: {why}.",
+    "stopped": "Die Dateiauswahl wurde ohne Antwort beendet.",
+    "unkept": "Das Bild konnte nicht gespeichert werden: {error}."
+  },
+  "list": {
+    "edit": "{title} bearbeiten",
+    "gone": "Datei fehlt",
+    "add": "Hinzufügen: {kind}",
+    "full": "Ein Clip kann bis zu {most} Bilder haben.",
+    "look": "Look"
   }
 }

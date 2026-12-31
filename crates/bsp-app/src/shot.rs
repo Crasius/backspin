@@ -26,8 +26,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_i18n::Kept;
-use bsp_model::clip::Sidecar;
+use bsp_model::clip::overlay::films::FilmId;
+use bsp_model::clip::{Films, Sidecar};
+use bsp_model::ids::ClipId;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
 use bsp_store::retention::Limits;
 use ui_editor::ClipFiles;
@@ -79,7 +82,7 @@ impl Writes for NoWrites {
         Err(refused())
     }
 
-    fn write_picture(&self, _video: &Path, _jpeg: &[u8]) -> io::Result<()> {
+    fn write_picture(&self, _clip: ClipId, _video: &Path, _jpeg: &[u8]) -> io::Result<()> {
         Err(refused())
     }
 }
@@ -97,7 +100,7 @@ impl ClipFiles for NoWrites {
         Err(refused())
     }
 
-    fn delete(&self, _entries: &[ClipEntry], _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+    fn delete(&self, _entry: &ClipEntry, _trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
         Err(refused())
     }
 
@@ -122,6 +125,22 @@ impl ClipFiles for NoWrites {
         Err(refused())
     }
 
+    fn add_film(&self, _entry: &ClipEntry, _id: FilmId, _png: &[u8]) -> io::Result<()> {
+        Err(refused())
+    }
+
+    fn give_films(&self, _entry: &ClipEntry, _films: &Films) -> io::Result<()> {
+        Err(refused())
+    }
+
+    fn share_films(&self, _entry: &ClipEntry, _films: &Films) -> io::Result<()> {
+        Err(refused())
+    }
+
+    fn remove_films(&self, _entry: &ClipEntry, _films: &[FilmId]) -> io::Result<ClipEntry> {
+        Err(refused())
+    }
+
     fn export_overlay(
         &self,
         _plan: OverlayExportPlan,
@@ -133,7 +152,11 @@ impl ClipFiles for NoWrites {
 }
 
 /// Retention's delete in a shot start: it refuses.
-pub fn no_delete(_entries: &[ClipEntry], _limits: &Limits) -> io::Result<DeleteOutcome> {
+pub fn no_delete(
+    _library: &Catalogue,
+    _entries: &[ClipEntry],
+    _limits: &Limits,
+) -> io::Result<DeleteOutcome> {
     Err(refused())
 }
 

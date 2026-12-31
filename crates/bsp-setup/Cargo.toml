@@ -49,6 +49,9 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }
+# The signature on an update (tests/headless.rs).
+bsp-signed = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }
 # The walkthrough of the two views and their shots (src/ui/tests.rs).
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true

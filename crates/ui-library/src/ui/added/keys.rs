@@ -49,7 +49,8 @@ pub(in crate::ui) fn take(ui: &Ui, page: &mut Page<'_>, asked: KeyTurn) {
     for added in target.added() {
         let own = &added.contribution;
         // Without a clip under the keyboard only what has a button in the bar takes the selection.
-        let is_in_reach = focused.is_some() || own.on_selection.is_some() || own.does == Does::Asks;
+        let is_in_reach =
+            focused.is_some() || own.in_selection_bar.is_some() || own.does == Does::Asks;
         let choice = is_in_reach.then(|| pressed(ctx, &target, &added, asked)).flatten();
         let Some(choice) = choice else { continue };
         let owner = match focused {

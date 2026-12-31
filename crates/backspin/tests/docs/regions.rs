@@ -56,7 +56,7 @@ impl Coach {
     }
 
     fn after_an_ace(&self, clip: &Clip) -> Option<View> {
-        let is_ace = clip.moments.iter().any(|own| own.is("ace"));
+        let is_ace = clip.moments.iter().any(|moment| moment.is("ace"));
         is_ace.then(|| column((heading("Ace"), original().grow())))
     }
 
@@ -92,24 +92,24 @@ impl Coach {
         column(gifts::<MatchMarks>(&id).iter().map(line))
     }
 
-    fn own_match(&self, own: &Match) -> View<Region> {
-        region("match").about(&own.id).or(self.scoreboard(own))
+    fn own_match(&self, this_match: &Match) -> View<Region> {
+        region("match").about(&this_match.id).or(self.scoreboard(this_match))
     }
 
-    fn tabs(&self, own: &Match) -> View<Region> {
-        region("match").about(&own.id).arrange(Arrange::Tabs)
+    fn tabs(&self, this_match: &Match) -> View<Region> {
+        region("match").about(&this_match.id).arrange(Arrange::Tabs)
     }
 
-    fn columns(&self, own: &Match) -> View<Region> {
-        region("match").about(&own.id).arrange(Self::two_columns)
+    fn columns(&self, this_match: &Match) -> View<Region> {
+        region("match").about(&this_match.id).arrange(Self::two_columns)
     }
 
     fn two_columns(&self, parts: &Parts) -> View {
         grid(2, parts.iter().map(|part| column((heading(part.title()), part.view()))))
     }
 
-    fn scoreboard(&self, own: &Match) -> View {
-        text(format!("Match {}", own.id))
+    fn scoreboard(&self, this_match: &Match) -> View {
+        text(format!("Match {}", this_match.id))
     }
 
     fn tips(&self, id: MatchId) -> View {

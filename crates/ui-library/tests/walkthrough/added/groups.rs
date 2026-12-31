@@ -241,11 +241,11 @@ fn tools_of_several_add_ons_are_one_button_and_one_alone_is_its_own() {
 #[test]
 fn buttons_for_a_selection_that_say_one_group_are_one_button() {
     let button = |name: &str| {
-        let on_selection = Some(SelectionButton {
+        let in_selection_bar = Some(SelectionButton {
             label: format!("Upload to {name}"),
             ..SelectionButton::default()
         });
-        Contribution { on_selection, ..upload(name) }
+        Contribution { in_selection_bar, ..upload(name) }
     };
     let addons = vec![("nas", vec![button("NAS")]), ("s3", vec![button("S3")])];
     let (mut harness, host, _scratch) = started((Host::default(), addons.clone()));

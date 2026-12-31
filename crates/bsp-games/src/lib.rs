@@ -10,11 +10,15 @@
 //! - **On and off.** A game whose add-on is off is still known by its name
 //!   ([`Game::by_name_only`]): it is recorded and clipped by hotkey, without auto clips. Its words
 //!   stay, so the clips it made still read right ([`name_words`]).
-//! - **Once per process, never freed.** An event names its kind by a reference
-//!   (`bsp_model::event::EventKind`), so what a package says is read once and stays: a game is
-//!   read when it is first seen, and a package that was replaced counts from the next start.
-//!   Bound: [`MOST_GAMES`] games of at most [`MOST_BYTES`] each; the pictures are not among it
-//!   ([`builtin_art`] says where they lie).
+//! - **New rules of a game count at once.** A package that says something else of its game, or
+//!   whose screen rules are others, is read anew and takes the place of the
+//!   version before. What goes on with the old one meanwhile is its user's business (the engine's
+//!   `detect`, New rules). One that does not read, or that the caller's check refuses ([`Fits`]),
+//!   leaves the version before at work, and [`Problem`] says so once for each such version.
+//! - **Never freed.** An event names its kind by a reference (`bsp_model::event::EventKind`), so
+//!   what a package said stays for the rest of the process, and a version that comes back is not
+//!   read twice. Bound: [`MOST_GAMES`] games and versions of them, of at most [`MOST_BYTES`] each;
+//!   ours take 10 to 30 KB. The pictures are not among it ([`builtin_art`] says where they lie).
 //! - **A game from elsewhere brings its screen rules only.** The recorder opens files, ports and
 //!   connections for our games alone, and no name in a description leads out of its folder: the one
 //!   check is `bsp_integration::Description`.
@@ -40,6 +44,8 @@
 pub mod crates;
 mod needs;
 
+use std::fmt;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,10 +58,9 @@ use bsp_store::AppPaths;
 use bsp_store::packages::{self, Choices, Found};
 
 pub use self::needs::Needs;
+pub use bsp_store::packages::GAME_FOLDER;
 
-/// The folder of a package with its game's HUD files and pictures.
-pub const GAME_FOLDER: &str = "game";
-/// The most games one process knows (our own number; crate doc, Once per process).
+/// The most games and versions of them one process knows (our own number; crate doc, Never freed).
 pub const MOST_GAMES: usize = 128;
 /// The most a game's facts and its HUD files take each (our own number: ours are far below).
 pub const MOST_BYTES: usize = 4 << 20;
@@ -106,12 +111,44 @@ static LISTED: &[&Game] = &[
 pub struct Package<'a> {
     /// The game as its add-on wrote it ([`Game::to_json`]).
     pub json: &'a str,
+    /// The add-on that brings it. An update of it lies in another folder.
+    pub addon: &'a str,
     /// The package's folder `game`, with the HUD files and the pictures.
     pub folder: &'a Path,
-    /// Whether it came with Backspin (crate doc, A game from elsewhere).
+    /// Whether the package is ours (crate doc, A game from elsewhere).
     pub is_ours: bool,
     /// Whether the user has the add-on on.
     pub is_on: bool,
+}
+
+impl Package<'_> {
+    /// What tells this version of the game from every other: its facts and its screen rules. Its
+    /// code and its pictures are not among them, since nothing here holds those.
+    fn version(&self) -> u64 {
+        let mut own = DefaultHasher::new();
+        (self.json, packages::rules_stamp(self.folder)).hash(&mut own);
+        own.finish()
+    }
+}
+
+/// Says why the new version of a game cannot take the place of the one that works; none for a
+/// program that reads no screen rules, which takes every version.
+pub type Fits<'a> = Option<&'a dyn Fn(&'static Game) -> Result<(), String>>;
+
+/// A package whose game did not count, for the log; its text names the folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// The game whose version before goes on.
+    pub goes_on: Option<&'static str>,
+    pub why: String,
+    folder: PathBuf,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.folder.display(), self.why)?;
+        self.goes_on.map_or(Ok(()), |game| write!(f, "; {game} goes on with the rules before"))
+    }
 }
 
 /// A game this process knows.
@@ -122,10 +159,33 @@ struct Known {
     /// As it is while its add-on is off.
     named: &'static Game,
     is_on: bool,
+    /// [`Package::addon`]; empty for a game known by name only, which has no folder either.
+    addon: String,
     folder: Option<PathBuf>,
+    /// [`Package::version`]; zero for a game known by name only.
+    version: u64,
+    /// Why the caller's check refused it: it never counts.
+    refused: Option<String>,
 }
 
 impl Known {
+    const fn listed(game: &'static Game) -> Self {
+        Self {
+            whole: game,
+            named: game,
+            is_on: true,
+            addon: String::new(),
+            folder: None,
+            version: 0,
+            refused: None,
+        }
+    }
+
+    /// Whether both are the same version from the same place.
+    fn is(&self, other: &Self) -> bool {
+        std::ptr::eq(self.whole, other.whole) && self.folder == other.folder
+    }
+
     const fn now(&self) -> &'static Game {
         if self.is_on { self.whole } else { self.named }
     }
@@ -136,8 +196,11 @@ impl Known {
 struct Shelf {
     /// Every game, once and in the catalog's order.
     games: Vec<Known>,
-    /// What other packages of the same games said: read, and not what counts now.
+    /// What other packages of the same games and other versions of these said: read, and not what
+    /// counts now.
     aside: Vec<Known>,
+    /// Per folder the version whose problem was told last.
+    told: Vec<(PathBuf, u64)>,
 }
 
 impl Shelf {
@@ -148,9 +211,8 @@ impl Shelf {
 
 /// Only [`load`] writes it.
 static KNOWN: LazyLock<RwLock<Shelf>> = LazyLock::new(|| {
-    let listed =
-        LISTED.iter().map(|game| Known { whole: game, named: game, is_on: true, folder: None });
-    let shelf = Shelf { games: listed.collect(), aside: Vec::new() };
+    let listed = LISTED.iter().map(|game| Known::listed(game));
+    let shelf = Shelf { games: listed.collect(), ..Shelf::default() };
     #[cfg(feature = "from-crates")]
     let shelf = crates::with_shipped(shelf);
     RwLock::new(Shelf { games: sorted(shelf.games), ..shelf })
@@ -180,20 +242,24 @@ fn sorted(mut known: Vec<Known>) -> Vec<Known> {
 /// Takes the games of the packages on this PC as the user has them switched now ([`load`];
 /// `bsp_store::packages`), `programs` the folder of the running program. Gives the packages that are
 /// on, and what did not read.
-pub fn load_installed(paths: &AppPaths, programs: &Path) -> (Vec<Found>, Vec<String>) {
+pub fn load_installed(
+    paths: &AppPaths,
+    programs: &Path,
+    fits: Fits<'_>,
+) -> (Vec<Found>, Vec<Problem>) {
     let (choices, _) = Choices::load(paths, false);
     let mut found = packages::find(paths, programs);
     found.retain(|own| own.problem.is_none());
-    let is_on = |own: &Found| choices.is_on(own);
+    let works = packages::working(&found, &choices);
     let folders: Vec<PathBuf> = found.iter().map(|own| own.folder.join(GAME_FOLDER)).collect();
     let mut brought = Vec::new();
     for (own, folder) in found.iter().zip(&folders) {
-        let (is_ours, is_on) = (own.is_ours, is_on(own));
+        let (addon, is_ours, is_on) = (own.package.id.as_str(), own.is_ours, works(own));
         let games = own.package.setup.games.iter();
-        brought.extend(games.map(|json| Package { json, folder, is_ours, is_on }));
+        brought.extend(games.map(|json| Package { json, addon, folder, is_ours, is_on }));
     }
-    let problems = load(&brought);
-    found.retain(is_on);
+    let problems = load(&brought, fits);
+    let mut found: Vec<Found> = found.iter().filter(|own| works(own)).cloned().collect();
     packages::in_order(&mut found, &choices.order, |own| &own.package.id);
     for own in &mut found {
         if let Some(choice) = choices.addons.get(&own.package.id) {
@@ -203,15 +269,19 @@ pub fn load_installed(paths: &AppPaths, programs: &Path) -> (Vec<Found>, Vec<Str
     (found, problems)
 }
 
-/// Takes the games of `packages` as they are now: each is read when it is first seen, is on or off
-/// as said, and off when its package is gone (crate doc). Of several packages of one game ours
-/// counts, then one that is on. What did not read is said in words for the log, and leaves the
-/// others alone.
-pub fn load(packages: &[Package<'_>]) -> Vec<String> {
+/// Takes the games of `packages` as they are now: each version is read when it is first seen, is on
+/// or off as said, and off when its package is gone (crate doc). Of several packages of one game ours
+/// counts, then one that is on. `fits` judges a version that would take the place of another. What
+/// did not count is told once, and leaves the others alone.
+pub fn load(packages: &[Package<'_>], fits: Fits<'_>) -> Vec<Problem> {
     let mut shelf = KNOWN.write().unwrap_or_else(PoisonError::into_inner);
-    let (now, problems) = taken(shelf.clone(), packages);
+    let (now, problems) = taken(shelf.clone(), packages, fits);
     let is_same = now.games.len() == shelf.games.len()
-        && now.games.iter().zip(&shelf.games).all(|(new, old)| std::ptr::eq(new.now(), old.now()));
+        && now
+            .games
+            .iter()
+            .zip(&shelf.games)
+            .all(|(new, old)| new.is(old) && new.is_on == old.is_on);
     *shelf = now;
     drop(shelf);
     if !is_same {
@@ -221,37 +291,52 @@ pub fn load(packages: &[Package<'_>]) -> Vec<String> {
     problems
 }
 
-fn taken(shelf: Shelf, packages: &[Package<'_>]) -> (Shelf, Vec<String>) {
+fn taken(shelf: Shelf, packages: &[Package<'_>], fits: Fits<'_>) -> (Shelf, Vec<Problem>) {
     let (listed, mut read): (Vec<_>, Vec<_>) =
         shelf.games.into_iter().partition(|game| game.folder.is_none());
+    // What counted so far comes first, so it is found first below.
     read.extend(shelf.aside);
     let mut packages: Vec<&Package<'_>> = packages.iter().collect();
     packages.sort_by_key(|package| (!package.is_ours, !package.is_on));
-    let mut problems = Vec::new();
+    let mut failed = Vec::new();
     let mut games: Vec<Known> = Vec::new();
     let has = |games: &[Known], id: &str| games.iter().any(|own| own.whole.id == id);
     for package in packages {
-        match placed(&mut read, package, listed.len()) {
+        match placed(&mut read, package, (listed.len(), fits)) {
             Ok(at) if has(&games, read[at].whole.id) => {}
             Ok(at) => games.push(Known { is_on: package.is_on, ..read[at].clone() }),
-            Err(error) => problems.push(format!("{}: {error}", package.folder.display())),
+            Err(error) => failed.push((package, error)),
         }
+    }
+    let mut problems = Vec::new();
+    let mut told = Vec::new();
+    for (package, error) in failed {
+        let id = id_of(package.json);
+        let is_before = |own: &&Known| {
+            let is_its = id.as_ref().is_none_or(|id| own.whole.id == id.as_str());
+            is_its && own.addon == package.addon && own.refused.is_none()
+        };
+        let before = read.iter().find(is_before).filter(|own| !has(&games, own.whole.id));
+        let goes_on = before.map(|own| own.whole.name);
+        games.extend(before.map(|own| Known { is_on: package.is_on, ..own.clone() }));
+        let own = (package.folder.to_owned(), package.version());
+        if !shelf.told.contains(&own) {
+            problems.push(Problem { goes_on, why: error.to_string(), folder: own.0.clone() });
+        }
+        told.push(own);
     }
     let mut aside = Vec::new();
     for own in read {
-        if !has(&games, own.whole.id) {
+        if !has(&games, own.whole.id) && own.refused.is_none() {
             // Its package is gone.
             games.push(Known { is_on: false, ..own });
-        } else if !games
-            .iter()
-            .any(|game| game.folder == own.folder && game.whole.id == own.whole.id)
-        {
+        } else if !games.iter().any(|game| game.is(&own)) {
             aside.push(own);
         }
     }
     let listed: Vec<_> = listed.into_iter().filter(|own| !has(&games, own.whole.id)).collect();
     games.extend(listed);
-    (Shelf { games: sorted(games), aside }, problems)
+    (Shelf { games: sorted(games), aside, told }, problems)
 }
 
 /// The id of a game as its package has it (`backspin_contract::package::Setup::games`).
@@ -261,8 +346,12 @@ pub fn id_of(game: &str) -> Option<GameId> {
 }
 
 /// Where the game of `package` stands in `read`, which it is put into when it is new; `others` are
-/// known beside them.
-fn placed(read: &mut Vec<Known>, package: &Package<'_>, others: usize) -> io::Result<usize> {
+/// known beside them, and `fits` judges one that would take another's place.
+fn placed(
+    read: &mut Vec<Known>,
+    package: &Package<'_>,
+    (others, fits): (usize, Fits<'_>),
+) -> io::Result<usize> {
     let too_much = || io::Error::new(io::ErrorKind::FileTooLarge, "it says too much of its game");
     if package.json.len() > MOST_BYTES {
         return Err(too_much());
@@ -272,13 +361,28 @@ fn placed(read: &mut Vec<Known>, package: &Package<'_>, others: usize) -> io::Re
     if !package.is_ours && ORDER.contains(&id) {
         return Err(io::Error::other(format!("`{id}` is a game Backspin knows by itself")));
     }
-    let is_it = |own: &Known| own.whole.id == id && own.folder.as_deref() == Some(package.folder);
-    if let Some(at) = read.iter().position(is_it) {
-        return Ok(at);
+    let version = package.version();
+    let is_its = |own: &Known| own.whole.id == id && own.addon == package.addon;
+    let judged = |at: usize, refused: &Option<String>| match refused {
+        Some(why) => Err(io::Error::other(why.clone())),
+        None => Ok(at),
+    };
+    let is_it = |own: &&Known| is_its(own) && own.version == version;
+    let is_here = |own: &Known| own.folder.as_deref() == Some(package.folder);
+    if let Some(at) = read.iter().position(|own| is_it(&own) && is_here(own)) {
+        return judged(at, &read[at].refused);
     }
     if read.len() + others >= MOST_GAMES {
-        return Err(io::Error::new(io::ErrorKind::QuotaExceeded, "there are too many games"));
+        let why = "too many games and versions of them came since Backspin started: start it anew";
+        return Err(io::Error::new(io::ErrorKind::QuotaExceeded, why));
     }
+    if let Some(same) = read.iter().find(is_it).cloned() {
+        // An update that says the same of its game, with other pictures.
+        let folder = Some(package.folder.to_owned());
+        read.push(Known { folder, ..same });
+        return judged(read.len() - 1, &read[read.len() - 1].refused);
+    }
+    let is_new_version = read.iter().any(is_its);
     let mut left = MOST_BYTES;
     let whole = Game::read(package.json, package.is_ours, |folder| {
         let mut files = Vec::new();
@@ -291,9 +395,19 @@ fn placed(read: &mut Vec<Known>, package: &Package<'_>, others: usize) -> io::Re
         }
         Ok(files)
     })?;
-    let named = Box::leak(Box::new(whole.by_name_only()));
-    read.push(Known { whole, named, is_on: true, folder: Some(package.folder.to_owned()) });
-    Ok(read.len() - 1)
+    let refused = fits.filter(|_| is_new_version).and_then(|fits| fits(whole).err());
+    let at = read.len();
+    let placed = judged(at, &refused);
+    read.push(Known {
+        whole,
+        named: Box::leak(Box::new(whole.by_name_only())),
+        is_on: true,
+        addon: package.addon.to_owned(),
+        folder: Some(package.folder.to_owned()),
+        version,
+        refused,
+    });
+    placed
 }
 
 /// Every game, in the catalog's order (crate doc).
@@ -607,8 +721,13 @@ mod tests {
         }
     }
 
-    const fn package<'a>(json: &'a str, folder: &'a Path, is_on: bool) -> Package<'a> {
-        Package { json, folder, is_ours: true, is_on }
+    fn package<'a>(json: &'a str, folder: &'a Path, is_on: bool) -> Package<'a> {
+        Package { json, addon: folder.to_str().unwrap(), folder, is_ours: true, is_on }
+    }
+
+    /// [`super::taken`] without a check of the rules.
+    fn taken(shelf: Shelf, packages: &[Package<'_>]) -> (Shelf, Vec<Problem>) {
+        super::taken(shelf, packages, None)
     }
 
     /// A game is known by its name while its add-on is off or gone, with its integration while it
@@ -622,7 +741,7 @@ mod tests {
         let nowhere = Path::new("nowhere");
         let theirs = Package { is_ours: false, ..package(&named, nowhere, true) };
         let (shelf, problems) = taken(Shelf::default(), &[theirs, on]);
-        assert_eq!(problems, Vec::<String>::new());
+        assert_eq!(problems, []);
         assert_eq!(ids(&shelf), ["the-finals", "aaa"]);
         let first = shelf.games[0].now();
         assert!(first.hud.is_some() && first.name == "THE FINALS");
@@ -650,11 +769,8 @@ mod tests {
             let folder = Path::new(folder);
             Package { is_ours: false, ..package(json, folder, is_on) }
         };
-        let listed: Vec<Known> = LISTED
-            .iter()
-            .map(|game| Known { whole: game, named: game, is_on: true, folder: None })
-            .collect();
-        let shelf = Shelf { games: listed, aside: Vec::new() };
+        let listed = LISTED.iter().map(|game| Known::listed(game)).collect();
+        let shelf = Shelf { games: listed, ..Shelf::default() };
         let (fake, fortnite) = (mine("cs2", "AAA"), mine("fortnite", "AAA"));
         for is_on in [true, false] {
             let list = [
@@ -695,7 +811,10 @@ mod tests {
         };
         for id in ["valorant", "cs2", "league-of-legends", "kovaaks", "the-finals"] {
             let (shelf, problems) = theirs(id, &|_| {});
-            assert!(shelf.games.is_empty() && problems[0].contains("come with Backspin"), "{id}");
+            assert!(
+                shelf.games.is_empty() && problems[0].why.contains("come with Backspin"),
+                "{id}"
+            );
         }
         let without = |game: &mut Game| {
             let needs = HudNeeds { language: None, colours: ColourNeed::Any };
@@ -716,14 +835,153 @@ mod tests {
             package(&ours, Path::new("without-files"), true),
             package(&named, Path::new("fine"), true),
         ];
-        let (mut shelf, problems) = taken(Shelf::default(), &list);
+        let (shelf, problems) = taken(Shelf::default(), &list);
         assert_eq!(shelf.games.len(), 1);
-        assert!(problems[0].starts_with("broken") && problems[1].starts_with("without-files"));
+        let folders: Vec<_> = problems.iter().map(|own| own.folder.as_os_str()).collect();
+        assert_eq!(folders, ["broken", "without-files"]);
+        assert!(problems.iter().all(|own| own.goes_on.is_none()));
+        let (mut shelf, problems) = taken(shelf, &list);
+        assert_eq!((shelf.games.len(), problems.len()), (1, 0), "said once");
 
         let other = shelf.games[0].clone();
         shelf.aside.resize(MOST_GAMES - 1, other);
         let one_more = Game::listed("bbb", "B", &[], None).to_json().unwrap();
         let (shelf, problems) = taken(shelf, &[package(&one_more, Path::new("more"), true)]);
         assert_eq!((ids(&shelf).len(), problems.len()), (1, 1));
+    }
+
+    /// A folder of its own with the screen rules of `game`, gone with it.
+    struct Copied(PathBuf);
+
+    impl Copied {
+        fn new(name: &str, game: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("bsp-games-{}-{name}", std::process::id()));
+            let from = crates::folder(game).join("hud");
+            for language in names_in(&from) {
+                let to = folder.join("hud").join(&language);
+                std::fs::create_dir_all(&to).unwrap();
+                for file in names_in(&from.join(&language)) {
+                    std::fs::copy(from.join(&language).join(&file), to.join(&file)).unwrap();
+                }
+            }
+            Self(folder)
+        }
+
+        /// Other rules: another manifest, as an update brings with every changed file.
+        fn change(&self, times: usize) {
+            for language in names_in(&self.0.join("hud")) {
+                let file = self.0.join("hud").join(language).join("manifest.json");
+                let text = std::fs::read_to_string(&file).unwrap();
+                std::fs::write(&file, text.trim_end().to_owned() + &" ".repeat(times)).unwrap();
+            }
+        }
+    }
+
+    impl Drop for Copied {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    /// Regression: a package that was replaced counted only when the program started anew. New facts
+    /// count, and so do new screen rules under the same facts; the ones before stay where they are,
+    /// also for the way back.
+    #[test]
+    fn a_new_version_of_a_game_takes_the_place_of_the_one_before() {
+        let whole = crates::whole(&GameId::new("the-finals")).unwrap();
+        let copied = Copied::new("versions", "the-finals");
+        let (first, fewer) =
+            (whole.to_json().unwrap(), Game { events: &whole.events[..1], ..*whole });
+        let fewer = fewer.to_json().unwrap();
+        let (shelf, _) = taken(Shelf::default(), &[package(&first, &copied.0, true)]);
+        let old = shelf.games[0].now();
+
+        let (shelf, problems) = taken(shelf, &[package(&fewer, &copied.0, true)]);
+        assert_eq!((ids(&shelf), problems), (vec!["the-finals"], vec![]));
+        assert_eq!((shelf.games[0].now().events.len(), old.events.len()), (1, whole.events.len()));
+        let (shelf, _) = taken(shelf, &[package(&first, &copied.0, true)]);
+        assert!(std::ptr::eq(shelf.games[0].now(), old), "the way back reads nothing");
+
+        copied.change(1);
+        let (shelf, _) = taken(shelf, &[package(&first, &copied.0, true)]);
+        let ruled = shelf.games[0].now();
+        assert!(!std::ptr::eq(ruled, old) && ruled.events.len() == old.events.len());
+        let (shelf, _) = taken(shelf, &[package(&first, &copied.0, false)]);
+        assert!(!shelf.games[0].is_on && shelf.games[0].now().hud.is_none());
+        assert_eq!(shelf.aside.len(), 2, "every version once");
+        let (shelf, _) = taken(shelf, &[]);
+        assert_eq!((shelf.games.len(), shelf.aside.len()), (1, 2), "gone, and known by its name");
+        assert!(std::ptr::eq(shelf.games[0].whole, ruled));
+    }
+
+    /// An update of an add-on lies in a folder of its own: its rules count, or those that came with
+    /// Backspin go on, and its pictures count also when it says the same of its game.
+    #[test]
+    fn an_update_in_another_folder_is_another_version_of_the_same_game() {
+        let whole = crates::whole(&GameId::new("the-finals")).unwrap();
+        let [shipped, update] = ["shipped", "update"].map(|own| Copied::new(own, "the-finals"));
+        let json = whole.to_json().unwrap();
+        let of = |own: &'static str, folder| Package { addon: own, ..package(&json, folder, true) };
+        let (first, second) = (of("the-finals", &*shipped.0), of("the-finals", &*update.0));
+        let (shelf, _) = taken(Shelf::default(), &[first]);
+        let old = shelf.games[0].now();
+        let folder = |shelf: &Shelf| shelf.games[0].folder.clone().unwrap();
+
+        let (shelf, _) = taken(shelf, &[second]);
+        assert_eq!((folder(&shelf), shelf.games.len()), (update.0.clone(), 1));
+        assert!(std::ptr::eq(shelf.games[0].now(), old), "it is not read twice");
+        let (shelf, _) = taken(shelf, &[first]);
+        assert_eq!((folder(&shelf), shelf.aside.len()), (shipped.0.clone(), 1));
+
+        update.change(1);
+        let refuses = |_: &'static Game| Err("no such mask".to_owned());
+        let (shelf, problems) = super::taken(shelf, &[second], Some(&refuses));
+        assert_eq!(problems[0].goes_on, Some("THE FINALS"));
+        assert!(std::ptr::eq(shelf.games[0].now(), old));
+        update.change(2);
+        let (shelf, problems) = taken(shelf, &[second]);
+        assert!(problems.is_empty() && !std::ptr::eq(shelf.games[0].now(), old));
+        assert_eq!(folder(&shelf), update.0);
+    }
+
+    /// Rules that do not load, a package that does not read and one version too many leave the game
+    /// as it was, and each is told once.
+    #[test]
+    fn a_new_version_that_cannot_count_leaves_the_one_before_at_work() {
+        let whole = crates::whole(&GameId::new("the-finals")).unwrap();
+        let copied = Copied::new("refused", "the-finals");
+        let json = whole.to_json().unwrap();
+        let own = [package(&json, &copied.0, true)];
+        let asked = std::cell::Cell::new(0);
+        let refuses = |_: &'static Game| {
+            asked.set(asked.get() + 1);
+            Err("no such mask".to_owned())
+        };
+        let (shelf, problems) = super::taken(Shelf::default(), &own, Some(&refuses));
+        assert_eq!((problems.len(), asked.get()), (0, 0), "there is nothing to go on with");
+        let old = shelf.games[0].now();
+        let told = |problems: Vec<Problem>| -> Vec<_> {
+            problems.into_iter().map(|own| (own.goes_on, own.why)).collect()
+        };
+
+        copied.change(1);
+        let (shelf, problems) = super::taken(shelf, &own, Some(&refuses));
+        assert_eq!(told(problems), [(Some("THE FINALS"), "no such mask".to_owned())]);
+        assert!(shelf.games.len() == 1 && std::ptr::eq(shelf.games[0].now(), old));
+        let (shelf, problems) = super::taken(shelf, &own, Some(&refuses));
+        assert_eq!((problems.len(), asked.get()), (0, 1), "neither told nor read again");
+
+        let (shelf, problems) = taken(shelf, &[package("{", &copied.0, false)]);
+        assert_eq!(told(problems)[0].0, Some("THE FINALS"));
+        assert!(std::ptr::eq(shelf.games[0].whole, old) && !shelf.games[0].is_on);
+        let (mut shelf, _) = taken(shelf, &[]);
+        assert!(std::ptr::eq(shelf.games[0].whole, old), "what was refused never counts");
+
+        shelf.aside.resize(MOST_GAMES - 1, shelf.games[0].clone());
+        copied.change(2);
+        let (shelf, problems) = taken(shelf, &own);
+        assert_eq!(told(problems)[0].0, Some("THE FINALS"));
+        assert!(std::ptr::eq(shelf.games[0].now(), old));
     }
 }

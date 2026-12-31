@@ -25,7 +25,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::screen::CardInfo;
-use crate::live::Live;
+use crate::films;
 use crate::{App, Frame};
 
 pub(crate) struct Page {
@@ -52,11 +52,11 @@ pub(crate) struct Drawn {
 }
 
 impl Drawn {
-    /// Whether a part of it moves by itself (`crate::live`).
+    /// Whether a part of it moves by itself (`crate::films`).
     pub(crate) fn moves(&self) -> bool {
         self.jobs.iter().any(|job| match &job.primitive {
             Primitive::Mesh(_) => false,
-            Primitive::Callback(call) => call.callback.is::<Live>(),
+            Primitive::Callback(call) => films::moves(call),
         })
     }
 }

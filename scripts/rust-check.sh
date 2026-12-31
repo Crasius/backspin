@@ -5,7 +5,8 @@
 # file (the nearest package folder above it, from `cargo metadata`), the packages whose sources name a changed file
 # outside every package by a relative `../` literal (include_str!/include_bytes!, a folder literal, a build.rs path: the
 # icons and notices under assets/ and the root LICENSE), and every workspace package that reaches one of those through a
-# normal, dev or build dependency, transitively. --dependents is accepted for ci/scope.sh; the scope always holds them.
+# normal, dev or build dependency, transitively, also through the add-ons' packages beside the workspace, whose own tests
+# run in addons/. --dependents is accepted for ci/scope.sh; the scope always holds them.
 # A changed root manifest, lock, toolchain, clippy, rustfmt, .cargo or nextest file checks everything.
 # Steps: format, clippy on all targets with -D warnings, the test build, the tests. Clippy and the test build always
 # take the whole workspace: cargo's fingerprints build again only what the change reaches, and every crate keeps the
@@ -34,11 +35,14 @@ done
 cd "$(git rev-parse --show-toplevel)" || exit 2
 locked=; [ "${CI:-}" != true ] || locked=--locked
 
-meta=$(cargo metadata --format-version 1 --no-deps $locked) || { echo 'rust-check: cargo metadata failed'; exit 1; }
-# P<TAB>package<TAB>folder<TAB>edition for each package; D<TAB>package<TAB>workspace package it depends on (any kind).
+meta=$(cargo metadata --format-version 1 $locked) || { echo 'rust-check: cargo metadata failed'; exit 1; }
+# P<TAB>package<TAB>folder<TAB>edition<TAB>member or beside for each package of this repository (beside: an add-on's, which
+# the workspace depends on and does not hold); D<TAB>package<TAB>package of this repository it depends on (any kind).
 rows=$(printf '%s' "$meta" | jq -r '(.workspace_root | gsub("\\\\"; "/")) as $root
-    | .packages[]
-    | "P\t\(.name)\t\(.manifest_path | gsub("\\\\"; "/") | ltrimstr($root + "/") | sub("/?Cargo\\.toml$"; ""))\t\(.edition)",
+    | .workspace_members as $members
+    | .packages[] | select(.source == null)
+    | (.id as $id | if $members | index($id) then "member" else "beside" end) as $where
+    | "P\t\(.name)\t\(.manifest_path | gsub("\\\\"; "/") | ltrimstr($root + "/") | sub("/?Cargo\\.toml$"; ""))\t\(.edition)\t\($where)",
       (.name as $n | .dependencies[] | select(.path != null) | "D\t\($n)\t\(.name)")') ||
     { echo 'rust-check: reading cargo metadata failed'; exit 1; }
 
@@ -62,7 +66,7 @@ plan=$({
         for (p in dir) if ((dir[p] == "" || index(f, dir[p] "/") == 1) && length(dir[p]) > len) { best = p; len = length(dir[p]) }
         return best
     }
-    $1 == "P" { dir[$2] = $3; ed[$2] = $4; next }
+    $1 == "P" { dir[$2] = $3; ed[$2] = $4; if ($5 == "beside") beside[$2] = 1; next }
     $1 == "D" { nd[$2]++; dep[$2, nd[$2]] = $3; next }
     $1 == "G" {
         r = substr($0, 3); c = index(r, ":"); src = substr(r, 1, c - 1); text = substr(r, c + 1)
@@ -78,7 +82,10 @@ plan=$({
         f = $2
         if (f ~ /^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|clippy\.toml|\.?rustfmt\.toml|\.config\/nextest\.toml)$/ || f ~ /^\.cargo\//) { everything = 1; next }
         o = owner(f)
-        if (o != "") { hit[o] = 1; if (f ~ /\.rs$/ && f !~ /(^|\/)vendor\//) fmt[f] = ed[o]; next }
+        # bsp-games and bsp-host read what an add-on brings beside its code by a path they put together.
+        if (f ~ /^addons\/[^\/]+\/(game\/|locales\/|addon\.json$)/) { hit["bsp-games"] = 1; hit["bsp-host"] = 1 }
+        if (o in beside) hit[o] = 1
+        else if (o != "") { hit[o] = 1; if (f ~ /\.rs$/ && f !~ /(^|\/)vendor\//) fmt[f] = ed[o]; next }
         for (k = 1; k <= nl; k++) if (f == lit[k] || (litDir[k] && index(f, lit[k]) == 1)) { s = owner(litSrc[k]); if (s != "") hit[s] = 1 }
     }
     END {
@@ -86,7 +93,7 @@ plan=$({
         do { grew = 0
             for (p in dir) if (!(p in hit)) for (j = 1; j <= nd[p]; j++) if (dep[p, j] in hit) { hit[p] = 1; grew = 1; break }
         } while (grew)
-        for (p in hit) print "PKG\t" p
+        for (p in hit) if (!(p in beside)) print "PKG\t" p
         for (f in fmt) if ((getline line < f) >= 0) { close(f); print "FMT\t" fmt[f] "\t" f }
     }') || { echo 'rust-check: planning the scope failed'; exit 1; }
 

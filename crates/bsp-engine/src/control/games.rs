@@ -14,6 +14,14 @@
 //! - **The recorder's list** ([`take_remembered`], `PipelineCommand::RememberedGames`): it comes
 //!   before the first settings and after each switch; its switches win, and the records the engine
 //!   saw first go back as `GameRemembered`.
+//! - **New rules** ([`follow_changed`]). A package that is installed, replaced, or switched on or off
+//!   counts while its game runs, and the run goes on with its replay buffer:
+//!   - its kinds count at once: the code of the add-on is the new one by then and tells the new
+//!     ones. A fight that is open keeps the rules it began with (`bsp_policy`, The game's rule
+//!     table), and a kind the new rules lack stays known to the run (`super::run::Run::kinds`);
+//!   - what reads its screen changes between two moments (`super::live::detector`);
+//!   - what the recorder opens for a game (a port, a folder, a log) stays open as it is until the
+//!     game starts anew: opened once more in a match, it would tell of that match twice.
 //! - **Switched off** ([`follow_switched_off`]): a remembered game the user switched off has no
 //!   run, but while the watcher sees its window the status names it
 //!   (`PipelineStatus::switched_off`), so the recorder's tray offers "Record `<name>`". A change
@@ -24,6 +32,7 @@ use bsp_model::control::PipelineEvent;
 use bsp_model::game::{DetectedGame, GameId, merge_remembered, remember_sighting};
 use bsp_model::time::{Clock, Timestamp};
 
+use super::sources::integrations;
 use super::{Control, clips, effects, settings, sources, ticks};
 
 /// The catalog from the listed and the remembered detected games (module doc, Catalog).
@@ -52,19 +61,24 @@ pub(super) fn rebuild_catalog(control: &mut Control) {
     sources::follow(control);
 }
 
-/// Takes the games as they are now when an add-on was switched on or off (`bsp_games::load`, which
-/// the recorder calls before it hands on the settings): the
-/// catalog, each run's kinds and every source of theirs follow. A game whose add-on is off is still
-/// recorded, without its sources.
+/// Takes the games as they are now when an add-on was switched on or off or says something else of
+/// its game (`bsp_games::load`, which the recorder calls before it hands on the settings).
 pub(super) fn follow_changed(control: &mut Control) {
     let generation = bsp_games::generation();
-    if control.games == generation {
-        return;
+    if control.games != generation {
+        control.games = generation;
+        take_changed(control);
     }
-    control.games = generation;
+}
+
+/// The catalog, each run's kinds and every source follow the games as they are now (module doc,
+/// New rules). A game whose add-on is off is still recorded, without its sources.
+pub(super) fn take_changed(control: &mut Control) {
     rebuild_catalog(control);
+    integrations::forget_profiles(control);
     for run in 0..control.runs.len() {
         clips::name_game(control, run);
+        effects::follow_rules(control, run);
     }
     if let Some(sent) = control.sent.clone() {
         settings::apply_gsi(control, &sent);

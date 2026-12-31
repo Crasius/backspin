@@ -18,8 +18,8 @@
 //! Windows.
 //!
 //! The parts: [`project`] finds the add-ons, [`build`] has cargo build them, [`pack`] asks a
-//! module what it adds and writes the package, [`locales`] reads its languages, [`saves`] tells of
-//! every save, [`dev`] is the loop with the running Backspin, [`preview`] the window, [`shot`] draws
+//! module what it adds and writes the package, [`others`] knows the add-ons it names, [`locales`]
+//! reads its languages, [`saves`] tells of every save, [`dev`] is the loop with the running Backspin, [`preview`] the window, [`shot`] draws
 //! into files, both on a [`stand`], and [`create`] makes a new add-on.
 
 #![cfg_attr(not(windows), expect(dead_code, reason = "what `dev`, `preview` and `shot` alone use"))]
@@ -29,6 +29,7 @@ mod create;
 #[cfg(windows)]
 mod dev;
 mod locales;
+mod others;
 mod pack;
 #[cfg(windows)]
 mod preview;

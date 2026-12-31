@@ -97,7 +97,10 @@ fn package() -> Package {
         needs_filter: false,
         one_clip: false,
         changes_clip: true,
-        on_selection: Some(SelectionButton { label: "Send".into(), ..SelectionButton::default() }),
+        in_selection_bar: Some(SelectionButton {
+            label: "Send".into(),
+            ..SelectionButton::default()
+        }),
         does: Does::Shows,
         layer: Some(Box::default()),
     };

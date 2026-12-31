@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Amount, Arranged, Icon, Letters, MenuEntry, Picture, TextStyle, Tone, Weight};
+use super::{
+    Amount, Arranged, Icon, Letters, MenuEntry, Picture, SheetParts, TextStyle, Tone, Weight,
+};
 use crate::clip::ClipId;
 use crate::drawing::{Color, Drawing};
 use crate::is_default;
@@ -78,6 +80,9 @@ pub enum Kind {
     Scroll,
     /// A surface with padding.
     Card,
+    /// One of the cards that stand over the app like those of the clip viewer. In a sheet that is a
+    /// stage the last one has the sheet's head and its foot.
+    Surface,
     /// A headed part of a page or a panel.
     Section {
         title: String,
@@ -408,6 +413,10 @@ pub enum Kind {
     /// child of a [`Kind::Added`] is called `#0` by its place among them. What stands around one
     /// alone is not there while it has nothing to show.
     Guest(String),
+    /// The view of a sheet with what stands around it: five children in this order, each
+    /// [`Self::Nothing`] where there is none. What stands over its title, its view, what stands in its
+    /// foot, and the buttons that lead to the one before and the one after.
+    Sheet(Box<SheetParts>),
     /// What the user calls its child where that is one of several.
     Titled {
         title: String,

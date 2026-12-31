@@ -137,14 +137,12 @@ fn paint_pill(ui: &Ui, stage: &Stage<'_>, said: &feedback::Pill, foot: Pos2, alp
         feedback::Lead::Plate(index) => {
             let session = &*stage.session;
             let Some(group) = session.groups.get(index) else { return };
-            // At most a plate's parts: no allocation per frame (UR-02).
-            let mut ticks = [Tick::of(0.0, Mark::Plain); 5];
-            let mut len = 0;
-            for moment in session.moments[group.moments.clone()].iter().take(ticks.len()) {
-                ticks[len] = Tick { sign: moment.sign, ..Tick::of(0.0, Mark::Plain) };
-                len += 1;
-            }
-            let plate = Plate::of(Pos2::ZERO, &ticks[..len]);
+            let ticks = session.moments[group.moments.clone()].iter().map(|moment| Tick {
+                sign: moment.sign,
+                weight: moment.weight,
+                ..Tick::of(0.0, Mark::Plain)
+            });
+            let plate = Plate::of(Pos2::ZERO, ticks);
             pill::pill(ui, foot, (Lead::Plate(&plate), &said.words, aside), alpha);
         }
     }

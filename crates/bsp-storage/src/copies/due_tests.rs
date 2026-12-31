@@ -2,8 +2,12 @@ use std::path::PathBuf;
 
 use bsp_cloud::{CloudCopy, Objects};
 use bsp_ipc::storage::message::status::MAX_FAILED_LISTED;
+use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
+use bsp_store::AppPaths;
+use bsp_store::library::ClipFiles;
+use bsp_store::library::clip_move::order::{self, Goes, Order};
 
 use super::*;
 use crate::copies::status::failed_clips;
@@ -28,17 +32,18 @@ fn clip(id: u128, age_days: i64) -> ClipEntry {
         video_path: PathBuf::from(format!("clips/cs2/{id}.mp4")),
         sidecar_path: PathBuf::from(format!("clips/cs2/{id}.json")),
         size: ByteSize::from_mib(100),
+        files: ClipFiles::default(),
     }
 }
 
 /// The plan of a bucket's copies.
-fn new(paths: AppPaths) -> Due {
-    Due::new(paths, AddonId::cloud_s3(), Kind::Bucket.reads_again())
+fn new(paths: &AppPaths) -> Due {
+    Due::new(Catalogue::of(paths), AddonId::cloud_s3(), Kind::Bucket.reads_again())
 }
 
 /// What is due over `entries` as a read at [`NOW`] would leave it, without the disk.
 fn due_over(entries: &[ClipEntry], asked: &[ClipId], failed: &[FailedUpload]) -> Due {
-    let mut due = new(AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
+    let mut due = new(&AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
     due.asked = asked.to_vec();
     due.failed = failed.to_vec();
     let plan =
@@ -65,7 +70,7 @@ fn a_video_the_app_finished_writing_goes_at_once() {
         let plan = due.plan_over(&[trimmed.clone()], &CloudSettings::default(), &target, NOW);
         due.read = Some(Read::of(&[trimmed.clone()], plan, NOW));
     };
-    let mut due = new(AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
+    let mut due = new(&AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
     due.ask(id);
     read(&mut due);
     assert!(due.held(id) && due.next().is_none(), "the user's ask waits for the video");
@@ -102,7 +107,7 @@ fn an_ask_the_plan_has_nothing_for_is_used_up_at_the_read() {
     };
     uploaded.sidecar.copies.push(copy.into_copy("R2"));
     let entries = vec![clip(1, 2), uploaded];
-    let mut due = new(AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
+    let mut due = new(&AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
     for asked in [to_send, up, away] {
         due.ask_complete(asked);
     }
@@ -114,7 +119,7 @@ fn an_ask_the_plan_has_nothing_for_is_used_up_at_the_read() {
 
 #[test]
 fn the_library_is_read_again_only_when_something_may_have_changed() {
-    let unread = new(AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
+    let unread = new(&AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
     assert!(unread.wants_read(NOW), "never read");
     assert_eq!(unread.next_read(NOW), TimeSpan::from_secs(0));
     let mut due = due_over(&[clip(1, 40)], &[], &[]);
@@ -243,12 +248,12 @@ fn the_owners_upload_clears_the_mark_of_a_clip_brought_back() {
         std::fs::write(&video, b"video").unwrap();
         let mut sidecar = clip(id, 90).sidecar;
         sidecar.brought_back = true;
-        library::write_new(&sidecar, &video).unwrap()
+        library::write_new(&Catalogue::of(&paths), &sidecar, &video).unwrap()
     };
     let (asked, left) = (written(1), written(2));
     let marked =
         |entry: &ClipEntry| library::read_entry(&entry.video_path).unwrap().sidecar.brought_back;
-    let mut due = new(paths);
+    let mut due = new(&paths);
     let target = TargetId::new("r2").unwrap();
     due.read(&CloudSettings::default(), &target, NOW);
     assert!(due.next().is_none() && marked(&asked), "both brought back: nothing is due");
@@ -263,7 +268,7 @@ fn the_owners_upload_clears_the_mark_of_a_clip_brought_back() {
     let _cleaned = std::fs::remove_dir_all(&dir);
 }
 
-/// A clip the app moves between two places is the move's: its age does not send it, an ask does.
+/// A clip that is moved between two places is the move's: its age does not send it, an ask does.
 #[test]
 fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     let dir = std::env::temp_dir().join(format!("bsp-copies-due-move-{}", std::process::id()));
@@ -277,13 +282,14 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
         std::fs::write(&video, b"video").unwrap();
         let mut sidecar = clip(id, 90).sidecar;
         sidecar.brought_back = id == 1;
-        library::write_new(&sidecar, &video).unwrap();
+        library::write_new(&Catalogue::of(&paths), &sidecar, &video).unwrap();
     }
     let video = paths.clips_dir().join("1.mp4");
     let (moved, other) = (ClipId::from_u128(1), ClipId::from_u128(2));
-    let text = format!(r#"{{"from":"share","current":"{moved}","fetched":["{moved}"]}}"#);
-    std::fs::write(paths.clip_move_file(), text).unwrap();
-    let mut due = new(paths);
+    let (from, to) = (AddonId::new("share").unwrap(), Goes::Place(AddonId::cloud_s3()));
+    let order = Order::new(from, to, true, vec![(moved, 5)]);
+    order::save(&paths.clip_move_file(), Some(&order)).unwrap();
+    let mut due = new(&paths);
     let target = TargetId::new("r2").unwrap();
     let planned = |due: &mut Due| {
         due.read(&CloudSettings::default(), &target, NOW);
@@ -293,6 +299,6 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     due.ask(moved);
     assert_eq!(planned(&mut due), [(moved, true), (other, false)]);
     let marked = library::read_entry(&video).unwrap().sidecar.brought_back;
-    assert!(marked, "the move's ask is not the user's: the video they brought back stays");
+    assert!(marked, "the move goes on: the video they brought back stays");
     let _cleaned = std::fs::remove_dir_all(&dir);
 }

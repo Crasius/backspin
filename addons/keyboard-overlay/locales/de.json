@@ -69,7 +69,6 @@
     "keys": "Tasten"
   },
   "tray": {
-    "keys": "{set}, {count, plural, one {# Taste} other {# Tasten}}",
     "keys_shown": "Gezeigte Tasten",
     "keys_spoken": "Gezeigte Tasten, {line}",
     "hint": {

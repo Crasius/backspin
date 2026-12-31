@@ -61,7 +61,7 @@ use ureq::config::Config;
 use ureq::http::{HeaderMap, StatusCode, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{Connector, NextTimeout};
-use ureq::{Agent, Body};
+use ureq::{Agent, Body, BodyReader};
 
 use self::connection::{Dial, Trust};
 pub use self::lines::{Calls, Line, Lines};
@@ -276,6 +276,46 @@ pub fn fetch_range(
     // Its end, so the connection can be kept; the bytes are there whatever comes of it.
     let _end = reader.read(&mut [0]);
     Ok(came)
+}
+
+/// The bytes of the asked range that an answer to a ranged request holds, for whoever reads
+/// them at a pace of their own. They end early only with an error.
+pub struct Ranged {
+    body: BodyReader<'static>,
+    /// Bytes still to come, and whether the server said how many there are.
+    left: u64,
+    is_said: bool,
+}
+
+impl Ranged {
+    pub fn new(
+        what: impl Into<Kept>,
+        (status, headers): (StatusCode, &HeaderMap),
+        (body, range): (Body, ByteRange),
+    ) -> Result<Self, TargetError> {
+        let said = held_from(what, (status, headers), &body, range.start)?;
+        let left = said.unwrap_or(u64::MAX).min(range.len);
+        Ok(Self { body: body.into_reader(), left, is_said: said.is_some() })
+    }
+}
+
+impl Read for Ranged {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let room = usize::try_from(self.left).unwrap_or(usize::MAX).min(into.len());
+        if room == 0 {
+            return Ok(0);
+        }
+        let read = self.body.read(into.get_mut(..room).unwrap_or_default())?;
+        if read == 0 && self.is_said {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        self.left -= u64::try_from(read).unwrap_or(0);
+        if self.left == 0 {
+            // Its end, so the connection can be kept; the bytes are there whatever comes of it.
+            let _end = self.body.read(&mut [0]);
+        }
+        Ok(read)
+    }
 }
 
 fn broke_off(what: impl Into<Kept>) -> TargetError {

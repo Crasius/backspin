@@ -16,7 +16,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use backspin::test::Bare;
 use backspin_cloud::Cloud;
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, Cause, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{Changed, FromAddon, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Op, Question, Target};
 use backspin_contract::package::{Permission, Wish};
@@ -43,6 +43,7 @@ use bsp_model::units::Bitrate;
 use bsp_storage::pacing::{Pacing, Steps};
 pub(crate) use bsp_storage::testing::in_game;
 use bsp_storage::testing::{FakeWorker, Recorder, STRIP};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::input::input_path;
 use bsp_store::packages::{PACKAGE_FILE, SHIPPED_FOLDER, file_name};
 use bsp_store::{AppPaths, library, settings_file};
@@ -283,7 +284,7 @@ impl Rig {
         .expect(OWN);
         sidecar.id = clip_id(id);
         sidecar.created = WallTime::from_unix_millis(created);
-        library::write_new(&sidecar, &video).expect(OWN);
+        library::write_new(&Catalogue::of(&self.paths), &sidecar, &video).expect(OWN);
         video
     }
 
@@ -560,7 +561,7 @@ fn heard(
         }
         FromHost::Draw { ask, clip, file } => {
             // The input overlay, which is what there is to draw: over a clip with recorded input.
-            let found = library::scan(paths);
+            let found = library::scan(&Catalogue::of(paths));
             let mut all = found.entries.iter().chain(&found.remote_only);
             let entry = all.find(|entry| entry.id.as_u128() == clip.0).expect("the clip");
             let is_drawn = input_path(&entry.video_path).is_file();
@@ -661,7 +662,7 @@ impl Running<'_> {
             Some((now.revision, action?))
         });
         let view = ViewId(PAGE);
-        self.app.sends(&ToHost::Act { view, revision, action, value, by_itself: false });
+        self.app.sends(&ToHost::Act { view, revision, action, value, cause: Cause::User });
         self.arrives();
     }
 
@@ -791,7 +792,7 @@ impl Running<'_> {
         let revision = self.board.now().menus.iter().find(|own| own.0 == view).expect(OWN).1;
         let action = action.expect("the entry does something");
         let (view, value) = (ViewId(view), Value::None);
-        self.app.sends(&ToHost::Act { view, revision, action, value, by_itself: false });
+        self.app.sends(&ToHost::Act { view, revision, action, value, cause: Cause::User });
     }
 
     /// The app read files of clip 1 anew, and the add-on has heard so.

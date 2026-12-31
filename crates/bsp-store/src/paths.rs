@@ -34,6 +34,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use backspin_contract::package::is_device_name;
 use bsp_i18n::{Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::game::GameId;
@@ -52,6 +53,13 @@ const REPLAY_BUFFER_FOLDER: &str = "replay-buffer";
 /// The add-ons' data folders under the local folder.
 const ADDONS_FOLDER: &str = "addons";
 
+/// Where Backspin lies unless the user chose another folder in its setup:
+/// `%LOCALAPPDATA%\Programs\Backspin`, where per-user programs go.
+pub fn default_install_dir() -> Option<PathBuf> {
+    let local = known_folder(KnownFolder::LocalAppData).ok()?;
+    Some(local.join("Programs").join(APP_FOLDER))
+}
+
 /// The data folders of one user (or one test).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPaths {
@@ -65,8 +73,16 @@ pub struct AppPaths {
 impl AppPaths {
     /// Folders of the current user with the default clips folder; apply the settings with
     /// [`AppPaths::with_storage`] once they are loaded (they live in the config folder).
+    ///
+    /// A build for tests has no folders of the user's own Backspin: a test that asks for them
+    /// without a profile once left its made-up clips in a real library, which uploaded them.
     pub fn for_user() -> io::Result<Self> {
-        Self::of_profile(profile::profile())
+        let profile = profile::profile();
+        if cfg!(any(test, feature = "test-support")) && profile.is_none() {
+            let why = format!("a test needs a profile of its own ({})", profile::VARIABLE);
+            return Err(io::Error::other(why));
+        }
+        Self::of_profile(profile)
     }
 
     /// The folders of the profile `profile`, `None` for the product. A Backspin of another
@@ -142,6 +158,12 @@ impl AppPaths {
         self.game_pictures_dir().join(format!("{}.jpg", game_folder_name(game)))
     }
 
+    /// The user's own pictures in the looks for a game and for all games ([`crate::library::films::shelf`]), kept
+    /// with the settings that name them. Nothing is created.
+    pub fn look_pictures_dir(&self) -> PathBuf {
+        self.config.join("overlay-pictures")
+    }
+
     /// The program file of each game the user added by it ([`crate::game_picture`], Programs):
     /// the app is its only writer.
     pub fn game_programs_file(&self) -> PathBuf {
@@ -153,8 +175,8 @@ impl AppPaths {
         self.local.join("ui-state.json")
     }
 
-    /// The move of clips from one storage place to another while one runs: what is left and which
-    /// videos it fetched. The app is its only writer.
+    /// The move of clips between storages while there is one ([`crate::library::clip_move::order`]).
+    /// The add-on host is its only writer.
     pub fn clip_move_file(&self) -> PathBuf {
         self.local.join("clip-move.json")
     }
@@ -168,6 +190,12 @@ impl AppPaths {
     /// The running long recording, so a crash leaves a record of what to finalise (PL-08).
     pub fn recording_state_file(&self) -> PathBuf {
         self.local.join("recording-state.json")
+    }
+
+    /// The clip the recorder is just writing, so one that a crash cuts off before its sidecar is a clip
+    /// at the next start.
+    pub fn clip_state_file(&self) -> PathBuf {
+        self.local.join("clip-state.json")
     }
 
     /// The clips no add-on had heard of when the recorder ended, by their ids. The recorder is its
@@ -258,6 +286,16 @@ impl AppPaths {
         self.config.join("addons.json")
     }
 
+    /// The keys of ours that count no more ([`crate::packages::proof`]).
+    pub fn called_back_file(&self) -> PathBuf {
+        self.local.join("addon-keys.json")
+    }
+
+    /// The last list of our add-ons' versions, as it came with its signature (`bsp_signed::List`).
+    pub fn addon_list_file(&self) -> PathBuf {
+        self.local.join("addons.list")
+    }
+
     /// The settings of the add-on `id`, for all games and per game, which the add-on host writes.
     pub fn addon_settings_file(&self, id: &str) -> PathBuf {
         self.config.join("addon-settings").join(format!("{id}.json"))
@@ -344,23 +382,17 @@ pub(crate) fn game_folder_name(game: &GameId) -> String {
     name
 }
 
-/// `CON`, `NUL`, `COM1` and the others Windows reserves in every folder, compared without case.
-pub(crate) fn is_device_name(stem: &str) -> bool {
-    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
-    let lower = stem.to_ascii_lowercase();
-    if RESERVED.contains(&lower.as_str()) {
-        return true;
-    }
-    let numbered = lower.strip_prefix("com").or_else(|| lower.strip_prefix("lpt"));
-    numbered.is_some_and(|n| n.len() == 1 && n.chars().all(|c| matches!(c, '1'..='9')))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn paths() -> AppPaths {
         AppPaths::new(PathBuf::from(r"C:\cfg"), PathBuf::from(r"C:\local"), PathBuf::from(r"C:\v"))
+    }
+
+    #[test]
+    fn a_test_never_gets_the_folders_of_the_users_own_backspin() {
+        assert_eq!(AppPaths::for_user().is_ok(), profile::profile().is_some());
     }
 
     #[test]

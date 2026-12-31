@@ -1,13 +1,16 @@
 //! Raw buffers a compute shader reads (`ByteAddressBuffer`): numbers and pixels the CPU made, copied
-//! into the card's memory once and read there for as many frames as they hold.
+//! into the card's memory once and read there for as many frames as they hold. Into one that is made
+//! for it ([`RawBuffer::to_draw_into`]) a pass writes too.
 #![expect(unsafe_code, reason = "D3D11 buffer and view creation, the update and the copy")]
 
 use windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_BUFFEREX;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_BUFFER_DESC, D3D11_BUFFEREX_SRV,
-    D3D11_BUFFEREX_SRV_FLAG_RAW, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS,
-    D3D11_SHADER_RESOURCE_VIEW_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC_0, D3D11_USAGE_DEFAULT,
-    ID3D11Buffer, ID3D11ShaderResourceView,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_UNORDERED_ACCESS, D3D11_BOX, D3D11_BUFFER_DESC,
+    D3D11_BUFFER_UAV, D3D11_BUFFER_UAV_FLAG_RAW, D3D11_BUFFEREX_SRV, D3D11_BUFFEREX_SRV_FLAG_RAW,
+    D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, D3D11_SHADER_RESOURCE_VIEW_DESC,
+    D3D11_SHADER_RESOURCE_VIEW_DESC_0, D3D11_UAV_DIMENSION_BUFFER,
+    D3D11_UNORDERED_ACCESS_VIEW_DESC, D3D11_UNORDERED_ACCESS_VIEW_DESC_0, D3D11_USAGE_DEFAULT,
+    ID3D11Buffer, ID3D11ShaderResourceView, ID3D11UnorderedAccessView,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_TYPELESS;
 
@@ -18,18 +21,53 @@ use crate::error::{CallContext, GpuError, created};
 pub(crate) struct RawBuffer {
     buffer: ID3D11Buffer,
     view: ID3D11ShaderResourceView,
+    /// For a pass that writes.
+    uav: Option<[Option<ID3D11UnorderedAccessView>; 1]>,
     bytes: u32,
 }
 
 impl RawBuffer {
     /// `bytes` of memory, at least a word and rounded up to one; what stands in it is undefined.
     pub(crate) fn new(device: &GpuDevice, bytes: u32) -> Result<Self, GpuError> {
+        Self::bound(device, bytes, D3D11_BIND_SHADER_RESOURCE.0)
+    }
+
+    /// The same for a pass to write into.
+    pub(crate) fn to_draw_into(device: &GpuDevice, bytes: u32) -> Result<Self, GpuError> {
+        let bind = D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_UNORDERED_ACCESS.0;
+        let mut own = Self::bound(device, bytes, bind)?;
+        let desc = D3D11_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R32_TYPELESS,
+            ViewDimension: D3D11_UAV_DIMENSION_BUFFER,
+            Anonymous: D3D11_UNORDERED_ACCESS_VIEW_DESC_0 {
+                Buffer: D3D11_BUFFER_UAV {
+                    FirstElement: 0,
+                    NumElements: own.bytes / 4,
+                    Flags: D3D11_BUFFER_UAV_FLAG_RAW.0.cast_unsigned(),
+                },
+            },
+        };
+        let mut uav = None;
+        // SAFETY: a raw-view buffer of this device bound for it; the desc views all its words.
+        unsafe {
+            device.device().CreateUnorderedAccessView(
+                &own.buffer,
+                Some(&raw const desc),
+                Some(&raw mut uav),
+            )
+        }
+        .context("CreateUnorderedAccessView(raw)")?;
+        own.uav = Some([Some(created("CreateUnorderedAccessView(raw)", uav)?)]);
+        Ok(own)
+    }
+
+    fn bound(device: &GpuDevice, bytes: u32, bind: i32) -> Result<Self, GpuError> {
         let too_large = GpuError::Unsupported("a buffer of more than 4 GB");
         let bytes = bytes.max(4).checked_next_multiple_of(4).ok_or(too_large)?;
         let desc = D3D11_BUFFER_DESC {
             ByteWidth: bytes,
             Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: D3D11_BIND_SHADER_RESOURCE.0.cast_unsigned(),
+            BindFlags: bind.cast_unsigned(),
             CPUAccessFlags: 0,
             MiscFlags: D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS.0.cast_unsigned(),
             StructureByteStride: 0,
@@ -60,7 +98,8 @@ impl RawBuffer {
             )
         }
         .context("CreateShaderResourceView(raw)")?;
-        Ok(Self { buffer, view: created("CreateShaderResourceView(raw)", view)?, bytes })
+        let view = created("CreateShaderResourceView(raw)", view)?;
+        Ok(Self { buffer, view, uav: None, bytes })
     }
 
     pub(crate) fn bytes(&self) -> u32 {
@@ -69,6 +108,11 @@ impl RawBuffer {
 
     pub(crate) fn view(&self) -> &ID3D11ShaderResourceView {
         &self.view
+    }
+
+    /// The view a pass writes through; `None` for a buffer that is only read.
+    pub(crate) const fn uav_slot(&self) -> Option<&[Option<ID3D11UnorderedAccessView>; 1]> {
+        self.uav.as_ref()
     }
 
     /// Writes `data`, whole words, at byte `at`; queued before the next dispatch. `false` when it

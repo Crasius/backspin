@@ -11,7 +11,6 @@
     "read": "Reading the object",
     "finish": "Finishing the upload",
     "abort": "Aborting the upload",
-    "sweep": "Aborting unfinished uploads",
     "unfinished": "Listing the unfinished uploads",
     "objects": "Listing the objects in the bucket",
     "delete": "Deleting the object",
@@ -27,6 +26,7 @@
     "tls": "TLS failed: {error}",
     "not_http": "the answer was not HTTP",
     "no_call": "the endpoint cannot be called",
+    "no_random": "Windows gave no random numbers",
     "no_request": "the request could not be built",
     "request_failed": "the request failed",
     "answer_broke_off": "the answer broke off",
@@ -135,6 +135,7 @@
   "transfer": {
     "file_changed": "the file changed while it was uploaded",
     "wrong_copy": "the copy on the target is not the file: {why}",
+    "other_video": "the video there is another one: {why}",
     "stopped": "the transfer was stopped",
     "no_object_name": "the clip's file has no folder and name that can name an object"
   },

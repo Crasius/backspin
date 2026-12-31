@@ -11,6 +11,8 @@ publish = false
 workspace = true
 
 [dependencies]
+# Whether the version of another add-on is one an add-on was made for.
+semver.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

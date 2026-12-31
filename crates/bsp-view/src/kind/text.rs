@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+use backspin_contract::link::Cause;
 use backspin_contract::view::{Form, Kind, Look, Node, Run, Says, TextStyle, Tone, Value};
 
 use super::{Here, Nature, Widget};
@@ -223,7 +224,7 @@ fn links<'d, S: Stage<'d>>(
         }
         let touch = view.stage.touch(on, &reach);
         if let Some(action) = run.action.filter(|_| touch.is_clicked) {
-            view.stage.send(action, Value::None, false);
+            view.stage.send(action, Value::None, Cause::User);
         }
     }
 }

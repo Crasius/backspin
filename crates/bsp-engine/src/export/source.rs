@@ -22,6 +22,8 @@
 //!   ([`Clip::find`]).
 //!   "Save with overlay" refuses a 4:4:4 clip too (`super::fit`).
 
+pub(crate) mod films;
+
 use std::path::Path;
 
 use bsp_gpu::{Colour, ColourRange};

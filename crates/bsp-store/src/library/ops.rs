@@ -11,27 +11,31 @@
 //! changes the file as it is now (`library::lock`), never the copy its caller holds.
 //!
 //! **Who takes a name** for a new clip holds it until the clip stands there: [`name`].
+//!
+//! **The files of a clip's films** follow it through all of this: [`films`].
 
+pub mod films;
 mod name;
 mod remote;
+mod rename;
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use backspin_contract::package::is_device_name;
 use bsp_i18n::t;
 use bsp_model::clip::{Sidecar, clip_file_stem, file_name_chars, tags};
 use bsp_model::time::WallTime;
-use bsp_model::units::ByteSize;
 
 pub use name::ClipName;
+pub(super) use name::claim;
 pub use remote::{Beside, add_remote};
+pub use rename::rename;
 
+use super::catalogue::{Catalogue, names};
 use super::lock::{self, ClipLock};
-use super::scan::wall_time;
-use super::{ClipEntry, catalogue, input, picture};
-use crate::paths::is_device_name;
+use super::{ClipEntry, scan};
 use crate::{AppPaths, at_path, atomic};
 
 /// Characters a title keeps in a file name; longer titles are cut (path length limits).
@@ -42,21 +46,23 @@ const MAX_STEM_CHARS: usize = 120;
 /// caller's scan stays. The entry that comes back holds the sidecar as written. The id stays: a
 /// change of it is refused.
 pub fn update_sidecar(
+    library: &Catalogue,
     entry: &ClipEntry,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    update_sidecar_within(entry, change, Some(lock::WAIT))
+    update_sidecar_within(library, entry, change, Some(lock::WAIT))
 }
 
 /// [`update_sidecar`] with the bound of its wait for the lock ([`ClipLock::take_within`]).
 pub(super) fn update_sidecar_within(
+    library: &Catalogue,
     entry: &ClipEntry,
     change: impl FnOnce(&mut Sidecar),
     wait: Option<Duration>,
 ) -> io::Result<ClipEntry> {
     let _lock = ClipLock::take_within(entry.id, wait)?;
     let sidecar = lock::change_file(&entry.sidecar_path, entry.id, change)?;
-    catalogue::step(&[&entry.video_path]);
+    library.step(&[&entry.video_path]);
     Ok(with_sidecar(entry, sidecar))
 }
 
@@ -69,80 +75,15 @@ fn with_sidecar(entry: &ClipEntry, sidecar: Sidecar) -> ClipEntry {
         sidecar_path: entry.sidecar_path.clone(),
         size: entry.size,
         modified: entry.modified,
+        files: entry.files,
     }
 }
 
 /// Sets the clip's tags, each in its one spelling and once (`bsp_model::clip::tags::cleaned`);
 /// the files keep their names.
-pub fn set_tags(entry: &ClipEntry, tags: &[String]) -> io::Result<ClipEntry> {
+pub fn set_tags(library: &Catalogue, entry: &ClipEntry, tags: &[String]) -> io::Result<ClipEntry> {
     let tags = tags::cleaned(tags);
-    update_sidecar(entry, |sidecar| sidecar.tags = tags)
-}
-
-/// Sets the title and renames the file pair to it, in the same folder, the input track
-/// ([`input`]) and the picture ([`picture`]) with it; a clip only on a copy renames its
-/// sidecar, input track and picture. Fails with `AlreadyExists` when another clip has that name;
-/// a failed later rename undoes the earlier ones, so a rename never parts a clip from its input
-/// track. A program that dies between the renames leaves them to the next look at the folders
-/// (`super::catalogue::Renaming`). The clip's lock is held throughout, so no other writer writes the
-/// old name meanwhile.
-pub fn rename(entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
-    let title = title.trim();
-    let stem = file_stem_for(title)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("clip.title")))?;
-    let _lock = ClipLock::take(entry.id)?;
-    let dir = entry.video_path.parent().unwrap_or(Path::new(""));
-    let video_path = dir.join(format!("{stem}.mp4"));
-    let sidecar_path = dir.join(format!("{stem}.json"));
-    let same_name = is_same_file_name(&video_path, &entry.video_path);
-    // Held to the end, so no new clip takes the name meanwhile.
-    let _name = if same_name {
-        None
-    } else {
-        let name = ClipName::exactly(video_path.clone())?;
-        Some(name.ok_or_else(|| at_path(io::ErrorKind::AlreadyExists.into(), &video_path))?)
-    };
-    // Whatever comes of it: a rename that failed may have left the title.
-    let under_way = catalogue::Renaming::begin(entry.id, &entry.video_path, &video_path);
-    let renamed = rename_files(entry, title, (video_path.clone(), sidecar_path));
-    under_way.end();
-    renamed
-}
-
-/// [`rename`]'s way from the entry's names to the new ones; the caller holds the clip's lock.
-fn rename_files(
-    entry: &ClipEntry,
-    title: &str,
-    (video_path, sidecar_path): (PathBuf, PathBuf),
-) -> io::Result<ClipEntry> {
-    // A clip only on a copy has no video here; its sidecar and picture take the name.
-    let video_here = entry.video_path.exists();
-    let sidecar =
-        lock::change_file(&entry.sidecar_path, entry.id, |s| s.title = Some(title.to_owned()))?;
-    let titled = with_sidecar(entry, sidecar);
-    if video_here {
-        fs::rename(&entry.video_path, &video_path).map_err(|e| at_path(e, &entry.video_path))?;
-    }
-    // Put the video back so the pair stays together; if that fails too, the scan notes it.
-    let video_back = || {
-        if video_here {
-            let _pair_split = fs::rename(&video_path, &entry.video_path);
-        }
-    };
-    if let Err(e) = input::follow_rename(&entry.video_path, &video_path) {
-        video_back();
-        return Err(e);
-    }
-    if let Err(e) = fs::rename(&entry.sidecar_path, &sidecar_path) {
-        if let Err(left) = input::follow_rename(&video_path, &entry.video_path) {
-            tracing::warn!("The input track kept the new name: {left}");
-        }
-        video_back();
-        return Err(at_path(e, &entry.sidecar_path));
-    }
-    move_picture(&entry.video_path, &video_path);
-    tracing::info!("Renamed clip {} to {}.", file_name(&entry.video_path), file_name(&video_path));
-    Ok(ClipEntry { video_path, sidecar_path, ..titled })
+    update_sidecar(library, entry, |sidecar| sidecar.tags = tags)
 }
 
 /// The file's name for the log (inside the clips folder, rule `desktop`).
@@ -151,48 +92,18 @@ pub(super) fn file_name(path: &Path) -> String {
         .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-/// Takes the picture along with a renamed pair. A picture left behind only costs the library one
-/// decode, which makes it again under the new name.
-pub(super) fn move_picture(old_video: &Path, new_video: &Path) {
-    let (old, new) = (picture::picture_path(old_video), picture::picture_path(new_video));
-    match fs::rename(&old, &new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            tracing::warn!("{} did not follow its clip's rename: {error}", old.display());
-        }
-        _ => {}
-    }
-}
-
 /// Writes the sidecar of a video just finished, next to it, and returns its entry. A sidecar that
 /// exists is never replaced: `AlreadyExists` (module doc, Who writes a sidecar).
-pub fn write_new(sidecar: &Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
-    write_new_and(sidecar, video_path, || Ok(()))
-}
-
-/// [`write_new`] of a clip that has more files than these: `complete` puts them in their places
-/// before anybody hears of it. A clip that is not complete is none.
-pub(super) fn write_new_and(
+pub fn write_new(
+    library: &Catalogue,
     sidecar: &Sidecar,
     video_path: &Path,
-    complete: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<ClipEntry> {
-    let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
-    let sidecar_path = video_path.with_extension("json");
-    atomic::write_new_json(&sidecar_path, sidecar)?;
-    complete().inspect_err(|_| {
-        if let Err(error) = fs::remove_file(&sidecar_path) {
-            tracing::warn!("The sidecar of a clip that was not made stays: {error}");
-        }
-    })?;
-    catalogue::step(&[video_path]);
-    Ok(ClipEntry {
-        id: sidecar.id,
-        sidecar: sidecar.clone(),
-        video_path: video_path.to_owned(),
-        sidecar_path,
-        size: ByteSize::from_bytes(video.len()),
-        modified: video.modified().map_or(WallTime::default(), wall_time),
-    })
+    let beside = video_path.with_extension("json");
+    let entry = scan::with_video(sidecar.clone(), (video_path, beside))?;
+    atomic::write_new_json(&entry.sidecar_path, sidecar)?;
+    library.step(&[video_path]);
+    Ok(entry)
 }
 
 /// The name for a new clip: `<clips>\<game>\<game> <date time> <kind>.mp4` in local time
@@ -276,7 +187,7 @@ pub(super) fn file_stem_for(title: &str) -> Option<String> {
 /// changes case is not a collision.
 fn is_same_file_name(a: &Path, b: &Path) -> bool {
     let (Some(a), Some(b)) = (a.file_name(), b.file_name()) else { return false };
-    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    names::key(&a.to_string_lossy()) == names::key(&b.to_string_lossy())
 }
 
 #[cfg(test)]

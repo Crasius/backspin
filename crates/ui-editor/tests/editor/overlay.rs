@@ -1,5 +1,5 @@
 //! The input overlay on the fixture clip with a synthetic input track beside it
-//! (`bsp_input::synthetic`): the lane and the section only with input data; T and the two switches;
+//! (`bsp_input::synthetic`): the lane and the add-ons' lines only with input data; T and the switches;
 //! the pad moved by a drag, sized by its corner and by the keys, with the sidecar holding the
 //! place; a click on the pad that still plays; a preset and the inspector's values through a
 //! reopen; both saves carrying the track and the look; idle frames; the clip audit. The
@@ -33,7 +33,6 @@ use crate::shots::{self as boards, CAPTION, EVENTS};
 const PAD: &str = "Mouse overlay. The arrows move it, Shift and the arrows size it.";
 const HANDLE: &str = "Size the mouse overlay";
 const LANE_SWITCH: &str = "Input overlay";
-const SECTION_SWITCH: &str = "Show the input overlay on this clip";
 pub(crate) const CUSTOMIZE: &str = "Customize the mouse overlay";
 pub(crate) const CUSTOMIZE_KEYS: &str = "Customize the keys overlay";
 
@@ -150,13 +149,14 @@ pub(crate) fn near(a: Pos2, b: Pos2) -> bool {
 }
 
 #[test]
-fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
+fn the_lane_and_what_draws_from_input_are_there_only_for_a_clip_with_input_data() {
     let mut plain = Rig::open("overlay-plain", Labels::Off);
     let sidecar = std::fs::read(&plain.entry.sidecar_path).unwrap();
     assert!(plain.shell().editor().overlay().is_none());
     assert_eq!(plain.places().lane, Rect::NOTHING, "no lane");
-    assert!(plain.harness.query_by_role_and_label(Role::Heading, "Overlay").is_none());
-    assert!(plain.harness.query_by_label(LANE_SWITCH).is_none());
+    assert!(plain.harness.query_by_role_and_label(Role::Button, "Add: Picture").is_some());
+    let mut lines = [LANE_SWITCH, CUSTOMIZE, CUSTOMIZE_KEYS].into_iter();
+    assert!(lines.all(|name| plain.harness.query_by_label(name).is_none()));
     plain.press(Key::T);
     plain.harness.run_steps(3);
     assert!(plain.last_update().is_none(), "T writes nothing on a clip without input data");
@@ -202,7 +202,7 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
 }
 
 #[test]
-fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
+fn t_and_the_switches_turn_the_layers_on_and_off_and_the_sidecar_holds_it() {
     let mut rig = open("overlay-toggle");
     assert_eq!(on_disk(&mut rig), None, "nothing of its own yet");
 
@@ -221,11 +221,13 @@ fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
     assert_eq!(on_disk(&mut rig).map(|overlay| overlay.on), Some(false));
     assert!(rig.harness.query_by_label(LANE_SWITCH).is_some(), "the lane stays, dimmed");
 
-    click(&mut rig, Role::Switch, SECTION_SWITCH);
-    assert!(shown(&rig).is_on && has_pad(&rig), "the section's switch: on");
-    assert_eq!(on_disk(&mut rig).map(|overlay| overlay.on), Some(true));
+    // One switched on in the list shows alone: the user saw the others off.
+    click(&mut rig, Role::Switch, "Mouse");
+    assert!(shown(&rig).is_on && has_pad(&rig), "the line's switch: on");
+    let own = on_disk(&mut rig).expect("its own");
+    assert!(own.on && own.mouse.on && !own.keys.on, "and the keys stay away");
 
-    // The Mouse part's own switch takes the pad away and leaves the layer on.
+    // Off again it leaves the layer on.
     click(&mut rig, Role::Switch, "Mouse");
     assert!(shown(&rig).is_on && !has_pad(&rig));
     assert_eq!(on_disk(&mut rig).map(|overlay| overlay.mouse.on), Some(false));
@@ -260,7 +262,7 @@ fn the_page_is_drawn_with_every_picture_only_while_a_layer_stands_over_it() {
     let mut plain = Rig::open("no-overlay-watched", Labels::Off);
     let mut all = OverlaySettings::default();
     all.set_for_all(InputOverlay { on: true, ..InputOverlay::default() });
-    plain.editor().set_overlay_defaults(&all);
+    plain.follow(&all);
     plain.harness.run_steps(2);
     assert!(step(&plain).is_some(), "on for all clips, and this one has nothing to show");
 }
@@ -398,6 +400,7 @@ fn overlay_settings_use_the_second_card_and_back_keeps_the_cut() {
 #[test]
 fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
     let mut rig = open_on("overlay-look");
+    click(&mut rig, Role::Button, CUSTOMIZE);
     rig.harness.get_by_label("Mouse look").click();
     rig.harness.run_steps(3);
     rig.harness.get_by_label("Ink").click();
@@ -405,8 +408,7 @@ fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
     let style = |rig: &mut Rig| on_disk(rig).map(|overlay| overlay.mouse.style);
     assert_eq!(style(&mut rig), Some(MouseStyle::Preset(MousePreset::Ink)), "the preset");
 
-    // The inspector: a value of the user's own makes the look Custom.
-    click(&mut rig, Role::Button, CUSTOMIZE);
+    // A value of the user's own makes the look Custom.
     let scope = rig.harness.get_by_label("Look of").rect();
     assert!(rig.places().aside.contains_rect(scope), "inside the details card: {scope:?}");
     assert!(!rig.places().picture.intersects(scope), "the picture stays clear");
@@ -466,10 +468,12 @@ fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
 #[test]
 fn both_saves_carry_the_input_track_and_the_look() {
     let mut rig = open_on("overlay-saves");
+    click(&mut rig, Role::Button, CUSTOMIZE);
     rig.harness.get_by_label("Mouse look").click();
     rig.harness.run_steps(3);
     rig.harness.get_by_label("Heat").click();
     rig.harness.run_steps(3);
+    rig.press(Key::Escape);
     let own = on_disk(&mut rig).expect("its own");
     let whole = std::fs::read(input_path(rig.clip_path())).unwrap();
 
@@ -561,13 +565,6 @@ fn idle_frames_ask_for_nothing_and_build_no_mesh() {
     }
 }
 
-/// Scrolls the button `name` into view and clicks it.
-fn reach(rig: &mut Rig, name: &str) {
-    rig.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
-    rig.rest();
-    click(rig, Role::Button, name);
-}
-
 #[test]
 fn the_overlays_states_fit_every_window() {
     // Each width has its own clip and editor. Keep the whole interaction from the
@@ -588,11 +585,11 @@ fn the_overlays_states_fit_every_window_in_german() {
 fn audit_overlay(index: usize, windows: &[Window], tag: &str) {
     let mut rig = open_on(&format!("overlay-audit-{tag}-{index}"));
     let mut found = rig.audit(tag, "viewer with the overlay", windows);
-    reach(&mut rig, CUSTOMIZE);
+    rig.reach(Role::Button, CUSTOMIZE);
     found.extend(rig.audit(tag, "viewer customizing", windows));
     rig.press(Key::Escape);
     rig.settle_on_label(CUSTOMIZE_KEYS);
-    reach(&mut rig, CUSTOMIZE_KEYS);
+    rig.reach(Role::Button, CUSTOMIZE_KEYS);
     let at = rig.harness.get_by_label("Back to clip details").rect();
     assert!(rig.places().aside.contains_rect(at));
     found.extend(rig.audit(tag, "viewer customizing the keys", windows));
@@ -657,7 +654,7 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     rig.harness.remove_cursor();
     rig.harness.run_steps(2);
 
-    reach(&mut rig, CUSTOMIZE);
+    rig.reach(Role::Button, CUSTOMIZE);
     rig.harness.remove_cursor();
     rig.harness.run_steps(2);
     assert!(rig.harness.query_by_label("Look of").is_some());
@@ -669,7 +666,7 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     let keys = keys_of(&shown(&rig));
     assert_eq!(keys.caps.len(), 26, "Left hand");
     assert!(keys.caps.iter().any(|cap| cap.depth > 0.3 && cap.depth < 0.5));
-    reach(&mut rig, CUSTOMIZE_KEYS);
+    rig.reach(Role::Button, CUSTOMIZE_KEYS);
     rig.harness.remove_cursor();
     rig.harness.run_steps(2);
     shoot(&mut rig, "keys-inspector");

@@ -16,10 +16,11 @@
 //! (`crate::library::leaves_after_upload`). A failure keeps the local file in every case.
 //!
 //! **Failures** sort by what the user can do ([`Failure`]): one that only the user
-//! or the place can end (it refuses the sign-in, it is set up wrong) stops the copies; one that
-//! passes by itself (unreachable, busy) and one of the clip alone (its file changed or is gone, the
-//! copy did not match) skip the clip for a while; a stop leaves the journal for the resume. An
-//! upload the place no longer knows (`Problem::Missing`) starts over soon: its journal is gone.
+//! or the place can end (it refuses the sign-in, it is set up wrong, a service has no room) stops the
+//! copies; one that passes by itself (unreachable, busy, a folder without room) and one of the clip alone
+//! (its file changed or is gone, the copy did not match) skip the clip for a while; a stop leaves the
+//! journal for the resume. An upload the place no longer knows (`Problem::Missing`) starts over soon: its
+//! journal is gone.
 //!
 //! **The last word.** The worker always tells the control thread how its job ended, even when it
 //! panics ([`LastWord`]), so the control thread never waits for a job that is gone.
@@ -44,12 +45,14 @@ use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{Moment, PICTURE_WIDTH, Stamp};
-use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
+use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
 
 use super::mailbox::{Mail, Post};
-use super::{Files, Sweep, Words};
+use super::{Files, Kind, Sweep, Words};
 use crate::beside::{self, Sender, StaysInUse};
+use crate::claims::Claims;
 use crate::deletes::delete_left;
 use crate::library::leaves_after_upload;
 use crate::uploads::jobs::Seat;
@@ -62,6 +65,7 @@ const FILE_SKIP: TimeSpan = TimeSpan::from_secs(3600);
 /// What a worker works with.
 pub(super) struct Bench {
     pub(super) paths: AppPaths,
+    pub(super) library: Arc<Catalogue>,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) target: Arc<dyn Target>,
     pub(super) files: Files,
@@ -75,6 +79,8 @@ pub(super) struct Bench {
     /// Whether a replaced file stays (`super::Desk::stays_in_use`).
     pub(super) stays_in_use: Arc<StaysInUse>,
     pub(super) words: Words,
+    /// The clips somebody works at (`crate::claims`).
+    pub(super) claims: Arc<Claims>,
     /// The job's place in the row of jobs: what they share, its stop and its progress.
     pub(super) seat: Seat,
 }
@@ -172,10 +178,26 @@ pub(super) fn run(job: Job, bench: &Bench) -> Outcome {
             forget_expired_downloads(&bench.files.downloads_dir(), bench.clock.wall_now());
             Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
         }
-        Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(bench, &entry) },
-        Job::Beside(clip, video) => Outcome::Beside { clip, result: send_beside(bench, &video) },
+        Job::Clip(entry) => {
+            let result = alone(bench, entry.id, || copy(bench, &entry));
+            Outcome::Clip { clip: entry.id, result }
+        }
+        Job::Beside(clip, video) => {
+            Outcome::Beside { clip, result: alone(bench, clip, || send_beside(bench, &video)) }
+        }
         Job::Measure(address) => Outcome::Measured(measure(bench, &address)),
     }
+}
+
+/// Does `job` with `clip` for itself. A clip that somebody took since the plan was made is left to them:
+/// the next plan shows what became of it.
+fn alone<T>(
+    bench: &Bench,
+    clip: ClipId,
+    job: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let _ours = bench.claims.try_take(clip).ok_or(Failure::Stopped)?;
+    job()
 }
 
 /// Tests the line's speed. The test holds space at the place while it runs, so one that a gate
@@ -197,6 +219,7 @@ fn measure(bench: &Bench, address: &Address) -> Result<LineMeasurement, MeasureE
 /// Sends what changed beside `video` (`crate::beside`).
 fn send_beside(bench: &Bench, video: &Path) -> Result<(), Failure> {
     let sender = Sender {
+        library: &bench.library,
         addon: &bench.addon,
         target_id: &bench.target_id,
         target: bench.target.as_ref(),
@@ -205,7 +228,7 @@ fn send_beside(bench: &Bench, video: &Path) -> Result<(), Failure> {
         checksum: bench.checksum,
         stays_in_use: bench.stays_in_use.as_ref(),
     };
-    beside::send(&sender, video).map_err(|error| failure_of(&error))
+    beside::send(&sender, video).map_err(|error| failure_of(&error, bench.words.kind()))
 }
 
 /// Copies `entry` to the place (module doc).
@@ -221,31 +244,25 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     forget_journal_of(copy_of(bench, entry).as_ref(), &journal)
         .map_err(|error| file_failure(bench.words.no_journal(error.to_string())))?;
     if bench.words.kind().makes_pictures() {
-        keep_picture(bench.clock.as_ref(), entry, "the upload");
+        keep_picture((&bench.library, bench.clock.as_ref()), entry, "the upload");
     }
-    let picture = picture::picture_path(&entry.video_path);
-    let input = input::input_path(&entry.video_path);
-    let has_input = !entry.sidecar.input_removed && input.is_file();
     let copy = transfer
         .upload_clip(&ClipUpload {
             clip: entry.id,
             target: &bench.target_id,
             video: &entry.video_path,
-            picture: picture.is_file().then_some(picture.as_path()),
-            input: has_input.then_some(input.as_path()),
-            sidecar: &entry.sidecar_path,
             recording: entry.sidecar.kind == ClipKind::Recording,
             journal: &journal,
             checksum: bench.checksum,
         })
-        .map_err(|error| failure_of(&error))?;
+        .map_err(|error| failure_of(&error, bench.words.kind()))?;
     let verified = copy.verified;
     // As the file is now: the copy may have changed while the video went.
     let before = library::read_entry(&entry.video_path).ok().and_then(|now| copy_of(bench, &now));
     let copy = copy.in_place_of(before);
     let of_us = |copy: &CloudCopy| copy.clone().into_copy_of(bench.addon.clone(), &bench.label);
     let was = of_us(&copy);
-    let recorded = record(entry, was.clone())
+    let recorded = record(&bench.library, entry, was.clone())
         .map_err(|error| file_failure(kept!("work.no_sidecar", error = error.to_string())))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
@@ -257,7 +274,9 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         if let Err(error) = tidied {
             // The copy goes on naming it, so the job for what changed tries again and tells the user.
             tracing::info!("The replaced copy of clip {} is not gone yet: {error}", entry.id);
-        } else if let Err(error) = library::patch_copy(&entry.sidecar_path, entry.id, &patch) {
+        } else if let Err(error) =
+            library::patch_copy(&bench.library, &entry.sidecar_path, entry.id, &patch)
+        {
             tracing::warn!("Clip {} still names its replaced copy: {error}", entry.id);
         }
     }
@@ -273,16 +292,16 @@ fn copy_of(bench: &Bench, entry: &ClipEntry) -> Option<CloudCopy> {
 /// Removes the `journal` of an upload that ended with the copy `recorded`, which a program that died
 /// right after the record leaves: its objects are the copy's, and the next upload would take them for
 /// its own.
-fn forget_journal_of(recorded: Option<&CloudCopy>, journal: &Path) -> io::Result<()> {
+pub(crate) fn forget_journal_of(recorded: Option<&CloudCopy>, journal: &Path) -> io::Result<()> {
     let Some(recorded) = recorded else { return Ok(()) };
     let is_over = Journal::load(journal).is_some_and(|own| own.object == recorded.object);
     if is_over { journal::remove(journal) } else { Ok(()) }
 }
 
 /// Writes `copy` into the sidecar of `entry`; the entry as it is now.
-fn record(entry: &ClipEntry, copy: ClipCopy) -> io::Result<ClipEntry> {
+fn record(library: &Catalogue, entry: &ClipEntry, copy: ClipCopy) -> io::Result<ClipEntry> {
     let patch = CopyPatch::Record(copy);
-    library::patch_copy(&entry.sidecar_path, entry.id, &patch)?;
+    library::patch_copy(library, &entry.sidecar_path, entry.id, &patch)?;
     library::read_entry(&entry.video_path)
 }
 
@@ -294,7 +313,13 @@ fn release(bench: &Bench, entry: &ClipEntry, copy: &CloudCopy) -> bool {
     }
     keep_strip(&bench.paths, entry);
     let why = "the copy is checked and the add-on is set to remove";
-    match release_copy(bench.target.as_ref(), copy, (AfterUpload::Remove, &still), entry, why) {
+    match release_copy(
+        (&bench.library, bench.target.as_ref()),
+        copy,
+        (AfterUpload::Remove, &still),
+        entry,
+        why,
+    ) {
         Ok(()) => true,
         Err(kept) => {
             tracing::info!("The video of clip {} stays on this PC: {kept}", entry.id);
@@ -337,15 +362,15 @@ fn keep_strip_with(
 /// Makes the picture of `entry` beside it on the GPU's decoder when it has none or a
 /// stale one, for `by` (module doc, A clip); a failure of it is logged, never raised: the copy
 /// and the move go on, and the card shows the poster.
-pub(super) fn keep_picture(clock: &dyn Clock, entry: &ClipEntry, by: &str) {
-    keep_picture_with(clock, entry, by, |video, moment| {
+pub(super) fn keep_picture(with: (&Catalogue, &dyn Clock), entry: &ClipEntry, by: &str) {
+    keep_picture_with(with, entry, by, |video, moment| {
         bsp_decode::stills::thumbnail(video, moment.at, moment.earliest, PICTURE_WIDTH)
     });
 }
 
 /// [`keep_picture`] with the frame `still` makes of the video at a moment.
 fn keep_picture_with(
-    clock: &dyn Clock,
+    (library, clock): (&Catalogue, &dyn Clock),
     entry: &ClipEntry,
     by: &str,
     still: impl FnOnce(&Path, Moment) -> Result<RgbaImage, StillError>,
@@ -358,34 +383,41 @@ fn keep_picture_with(
     let made = still(&entry.video_path, stamp.moment).map_err(io::Error::other).and_then(|image| {
         picture::log_made(entry.id, &entry.video_path, stamp, by, clock.now() - started);
         let jpeg = picture::encode(image.width, image.height, &image.pixels, stamp)?;
-        picture::write_picture(&entry.video_path, &jpeg)
+        picture::write_picture(library, entry.id, &entry.video_path, &jpeg)
     });
     if let Err(error) = made {
         tracing::info!("No picture of clip {} is made: {error}", entry.id);
     }
 }
 
-/// The failure of a transfer error (module doc, Failures).
-pub(super) fn failure_of(error: &TransferError) -> Failure {
-    let class = match error {
+/// The failure of a transfer error at a place of this `kind` (module doc, Failures).
+pub(super) fn failure_of(error: &TransferError, kind: Kind) -> Failure {
+    let is_refused = match error {
         TransferError::Stopped => return Failure::Stopped,
-        TransferError::Target(error) => Some(error.class()),
-        _ => None,
+        TransferError::Target(error) | TransferError::Source(error) => {
+            let has_room_later = error.is(Problem::Full) && !kind.tells_room();
+            error.class() == ErrorClass::Refused && !has_room_later
+        }
+        _ => false,
     };
-    if class == Some(ErrorClass::Refused) {
+    if is_refused {
         return Failure::Refused(error.words().sentence());
     }
     let retry_in = match error {
         TransferError::FileChanged => SETTLE,
         TransferError::File { .. } => FILE_SKIP,
-        TransferError::Target(error)
-            if error.class() == ErrorClass::Later || error.is(Problem::Missing) =>
+        TransferError::Target(error) | TransferError::Source(error)
+            if error.class() == ErrorClass::Later
+                || error.is(Problem::Missing)
+                || error.is(Problem::Full) =>
         {
             SETTLE
         }
-        TransferError::Target(_) | TransferError::WrongCopy(_) | TransferError::Stopped => {
-            CLIP_SKIP
-        }
+        TransferError::Target(_)
+        | TransferError::Source(_)
+        | TransferError::WrongCopy(_)
+        | TransferError::OtherVideo(_)
+        | TransferError::Stopped => CLIP_SKIP,
     };
     Failure::Skipped { reason: error.words().sentence(), retry_in }
 }
@@ -414,7 +446,7 @@ mod tests {
     }
 
     /// A clip of the fixture on a temp disk: its entry and the folders around it.
-    fn clip_on_disk(name: &str) -> (TempDir, AppPaths, ClipEntry) {
+    fn clip_on_disk(name: &str) -> (TempDir, Arc<Catalogue>, ClipEntry) {
         let dir = TempDir::new(name);
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         let video = dir.join("clip.mp4");
@@ -427,15 +459,17 @@ mod tests {
         .unwrap();
         // An id of this process: the clip's lock is named by it and shared by the whole session.
         sidecar.id = ClipId::from_u128(u128::from(std::process::id()) << 64);
-        library::write_new(&sidecar, &video).unwrap();
+        let library = Catalogue::of(&paths);
+        library::write_new(&library, &sidecar, &video).unwrap();
         let entry = library::read_entry(&video).unwrap();
-        (dir, paths, entry)
+        (dir, library, entry)
     }
 
     /// The strip of a clip is made by the GPU's decoder; the pattern backend stands in for it.
     #[test]
     fn the_kept_strip_is_made_by_the_gpu_decoder() {
-        let (_dir, paths, entry) = clip_on_disk("copies-strip-kept");
+        let (_dir, library, entry) = clip_on_disk("copies-strip-kept");
+        let paths = library.paths();
         keep_strip(&paths, &entry);
         let dir = paths.kept_strips_dir().unwrap();
         assert!(strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
@@ -454,11 +488,14 @@ mod tests {
             let journal = Journal::open(Opening {
                 clip: ClipId::from_u128(1),
                 target: target.clone(),
+                place: None,
                 name: "Test/clip.mp4".to_owned(),
                 object: object.to_owned(),
+                is_once: false,
                 upload_id: None,
                 part_size: 5,
                 file: FileStamp { size, modified: started },
+                like: None,
                 started,
                 checksum: true,
                 proof: Proof::Ahead,
@@ -490,22 +527,27 @@ mod tests {
         }
     }
 
-    /// A refused sign-in stops the copies; a place that is away or busy and an upload it no
-    /// longer knows wait and go again; a stop leaves the journal.
+    /// A refused sign-in and a service without room stop the copies; a place that is away or busy, a folder
+    /// without room, which nobody tells of, and an upload the place no longer knows wait and go again; a stop
+    /// leaves the journal.
     #[test]
     fn a_failure_stops_the_moves_skips_the_clip_or_leaves_it_for_the_resume() {
-        assert_eq!(failure_of(&TransferError::Stopped), Failure::Stopped);
-        assert_eq!(
-            failure_of(&target(Problem::KeysRefused)),
-            Failure::Refused(Kept::from("the place said no").sentence())
-        );
-        for later in [Problem::Unreachable, Problem::Busy, Problem::Missing] {
-            let Failure::Skipped { retry_in, .. } = failure_of(&target(later)) else {
+        let folder = Kind::Folder;
+        assert_eq!(failure_of(&TransferError::Stopped, folder), Failure::Stopped);
+        for (problem, kind) in [(Problem::KeysRefused, folder), (Problem::Full, Kind::Service)] {
+            assert_eq!(
+                failure_of(&target(problem), kind),
+                Failure::Refused(Kept::from("the place said no").sentence())
+            );
+        }
+        for later in [Problem::Unreachable, Problem::Busy, Problem::Missing, Problem::Full] {
+            let Failure::Skipped { retry_in, .. } = failure_of(&target(later), folder) else {
                 panic!("{later:?} skips the clip")
             };
             assert_eq!(retry_in, SETTLE, "{later:?}");
         }
-        let Failure::Skipped { retry_in, .. } = failure_of(&target(Problem::Rejected)) else {
+        let Failure::Skipped { retry_in, .. } = failure_of(&target(Problem::Rejected), folder)
+        else {
             panic!("a clip the place will not take is skipped")
         };
         assert_eq!(retry_in, CLIP_SKIP);
@@ -516,22 +558,22 @@ mod tests {
     /// made again.
     #[test]
     fn the_upload_keeps_a_current_picture_beside_the_clip() {
-        let (_dir, _paths, entry) = clip_on_disk("copies-picture-kept");
+        let (_dir, library, entry) = clip_on_disk("copies-picture-kept");
         let wall = WallTime::from_unix_millis(1);
         let clock = ManualClock::new(Timestamp::from_hns(1), wall);
-        keep_picture(&clock, &entry, "the upload");
+        keep_picture((&library, &clock), &entry, "the upload");
         let stored = picture::read_stored(&entry.video_path, Stamp::of(&entry));
         assert!(stored.is_some(), "made on the GPU's decoder, with the clip's stamp");
-        let mut stale = entry.clone();
-        stale.sidecar.duration = TimeSpan::from_secs(30);
+        let longer = |sidecar: &mut Sidecar| sidecar.duration = TimeSpan::from_secs(30);
         let made = std::cell::Cell::new(0);
         let still = |_: &Path, _: Moment| {
             made.set(made.get() + 1);
             Ok(RgbaImage { width: 16, height: 9, pixels: vec![90; 16 * 9 * 4] })
         };
-        keep_picture_with(&clock, &entry, "the upload", still);
+        keep_picture_with((&library, &clock), &entry, "the upload", still);
         assert_eq!(made.get(), 0, "a current picture is not made again");
-        keep_picture_with(&clock, &stale, "the upload", still);
+        let stale = library::update_sidecar(&library, &entry, longer).unwrap();
+        keep_picture_with((&library, &clock), &stale, "the upload", still);
         assert_eq!(made.get(), 1, "a stale one is");
         assert!(picture::read_stored(&stale.video_path, Stamp::of(&stale)).is_some());
     }

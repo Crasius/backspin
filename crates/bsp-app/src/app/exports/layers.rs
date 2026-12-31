@@ -1,5 +1,5 @@
-//! The layers add-ons draw over a clip, gathered for an export: the same lists of shapes the player
-//! shows, written to a file the worker draws from without the add-ons (`bsp_draw::reel`).
+//! What lies over a clip, gathered for an export: the lists of shapes add-ons draw for the player too, and which
+//! films the user laid there, written to a file the worker works from without the add-ons (`bsp_draw::reel`).
 //!
 //! - **Who asks.** An export's thread asks when its turn has come ([`Layers::gather`]) and waits
 //!   for the file, so a queue of exports holds no drawings while it waits.
@@ -9,12 +9,16 @@
 //! - **The overlay** whose layers are burnt in is the one the export was asked for with, as the clip
 //!   showed it then. Each layer is drawn for the clip's own pixels at the times of its own frames
 //!   (`ui_overlay::drawn::on_frames`): a smaller video is made from the finished picture.
+//! - **The films** ([`bsp_model::clip::Films`]) are the user's own, so they are there also with the overlay off or
+//!   without a track. They stand in the file's head, as the clip had them when the export was asked for,
+//!   between the drawn layers in the user's order. Their files are the clip's as it is called now. One that is
+//!   gone is the worker's to say.
 //! - **What the clip's track holds** is read on the thread that asks: it reads the whole file.
 //! - **The next stretches** ([`AHEAD`]) are asked for while one is painted. What is held at once is
 //!   those and what the places keep of the last ones.
 //! - **An add-on that is switched off, or stopped too often,** leaves its layer out from there on:
 //!   an export never waits for one that says nothing any more.
-//! - **No file** comes of a clip no layer draws anything over.
+//! - **No file** comes of a clip nothing lies over.
 //! - **A cancel** ends the wait at once ([`Stop`]).
 //! - **A video made outside the app** (a public link's) has the same layers: the host names the
 //!   clip and a file ([`Places::take_to_draw`]), a thread of its own waits for them as an export's
@@ -36,16 +40,23 @@ use backspin_contract::link::{About, Condition};
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::place::Content;
 use backspin_contract::{Blob, encode};
-use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
+use bsp_draw::reel::{self, Reel, Stands, Stretch, Writer};
 use bsp_i18n::t;
 use bsp_input::shared::Recorded;
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::InputOverlay;
+use bsp_model::clip::overlay::films::{Film, FilmId, Over, Source};
+use bsp_model::ids::ClipId as StoredId;
+use bsp_model::settings::OverlaySettings;
+use bsp_model::time::TimeSpan;
+use bsp_store::library::ClipEntry;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::input::input_path;
-use egui::{Context, vec2};
+use egui::{Context, Pos2, Rect, Vec2, vec2};
 use ui_overlay::drawn::{OnFrames, on_frames};
 use ui_overlay::frames::Steps;
-use ui_overlay::layers::Layers as Shown;
+use ui_overlay::layers::{LayerOf, Layers as Shown};
+use ui_overlay::rules;
 use ui_theme::theme::{self, Palette};
 use ui_view::{Added, Places, drawing};
 
@@ -116,12 +127,28 @@ struct Wanted {
     to: Sender<Fed>,
 }
 
-/// The clip whose layers an export takes: its video, the part of it, and its overlay.
-#[derive(Clone, Debug, PartialEq)]
+/// The clip whose layers an export takes: its video, the part of it and what it shows over it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForClip {
+    /// It may be called something else by the time the export starts.
+    pub clip: StoredId,
     pub source: PathBuf,
     pub range: Option<Trim>,
     pub overlay: InputOverlay,
+}
+
+impl ForClip {
+    /// The one of `entry` as it is now, where `looks` are the overlays of the settings.
+    pub fn of(entry: &ClipEntry, range: Option<Trim>, looks: &OverlaySettings) -> Self {
+        let sidecar = &entry.sidecar;
+        let overlay = looks.of_clip(sidecar).clone();
+        Self { clip: entry.id, source: entry.video_path.clone(), range, overlay }
+    }
+
+    /// Whether anything may lie over it.
+    pub fn has_any(&self) -> bool {
+        self.overlay.on || self.overlay.films.iter().any(|film| film.on)
+    }
 }
 
 /// Why there is no file of layers and no export either.
@@ -201,8 +228,9 @@ impl AskedFor {
         named: impl Fn() -> io::Result<LayerFile>,
     ) -> Result<Option<LayerFile>, NoLayers> {
         let Self { layers, clip, to, from } = self;
-        let Some(ctx) = layers.0.ctx.get().filter(|_| clip.overlay.on) else { return Ok(None) };
-        let input = Recorded::open(&input_path(&clip.source)).ok();
+        let Some(ctx) = layers.0.ctx.get().filter(|_| clip.has_any()) else { return Ok(None) };
+        let reads = || Recorded::open(&input_path(&clip.source)).ok();
+        let input = clip.overlay.on.then(reads).flatten();
         let wanted = Wanted { clip, input: input.map(|own| own.about().clone()), to };
         layers.0.wanted.lock().unwrap_or_else(PoisonError::into_inner).push(wanted);
         ctx.request_repaint();
@@ -213,26 +241,28 @@ impl AskedFor {
     }
 }
 
-/// Writes what comes to its end; the file is made with the first stretch.
+/// Writes what comes to its end; the file is made with the first stretch, or for the films in its head.
 fn write(
     from: &Receiver<Fed>,
     named: impl Fn() -> io::Result<LayerFile>,
 ) -> io::Result<Result<Option<LayerFile>, NoLayers>> {
     let mut reel = Reel::default();
-    let mut made: Option<(LayerFile, Writer<BufWriter<File>>)> = None;
+    let mut made = None;
     loop {
         match from.recv() {
-            Ok(Fed::Reel(own)) => reel = own,
+            Ok(Fed::Reel(own)) => {
+                reel = own;
+                if !reel.films.is_empty() {
+                    made = Some(begun(named()?, &reel)?);
+                }
+            }
             Ok(Fed::Stretch(stretch)) => {
+                if made.is_none() {
+                    made = Some(begun(named()?, &reel)?);
+                }
                 if let Some((_, writer)) = &mut made {
                     writer.add(&stretch)?;
-                    continue;
                 }
-                let file = named()?;
-                let out = BufWriter::new(File::create(file.path())?);
-                let mut writer = Writer::new(out, &reel)?;
-                writer.add(&stretch)?;
-                made = Some((file, writer));
             }
             Ok(Fed::End) => {
                 let Some((file, writer)) = made else { return Ok(Ok(None)) };
@@ -243,6 +273,12 @@ fn write(
             Ok(Fed::Stop) | Err(_) => return Ok(Err(NoLayers::Cancelled)),
         }
     }
+}
+
+/// `file` with its head.
+fn begun(file: LayerFile, reel: &Reel) -> io::Result<(LayerFile, Writer<BufWriter<File>>)> {
+    let out = BufWriter::new(File::create(file.path())?);
+    Ok((file, Writer::new(out, reel)?))
 }
 
 /// The window's side: what is being gathered.
@@ -310,7 +346,7 @@ struct Run {
     /// The stretch to hand on next, and the last one.
     next: u64,
     last: u64,
-    /// The lowest first.
+    /// The lowest first; none over a clip that has films alone.
     layers: Vec<Own>,
 }
 
@@ -330,8 +366,7 @@ fn serve_host(app: &mut App, ctx: &Context) {
             app.host.places.answer(ask, Ok(encode(&false)));
             continue;
         };
-        let overlay = app.settings.settings().overlay.of_clip(&entry.sidecar).clone();
-        let clip = ForClip { source: entry.video_path.clone(), range: None, overlay };
+        let clip = ForClip::of(entry, None, &app.settings.settings().overlay);
         let (stop, asked) = gatherer.layers.ask(clip);
         let ((tell, made), ctx) = (mpsc::channel(), ctx.clone());
         let work = move || {
@@ -405,49 +440,85 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
     });
 }
 
-/// The run for `wanted`, or what its thread hears when no layer stands over its clip.
+/// The run for `wanted`, or what its thread hears when nothing lies over its clip.
 fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
-    let Wanted { clip: ForClip { source, range, overlay }, input, to } = wanted;
-    let entry = app.library.entries().iter().find(|entry| entry.video_path == source);
-    let entry = entry.ok_or(Fed::End)?;
+    let Wanted { clip: ForClip { clip, range, overlay, .. }, input, to } = wanted;
+    let entry = app.library.entry(clip).ok_or(Fed::End)?;
     let sidecar = &entry.sidecar;
     let clip = host::contract_id(entry.id);
     let video = &sidecar.video;
     #[expect(clippy::cast_precision_loss, reason = "a video's sides, a few thousand")]
     let size = vec2(video.width as f32, video.height as f32);
+    let part = range.map_or([TimeSpan::ZERO, sidecar.duration], |range| [range.start, range.end]);
     let shown = Shown::of(&app.host.places, Some(sidecar.game.as_str()));
-    let on: Vec<_> = shown.iter().filter(|layer| layer.look(&overlay).on).collect();
+    let films = &overlay.films;
+    let laid = films.shown(part, |addon| shown.hides(addon)).map(|film| film.id);
+    let laid: Vec<FilmId> = laid.collect();
+    let is_on = |layer: &&LayerOf| overlay.on && layer.look(&overlay).on;
+    let mut on: Vec<_> = shown.iter().filter(is_on).collect();
+    let input = input.as_ref().filter(|_| !sidecar.input_removed);
     let can_draw = |added: &Added| input.is_some() || !added.contribution.needs_input;
-    if !on.is_empty() && !on.iter().any(|layer| can_draw(&layer.added)) {
+    if laid.is_empty() && !on.is_empty() && !on.iter().any(|layer| can_draw(&layer.added)) {
         return Err(Fed::NoInput);
     }
-    let input = input.as_ref();
+    on.retain(|layer| can_draw(&layer.added));
     let nothing = Input::default();
     let about = input.unwrap_or(&nothing);
-    let layers: Vec<Own> = on
-        .into_iter()
-        .filter(|layer| can_draw(&layer.added))
-        .map(|layer| {
-            let own = on_frames(layer, layer.look(&overlay), (clip, about), size);
-            let OnFrames { drawn, rect } = own;
-            let middle = [rect.center().x / size.x, rect.center().y / size.y];
-            let stands = Stands { middle, size: rect.size().into() };
-            Own { added: Rc::clone(&layer.added), drawn, stands }
-        })
-        .collect();
+    let names: Vec<&str> = on.iter().map(|layer| layer.name.as_str()).collect();
+    let (mut layers, mut under) = (Vec::new(), Vec::new());
+    let shelf = Shelf::of(&app.paths);
+    for over in films.stack(&names) {
+        match over {
+            Over::Drawn(at) => {
+                let Some(layer) = on.get(at) else { continue };
+                let OnFrames { drawn, rect } =
+                    on_frames(layer, layer.look(&overlay), (clip, about), size);
+                let stands = stands(rect, size);
+                layers.push(Own { added: Rc::clone(&layer.added), drawn, stands });
+            }
+            Over::Film(film) if laid.contains(&film.id) => {
+                let over = u32::try_from(layers.len()).unwrap_or(u32::MAX);
+                let path = shelf.film(&entry.video_path, film.id);
+                under.push(in_reel(film, over, path, size));
+            }
+            Over::Film(_) => {}
+        }
+    }
+    if layers.is_empty() && under.is_empty() {
+        return Err(Fed::End);
+    }
     let steps = Steps::every(video.frame_rate);
-    let count = u32::try_from(layers.len()).ok().filter(|count| *count > 0).ok_or(Fed::End)?;
-    let reel = Reel { size: size.into(), rate: steps.rate(), layers: count };
+    let count = u32::try_from(layers.len()).unwrap_or(u32::MAX);
+    let reel = Reel { size: size.into(), rate: steps.rate(), layers: count, films: under };
     to.send(Fed::Reel(reel)).map_err(|_| Fed::Stop)?;
+    if layers.is_empty() {
+        return Err(Fed::End);
+    }
     let stretch = |at| steps.at(at) / u64::from(steps.stretch());
-    Ok(Run {
-        to,
-        clip,
-        steps,
-        next: range.map_or(0, |range| stretch(range.start)),
-        last: stretch(range.map_or(sidecar.duration, |range| range.end)),
-        layers,
-    })
+    let [next, last] = part.map(stretch);
+    Ok(Run { to, clip, steps, next, last, layers })
+}
+
+fn stands(rect: Rect, size: Vec2) -> Stands {
+    let middle = [rect.center().x / size.x, rect.center().y / size.y];
+    Stands { middle, size: rect.size().into() }
+}
+
+/// `film` out of the file at `path` over a picture of this `size`, with `over` drawn layers under it.
+fn in_reel(film: &Film, over: u32, path: PathBuf, size: Vec2) -> reel::Film {
+    let rect = rules::film_rect(film, Rect::from_min_size(Pos2::ZERO, size));
+    reel::Film {
+        over,
+        id: film.id.as_u32(),
+        file: path,
+        source: match film.source {
+            Source::Picture {} => reel::Source::Picture,
+            Source::Video { start, .. } => reel::Source::Video { start: start.as_hns() },
+        },
+        shown: film.shown.map(|shown| shown.map(TimeSpan::as_hns)),
+        stands: stands(rect, size),
+        round: rules::film_radius(film, rect),
+    }
 }
 
 impl Run {

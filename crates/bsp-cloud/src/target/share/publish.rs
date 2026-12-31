@@ -5,17 +5,52 @@
 //! to the name of an unfinished copy, held too: it goes back when the new one does not come, and the
 //! sweep of unfinished copies takes it when this program dies in between.
 
-use std::fs::File;
+use std::fs::{File, Metadata};
+use std::time::SystemTime;
 
 use bsp_i18n::{Text, text};
 use bsp_model::units::ByteSize;
 use bsp_store::library::{FileIdentity, HeldFile};
 
-use super::{Made, ShareTarget, files, mark_of, unfinished};
-use crate::target::{PieceDone, Problem, Recorded, RemoteStat, Session, TargetError, names};
+use super::{ShareTarget, files, mark_of, unfinished};
+use crate::target::{Over, PieceDone, Problem, Recorded, RemoteStat, Session, TargetError, names};
 use crate::verify::crc64_of_parts;
 
 const WHAT: Text = text!("share.name");
+
+/// How many files made are remembered: more than uploads run at once. One that was forgotten is read
+/// back whole.
+const REMEMBERED: usize = 256;
+
+/// A file as it was written (`super`, Proof).
+pub(super) struct Made {
+    pub(super) own: Recorded,
+    /// When the share says it was written last.
+    modified: SystemTime,
+}
+
+impl Made {
+    /// Remembers it among `files`, in the place of an earlier one of its name.
+    pub(super) fn keep_in(self, files: &mut Vec<Self>) {
+        files.retain(|made| made.own.object != self.own.object);
+        if files.len() == REMEMBERED {
+            files.remove(0);
+        }
+        files.push(self);
+    }
+
+    /// The one named `object`, which is looked at once.
+    pub(super) fn take_from(files: &mut Vec<Self>, object: &str) -> Option<Self> {
+        let at = files.iter().position(|made| made.own.object == object)?;
+        Some(files.remove(at))
+    }
+
+    /// Whether the file that is there `now` is as long and as old.
+    pub(super) fn is_still(&self, now: &Metadata) -> bool {
+        self.own.stat.size.as_bytes() == now.len()
+            && now.modified().is_ok_and(|now| now == self.modified)
+    }
+}
 
 /// Gives `own`, the whole file of `session` made of `pieces`, its name (module doc).
 pub(super) fn publish(
@@ -26,13 +61,13 @@ pub(super) fn publish(
     let failed = |error| target.failed(&error, WHAT);
     let place = target.path_of(&session.object)?;
     let mut aside = None;
-    if let Some(stat) = session.over.clone() {
+    if let Some(Over::One(stat)) = session.over.clone() {
         let before = Recorded { object: session.object.clone(), stat };
         let held = target.held_as(&before, WHAT);
         let is_other = |error: &TargetError| error.is(Problem::Replaced);
         let refused = |error| if is_other(&error) { TargetError::taken(WHAT) } else { error };
         let mut before = held.map_err(refused)?;
-        before.rename(&unfinished::temp_of(&place, &names::new_id())).map_err(failed)?;
+        before.rename(&unfinished::temp_of(&place, &names::new_id()?)).map_err(failed)?;
         aside = Some(before);
     }
     if let Err(error) = own.rename(&place) {

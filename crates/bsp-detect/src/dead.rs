@@ -150,6 +150,11 @@ impl DeadRule {
         self.dead
     }
 
+    /// Whether the player lives, and nothing on the last tick says that this ends.
+    pub(crate) const fn is_at_rest(&self) -> bool {
+        !self.dead && self.mixed == 0
+    }
+
     /// The ticks a fired event waits for the state to begin (`crate::detector`).
     pub const fn settle_ticks(&self) -> u16 {
         self.spec.settle_ticks

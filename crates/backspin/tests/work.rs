@@ -64,7 +64,7 @@ impl Works {
     }
 }
 
-impl Sheet for Copying {
+impl Component for Copying {
     fn view(&self) -> View {
         column(progress(self.part.get()))
     }
@@ -74,6 +74,8 @@ impl Sheet for Copying {
         Ok(())
     }
 }
+
+impl Sheet for Copying {}
 
 #[test]
 fn a_sheet_whose_work_fails_closes_and_says_why() {

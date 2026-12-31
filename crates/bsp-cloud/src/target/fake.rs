@@ -8,9 +8,9 @@
 //! of one kind fail with a given error), [`FakeTarget::forget_uploads`] (the target lost its
 //! unfinished uploads), [`FakeTarget::opaque_etags`] (an `ETag` that is no MD5, as with
 //! server-side encryption) and [`FakeTarget::set_traits`], and reads what happened from
-//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`]. It refuses an object under a name that is
-//! taken, as Amazon S3 does when it is asked to. It keeps no versions and its names are
-//! keys, unless [`FakeTarget::keep_versions`] or [`FakeTarget::go_by_id`] say so. Another PC does
+//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`]. Its names are given once and are keys, and it
+//! keeps no versions, unless [`FakeTarget::names_as_a_folder`], [`FakeTarget::go_by_id`] or
+//! [`FakeTarget::keep_versions`] say so. The marks of its names count from 1 ([`marked`]). Another PC does
 //! something in the very moment before a call with [`FakeTarget::meanwhile`], and an answer is lost
 //! with [`FakeTarget::lose_answer`].
 
@@ -22,9 +22,10 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::{
-    ByteRange, Guard, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    ByteRange, HeldPiece, ObjectPlan, Over, Piece, PieceDone, Probe, Problem, Proof, Recorded,
     RemoteRef, RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
 };
+use crate::target::word::Word;
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
 
 /// The calls a test can make fail.
@@ -42,8 +43,20 @@ pub enum Call {
 /// The root the fake puts every object under, as an S3 target puts its prefix.
 pub const ROOT: &str = "fake-root";
 
+/// The name the fake gives as its `nth` one, of an object that is to be called `name`.
+pub fn marked(name: &str, nth: u64) -> String {
+    names::with_mark(&format!("{ROOT}/{name}"), &format!("{nth:016x}"))
+}
+
 /// Something another PC does before a call of the kind.
 type Between = (Call, Box<dyn FnOnce(&FakeTarget) + Send>);
+
+/// Whether a part has to come with its MD5.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ahead {
+    Taken,
+    Wanted,
+}
 
 struct State {
     /// What its clock says.
@@ -52,8 +65,9 @@ struct State {
     objects: BTreeMap<String, Vec<Stored>>,
     /// The versions so far, where they are kept.
     versions: Option<u32>,
-    /// An object's name is an id nobody else ever has.
-    by_id: bool,
+    names: Names,
+    /// The names given so far.
+    given: u64,
     between: Vec<Between>,
     uploads: BTreeMap<String, Upload>,
     failures: VecDeque<(Call, TargetError)>,
@@ -63,16 +77,32 @@ struct State {
     opaque_etags: bool,
     no_checksums: bool,
     proof: Proof,
+    md5: Ahead,
     /// The next part arrives damaged; whether the target says what it got.
     damaged: Option<bool>,
     deleted: u32,
+    /// How many objects each call of [`Target::delete_many`] was for, where it takes many.
+    many: Option<Vec<usize>>,
     hang_ups: u32,
+}
+
+/// How it names its objects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Names {
+    /// By a name that is given once, as a bucket's.
+    Once,
+    /// By an id nobody else ever has.
+    Ids,
+    /// As the clips are called; a name may be taken.
+    Folder,
 }
 
 struct Stored {
     bytes: Vec<u8>,
     etag: String,
     version: Option<String>,
+    /// When it came, by the target's clock.
+    written: WallTime,
 }
 
 impl State {
@@ -91,7 +121,8 @@ impl State {
         if version.is_none() {
             under.clear();
         }
-        under.push(Stored { bytes, etag, version: version.clone() });
+        let written = self.now;
+        under.push(Stored { bytes, etag, version: version.clone(), written });
         version
     }
 
@@ -106,9 +137,11 @@ impl State {
     /// Whether an object of `session` may take its name now.
     fn is_clear(&self, session: &Session) -> Result<(), TargetError> {
         match (self.current(&session.object), &session.over) {
-            (None, None) => Ok(()),
-            (Some(now), Some(over)) if over.matches(&self.stat(now)) => Ok(()),
-            (None, Some(_)) => Err(missing("object")),
+            // As a bucket does with a write that has no condition.
+            (_, None) if self.names != Names::Folder => Ok(()),
+            (None, None | Some(Over::Nothing)) => Ok(()),
+            (Some(now), Some(Over::One(over))) if over.matches(&self.stat(now)) => Ok(()),
+            (None, Some(Over::One(_))) => Err(missing("object")),
             _ => Err(TargetError::taken("the fake")),
         }
     }
@@ -159,7 +192,8 @@ impl FakeTarget {
             now: WallTime::from_unix_millis(0),
             objects: BTreeMap::new(),
             versions: None,
-            by_id: false,
+            names: Names::Once,
+            given: 0,
             between: Vec::new(),
             uploads: BTreeMap::new(),
             failures: VecDeque::new(),
@@ -169,8 +203,10 @@ impl FakeTarget {
             opaque_etags: false,
             no_checksums: false,
             proof: Proof::Ahead,
+            md5: Ahead::Taken,
             damaged: None,
             deleted: 0,
+            many: None,
             hang_ups: 0,
         };
         Self { state: Mutex::new(state), arrived: Condvar::new(), traits: Mutex::new(traits) }
@@ -195,9 +231,31 @@ impl FakeTarget {
         self.state().versions.get_or_insert(0);
     }
 
+    /// It deletes many objects with one call from now on.
+    pub fn takes_many(&self) {
+        self.state().many.get_or_insert_default();
+    }
+
+    /// How many objects each such call was for.
+    pub fn many(&self) -> Vec<usize> {
+        self.state().many.clone().unwrap_or_default()
+    }
+
     /// It takes a name for an id that only one object ever has, as a service that names each itself.
     pub fn go_by_id(&self) {
-        self.state().by_id = true;
+        self.state().names = Names::Ids;
+    }
+
+    /// It names a new object as its clip is called, else the first of ` (2)`, ` (3)`, .., refuses one under a
+    /// name that is taken, and gives every upload an id, as a folder on a share does.
+    pub fn names_as_a_folder(&self) {
+        self.state().names = Names::Folder;
+    }
+
+    /// It names new objects once again, as at first: what it was given as a folder is what an earlier build
+    /// left in a bucket.
+    pub fn names_as_a_bucket(&self) {
+        self.state().names = Names::Once;
     }
 
     /// The next call of `call` is done, and its answer does not arrive.
@@ -232,6 +290,11 @@ impl FakeTarget {
         self.state().proof = proof;
     }
 
+    /// A part without its MD5 is refused from now on, as in a bucket that locks its objects.
+    pub fn wants_md5(&self) {
+        self.state().md5 = Ahead::Wanted;
+    }
+
     /// The next piece arrives with one bit turned. A target with checksums of its own says what it
     /// got when `is_told`.
     pub fn damage_next(&self, is_told: bool) {
@@ -253,8 +316,14 @@ impl FakeTarget {
     /// Stores `bytes` as `object` (its full name), in place of what was there; what a copy records of
     /// it.
     pub fn put_object(&self, object: &str, bytes: &[u8]) -> Recorded {
+        self.put_in_parts(object, bytes, None)
+    }
+
+    /// The same as an upload in parts of `len` bytes stores it.
+    pub fn put_in_parts(&self, object: &str, bytes: &[u8], len: Option<usize>) -> Recorded {
         let mut state = self.state();
-        let etag = etag_for(&state, &[Md5::of(bytes)], true);
+        let md5s: Vec<Md5> = bytes.chunks(len.unwrap_or(bytes.len()).max(1)).map(Md5::of).collect();
+        let etag = etag_for(&state, &md5s, len.is_none());
         state.store(object, bytes.to_vec(), etag);
         let stat = state.current(object).map(|stored| state.stat(stored));
         Recorded { object: object.to_owned(), stat: stat.unwrap_or_default() }
@@ -332,8 +401,7 @@ impl Target for FakeTarget {
     }
 
     fn check(&self) -> Result<Probe, TargetError> {
-        let (proof, guard) = (self.proof(), Guard::Condition);
-        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof, guard })
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: self.proof() })
     }
 
     fn proof(&self) -> Proof {
@@ -348,7 +416,7 @@ impl Target for FakeTarget {
             format!("{ROOT}/{}", object.name)
         };
         let mut state = self.state();
-        let is_known = state.by_id && state.objects.contains_key(&name);
+        let is_known = state.names == Names::Ids && state.objects.contains_key(&name);
         let name = if is_known { format!("{name}#{}", state.sent_parts.len()) } else { name };
         let is_sent = object.is_single() || state.proof == Proof::Ahead;
         let checksum = object.checksum && is_sent && !state.no_checksums;
@@ -368,7 +436,7 @@ impl Target for FakeTarget {
                 .collect();
             return Ok(session(Some(resume.upload_id.clone()), held));
         }
-        if object.is_single() {
+        if object.is_single() && state.names != Names::Folder {
             return Ok(session(None, Vec::new()));
         }
         state.next_upload += 1;
@@ -387,6 +455,9 @@ impl Target for FakeTarget {
         piece.body.read_to_end(&mut bytes).map_err(|error| {
             TargetError::new(Problem::Unreachable, format!("the body failed: {error}"))
         })?;
+        if piece.md5.is_none() && self.state().md5 == Ahead::Wanted {
+            return Err(TargetError::new(Problem::Rejected, "the piece has no MD5"));
+        }
         let damaged = self.state().damaged.take();
         if let Some(byte) = bytes.first_mut().filter(|_| damaged.is_some()) {
             *byte ^= 1;
@@ -402,7 +473,9 @@ impl Target for FakeTarget {
         let own = (state.proof == Proof::Checksum && !is_silent).then(|| Crc64Nvme::of(&bytes));
         let (number, len) = (piece.number, piece.len);
         let (etag, version) = if let Some(upload_id) = &session.upload_id {
-            let etag = format!("\"{md5}\"");
+            let (is_opaque, count) = (state.opaque_etags, state.sent_parts.len());
+            let etag =
+                if is_opaque { format!("\"opaque-part-{count}\"") } else { format!("\"{md5}\"") };
             let upload = state.uploads.get_mut(upload_id).ok_or_else(|| missing("upload"))?;
             upload.parts.insert(number, (bytes, etag.clone()));
             (etag, None)
@@ -513,11 +586,35 @@ impl Target for FakeTarget {
     }
 
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
-        let state = self.state();
-        Ok(names::free_among(&format!("{ROOT}/{name}"), |stem| {
+        let mut state = self.state();
+        if state.names != Names::Folder {
+            state.given += 1;
+            return Ok(marked(name, state.given));
+        }
+        names::free_among(&format!("{ROOT}/{name}"), |stem| {
             let own = format!("{stem}.");
             state.objects.keys().any(|there| there.starts_with(&own))
-        }))
+        })
+    }
+
+    fn names_objects(&self) -> bool {
+        self.state().names == Names::Ids
+    }
+
+    fn is_once(&self, object: &str) -> bool {
+        match self.state().names {
+            Names::Once => names::is_once(object),
+            Names::Ids => true,
+            Names::Folder => false,
+        }
+    }
+
+    fn retires(&self, object: &str) -> bool {
+        self.is_once(object) || self.state().names == Names::Folder
+    }
+
+    fn may_go_on(&self, object: &str) -> bool {
+        self.state().names == Names::Folder || names::is_once(object)
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
@@ -530,7 +627,8 @@ impl Target for FakeTarget {
         };
         let one = at.and_then(|at| Some((at, under.get(at)?)));
         let (at, one) = one.ok_or_else(|| missing("object"))?;
-        if !state.by_id && !own.stat.matches(&state.stat(one)) {
+        let is_once = state.names == Names::Ids || names::is_once(&own.object);
+        if !is_once && !own.stat.matches(&state.stat(one)) {
             return Err(replaced());
         }
         if let Some(under) = state.objects.get_mut(&own.object) {
@@ -538,7 +636,28 @@ impl Target for FakeTarget {
         }
         state.objects.retain(|_, under| !under.is_empty());
         state.deleted += 1;
-        Ok(())
+        state.answers(Call::Delete)
+    }
+
+    fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {
+        let folder = format!("{ROOT}/");
+        let word = |(object, under): (&String, &Vec<Stored>)| {
+            let name = object.strip_prefix(&folder).filter(|own| own.starts_with(start))?;
+            let (name, object) = (name.to_owned(), object.clone());
+            Some(Word { name, object, written: under.last()?.written })
+        };
+        Ok(self.state().objects.iter().filter_map(word).collect())
+    }
+
+    fn deletes_many(&self) -> bool {
+        self.state().many.is_some()
+    }
+
+    fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+        if let Some(many) = &mut self.state().many {
+            many.push(own.len());
+        }
+        own.iter().map(|own| self.delete(own)).collect()
     }
 
     fn hang_up(&self) {

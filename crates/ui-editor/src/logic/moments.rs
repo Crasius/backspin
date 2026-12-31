@@ -27,8 +27,9 @@
 //!   clip's moments names it and may bring a detail for the preview; so does one about a kill's
 //!   count, which is no moment here. Every other mark is a moment like the clip's own, in every
 //!   list, for every key, under its own icon.
-//! - **Groups.** Moments at one time are one group ([`groups`]): one plate on the strip, one
-//!   place for the full-screen pill's "Moment 2 of 3", one preview label ("Kill, round won").
+//! - **Groups.** Moments at one time are one group ([`groups`]): one place for the full-screen pill's
+//!   "Moment 2 of 3", one preview label ("Kill, round won"). On the strip moments share a plate as soon
+//!   as they are too close for two (`filmstrip::plates`).
 
 use std::rc::Rc;
 

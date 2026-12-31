@@ -23,6 +23,7 @@ use backspin_contract::link::{About, ToHost, Who};
 use backspin_contract::message::ViewId;
 use backspin_contract::place::Place as Where;
 use bsp_host::Seams;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry};
 use bsp_wasm::Limits;
 use serde_json::{Value, json};
@@ -109,14 +110,16 @@ fn collections_counted_over_ten_thousand_clips() {
     let (_, first) = app.shown(1);
     println!("the first rail after {:.1?}, {} bytes", began.elapsed(), encode(&first).len());
 
-    let entries = library::scan(&place.paths).entries;
+    let library = Catalogue::of(&place.paths);
+    let entries = library::scan(&library).entries;
     let say = |what: &str, mut took: Vec<Duration>| {
         took.sort();
         println!("{what}: median {:.1?}, all {took:.1?}", took[took.len() / 2]);
     };
     let changes = |entries: &[ClipEntry], tag: &str, views: &[u64]| {
         let changed = entries.iter().map(|entry| {
-            let entry = library::update_sidecar(entry, |own| own.tags = vec![tag.into()]).unwrap();
+            let entry = library::update_sidecar(&library, entry, |own| own.tags = vec![tag.into()])
+                .unwrap();
             let began = Instant::now();
             app.send(ToHost::ClipsChanged(vec![ClipId(entry.id.as_u128())]));
             app.shown_all(views);

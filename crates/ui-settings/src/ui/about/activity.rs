@@ -1,5 +1,6 @@
 //! The activity log (UW-02) in a dialog that About's Activity row opens: what happened in the
-//! background, newest first, with its time and level, in a card, in the app's dialog
+//! background, newest first, with its time and level, in a card, in the app's dialog; one about files
+//! has "Open folder" at its end
 //! (`ui_widgets::layout::dialog`). Copy all puts the whole log with its dates on the clipboard for
 //! a report; Close, Escape and a click on the veil close it, and Close has the focus when it opens,
 //! so Enter closes it from the keyboard. There is no Clear: the log keeps only its last
@@ -11,11 +12,11 @@ use egui::{Id, Rect, ScrollArea, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
-use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::layout::dialog;
 
 use crate::activity::{Entry, Level};
-use crate::page::SettingsPage;
+use crate::page::{Action, SettingsPage};
 use crate::ui::card::{self, Words};
 use crate::ui::controls;
 
@@ -46,6 +47,7 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage) {
         return;
     }
     let is_new = page.view.activity == Dialog::Opening;
+    let mut opens = None;
     let modal = dialog::show(ui.ctx(), Id::unique("ui-settings activity"), dialog::WIDE, |ui| {
         dialog::title(ui, TITLE.get());
         dialog::text(ui, SAYS.get());
@@ -59,7 +61,10 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage) {
                 ui,
                 |ui| {
                     for (index, entry) in page.activity.newest_first().enumerate() {
-                        line(ui, entry, Id::unique(("ui-settings activity", index)));
+                        let id = Id::unique(("ui-settings activity", index));
+                        if line(ui, entry, id) {
+                            opens.clone_from(&entry.folder);
+                        }
                     }
                 },
             );
@@ -67,6 +72,9 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage) {
         dialog::foot(ui, |ui| buttons(ui, page, is_new))
     });
     let is_closed = modal.inner || modal.should_close();
+    if let Some(folder) = opens {
+        page.request(Action::OpenFolder(folder));
+    }
     page.view.activity = if is_closed { Dialog::Closed } else { Dialog::Open };
 }
 
@@ -89,8 +97,9 @@ fn buttons(ui: &mut Ui, page: &SettingsPage, is_new: bool) -> bool {
     close.clicked()
 }
 
-/// One entry: its time, its level's icon (named for screen readers) and its text, wrapped.
-fn line(ui: &mut Ui, entry: &Entry, id: Id) {
+/// One entry: its time, its level's icon (named for screen readers) and its text, wrapped, and "Open
+/// folder" where it is about files; whether that was pressed.
+fn line(ui: &mut Ui, entry: &Entry, id: Id) -> bool {
     let palette = theme::palette(ui.ctx());
     let width = ui.available_width();
     let left = ui.cursor().left() + INSET;
@@ -103,13 +112,17 @@ fn line(ui: &mut Ui, entry: &Entry, id: Id) {
     };
     let icon_left = left + time.size().x + tokens::SPACE_M;
     let text_left = icon_left + tokens::ICON_SMALL + tokens::SPACE_S;
-    let room = (ui.cursor().left() + width - INSET - text_left).max(1.0);
+    let right = ui.cursor().left() + width - INSET;
+    let opens = t!("activity.open_folder");
+    let of_button =
+        entry.folder.as_ref().map(|_| buttons::inline_action_width(ui, opens) + tokens::SPACE_M);
+    let room = (right - of_button.unwrap_or_default() - text_left).max(1.0);
     let body =
         controls::wrapped(ui, &entry.text, TypeRole::Body.font(), palette.text_primary, room);
     let height = body.size().y.max(time.size().y) + 2.0 * tokens::SPACE_S;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     if !ui.is_rect_visible(rect) {
-        return;
+        return false;
     }
     let top = rect.top() + tokens::SPACE_S;
     let time_rect = Rect::from_min_size(pos2(left, top), time.size());
@@ -125,4 +138,6 @@ fn line(ui: &mut Ui, entry: &Entry, id: Id) {
     let response = ui.interact(text_rect, id.with("text"), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &entry.text));
     ui.painter().galley(text_rect.min, body, palette.text_primary);
+    entry.folder.is_some()
+        && buttons::inline_action(ui, pos2(right, center.y), (opens, opens), true).clicked()
 }

@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, AddonState, FromHost, ToHost};
+use backspin_contract::link::{About, AddonState, Cause, FromHost, ToHost};
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Kind, Node, On, Picture, Reaction, Shows, TextStyle, Value};
@@ -221,8 +221,13 @@ impl Bench {
 
     /// What the user did since the last call.
     pub fn done(&self) -> Vec<(u32, Value)> {
+        self.heard().into_iter().map(|(action, value, _)| (action, value)).collect()
+    }
+
+    /// The same with who caused it.
+    pub fn heard(&self) -> Vec<(u32, Value, Cause)> {
         let acts = |message: ToHost| match message {
-            ToHost::Act { action, value, .. } => Some((action, value)),
+            ToHost::Act { action, value, cause, .. } => Some((action, value, cause)),
             _ => None,
         };
         let (own, kept): (Vec<_>, Vec<_>) = self

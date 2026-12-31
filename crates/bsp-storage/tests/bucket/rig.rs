@@ -26,7 +26,7 @@ use bsp_cloud::gate::Connection;
 use bsp_cloud::limit::Limits;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::settings::{LineMeasurement, TargetCheck};
-use bsp_cloud::target::{Guard, Proof};
+use bsp_cloud::target::Proof;
 use bsp_cloud::{LineCounters, TargetId};
 use bsp_ipc::storage::message::{FromStorage, Status, ToStorage};
 use bsp_ipc::{StorageClient, StorageEvent};
@@ -40,6 +40,7 @@ use bsp_storage::pacing::{Pacing, Steps};
 use bsp_storage::storage::{Asked, Before, Ground, Signs, Storage};
 use bsp_storage::testing::{FakeWorker, Recorder, STRIP};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 const DAY_MS: i64 = 86_400_000;
@@ -224,7 +225,9 @@ impl Rig {
         };
         Ground {
             id: self.addon.clone(),
+            title: Arc::new(|| "Storage".to_owned()),
             paths: self.paths.clone(),
+            library: Catalogue::of(&self.paths),
             clock,
             pacing,
             recorder_pipe: self.recorder_pipe.clone(),
@@ -237,6 +240,7 @@ impl Rig {
             limits: Limits::default(),
             connection: || Ok(Connection { internet: true, metered: false }),
             layers: Arc::new(|_clip, _file, _stop| Ok(false)),
+            board: Arc::default(),
             tell: Arc::new(move |_start, state| {
                 let _test_gone = tell.send(state);
             }),
@@ -486,8 +490,7 @@ pub(crate) fn place(endpoint: &str, bucket: &str, folder: &str) -> S3 {
 
 /// A connection test that passed as the test's clock started.
 pub(crate) fn checked(stores_crc64nvme: bool) -> TargetCheck {
-    let (proof, guard) = (Proof::Ahead, Guard::Condition);
-    TargetCheck { at: WALL, can_delete: true, stores_crc64nvme, proof, guard }
+    TargetCheck { at: WALL, can_delete: true, stores_crc64nvme, proof: Proof::Ahead }
 }
 
 /// The interface that routes to this PC's own loopback.

@@ -98,13 +98,13 @@ app.clip_menu("Add to collection", Self::collect)
     .group(group::ORGANISE)
     .changes_clip()
     .for_many(|count| format!("Add {count} clips to collection"))
-    .on_selection("Collect", "Add to a collection (C)", |count| {
+    .in_selection_bar("Collect", "Add to a collection (C)", |count| {
         format!("Add the {count} clips selected to a collection")
     });
 ```
 
 - `for_many` has its words on a selection: "Add 3 clips to collection".
-- `on_selection` gives it a button in the bar that shows while clips are selected. Its key then works on the selection wherever the keyboard is; the key of any other entry needs a clip that has the keyboard.
+- `in_selection_bar` gives it a button in the bar that shows while clips are selected. Its key then works on the selection wherever the keyboard is; the key of any other entry needs a clip that has the keyboard.
 - `changes_clip` lets it rest while another change of the clip is being saved.
 - `one_clip` on `clip_entries` asks about the clip whose menu it is, also in the menu of a selection.
 - `key` on `clip_entries` is the key of the first of its entries that does something. The others say their own: `entry("Small", ..).key("Ctrl+M")`. Both work without opening the menu, on the clip that has the keyboard: your method runs as the keyboard comes to it.
@@ -168,7 +168,7 @@ The place decides how a group looks:
 | `clip_menu`, `clip_entries`, `group_menu`, the menus in your own views | a line that opens its entries |
 | `page` | one entry of the navigation, with a switch between the pages on top. The matches of the games are one: `.group(group::MATCHES)` |
 | `settings_page` | one item of the sidebar, with the switch in its head |
-| `wall_tool`, `on_selection` | one button that opens its entries, so the group needs an icon |
+| `wall_tool`, `in_selection_bar` | one button that opens its entries, so the group needs an icon |
 
 The user's order of add-ons is the order in a group, then your `.order(..)`, then the order you add them in.
 
@@ -185,6 +185,7 @@ There is room for everybody: a menu has 500 entries of one add-on at most, with 
 | `app.moments(Self::moments)` | More on the timeline, or more words about what is there | `fn moments(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.lane("Economy", Self::lane)` | A lane of its own under the timeline | `fn lane(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.overlay("id", "Title", Self::paint)` | A layer over the picture, in the player and in an export | `fn paint(&self, clip: &Clip, frame: &Frame) -> Drawing` |
+| `app.film("id", "Picture", Film::Picture)` | A picture of their own they can lay over a clip | none |
 
 A panel that has nothing to say about a clip returns `None`, and the whole panel is not there:
 
@@ -192,8 +193,8 @@ A panel that has nothing to say about a clip returns `None`, and the whole panel
 fn panel(&self, clip: &Clip) -> Option<View> {
     let scenario = clip.session("scenario")?;
     let runs = clips::find().game(&clip.game).all();
-    let runs = runs.iter().filter(|own| own.session("scenario") == Some(scenario));
-    Some(column((heading(scenario), clip_grid(runs.map(|own| own.id)))))
+    let runs = runs.iter().filter(|run| run.session("scenario") == Some(scenario));
+    Some(column((heading(scenario), clip_grid(runs.map(|run| run.id)))))
 }
 ```
 
@@ -261,6 +262,21 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 - **Pieces** are for a layer that is a group, such as keys or counters: the user shows, hides, moves, sizes and names each. `frame.drawn.pieces` has the ones that are shown and where.
 - Shapes are drawn the same on the screen and in a video. What reaches past the layer's own size is drawn too: a glow, the edge of a plate.
 
+### A picture of the user's own
+
+`app.film(..)` lets the user lay files of their own over a clip, over all clips of a game or over every clip, up to eight at once. It has no method: the app takes the file, shows it in the player and in an export, and keeps where it stands, how large it is and when it shows.
+
+```rust
+app.film("logo", "Logo", Film::Picture).icon(Icon::IMAGE).layer(Layer {
+    spot: Spot { x: 8_800, y: 1_200, height: 1_500 },
+    ..Layer::default()
+});
+```
+
+- The title is the thing the user adds: "Logo", "Picture".
+- The spot is where a new one stands until the user moves it. Without one it stands in the middle.
+- While your add-on is switched off its pictures are not shown. They stay where the user laid them.
+
 ## Settings
 
 | Line | What the user sees | Your method |
@@ -286,12 +302,13 @@ app.opens("match");
 
 ```rust
 // .. and says in its view what it is about
-region("match").about(&own.id)
+region("match").about(&this_match.id)
 ```
 
-Yours fills it, and neither of you knows the other:
+Yours fills it. The other one does not know you, and you say that you build on it, so the user reads why your part is missing without it ([more](cookbook.md#work-with-another-add-on)):
 
 ```rust
+app.needs("league-of-legends", "1.2", "to show tips beside each match");
 app.beside("league-of-legends/match", Self::tips);
 ```
 
@@ -304,7 +321,7 @@ It can be wrapped and replaced as well, as every part of Backspin can: [regions.
 ## Without a place
 
 - `app.on(Self::saved)` hears an event: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
-- `app.provide::<Tags>()` does something for other add-ons, `app.needs::<Tags>()` cannot do without it.
+- `app.provide::<Tags>()` does something for other add-ons, `app.needs_interface::<Tags>()` cannot do without it.
 - `app.gives::<MatchMarks>(Self::marks)` gives values to the view of another add-on, which draws them: [regions.md](regions.md#values-instead-of-views).
 - `app.theme(Theme::dark([..]))` brings colours for your own pages.
 - `app.works_in_background()` keeps it awake while no window is open, as long as the recorder runs.

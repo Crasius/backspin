@@ -4,15 +4,21 @@
 
 use backspin::prelude::*;
 
-use crate::Workbench;
-
 const STEPS: [&str; 3] = ["Capture", "Quality", "Ready"];
 const LAST_STEP: usize = STEPS.len() - 1;
 const HERO_HEIGHT: f32 = 148.0;
 
-impl Workbench {
-    pub fn welcome_page(&self) -> View {
-        let step = self.welcome_step.get();
+/// The steps a new user walks through.
+#[component]
+pub struct Welcome {
+    step: State<usize>,
+    profile: State<usize>,
+    is_checking: State<bool>,
+}
+
+impl Component for Welcome {
+    fn view(&self) -> View {
+        let step = self.step.get();
         let steps =
             column((kit::steps(STEPS, step), progress((step + 1) as f32 / STEPS.len() as f32)))
                 .gap(Space::Small);
@@ -22,14 +28,16 @@ impl Workbench {
             self.profile_tiles(),
         ))
         .gap(Space::Small);
-        let welcome_card = card((steps, hero(), profile, divider(), self.welcome_footer()))
+        let welcome_card = card((steps, hero(), profile, divider(), self.footer()))
             .gap(Space::Medium)
             .max_width(760.0)
             .width(share(1.0))
             .stands(Align::Center);
         scroll(column(welcome_card).pad(Space::Large).align(Align::Center))
     }
+}
 
+impl Welcome {
     fn profile_tiles(&self) -> View {
         let balanced =
             kit::tile("Balanced").line("1080p 60 fps · 2 min lookback").icon(Icon::GAUGE);
@@ -37,14 +45,14 @@ impl Workbench {
             kit::tile("Crisp 60 fps").line("1440p 60 fps · higher bitrate").icon(Icon::FILM_STRIP);
         let light =
             kit::tile("Light on disk").line("1080p 30 fps · compact clips").icon(Icon::HARD_DRIVES);
-        kit::tiles(&self.welcome_profile, [balanced, crisp, light])
+        kit::tiles(&self.profile, [balanced, crisp, light])
             .appears_after(90, 180, |look| look.opacity(0.0).shift(0.0, 10.0))
     }
 
     /// Back, where the user is, and on. The button waits while the encoder is checked.
-    fn welcome_footer(&self) -> View {
-        let step = self.welcome_step.get();
-        let is_checking = self.welcome_is_checking.get();
+    fn footer(&self) -> View {
+        let step = self.step.get();
+        let is_checking = self.is_checking.get();
         let next_label = if is_checking {
             "Checking encoder..."
         } else if step < LAST_STEP {
@@ -66,16 +74,16 @@ impl Workbench {
     }
 
     fn go_back(&self) {
-        self.welcome_is_checking.set(false);
-        self.welcome_step.update(|step| *step = step.saturating_sub(1));
+        self.is_checking.set(false);
+        self.step.update(|step| *step = step.saturating_sub(1));
     }
 
     /// The first click starts the check, the second one stands for its end and goes on.
     fn check_or_go_on(&self) {
-        let is_check_over = self.welcome_is_checking.get();
-        self.welcome_is_checking.set(!is_check_over);
+        let is_check_over = self.is_checking.get();
+        self.is_checking.set(!is_check_over);
         if is_check_over {
-            self.welcome_step.update(|step| *step = (*step + 1).min(LAST_STEP));
+            self.step.update(|step| *step = (*step + 1).min(LAST_STEP));
         }
     }
 }

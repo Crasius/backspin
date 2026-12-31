@@ -9,33 +9,36 @@
 //! does so where the change can be refused.
 
 use std::borrow::Borrow;
-use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use backspin_contract::message::{Level, ViewId};
+use backspin_contract::message::Level;
 use backspin_contract::op::{Answer, Question};
 use backspin_contract::{Blob, Malformed, decode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::run;
+use crate::run::{self, Source};
 
-/// Who read a value while being drawn.
+/// The number a value has for the views that read it, once one does.
 #[derive(Default)]
-pub(crate) struct Readers(RefCell<BTreeSet<ViewId>>);
+pub(crate) struct Readers(Cell<Option<u64>>);
 
 impl Readers {
+    /// Whoever is being drawn reads the value.
     pub(crate) fn add(&self) {
-        if let Some(view) = run::drawing() {
-            self.0.borrow_mut().insert(view);
+        if run::drawing().is_some() {
+            let number = self.0.get().unwrap_or_else(run::next);
+            self.0.set(Some(number));
+            run::reads(Source::Value(number));
         }
     }
 
     pub(crate) fn tell(&self) {
-        // Each reads it again while it is drawn, so a view that no longer does falls out here.
-        run::redraw(std::mem::take(&mut *self.0.borrow_mut()));
+        if let Some(number) = self.0.get() {
+            run::changed(&Source::Value(number));
+        }
     }
 }
 
@@ -246,14 +249,12 @@ pub struct SavedMap<T>(Rc<Many<T>>);
 
 struct Many<T> {
     name: String,
-    readers: RefCell<BTreeMap<String, Readers>>,
     holds: PhantomData<T>,
 }
 
 impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
     pub fn named(name: impl Into<String>) -> Self {
-        let (name, readers) = (name.into(), RefCell::default());
-        Self(Rc::new(Many { name, readers, holds: PhantomData }))
+        Self(Rc::new(Many { name: name.into(), holds: PhantomData }))
     }
 
     fn name_of(&self, key: &str) -> String {
@@ -261,11 +262,8 @@ impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
     }
 
     pub fn get(&self, key: impl AsRef<str>) -> Option<T> {
-        let key = key.as_ref();
-        if run::drawing().is_some() {
-            self.0.readers.borrow_mut().entry(key.to_owned()).or_default().add();
-        }
-        let name = self.name_of(key);
+        let name = self.name_of(key.as_ref());
+        run::reads(Source::Saved(name.clone()));
         let Answer::Saved(Some(blob)) = run::ask(Question::Saved(name.clone())) else {
             return None;
         };
@@ -304,12 +302,9 @@ impl<T: Serialize + DeserializeOwned + 'static> SavedMap<T> {
         if run::only_reads("changed a `SavedMap`") {
             return;
         }
-        run::save(self.name_of(key), value);
-        // Whoever reads it again while being drawn comes back; the entry of others falls out.
-        let readers = self.0.readers.borrow_mut().remove(key);
-        if let Some(readers) = readers {
-            readers.tell();
-        }
+        let name = self.name_of(key);
+        run::save(name.clone(), value);
+        run::changed(&Source::Saved(name));
     }
 }
 
@@ -329,6 +324,11 @@ impl<T: Serialize + DeserializeOwned + 'static> Default for SavedMap<T> {
 pub trait Bind<V>: Clone + 'static {
     fn bound(&self) -> V;
     fn put(&self, value: V);
+    /// [`Bind::bound`] without a copy, where there is a way.
+    #[doc(hidden)]
+    fn look(&self, look: &mut dyn FnMut(&V)) {
+        look(&self.bound());
+    }
     /// Its name in the app, for one that lives there ([`crate::view::value`]).
     #[doc(hidden)]
     fn live(&self) -> Option<String> {
@@ -343,6 +343,9 @@ impl<V: Clone + 'static> Bind<V> for State<V> {
     fn put(&self, value: V) {
         self.set(value);
     }
+    fn look(&self, look: &mut dyn FnMut(&V)) {
+        self.read(look);
+    }
 }
 
 impl<V: Clone + Serialize + DeserializeOwned + Default + 'static> Bind<V> for Saved<V> {
@@ -351,6 +354,38 @@ impl<V: Clone + Serialize + DeserializeOwned + Default + 'static> Bind<V> for Sa
     }
     fn put(&self, value: V) {
         self.set(value);
+    }
+    fn look(&self, look: &mut dyn FnMut(&V)) {
+        self.read(look);
+    }
+}
+
+/// What a [`Binding`](crate::prelude::Binding) can change: everything that can stand behind a widget
+/// but a plain value, which is a copy of its own.
+#[diagnostic::on_unimplemented(
+    message = "a `Binding<{V}>` cannot change `{Self}`",
+    label = "a `State<{V}>`, a `Saved<{V}>` or another `Binding<{V}>` goes here",
+    note = "what `.get()` brings is a copy: write `&self.volume` and not `&self.volume.get()`"
+)]
+pub trait Changeable<V>: Bind<V> {
+    /// Changes the value as it is now.
+    #[doc(hidden)]
+    fn change(&self, change: &mut dyn FnMut(&mut V)) {
+        let mut value = self.bound();
+        change(&mut value);
+        self.put(value);
+    }
+}
+
+impl<V: Clone + 'static> Changeable<V> for State<V> {
+    fn change(&self, change: &mut dyn FnMut(&mut V)) {
+        self.update(change);
+    }
+}
+
+impl<V: Clone + Serialize + DeserializeOwned + Default + 'static> Changeable<V> for Saved<V> {
+    fn change(&self, change: &mut dyn FnMut(&mut V)) {
+        self.update(change);
     }
 }
 

@@ -2,7 +2,7 @@
 //! corner and a key hidden in the key picker inside the keys, and the default for all games holds
 //! them once the way back leaves the page; on a game's page the same edits write only that game,
 //! and with "Own look for this game" off it follows all games again. The acceptance walk of the one
-//! canvas: the mouse is selected by its tile in the tray, a double-click on the keys opens the Keys
+//! canvas: the mouse is selected by its line in the list, a double-click on the keys opens the Keys
 //! stage (its tab and the picker show), D dropped on the place of the hidden F is accepted, Shift
 //! shown by its chip, picked and hidden by Delete, Escape goes to Layout at Fit with the edits
 //! kept, the wheel zooms and the zoom chip restores Fit. The stage flow: the tabs and 1, 2, 3
@@ -12,7 +12,9 @@
 //! stand at their fixed places; inside the keys Space is widened and Q moved, both hold, and a drop
 //! onto a taken room is refused. The page's cards grow with the window, and a dragged part snaps
 //! onto the picture's centre line unless Alt is held. The demo loop asks for frames only while the
-//! page shows and motion is on. The shots are saved with `BSP_SHOTS` set.
+//! page shows and motion is on. The user's own pictures: one is laid over the clips of all games, a game
+//! takes the list as its own, each file goes once no look and no Undo has it, and the page opened from a
+//! clip leads back there. The shots are saved with `BSP_SHOTS` set.
 
 use bsp_model::clip::overlay::{CapCell, CapKey, File, KeyPos, KeysPart};
 use bsp_model::settings::{Settings, Theme};
@@ -29,7 +31,8 @@ use super::Settle as _;
 use super::own::{cs2, open_tab, set, settings as with_cs2};
 use super::{Scratch, State, choose, filed, harness, press, saved, settle, show_page};
 use crate::Page;
-use crate::ui::bind::overlay::{ALL_GAMES, EDIT, OVERLAY_FOR, PICTURE, RESET_GAME};
+use crate::ui::bind::overlay::head::{ALL_GAMES, OVERLAY_FOR, RESET_GAME};
+use crate::ui::bind::overlay::{EDIT, PICTURE};
 use ui_overlay::Part;
 use ui_overlay::canvas::Stage;
 use ui_overlay::drawn::LayerShown;
@@ -45,6 +48,14 @@ const OWN_LOOK: &str = "Own look for this game";
 const BACK: &str = "Back to Recording";
 /// The layer with the keys.
 const KEYS: &str = "keyboard-overlay/keys";
+
+/// `settings` whose looks show on clips: what is off is not on the page's picture either, but for the part that
+/// is selected.
+pub(super) fn showing(mut settings: Settings) -> Settings {
+    let looks = &mut settings.overlay;
+    looks.games.values_mut().chain([&mut looks.defaults]).for_each(|look| look.on = true);
+    settings
+}
 
 /// The Keys stage.
 fn inside_the_keys() -> Stage {
@@ -208,7 +219,7 @@ fn edit(harness: &mut Harness<'_, State>, by: Vec2) {
 #[test]
 fn edit_overlay_writes_the_places_sizes_and_caps_of_all_games() {
     let scratch = Scratch::new("overlay-editor");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     let before = defaults(&scratch);
     open_editor(&mut harness);
@@ -232,8 +243,7 @@ fn edit_overlay_writes_the_places_sizes_and_caps_of_all_games() {
     assert!(!caps.iter().any(|cap| cap.key == CapKey::Key(KeyPos::DIGIT_1)), "1 is hidden");
     assert_eq!(caps.len(), 25);
     assert!(file.overlay.games.is_empty(), "no game has a look of its own");
-    // The default stays off on clips: the page arranges, the table's switch shows.
-    assert_eq!(after.on, before.on);
+    assert!(after.on, "what it only arranges stays on");
 
     // Closed, the page asks for no frame.
     harness.run_settled();
@@ -259,9 +269,10 @@ fn shots_of(harness: &mut Harness<'_, State>, name: &str) {
     ui_theme::theme::activate(&harness.ctx, Theme::Dark);
 }
 
-/// Selects `part` by its tile in the tray.
-fn tile(harness: &mut Harness<'_, State>, part: &str) {
-    harness.get_by_role_and_label(Role::Button, part).click();
+/// Selects `part` by its line in the list.
+fn line(harness: &mut Harness<'_, State>, part: &str) {
+    let name = format!("Customize the {} overlay", part.to_lowercase());
+    harness.get_by_role_and_label(Role::Button, &name).click();
     harness.run_settled();
     let heading = harness.query_by_role_and_label(Role::Heading, part);
     assert!(heading.is_some(), "the inspector shows {part}");
@@ -272,10 +283,10 @@ fn tile(harness: &mut Harness<'_, State>, part: &str) {
 #[test]
 fn a_preset_and_a_cap_shown_inside_the_keys_stand_at_their_fixed_places() {
     let scratch = Scratch::new("overlay-editor-presets");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     open_editor(&mut harness);
-    tile(&mut harness, "Keys");
+    line(&mut harness, "Keys");
     choose(&mut harness, "Keys layout", "Shooter");
     assert_eq!(keys_shown(&harness).pieces.len(), 20);
     choose(&mut harness, "Keys layout", "Minimal");
@@ -304,7 +315,7 @@ fn a_preset_and_a_cap_shown_inside_the_keys_stand_at_their_fixed_places() {
 #[test]
 fn a_games_edit_overlay_writes_that_game_and_its_switch_lets_it_follow_again() {
     let scratch = Scratch::new("overlay-editor-game");
-    let mut harness = harness(&scratch, with_cs2(), AREA);
+    let mut harness = harness(&scratch, showing(with_cs2()), AREA);
     harness.run_settled();
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     set(&mut harness, Role::Switch, OWN_LOOK);
@@ -359,7 +370,7 @@ fn back_leaves_the_editor_for_the_games_page_it_opened_from() {
 #[test]
 fn escape_gives_a_drag_up_before_it_closes_and_reduced_motion_stops_the_loop() {
     let scratch = Scratch::new("overlay-editor-escape");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     open_editor(&mut harness);
     // A frame with motion on: the loop asks for the next frame in each, so there is no rest
@@ -396,30 +407,32 @@ fn escape_gives_a_drag_up_before_it_closes_and_reduced_motion_stops_the_loop() {
     harness.run_settled();
     assert!(!is_open(&harness), "the next Escape closes it");
     settle(&mut harness);
-    assert_eq!(saved(&scratch).overlay, Settings::default().overlay, "nothing changed");
+    assert_eq!(saved(&scratch).overlay, Settings::default().overlay, "nothing was saved");
 }
 
 /// The page fills the window: at 1440 by 900 and 2560 by 1440 the picture takes the room left
-/// of the inspector and above the tray and grows with the window, the tray stays within its
-/// least and its most height.
+/// of the inspector and above the tray and grows with the window. The list stands beside it, and the tray
+/// takes no more than its tabs until a stage needs it.
 #[test]
 fn the_page_grows_its_picture_with_the_window() {
     let mut widths = Vec::new();
     for area in [vec2(1440.0, 900.0), vec2(2560.0, 1440.0)] {
         let scratch = Scratch::new(&format!("overlay-page-{}", area.x));
-        let mut harness = harness(&scratch, Settings::default(), area);
+        let mut harness = harness(&scratch, showing(Settings::default()), area);
         harness.run_settled();
         open_editor(&mut harness);
         let picture = rect(&harness, PICTURE.get());
         assert!(picture.width() > area.x * 0.5, "the picture takes most of the room: {picture:?}");
         let back = harness.get_by_role_and_label(Role::Link, BACK).rect();
         assert!(back.bottom() < picture.top(), "the way back above the picture");
-        let mouse = harness.get_by_role_and_label(Role::Button, "Mouse").rect();
-        assert!(mouse.top() > picture.bottom(), "the tray under the picture: {mouse:?}");
-        // The tile fills the tray under its 52 points of tabs and above its 16 of padding.
-        let tray = mouse.height() + 52.0 + ui_theme::theme::tokens::SPACE_L;
-        assert!(tray <= ui_theme::theme::tokens::TRAY_MAX, "{tray}");
+        let mouse = rect(&harness, "Customize the mouse overlay");
+        assert!(mouse.left() > picture.right(), "the list beside the picture: {mouse:?}");
+        let tabs = harness.get_by_role_and_label(Role::RadioButton, "Layout").rect();
+        assert!(tabs.top() > picture.bottom(), "the tray under the picture: {tabs:?}");
         widths.push(picture.width());
+        step_in(&mut harness);
+        let inside = rect(&harness, PICTURE.get());
+        assert!(inside.height() < picture.height() - 40.0, "the keys need the tray: {inside:?}");
     }
     assert!(widths[1] > widths[0] * 1.5, "the picture grows: {widths:?}");
 }
@@ -429,7 +442,7 @@ fn the_page_grows_its_picture_with_the_window() {
 #[test]
 fn a_dragged_keyboard_snaps_to_the_centre_line_unless_alt_is_held() {
     let scratch = Scratch::new("overlay-page-snap");
-    let mut harness = harness(&scratch, Settings::default(), vec2(1440.0, 900.0));
+    let mut harness = harness(&scratch, showing(Settings::default()), vec2(1440.0, 900.0));
     harness.run_settled();
     open_editor(&mut harness);
     let picture = rect(&harness, PICTURE.get());
@@ -488,7 +501,7 @@ fn shows(keys: &KeysPart, key: KeyPos) -> bool {
 /// Escape steps out with the edits, and "Reset key" puts Space back home.
 fn free_caps_walk(size: Vec2, tag: &str) {
     let scratch = Scratch::new(&format!("overlay-free-caps-{tag}"));
-    let mut harness = harness(&scratch, Settings::default(), size);
+    let mut harness = harness(&scratch, showing(Settings::default()), size);
     harness.run_settled();
     open_editor(&mut harness);
     step_in(&mut harness);
@@ -574,13 +587,13 @@ fn inside_the_keys_space_widens_and_q_moves() {
 /// inside the keys with Shift picked, and the Background stage.
 fn canvas_walk(size: Vec2, tag: &str) {
     let scratch = Scratch::new(&format!("overlay-canvas-{tag}"));
-    let mut harness = harness(&scratch, Settings::default(), size);
+    let mut harness = harness(&scratch, showing(Settings::default()), size);
     harness.run_settled();
     open_editor(&mut harness);
-    tile(&mut harness, "Keys");
-    tile(&mut harness, "Mouse");
+    line(&mut harness, "Keys");
+    line(&mut harness, "Mouse");
     shots_of(&mut harness, &format!("overlay-b-mouse-{tag}"));
-    tile(&mut harness, "Keys");
+    line(&mut harness, "Keys");
     choose(&mut harness, "Keys layout", "Minimal");
     shots_of(&mut harness, &format!("overlay-b-keys-{tag}"));
 
@@ -659,7 +672,7 @@ fn the_canvas_selects_steps_in_edits_the_shown_keys_and_zooms() {
 #[test]
 fn the_tabs_switch_the_stage_and_escape_goes_to_layout() {
     let scratch = Scratch::new("overlay-flow-tabs");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     open_editor(&mut harness);
     assert_eq!(stage_shown(&harness), Stage::Layout);
@@ -698,7 +711,7 @@ fn the_tabs_switch_the_stage_and_escape_goes_to_layout() {
 #[test]
 fn a_click_beside_the_keys_stays_in_the_keys() {
     let scratch = Scratch::new("overlay-flow-beside");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     open_editor(&mut harness);
     step_in(&mut harness);
@@ -746,10 +759,10 @@ fn the_scope_list_switches_the_game_without_leaving_the_page() {
 #[test]
 fn a_selected_part_sets_the_cursor_only_under_the_pointer() {
     let scratch = Scratch::new("overlay-cursor");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     open_editor(&mut harness);
-    tile(&mut harness, "Mouse");
+    line(&mut harness, "Mouse");
     let cursor_at = |harness: &mut Harness<'_, State>, at: Pos2| {
         pointer(harness, at, None);
         harness.run_settled();
@@ -776,7 +789,7 @@ fn a_selected_part_sets_the_cursor_only_under_the_pointer() {
 #[test]
 fn a_first_change_marks_the_game_own_and_reset_follows_all_games() {
     let scratch = Scratch::new("overlay-flow-own");
-    let mut harness = harness(&scratch, with_cs2(), AREA);
+    let mut harness = harness(&scratch, showing(with_cs2()), AREA);
     harness.run_settled();
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     open_editor(&mut harness);

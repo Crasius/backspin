@@ -11,7 +11,6 @@
     "read": "Objekt lesen",
     "finish": "Upload abschließen",
     "abort": "Upload abbrechen",
-    "sweep": "Unfertige Uploads abbrechen",
     "unfinished": "Unfertige Uploads auflisten",
     "objects": "Objekte im Bucket auflisten",
     "delete": "Objekt löschen",
@@ -27,6 +26,7 @@
     "tls": "TLS ist fehlgeschlagen: {error}",
     "not_http": "die Antwort war kein HTTP",
     "no_call": "der Endpunkt lässt sich nicht aufrufen",
+    "no_random": "Windows lieferte keine Zufallszahlen",
     "no_request": "die Anfrage ließ sich nicht erstellen",
     "request_failed": "die Anfrage ist fehlgeschlagen",
     "answer_broke_off": "die Antwort brach ab",
@@ -135,6 +135,7 @@
   "transfer": {
     "file_changed": "die Datei hat sich während des Uploads geändert",
     "wrong_copy": "die Kopie auf dem Ziel ist nicht die Datei: {why}",
+    "other_video": "das Video dort ist ein anderes: {why}",
     "stopped": "die Übertragung wurde gestoppt",
     "no_object_name": "Ordner und Name der Clip-Datei taugen nicht als Name eines Objekts"
   },

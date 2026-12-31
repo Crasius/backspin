@@ -9,9 +9,11 @@
 //! - [`gpu`]: a game-like GPU load that counts its own frame rate and frame times, and a
 //!   process's GPU running time and submissions, for the end-to-end check next to a GPU load
 //!   (rule `pipeline`, PL-07), and the process's dedicated GPU memory.
+//! - [`killed`]: a program that dies in the middle of its work.
 
 pub mod cpu;
 pub mod gpu;
+pub mod killed;
 pub mod pattern;
 mod platform;
 

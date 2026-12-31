@@ -7,10 +7,7 @@
 //!   takes its words for Backspin's. One that came with Backspin speaks as Backspin does.
 //! - **Sending clips off this PC** is asked once for an address: the first clip, its size and where
 //!   it goes. The host remembers the yes.
-//! - **A dialog of an add-on's own** ([`Sheet`]) holds its view until the user closes it or the
-//!   add-on does; closing it ends what the add-on did in it. A small one stands under what the user
-//!   picked in the add-on ([`ui_view::Picked`]) like the app's own popovers, without a name: it
-//!   says no more than what was picked said.
+//! - **What an add-on opens over the app** has a file of its own ([`sheets`]).
 //! - **Deleting clips** is Backspin's own question and its own way of deleting; the add-on only
 //!   says which.
 //! - **Everything else is done at once**: a quiet line, a page, a clip, an address in the browser,
@@ -20,31 +17,30 @@
 //! what a host asked goes with it ([`Asks::forget`]).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use backspin_contract::encode;
-use backspin_contract::link::About;
 use backspin_contract::op::{ClipOp, Fault, FaultKind, Op, Target};
 use backspin_contract::package::{Setting, SettingKind, SettingValue};
-use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::Tone;
 use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
-use egui::{Context, Id, Key, Modifiers, Rect, Ui, Vec2};
+use bsp_store::library::ClipEntry;
+use egui::{Context, Id, Key};
 use ui_base::platform::{PickedFolder, open_folder_action};
 use ui_theme::theme::tokens;
 use ui_theme::toasts::{MAX_VISIBLE, ToastAction, WaysOut, take_retry};
+use ui_view::Asked;
 use ui_view::places::Wanted;
-use ui_view::{Added, Asked, Painter, Picked};
-use ui_view::{looks, popup};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
-use super::manage::uninstall;
 use super::manage::values::Whose;
-use super::parts::AppParts;
+use super::manage::{uninstall, updates};
+use super::sheets::{self, Sheets};
 use super::{library_id, pages, save};
 use crate::app::nav::{Move, Page};
 use crate::app::{App, actions};
@@ -55,9 +51,11 @@ pub struct Asks {
     questions: VecDeque<Asked>,
     /// The question that stood last frame: a new one takes the focus.
     stood: Option<u64>,
+    /// The clips it wants to delete, as they were when it came.
+    seen: Vec<Arc<ClipEntry>>,
     /// The secret being typed.
     secret: String,
-    sheets: Vec<Sheet>,
+    pub(super) sheets: Sheets,
     /// The lines that stand with a button to try something again, the newest last.
     again: VecDeque<u64>,
     folder: Option<(Folder, Receiver<PickedFolder>)>,
@@ -70,28 +68,21 @@ enum Folder {
     Setting(Whose),
 }
 
-/// A dialog of an add-on's own.
-struct Sheet {
-    ask: u64,
-    title: String,
-    /// Where it was picked, for a small one that opens there ([`Op::Sheet::is_popup`]).
-    ///
-    /// [`Op::Sheet::is_popup`]: Op::Sheet
-    at: Option<Picked>,
-    /// The dialog as a place the painter draws.
-    added: Added,
-}
-
 impl Asks {
     /// Whether something of an add-on stands over the page.
     pub fn is_open(&self) -> bool {
-        !self.questions.is_empty() || !self.sheets.is_empty()
+        !self.questions.is_empty() || self.sheets.is_open()
+    }
+
+    /// Whether all of the window is an add-on's.
+    pub const fn has_stage(&self) -> bool {
+        self.sheets.has_stage()
     }
 
     /// The host that asked is gone, and nobody waits for an answer any more.
     pub fn forget(&mut self) {
         self.questions.clear();
-        self.sheets.clear();
+        self.sheets.forget();
         self.secret.clear();
         self.stood = None;
         self.again.clear();
@@ -105,7 +96,7 @@ impl Asks {
         }
         self.again.retain(|own| *own != ask);
         self.questions.retain(|question| question.ask != ask);
-        self.sheets.retain(|sheet| sheet.ask != ask);
+        self.sheets.cancel(ask);
     }
 }
 
@@ -132,17 +123,24 @@ pub fn follow(app: &mut App, ctx: &Context) {
             uninstall::failed(app, now, (&name, &words));
             continue;
         }
-        let name = name_of(app, &addon);
-        let said =
-            if words.is_empty() { t!("ask.failed", name) } else { signed(app, &addon, &words) };
+        let said = if addon.is_empty() {
+            // The host's own word about a package that did not become an add-on.
+            updates::failed(app);
+            words
+        } else if words.is_empty() {
+            t!("ask.failed", name = name_of(app, &addon))
+        } else {
+            signed(app, &addon, &words)
+        };
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
         app.toasts.error(now, said, ways);
     }
     take_folder(app, now);
+    sheets::follow(app);
 }
 
 /// The name the user knows an add-on by.
-fn name_of(app: &App, id: &str) -> String {
+pub(super) fn name_of(app: &App, id: &str) -> String {
     let addons = app.host.places.addons();
     let addon = addons.iter().find(|addon| addon.package.id == id);
     addon.map_or_else(|| id.to_owned(), |addon| addon.package.name.clone())
@@ -153,12 +151,16 @@ fn is_ours(app: &App, id: &str) -> bool {
     app.host.places.addons().iter().any(|own| own.package.id == id && own.is_ours)
 }
 
-/// `words` of an add-on, with its name before them unless it came with Backspin.
+/// `words` of an add-on, with its name before them unless it came with Backspin or none said them.
 fn signed(app: &App, addon: &str, words: &str) -> String {
-    if is_ours(app, addon) { words.to_owned() } else { format!("{}: {words}", name_of(app, addon)) }
+    if addon.is_empty() || is_ours(app, addon) {
+        words.to_owned()
+    } else {
+        format!("{}: {words}", name_of(app, addon))
+    }
 }
 
-fn done(app: &App, ask: u64) {
+pub(super) fn done(app: &App, ask: u64) {
     app.host.places.answer(ask, Ok(Vec::new()));
 }
 
@@ -187,32 +189,13 @@ fn take(app: &mut App, ctx: &Context, asked: Asked) {
             done(app, ask);
         }
         Wanted::Op(Op::PickFolder { .. }) => pick(app, ctx, Folder::Ask(ask)),
-        Wanted::Op(Op::Sheet { id, title, is_popup, .. }) => {
-            let contribution = Contribution::new(id, Place::Sheet, title.clone());
-            let addon_name = name_of(app, &asked.addon);
-            let added = Added { addon: asked.addon, addon_name, stamp: 0, contribution };
-            let at = is_popup.then(|| app.host.places.picked().unwrap_or_else(|| at_hand(ctx)));
-            app.host.asks.sheets.push(Sheet { ask, title, at, added });
-        }
+        Wanted::Op(op @ Op::Sheet { .. }) => sheets::open(app, ctx, (ask, asked.addon), op),
         Wanted::Op(Op::CloseSheet { id }) => {
-            let is_it = |sheet: &Sheet| {
-                sheet.added.contribution.id == id && sheet.added.addon == asked.addon
-            };
-            if let Some(at) = app.host.asks.sheets.iter().position(is_it) {
-                let sheet = app.host.asks.sheets.remove(at);
-                closed(app, ctx, &sheet);
-            }
+            sheets::close(app, ctx, &asked.addon, &id);
             done(app, ask);
         }
         Wanted::Op(_) => fault(app, ask, FaultKind::Missing, "The app does not do this"),
     }
-}
-
-/// Where the user is when nobody said where they picked: the pointer, else the window's middle.
-fn at_hand(ctx: &Context) -> Picked {
-    let pointer = ctx.input(|input| input.pointer.latest_pos());
-    let at = pointer.unwrap_or_else(|| ctx.content_rect().center());
-    Picked { rect: Rect::from_center_size(at, Vec2::ZERO), from: None }
 }
 
 /// A quiet line of an add-on.
@@ -376,9 +359,10 @@ fn take_folder(app: &mut App, now: f64) {
     }
 }
 
-/// Draws the newest dialog of an add-on, and the question that waits longest over it.
+/// Draws what add-ons opened, and the question that waits longest over it.
 pub fn show(app: &mut App, ctx: &Context) {
-    show_sheet(app, ctx);
+    let is_asked = !app.host.asks.questions.is_empty();
+    sheets::show(app, ctx, is_asked);
     let Some(question) = app.host.asks.questions.front().cloned() else {
         app.host.asks.stood = None;
         return;
@@ -437,7 +421,7 @@ fn id(question: &Asked) -> Id {
 }
 
 /// Who asks, over the title; nobody when it is Backspin itself (module doc).
-fn from(app: &App, addon: &str) -> Option<String> {
+pub(super) fn from(app: &App, addon: &str) -> Option<String> {
     (!is_ours(app, addon)).then(|| t!("ask.from", name = name_of(app, addon)))
 }
 
@@ -446,20 +430,19 @@ fn delete(
     app: &mut App,
     ctx: &Context,
     (question, from, is_new): (&Asked, Option<&str>, bool),
-    clips: &[backspin_contract::clip::ClipId],
+    asked: &[backspin_contract::clip::ClipId],
 ) -> Answer {
-    let clips: Vec<_> = clips
-        .iter()
-        .filter_map(|clip| library_id(*clip))
-        .filter(|clip| app.library.entry(*clip).is_some())
-        .collect();
+    let mut clips = std::mem::take(&mut app.host.asks.seen);
+    if is_new {
+        let entry = |clip: &_| library_id(*clip).and_then(|clip| app.library.shared(clip));
+        clips = asked.iter().filter_map(entry).cloned().collect();
+    }
+    clips.retain(|clip| app.library.entry(clip.id).is_some());
     let title = match clips.as_slice() {
         // They are gone already.
         [] => return Answer::Yes,
         [clip] => {
-            let entry = app.library.entry(*clip);
-            let title = entry.map(|entry| ui_library::logic::words::title(&entry.sidecar));
-            t!("ask.delete.one", title = title.unwrap_or_default())
+            t!("ask.delete.one", title = ui_library::logic::words::title(&clip.sidecar))
         }
         several => t!("ask.delete.many", count = several.len()),
     };
@@ -473,10 +456,10 @@ fn delete(
         is_new,
     };
     let answer = dialog::ask_signed(ctx, from, &question);
-    if answer == Answer::Yes {
-        for clip in clips {
-            app.library.delete_here(clip);
-        }
+    match answer {
+        Answer::Yes => clips.into_iter().for_each(|clip| app.library.delete_here(clip)),
+        Answer::Open => app.host.asks.seen = clips,
+        Answer::No => {}
     }
     answer
 }
@@ -550,65 +533,5 @@ fn secret(app: &mut App, ctx: &Context, (question, key, is_new): (&Asked, &str, 
         Answer::No
     } else {
         Answer::Open
-    }
-}
-
-/// The dialog of an add-on that opened last.
-fn show_sheet(app: &mut App, ctx: &Context) {
-    let has_question = !app.host.asks.questions.is_empty();
-    let Some(sheet) = app.host.asks.sheets.last() else { return };
-    let from = from(app, &sheet.added.addon);
-    let mut parts = AppParts::new(&app.library);
-    let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
-    let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
-    let (places, addon) = (&app.host.places, sheet.added.addon.as_str());
-    if let Some(at) = sheet.at {
-        let id = Id::unique(("add-on popup", sheet.ask));
-        let own = (id, sheet.title.as_str(), &sheet.added);
-        let show = || popup::show(ctx, &mut painter, own, &at);
-        let is_left = looks::dressed_over(places, ctx, addon, show);
-        let done = parts.done();
-        if is_left || done.is_closed {
-            close_newest(app, ctx);
-        }
-        super::parts::run(app, ctx, done);
-        return;
-    }
-    let id = Id::unique(("add-on dialog", sheet.ask));
-    let draw = |ui: &mut Ui| {
-        ui.set_max_height(tallest);
-        if let Some(from) = &from {
-            dialog::signature(ui, from);
-        }
-        dialog::title(ui, &sheet.title);
-        dialog::gap(ui);
-        painter.view(ui, &sheet.added, &About::None);
-        dialog::foot(ui, |ui| Button::secondary(t!("ask.close")).show(ui).clicked())
-    };
-    let show = || dialog::show(ctx, id, dialog::WIDTH, draw);
-    let modal = looks::dressed_over(places, ctx, addon, show);
-    let escaped = !has_question
-        && modal.is_top_modal
-        && !modal.any_popup_open
-        && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
-    let done = parts.done();
-    if modal.inner || escaped || done.is_closed {
-        close_newest(app, ctx);
-    }
-    super::parts::run(app, ctx, done);
-}
-
-fn close_newest(app: &mut App, ctx: &Context) {
-    if let Some(sheet) = app.host.asks.sheets.pop() {
-        closed(app, ctx, &sheet);
-        ctx.request_repaint();
-    }
-}
-
-/// `sheet` is closed: its add-on hears it, and what a small one opened at gets the focus back.
-fn closed(app: &App, ctx: &Context, sheet: &Sheet) {
-    done(app, sheet.ask);
-    if let Some(from) = sheet.at.and_then(|at| at.from) {
-        ctx.memory_mut(|memory| memory.request_focus(from));
     }
 }

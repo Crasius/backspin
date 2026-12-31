@@ -19,6 +19,7 @@ use backspin_contract::view::{Kind, Node, TextStyle};
 use bsp_host::{Host, MediaWork, Seams, StudioWork, Work};
 use bsp_media::test_support::write_clip;
 use bsp_model::clip::AudioTrackKind;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, picture};
 use bsp_wasm::Limits;
 use support::module::{Module, page};
@@ -99,7 +100,7 @@ fn a_video_an_add_on_makes_is_a_clip_of_the_library() {
         }
         notice => is_done(notice),
     });
-    let found = library::scan(&place.paths).entries;
+    let found = library::scan(&Catalogue::of(&place.paths)).entries;
     let made = found.iter().find(|entry| entry.id.as_u128() != CLIP).expect("a new clip");
     assert_eq!(made.sidecar.title.as_deref(), Some("Best"));
     assert_eq!(made.sidecar.duration.as_millis(), 1_000);

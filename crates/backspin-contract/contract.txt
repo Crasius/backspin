@@ -1,4 +1,4 @@
-Contract 5. Written by tests/schema.rs; `?` may be left out.
+Contract 6. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand
@@ -187,12 +187,14 @@ Layer
   looks?: Vec<Look>
   sections?: Vec<Section>
   pieces?: Option<Box<Pieces>>
+  film?: Option<Film>
+Film
+  | Picture
 LayerWords
   look?: String
   customize?: String
   on_picture?: String
   corner?: String
-  sums_up?: String
   no_keys?: String
   search?: String
 Look
@@ -317,6 +319,10 @@ Placed
 Blob is written by hand
 
 == link
+Cause
+  | User
+  | Arrival
+  | Page
 About
   | None
   | Whether (Box<Self>)
@@ -339,6 +345,12 @@ Whose
   contribution?: String
   about?: About
   job?: Option<u64>
+Agreed
+  addon: String
+  version: String
+  sum: String
+  permissions: Vec<Permission>
+  opens: Vec<Opening>
 Who
   | App
   | Recorder
@@ -347,7 +359,7 @@ ToHost
   | Hello who: Who contract: u32 speaks?: u32
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
-  | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
+  | Act view: ViewId revision: u64 action: u32 value: Value cause: Cause
   | Run (Whose)
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob
@@ -360,7 +372,11 @@ ToHost
   | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
-  | Install path: String
+  | Move (MoveAsk)
+  | Install path: String agreed?: Option<Agreed>
+  | LookForUpdates
+  | Update addon: String
+  | GoBack addon: String
   | Remove addon: String
   | Reload addon: String
   | Language (String)
@@ -384,7 +400,11 @@ FromHost
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
+  | Moves (Option<Box<MoveState>>)
+  | MovePage (MovePage)
   | Failed addon: String what: String text: String detail?: String
+  | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish> opens: Vec<Opening>
+  | Updates (Updates)
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -401,7 +421,8 @@ AddonState
   folder?: String
   is_on?: bool
   condition?: Condition
-  refused?: Vec<crate::package::Permission>
+  rests?: Option<Rests>
+  refused?: Vec<Permission>
   hidden?: Vec<String>
   settings?: Blob
   games?: BTreeMap<String, Blob>
@@ -410,6 +431,8 @@ AddonState
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
+  is_loaded?: bool
+  came_with?: Option<String>
   storage?: Option<String>
 Condition
   | Resting
@@ -423,6 +446,30 @@ JobState
   title?: String
   part?: Option<f32>
   text?: String
+Updates
+  looks?: Looks
+  versions?: Vec<NewVersion>
+Looks
+  | Not
+  | Looking
+  | Done
+  | Failed (String)
+NewVersion
+  addon?: String
+  name?: String
+  version?: String
+  before?: Option<String>
+  bytes?: u64
+  news?: String
+  needs?: Vec<Other>
+  cannot?: Option<String>
+  step?: Step
+Step
+  | Offered
+  | Loading (u8)
+  | Installing
+  | Done
+  | Failed (String)
 
 == message
 ViewId
@@ -452,6 +499,7 @@ Changed
   | Day
   | Storage
   | Guests
+  | Addons
   | Newer (and whatever is newer)
 FromAddon
   | Setup contract: u32 setup: Box<Setup>
@@ -476,6 +524,57 @@ GameRun
   started?: crate::clip::Time
   ended?: crate::clip::Time
 
+== moving
+MoveAsk
+  | Start (MoveWay) (Vec<(ClipId, u64)>)
+  | Stop
+  | GoOn
+  | Close
+  | Tell (MoveTells) (u64)
+MoveTells
+  | Stayed
+  | Left
+  | Twice
+MovePage
+  of: MoveTells
+  from: u64
+  clips: Vec<(ClipId, String)>
+MoveWay
+  from: String
+  to: MoveTo
+  deletes: bool
+MoveTo
+  | Storage (String)
+  | ThisPc
+  | Folder (String)
+MoveState
+  way: MoveWay
+  clips: u64
+  bytes: u64
+  done: u64
+  done_bytes: u64
+  rate?: u64
+  left_s?: Option<u64>
+  took_s?: Option<u64>
+  under_way?: Vec<ClipUnderWay>
+  failed?: u64
+  why?: Option<String>
+  left_there?: u64
+  why_left?: Option<String>
+  twice?: u64
+  stand: MoveStand
+  waits?: Option<String>
+  is_stopping?: bool
+ClipUnderWay
+  clip: ClipId
+  bytes: u64
+  done: u64
+MoveStand
+  | Goes
+  | Holds (String)
+  | Stopped
+  | Ended
+
 == op
 Question
   | Now
@@ -494,6 +593,7 @@ Question
   | Described
   | OnWall wall: u64 first: u32 count: u32
   | Guests (String)
+  | Has (String)
 Answer
   | Now (Time)
   | Offset (i32)
@@ -511,6 +611,7 @@ Answer
   | Described (Box<Described>)
   | OnWall (Vec<Option<Clip>>)
   | Guests (Vec<Guest>)
+  | Has (bool)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -524,6 +625,10 @@ Query
   only_favourites?: bool
   fact?: Option<String>
   limit?: Option<u32>
+SheetKind
+  | Dialog
+  | Popup
+  | Stage
 Op
   | Sleep (Span)
   | Save name: String value: Blob
@@ -545,7 +650,7 @@ Op
   | Open (Target)
   | Copy (String)
   | PickFolder title: String
-  | Sheet id: String title: String subject: Blob is_popup?: bool
+  | Sheet id: String title: String subject: Blob kind?: SheetKind
   | CloseSheet id: String
   | Job title: String
   | JobProgress job: Ticket part?: Option<f32> text: String
@@ -678,6 +783,8 @@ Setup
   listens?: Vec<String>
   provides?: Vec<String>
   needs?: Vec<String>
+  needs_addons?: Vec<Other>
+  goes_with?: Vec<Other>
   settings?: Vec<Setting>
   regions?: Vec<String>
   works_in_background?: bool
@@ -691,6 +798,31 @@ Theme
   dark?: std::collections::BTreeMap<String, String>
   light?: std::collections::BTreeMap<String, String>
   radius?: Option<u8>
+Opening
+  game: String
+  what: Opens
+Opens
+  | Host (String)
+  | Port (Option<u16>)
+  | Reads (String)
+  | Writes (String)
+Other
+  addon?: String
+  name?: String
+  from?: String
+  why?: String
+Rests
+  addon?: String
+  name?: String
+  lack?: Lack
+Lack
+  | Missing (Other)
+  | Off (Other)
+  | Old (Other) (String)
+  | New (Other) (String)
+  | Circle (Other)
+  | Unprovided interface: String by: Vec<String>
+  | Newer (and whatever is newer)
 Entered = BTreeMap<String, String>
 Wish
   permission: Permission
@@ -802,7 +934,7 @@ Contribution
   needs_filter?: bool
   one_clip?: bool
   changes_clip?: bool
-  on_selection?: Option<SelectionButton>
+  in_selection_bar?: Option<SelectionButton>
   does?: Does
   layer?: Option<Box<Layer>>
 SelectionButton
@@ -1211,6 +1343,7 @@ Node
   children?: Vec<Node>
   tools?: Vec<Node>
   key?: String
+  drawn_by?: String
   on?: Vec<Reaction>
   source?: String
 Shows
@@ -1446,6 +1579,7 @@ Kind
   | Columns least: f32
   | Scroll
   | Card
+  | Surface
   | Section title: String
   | Setting label: String
   | Spacer
@@ -1496,6 +1630,7 @@ Kind
   | Added
   | Arranged (Arranged)
   | Guest (String)
+  | Sheet (Box<SheetParts>)
   | Titled title: String
   | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
   | Newer (and whatever is newer)
@@ -1592,6 +1727,14 @@ Motion
   ease?: Ease
   after_ms?: u16
 Heard = (u32, Value)
+SheetParts
+  keys?: Vec<MenuEntry>
+  width?: SheetWidth
+  unsaved?: String
+SheetWidth
+  | Small
+  | Normal
+  | Wide
 Paint
   fill?: Option<Vec<Fill>>
   ink?: Option<Color>

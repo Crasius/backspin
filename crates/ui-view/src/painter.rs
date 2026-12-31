@@ -16,9 +16,9 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use backspin_contract::link::About;
-use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::place::{Content, Place};
 use backspin_contract::view::Node;
-use bsp_view::{Id, View};
+use bsp_view::{Id, View, root_id};
 use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
@@ -32,6 +32,7 @@ use crate::nodes::clips::order;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
+use crate::sheet::cards::Cards;
 use crate::stage::{area, eid, lifted, scrolling};
 
 /// What a view needs of the app to be drawn.
@@ -115,6 +116,8 @@ pub(crate) struct Hand<'d, 'a> {
     /// node.
     pub has_clips: bool,
     pub shown: Vec<(Id, usize)>,
+    /// What the cards of a stage have beside the view, while it is one.
+    pub cards: Option<Cards<'d>>,
     /// The ids egui has for the app's own controls ([`Self::knows`]).
     controls: HashMap<Id, egui::Id>,
 }
@@ -163,7 +166,7 @@ impl<'a> Painter<'a> {
     }
 
     /// The hand on a view as it stands in `ui`, to ask it something.
-    fn hand<'d>(
+    pub(crate) fn hand<'d>(
         &'d mut self,
         ui: &Ui,
         own: (&'d Added, &'d About, &'d Node),
@@ -178,8 +181,8 @@ impl<'a> Painter<'a> {
         at: egui::Id,
         own: (&'d Added, &'d About, &'d Node),
     ) -> (Drawer<'d, 'a>, Id) {
-        let (added, about, _) = own;
-        let id = view_id(at, added, about);
+        let (added, about, node) = own;
+        let id = view_id(at, (added, about), Some(node));
         let nest = Nest::around(added, self.nest.as_ref());
         let mut d = Hand::view(self, own, (theme::palette(ui.ctx()), id), nest);
         d.stage.place = seen(ui);
@@ -232,7 +235,7 @@ impl Painter<'_> {
         let nest = Nest::around(added, self.nest.as_ref());
         let is_filled = fills_its_room(&added.contribution.place);
         let room = if is_filled { Room::Filled } else { Room::Its };
-        let id = view_id(ui.scope_id(), added, about);
+        let id = view_id(ui.scope_id(), (added, about), Some(node));
         self.nested(ui, OneView { added, about, node, nest, id, room, is_resting: false });
     }
 
@@ -354,7 +357,7 @@ impl Painter<'_> {
                 ui_widgets::within(ui, below, |ui| self.node(ui, added, about, node));
             });
         } else {
-            let salt = view_id(ui.scope_id(), added, about);
+            let salt = view_id(ui.scope_id(), (added, about), node);
             let area = page::area("page of an add-on").id_salt(eid(salt));
             let id = scrolling::known(ui, eid(salt));
             scrolling::show_carried(area, ui, (id, false), |ui| {
@@ -366,18 +369,6 @@ impl Painter<'_> {
         }
         node.is_some()
     }
-
-    /// An open sheet of `addon`, as wide as `ui`. Whether something stands there now.
-    pub fn sheet(&mut self, ui: &mut Ui, (addon, addon_name): (&str, &str), id: &str) -> bool {
-        self.view(ui, &sheet(addon, addon_name, id), &About::None)
-    }
-}
-
-/// The contribution a sheet's view stands for ([`Places::show_sheet`]).
-fn sheet(addon: &str, addon_name: &str, id: &str) -> Added {
-    let contribution = Contribution::new(id, Place::Sheet, "");
-    let (addon, addon_name) = (addon.to_owned(), addon_name.to_owned());
-    Added { addon, addon_name, stamp: 0, contribution }
 }
 
 /// What is left to do with a view that is measured.
@@ -387,14 +378,20 @@ trait PutDown<'d> {
 }
 
 impl<'d> PutDown<'d> for Drawer<'d, '_> {
-    fn put_down(&mut self, ui: &mut Ui, (node, id): (&'d Node, Id), size: Vec2) {
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        let most = node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY);
-        let own = Rect::from_min_size(rect.min, vec2(size.x.min(most), size.y));
-        self.stage.stands_in(own);
-        self.draw(ui, node, id, area(own));
+    fn put_down(&mut self, ui: &mut Ui, own: (&'d Node, Id), size: Vec2) {
+        lay(self, ui, own, size);
         done(self, ui);
     }
+}
+
+/// Draws a node where `ui` stands. What the user does in it happens once all of its view is drawn
+/// ([`done`]).
+pub(crate) fn lay<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, (node, id): (&'d Node, Id), size: Vec2) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let most = node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY);
+    let own = Rect::from_min_size(rect.min, vec2(size.x.min(most), size.y));
+    d.stage.stands_in(own);
+    d.draw(ui, node, id, area(own));
 }
 
 /// The view is drawn: what the hands did in it happens.
@@ -444,6 +441,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             picked: Vec::new(),
             has_clips: false,
             shown: Vec::new(),
+            cards: None,
             controls: HashMap::new(),
         };
         View::new(hand, answers, heard).watched(probe)
@@ -546,6 +544,12 @@ pub(crate) fn seen(ui: &Ui) -> bsp_view::Size {
 }
 
 /// What a view's state in egui's memory hangs on.
-fn view_id(at: egui::Id, added: &Added, about: &About) -> Id {
-    Id::of(at.with((&added.addon, &added.contribution.id, about)))
+fn view_id(at: egui::Id, (added, about): (&Added, &About), node: Option<&Node>) -> Id {
+    whole_id(Id::of(at.with((&added.addon, &added.contribution.id, about))), node)
+}
+
+/// The id of `node`, which is all that a view with this id shows. Called something else it is another
+/// one: the page of another player begins where nobody typed or scrolled.
+pub(crate) fn whole_id(id: Id, node: Option<&Node>) -> Id {
+    node.map_or(id, |node| root_id(id, node))
 }

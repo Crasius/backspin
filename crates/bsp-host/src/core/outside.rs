@@ -207,7 +207,7 @@ impl Core {
         for run in started {
             self.publish(topic::GAME_STARTED, &Blob(encode(&run)), None);
         }
-        self.games_let_rest();
+        self.let_rest();
         self.behave();
         self.hold_all();
         self.everybody_hears(&ToAddon::Changed(Changed::Running));
@@ -217,6 +217,6 @@ impl Core {
     pub(super) fn over(&mut self, run: &GameRun) {
         self.publish(topic::GAME_ENDED, &Blob(encode(run)), None);
         self.ending.retain(|own| own.id != run.id);
-        self.games_let_rest();
+        self.let_rest();
     }
 }

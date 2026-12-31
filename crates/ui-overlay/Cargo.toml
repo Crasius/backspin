@@ -20,8 +20,13 @@ bsp-i18n.workspace = true
 bsp-input.workspace = true
 bsp-model.workspace = true
 egui.workspace = true
+# The pictures a user lays over their clips.
+image.workspace = true
 # A value of a look as an overlay keeps it.
 serde_json.workspace = true
+tracing.workspace = true
+# Windows' picker for a picture.
+ui-base.workspace = true
 ui-theme.workspace = true
 ui-view.workspace = true
 ui-widgets.workspace = true

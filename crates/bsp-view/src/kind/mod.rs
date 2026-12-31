@@ -95,6 +95,8 @@ pub(crate) enum Stands {
     Bare,
     /// On a card.
     Card,
+    /// On one of the cards that stand over the app.
+    Surface,
 }
 
 /// Where a node is drawn: `rect` is without its pad, except for one that answers itself.
@@ -171,7 +173,7 @@ macro_rules! widget {
             item::Item,
             list::List,
             nothing::{Nothing, Spacer},
-            own::{Area, Clips, Control, Finds, Player, Sentence, Shelf, Tick},
+            own::{Area, Clips, Control, Finds, Player, Sentence, Shelf, Surface, Tick},
             picture::Picture,
             progress::Progress,
             qr::Qr,
@@ -199,7 +201,7 @@ macro_rules! widget {
             Kind::Spacer => run!(Spacer),
             Kind::Divider => run!(Divider),
             Kind::Row => run!(Row),
-            Kind::Column | Kind::Titled { .. } => run!(Column),
+            Kind::Column | Kind::Titled { .. } | Kind::Sheet(_) => run!(Column),
             Kind::Wrap => run!(Wrap),
             Kind::Grid { columns } => run!(Grid { columns: *columns }),
             Kind::Table => run!(Table),
@@ -210,6 +212,7 @@ macro_rules! widget {
             Kind::Columns { least } => run!(Columns { least: *least }),
             Kind::Scroll => run!(Scroll),
             Kind::Card => run!(Card),
+            Kind::Surface => run!(Surface),
             Kind::Section { title } => run!(Section { title }),
             Kind::Setting { label } => run!(Setting { label }),
             Kind::Message { .. } => run!(Message),

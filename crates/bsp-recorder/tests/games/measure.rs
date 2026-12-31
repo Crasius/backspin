@@ -43,7 +43,9 @@ struct Cost {
 /// The bytes of the memory a question brings, and of the one its answer has.
 fn memory_of(ask: &GameAsk) -> usize {
     match ask {
-        GameAsk::Push { memory, .. } | GameAsk::Log { memory, .. } => encode(memory).len(),
+        GameAsk::Push { memory, .. }
+        | GameAsk::Seen { memory, .. }
+        | GameAsk::Log { memory, .. } => encode(memory).len(),
         GameAsk::Round { memory, .. } => encode(memory).len(),
         _ => 0,
     }

@@ -16,9 +16,7 @@
 
 use backspin_contract::view::{Button, Effect, Gesture, HandAt, Held, Need};
 
-use std::rc::Rc;
-
-use crate::action::{Action, FromValue, Task, way};
+use crate::action::{Action, FromValue, Reaction, way};
 
 /// Something a hand does. `Brings` is what the handler can take.
 #[diagnostic::on_unimplemented(
@@ -168,8 +166,8 @@ pub struct Holding {
 impl Holding {
     /// For so many milliseconds.
     #[must_use]
-    pub const fn ms(mut self, own: u16) -> Self {
-        self.ms = own;
+    pub const fn ms(mut self, ms: u16) -> Self {
+        self.ms = ms;
         self
     }
 }
@@ -276,30 +274,18 @@ buttons!(Mouse Holding Dragging);
 
 /// Something that happens in the app at once, without the add-on.
 #[derive(Clone, Debug)]
-pub struct Does(pub(super) Effect);
+pub struct Does(pub(crate) Effect);
 
 impl<A> Action<(), A, way::InTheApp> for Does {
-    fn start(&self, _: Rc<()>, _: A) -> Option<Task> {
-        None
-    }
-
-    fn does(&self) -> Option<Effect> {
-        Some(self.0.clone())
-    }
-
-    fn is_heard(&self) -> bool {
-        false
+    fn reaction(self) -> Reaction<(), A> {
+        Reaction { work: None, in_app: Some(self.0) }
     }
 }
 
 /// Both: `(more.flip(), Self::opened)`.
-impl<T: 'static, A, M, F: Action<T, A, M>> Action<T, A, way::Both<M>> for (Does, F) {
-    fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
-        self.1.start(this, value)
-    }
-
-    fn does(&self) -> Option<Effect> {
-        Some(self.0.0.clone())
+impl<T, A, M, F: Action<T, A, M>> Action<T, A, way::Both<M>> for (Does, F) {
+    fn reaction(self) -> Reaction<T, A> {
+        Reaction { in_app: Some(self.0.0), ..self.1.reaction() }
     }
 }
 

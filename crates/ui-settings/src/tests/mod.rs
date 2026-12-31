@@ -9,6 +9,7 @@ mod chroma;
 mod codec;
 mod codec_test;
 mod export;
+mod films;
 mod games;
 mod german;
 mod input;
@@ -136,6 +137,8 @@ pub(crate) struct State {
     pub picker: Rc<FakePicker>,
     pub programs: Rc<FakePrograms>,
     pub pictures: Rc<FakePictures>,
+    /// A clip is open over the page, as far as the page is told.
+    pub is_clip_open: bool,
     /// The replay buffer's drive check (`crate::drive`): an SSD unless a test's frame says
     /// otherwise before the first one.
     pub drive: DriveCheck,
@@ -240,7 +243,7 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             },
             pick_picture: {
                 let pictures = Rc::clone(&state.pictures);
-                Box::new(move |_| pictures.pick())
+                Rc::new(move |_| pictures.pick())
             },
             steam: state.steam.clone(),
             about: about(),
@@ -263,13 +266,16 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
     let page = state.page.as_mut();
     let shown = page.and_then(|page| page.show(ui, which, &query, &state.link, &mut painter));
     state.actions.extend(shown);
+    let is_clip_open = state.is_clip_open;
+    crate::tidy_pictures(state.page_mut(), is_clip_open);
+    let Some(overlays) = &state.overlays else { return };
     if overlays.stage.is_waiting() {
         // As the app's line does when the host answered.
         ui.ctx().request_repaint();
     }
 }
 
-/// The mouse overlay and the keyboard overlay behind the places the app has.
+/// The mouse overlay, the keyboard overlay and the user's own pictures behind the places the app has.
 struct Overlays {
     stage: Stage,
     places: Places,
@@ -285,7 +291,8 @@ impl Overlays {
                 "keyboard-overlay",
                 "Keyboard overlay",
                 "keyboard",
-            );
+            )
+            .with::<beside::Beside>("beside", "Pictures", "image");
         let places = stage.places();
         Self { stage, places, language: "en" }
     }
@@ -347,6 +354,7 @@ pub(crate) fn build(
         picker: Rc::default(),
         programs: Rc::default(),
         pictures: Rc::default(),
+        is_clip_open: false,
         drive: |_| Ok(()),
         drive_on_worker: false,
         frames: backdrop::frames(),

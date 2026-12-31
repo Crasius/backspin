@@ -19,6 +19,8 @@ compile = ["wasmtime/cranelift"]
 backspin-contract.workspace = true
 # The random bytes an add-on's library asks for.
 ring.workspace = true
+# The names of an add-on's functions, in the words about a full stack.
+rustc-demangle.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 wasmtime.workspace = true

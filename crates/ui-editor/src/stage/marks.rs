@@ -65,6 +65,7 @@ pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
         let line = if is_full { places.picture } else { places.strip };
         let lead = act::lead_in(editor.mode);
         let moments = session.moments.iter().flat_map(|own| [own.landing(lead), own.at]);
+        let moments = moments.chain(overlay::changes(editor));
         let has_fill = is_full && video::has_room_beside(&session.entry, places.picture);
         Marks {
             every: if editor.remote.is_some() { FAR_AWAY } else { SECOND },

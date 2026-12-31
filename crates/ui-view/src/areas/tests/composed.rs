@@ -533,6 +533,23 @@ fn everything_in_an_area_is_closed_with_its_page() {
     assert_eq!(hidden(&page), before + 2, "the coach's and the pen's");
 }
 
+/// Regression: it was closed and opened for that, so the add-on forgot what the parts of the view
+/// remember and ended what they do while the user looked at them.
+#[test]
+fn what_does_not_read_is_asked_for_again_and_the_view_stays_open() {
+    let mut page = coached();
+    let before = page.state().times_asked("coach");
+    page.state().answers_unreadable("coach");
+    page.step();
+    page.step();
+    assert_eq!(page.state().times_asked("coach"), before + 1, "once until it comes");
+    assert!(is_the_coachs(&page), "what came before stands meanwhile");
+    page.state().shows("coach", words("The whole of it"));
+    page.step();
+    assert!(says(&page, "The whole of it"));
+    assert!(!page.state().is_closed("coach"));
+}
+
 /// `bracket` was on before the add-on whose region it takes over.
 #[test]
 fn an_add_on_that_opens_a_region_lets_those_that_wait_take_it() {

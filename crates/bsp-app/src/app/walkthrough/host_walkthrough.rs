@@ -9,7 +9,7 @@ use backspin_contract::clip::Span;
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::layer::Layer;
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
-use backspin_contract::op::{ClipOp, Op, Target};
+use backspin_contract::op::{ClipOp, Op, SheetKind, Target};
 use backspin_contract::package::{self, Package, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
@@ -93,6 +93,8 @@ fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
 
     stage.open(Page::Addons);
     switch(&mut stage, "Matches");
+    // Others need it, and the question says so.
+    click(&mut stage, Role::Button, "Switch off");
     let told = host.take_told();
     let off = ToHost::Switch { addon: "matches".to_owned(), is_on: false };
     assert!(told.contains(&off), "{told:?}");
@@ -606,7 +608,7 @@ fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
     let mut stage = start("host-changed", &host, &UiState::default());
     let clip = ClipId::from_u128(2);
     let entry = stage.harness.state().library.entry(clip).unwrap().clone();
-    bsp_store::library::set_tags(&entry, &["ace".to_owned()]).unwrap();
+    bsp_store::library::set_tags(&stage.library(), &entry, &["ace".to_owned()]).unwrap();
     // Nobody named this one: only a look at the whole folder would find it.
     Clip::new(9).seed(&stage.harness.state().sources.paths, None, |_| {});
     host.say(FromHost::ClipsChanged(vec![host::contract_id(clip)]));
@@ -676,7 +678,7 @@ fn a_small_dialog_goes_with_a_quick_click_beside_it() {
         id: "tags".to_owned(),
         title: "Tags of 1 clip".to_owned(),
         subject: backspin_contract::Blob::default(),
-        is_popup: true,
+        kind: SheetKind::Popup,
     };
     host.say(FromHost::Ask { ask: 2, addon: "matches".to_owned(), op: op.clone() });
     stage.settle();
@@ -995,8 +997,8 @@ fn an_export_gets_the_layers_the_player_shows() {
     let entry = stage.harness.state().library.entries()[0].clone();
     let layers = stage.harness.state().exports.layers();
     let of = |overlay: &InputOverlay| {
-        let source = entry.video_path.clone();
-        ForClip { source, range: None, overlay: overlay.clone() }
+        let (clip, source) = (entry.id, entry.video_path.clone());
+        ForClip { clip, source, range: None, overlay: overlay.clone() }
     };
     let gathered = |stage: &mut Stage, overlay: &InputOverlay| {
         let (_, asked) = layers.ask(of(overlay));

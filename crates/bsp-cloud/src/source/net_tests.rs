@@ -20,10 +20,10 @@ use bsp_model::units::{Bitrate, ByteSize};
 use super::test_target::{Slow, TestDir, video_ranges, write_long_clip};
 use super::{Cache, Ended, Near, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::pace::{Pace, Progress};
-use crate::target::Target;
 use crate::target::s3::S3Target;
-use crate::transfer::{FileUpload, Transfer};
-use crate::verify::Verdict;
+use crate::target::{ObjectPlan, Piece, Target};
+use crate::transfer::{FileUpload, PART_SIZE, Transfer};
+use crate::verify::{Md5, Verdict};
 use crate::wait::{StepClock, StopSignal};
 
 /// The 2-minute clip in the test bucket under a folder of this test, and its verified copy.
@@ -156,22 +156,21 @@ fn net_stream_a_replaced_object_fails_every_read_and_takes_its_cache() {
         stream.wait_for(|seen| seen.stats.read_ahead >= super::BLOCK && seen.at_rest()).stats;
     assert!(held.held < held.blocks, "{held:?}");
 
-    // The same name gets other bytes: the next request says so, and nothing reads any more.
-    let other = stored.dir.join("other.mp4");
-    fs::write(&other, vec![7_u8; 300_000]).unwrap();
-    let (clock, stop, progress) = (StepClock::new(), StopSignal::new(), Progress::new());
-    let pace = Pace::new(&clock, &stop);
-    let id = TargetId::new("local").unwrap();
-    Transfer::new(target.as_ref(), &pace, &progress)
-        .upload_file(&FileUpload {
-            clip: ClipId::from_u128(8),
-            target: &id,
-            path: &other,
-            name: "cs2/clip.mp4",
-            journal: &stored.dir.join("journal-2.json"),
-            checksum: false,
-        })
-        .unwrap();
+    // Somebody puts other bytes under the same name: the next request says so, and nothing reads
+    // any more.
+    let other = vec![7_u8; 300_000];
+    let plan = ObjectPlan {
+        name: stored.copy.object.clone(),
+        is_full_name: true,
+        size: ByteSize::from_bytes(300_000),
+        part_size: ByteSize::from_bytes(PART_SIZE),
+        checksum: false,
+        over: None,
+    };
+    let session = target.begin(&plan, None).unwrap();
+    let (md5, mut body) = (Some(Md5::of(&other)), other.as_slice());
+    let piece = Piece { number: 1, len: 300_000, md5, crc64nvme: None, body: &mut body, cut: None };
+    target.send(&session, piece).unwrap();
     let far = bsp_media::ByteSource::len(&source) - 64;
     assert!(bsp_media::ByteSource::read_at(&source, far, &mut buf).is_err());
     assert_eq!(stream.ended(), Some(Ended::Replaced));

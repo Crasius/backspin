@@ -224,7 +224,7 @@ impl Widget for Grid {
                     let stands = stands(&own, Align::Auto);
                     // Cards beside each other are as high as the highest, unless one says otherwise.
                     let is_tall = match stands {
-                        Align::Auto => matches!(child.kind, Kind::Card),
+                        Align::Auto => matches!(child.kind, Kind::Card | Kind::Surface),
                         own => own == Align::Stretch,
                     };
                     let own_height = if is_tall {

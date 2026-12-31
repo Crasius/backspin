@@ -241,6 +241,38 @@ fn a_chain_of_kills_25_s_apart_is_one_group_until_the_replay_buffer_limit() {
     assert_eq!(requests[1].1.markers.len(), 4);
 }
 
+/// Regression (30 December): in a fight longer than a clip may be, the second clip showed the last
+/// kills of the first one without a marker, and its name did not count them.
+#[test]
+fn a_clip_that_begins_in_the_one_before_marks_the_moments_they_share() {
+    let mut policy = policy(&AutoClipSettings::default());
+    // The kill at 204 s would stretch the window to 120 s, so it opens the second clip. Both show
+    // 192 s to 203 s.
+    let script = [
+        (100, ev(&KILL)),
+        (187, ev(&KILL)),
+        (190, ev(&HEADSHOT)),
+        (195, ev(&DEATH)),
+        (199, ev(&KILL)),
+        (199, ev(&KILL)),
+        (204, ev(&KILL)),
+        (206, ev(&KILL)),
+    ];
+    let requests = run(&mut policy, &script, 400);
+    assert_eq!(windows(&requests), [(at(88), at(203)), (at(192), at(210))]);
+    assert_eq!(times(&requests[0].1), [100, 187, 190, 195, 199, 199].map(at));
+    assert_eq!(times(&requests[1].1), [195, 199, 199, 204, 206].map(at));
+    assert_eq!(policy.stats().markers, 1, "only the death is in no fight");
+}
+
+/// The moments of the clip before are no kills of the next fight: one kill makes no multi-kill.
+#[test]
+fn the_kills_of_the_clip_before_make_no_clip_of_the_next_fight() {
+    let mut policy = policy(&AutoClipSettings::default());
+    let requests = run(&mut policy, &kills(&[100, 187, 199, 204]), 400);
+    assert_eq!(windows(&requests), [(at(88), at(203))]);
+}
+
 /// The ring rule at the policy's level; the engine's test is in `bsp-engine`'s
 /// `control::detect_tests`. Without it the group waited for its watch until 210 s, when a
 /// two-minute ring holds 90 s and nothing before, and the clip starts at 88 s.
@@ -664,7 +696,12 @@ fn a_run_clips_its_whole_length_alone() {
         (at(141), (at(70), at(141))),
     ];
     assert_eq!(timed(&requests), expected);
-    assert_eq!(times(&requests[2].1), [at(135), at(137), at(139)], "the run's end, two kills");
+    let marked = [at(70), at(135), at(137), at(139)];
+    assert_eq!(
+        times(&requests[2].1),
+        marked,
+        "the end of the run before, the run's end, two kills"
+    );
     assert_eq!(policy.stats().merged, 1, "only the fight's second kill joined a group");
     let holds: Vec<Option<Timestamp>> = requests.iter().map(|(_, r)| r.holds).collect();
     assert_eq!(holds, [None, Some(at(10)), Some(at(75))], "a run's clip names the run's start");
@@ -687,4 +724,40 @@ fn a_run_longer_than_the_replay_buffer_makes_no_clip() {
     assert_eq!(timed(&requests), [(at(206), (at(165), at(206)))]);
     assert_eq!(requests[0].1.holds, Some(at(170)));
     assert_eq!((policy.stats().too_long, policy.stats().markers), (1, 1));
+}
+
+/// Module doc, A moment with a lead in a round: a clutch and the round's kills are one clip,
+/// from the earlier of its lead's start and the first kill to the round's end, also when its
+/// own target alone is on. `HIGHSCORE` (5 s before, 6 s after) stands for it.
+#[test]
+fn a_moment_with_a_lead_joins_its_round() {
+    let clutch = run_of(&HIGHSCORE, 30);
+    let cases = [
+        ("a kill before it", vec![(90, ev(&KILL)), (130, Round(Over)), (130, clutch)], (78, 136)),
+        ("kills in it", vec![(110, ev(&KILL)), (130, Round(Over)), (130, clutch)], (95, 136)),
+        ("alone", vec![(130, Round(Over)), (130, clutch)], (95, 136)),
+    ];
+    for (name, script, (start, end)) in cases {
+        let mut policy = policy(&AutoClipSettings::default());
+        let requests = run(&mut policy, &in_a_round(&script), 300);
+        assert_eq!(windows(&requests), [(at(start), at(end))], "{name}");
+        assert_eq!(requests[0].1.holds, None, "{name}: what the buffer holds is saved");
+    }
+}
+
+/// The ring rule cuts such a clip's start and never makes a second clip of the round; what no
+/// longer stands in the window is no event of the clip.
+#[test]
+fn a_moment_with_a_lead_is_cut_to_the_buffer() {
+    // A 60 s buffer keeps windows of 55 s.
+    let mut long = policy_with(&AutoClipSettings::default(), 60);
+    let script = in_a_round(&[(200, Round(Over)), (200, run_of(&HIGHSCORE, 80))]);
+    assert_eq!(windows(&run(&mut long, &script, 300)), [(at(151), at(206))], "a long lead");
+
+    let settings = rules(|table| target(table, &MULTI_KILL).pre_roll = TimeSpan::ZERO);
+    let mut late = policy_with(&settings, 60);
+    let script = [(100, ev(&KILL)), (104, ev(&KILL)), (154, run_of(&HIGHSCORE, 10))];
+    let requests = run(&mut late, &in_a_round(&script), 300);
+    assert_eq!(windows(&requests), [(at(105), at(160))]);
+    assert_eq!(times(&requests[0].1), [at(154)]);
 }

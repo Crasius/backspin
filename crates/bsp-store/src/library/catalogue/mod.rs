@@ -17,9 +17,16 @@
 //! the library up to a step reads what came after it ([`Catalogue::read`]), and nothing else. The
 //! step rings the readers' bells (`bell`).
 //!
+//! **Every writer has the catalogue in its hand.** A program takes its hold of it once, where it starts
+//! ([`Catalogue::of`]), and hands it to everybody in it who reads or writes clips; each function of this
+//! crate that changes a clip asks for it. So there is no change that nobody hears of, also in a program
+//! that reads no clip itself.
+//!
 //! **Nobody's step hides another's.** A writer notes the catalogue's last step, reads the disk and
 //! writes the row; when somebody else wrote the row in between, it reads the disk again. So the
-//! last row written was read after every write before it, whoever was faster.
+//! last row written was read after every write before it, whoever was faster. A step of a clip whose files are
+//! as they were counts as well: they may have been others in between, and somebody has read those. **No file is touched
+//! inside a transaction**: a drive that has to wake up holds nobody else up.
 //!
 //! **A picture is no news.** What a clip's picture was made for is in its row, so the one pass that
 //! makes the missing ones asks for them ([`Catalogue::without_picture`]) instead of looking into
@@ -33,37 +40,49 @@
 //! ([`Catalogue::look`]) lists the folders and reads the clips whose files are not as their rows
 //! say. The app looks at its start and each time its window gets the focus. What a listing cannot
 //! tell is a file that was replaced by one of the same length and the same time to 100 ns, as a
-//! restored backup may be; deleting the catalogue's file reads everything anew.
+//! restored backup may be; deleting the catalogue's file reads everything anew. Every look that comes to
+//! its end rings the bells, also one that found nothing: a writer may have died between its step and its
+//! ring.
 //!
 //! **A folder that is away** (its drive is out) keeps its rows, and none of them is the library's
-//! until it is back. Another volume under the same letter is another place: its rows are read anew.
+//! until it is back (`rows::Shelf`). Another volume under the same letter is another place with rows
+//! of its own.
+//!
+//! **What is compared without case** are the names of folders and clips (`names`); what is shown is how
+//! the disk spells them.
 //!
 //! # Without a catalogue
-//! When the file cannot be opened, or a damaged one cannot be made anew because another program
-//! has it open, this process reads the files themselves each time it is asked
-//! ([`Catalogue::read`]), and its own steps go nowhere. It never keeps a catalogue of its own,
-//! which nobody else would see.
+//! When the file does not open, somebody holds it for longer than a wait, or a damaged one cannot be made
+//! anew because another program has it open, the answer to that question comes from the files
+//! themselves. Nothing is concluded from it: the next question tries the catalogue again. A look or a
+//! step that failed is made up for by a look before the next reading, and as long as that fails too,
+//! each reading is of the files. Such a look rings nobody, for who hears it would only fail again. No process
+//! keeps a catalogue of its own, which nobody else would see.
 //!
 //! # Bounds
-//! The file takes about 1.5 KB for a clip. In memory a process holds the connection and its page
-//! cache, 1 MB at most (`database`); clips are in memory only where a caller keeps them.
+//! The file takes about 1.5 KB for a clip, also for those of clips folders and drives of before. In
+//! memory a process holds the connection and its page cache, 1 MB at most (`database`); clips are
+//! in memory only where a caller keeps them.
 
 mod bell;
 mod database;
 mod disk;
 mod listing;
 mod look;
-mod renames;
+pub(super) mod names;
 mod rows;
 #[cfg(test)]
 pub(super) mod seams;
+mod step;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_model::ids::ClipId;
+use bsp_model::settings::StorageSettings;
+use bsp_model::time::WallTime;
 use bsp_sqlite::{Database, Error};
 
 use super::lock::ClipLock;
@@ -72,41 +91,57 @@ use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem, scan};
 #[cfg(not(test))]
 use crate::platform::volume_serial;
 use crate::{AppPaths, settings_file};
-use disk::OnDisk;
-use listing::Place;
-use rows::{Put, Step, Stored};
+use disk::{OnDisk, Read, Under};
+use listing::{FileStamp, Found};
+use names::{Name, Root};
+use rows::{Clips, Shelf, State, Stored};
 #[cfg(test)]
 use seams::volume_serial;
+use step::{Put, Step};
 
 pub use bell::{Bell, Reader};
 pub(crate) use database::LAYOUT;
 #[cfg(any(test, feature = "test-support"))]
 pub(super) use database::key;
-pub(super) use renames::Renaming;
 pub use rows::Mark;
 
-/// How often a step reads a clip while others keep writing it, before it holds everybody off.
-const FREE_READS: usize = 3;
-
-/// The catalogues this process has open, for its writers ([`step`]).
-static OPEN: Mutex<Vec<Weak<Catalogue>>> = Mutex::new(Vec::new());
+/// How often what others wrote meanwhile is read again before a step or a look gives up. Each time
+/// somebody else came to an end, so many in a row are a fault and not a race.
+const TRIES: usize = 16;
 
 /// This process's hold of the library's catalogue (module doc).
 #[derive(Debug)]
 pub struct Catalogue {
     file: PathBuf,
-    /// The clips folder and the fallback folder, once when they are one.
-    roots: Vec<PathBuf>,
+    place: Mutex<Place>,
     hold: Mutex<Hold>,
 }
 
+/// Where the library is; the user may choose another clips folder.
 #[derive(Debug)]
-enum Hold {
-    /// Not opened yet, or let go ([`Catalogue::rest`]).
-    Closed,
-    Open(Database),
-    /// Module doc, Without a catalogue.
-    Without,
+struct Place {
+    paths: AppPaths,
+    roots: Arc<[Root]>,
+}
+
+impl Place {
+    fn of(paths: AppPaths) -> Self {
+        let clips = Root::of(paths.clips_dir());
+        let fallback = Root::of(&paths.fallback_clips_dir());
+        let roots = if fallback.key == clips.key { vec![clips] } else { vec![clips, fallback] };
+        Self { paths, roots: roots.into() }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Hold {
+    /// `None` when it was not opened yet, was let go ([`Catalogue::rest`]) or did not open.
+    open: Option<Database>,
+    /// A look or a step of this process did not come to its end, so the rows may be behind the files
+    /// (module doc, Without a catalogue).
+    is_behind: bool,
+    /// The log said that it does not open; it says so once for each time.
+    has_failed: bool,
 }
 
 /// A clip as the library lists it.
@@ -131,40 +166,26 @@ pub struct Reading {
     pub notes: Vec<ScanNote>,
 }
 
-/// A clip to be read into its row, by the path of its video.
-#[derive(Clone, Debug)]
-enum Asked {
-    Read(PathBuf),
-    /// No clip has this name any more, whatever Windows answers to it: the name is spelled in
-    /// another case now.
-    Gone(PathBuf),
-}
-
-impl Asked {
-    fn video(&self) -> &Path {
-        match self {
-            Self::Read(video) | Self::Gone(video) => video,
-        }
-    }
-
-    fn read(&self) -> OnDisk {
-        match self {
-            Self::Read(video) => disk::read(video),
-            Self::Gone(_) => OnDisk::Nothing,
-        }
-    }
-}
-
 /// What a step did.
 #[derive(Debug, Default)]
 struct Written {
     has_changed: bool,
-    /// A clip lies under a root that the last look did not find.
-    is_away: bool,
     /// The clips somebody else was faster with.
-    overtaken: Vec<Asked>,
+    overtaken: Vec<PathBuf>,
     /// Each clip asked for is one.
     are_clips: bool,
+}
+
+/// The last clip of a [`Pictureless`] answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Behind((WallTime, ClipId));
+
+/// Clips without a picture ([`Catalogue::without_picture`]).
+#[derive(Debug, Default)]
+pub struct Pictureless {
+    pub clips: Vec<ClipEntry>,
+    /// Where the next ones are; `None` after the last.
+    pub behind: Option<Behind>,
 }
 
 impl Reading {
@@ -175,71 +196,95 @@ impl Reading {
 }
 
 impl Catalogue {
-    /// The catalogue of the library at `paths`, the one this process has already when it has one.
-    /// While it is held, the writes of this process step into it. Nothing is opened yet.
+    /// A program's hold of the library at `paths` (module doc, Steps). Nothing is opened yet.
     pub fn of(paths: &AppPaths) -> Arc<Self> {
-        let mut roots = vec![paths.clips_dir().to_owned()];
-        let fallback = paths.fallback_clips_dir();
-        if fallback != roots[0] {
-            roots.push(fallback);
-        }
-        let file = paths.catalogue_file();
-        let mut open = lock(&OPEN);
-        open.retain(|own| own.strong_count() > 0);
-        let known = open.iter().filter_map(Weak::upgrade);
-        if let Some(own) = known.into_iter().find(|own| own.file == file && own.roots == roots) {
-            return own;
-        }
-        let own = Arc::new(Self { file, roots, hold: Mutex::new(Hold::Closed) });
-        open.push(Arc::downgrade(&own));
-        own
+        let place = Mutex::new(Place::of(paths.clone()));
+        Arc::new(Self { file: paths.catalogue_file(), place, hold: Mutex::default() })
     }
 
-    /// The catalogue of the library where the settings at `paths` have it now.
-    pub fn now(paths: &AppPaths) -> Arc<Self> {
-        let storage = settings_file::load(paths).settings.storage;
-        Self::of(&paths.clone().with_storage(&storage))
+    /// The clips are where `storage` has them from now on. Whoever reads gets the whole library there.
+    pub fn follow(&self, storage: &StorageSettings) {
+        let mut place = lock(&self.place);
+        let paths = place.paths.clone().with_storage(storage);
+        if paths != place.paths {
+            *place = Place::of(paths);
+        }
     }
 
-    /// Looks at the folders (module doc, A look) and wakes every reader; what did not read.
+    /// [`Self::follow`] what the settings say now, for a program that nobody tells of a change.
+    pub fn now(&self) -> &Self {
+        self.follow(&settings_file::load(&self.paths()).settings.storage);
+        self
+    }
+
+    /// The data folders, with the clips folder as it is now.
+    pub fn paths(&self) -> AppPaths {
+        lock(&self.place).paths.clone()
+    }
+
+    /// The clips folder and the fallback folder, once when they are one. Who works on it for longer keeps
+    /// to these, whatever the user chooses meanwhile.
+    fn roots(&self) -> Arc<[Root]> {
+        Arc::clone(&lock(&self.place).roots)
+    }
+
+    /// Looks at the folders (module doc, A look) and wakes every reader; what did not read. A look that
+    /// did not come to its end is made up for by the next reading.
     pub fn look(&self) -> Vec<ScanNote> {
-        let look = look::at_folders(self).unwrap_or_default();
-        bell::ring(&self.file);
-        look.notes
+        self.looked().unwrap_or_default().notes
+    }
+
+    /// [`Self::look`] with all it found; `None` when it did not come to its end.
+    fn looked(&self) -> Option<look::Look> {
+        let mut left = database::end_before(&self.file);
+        let mut look = look::at_folders(self);
+        lock(&self.hold).is_behind = look.is_none();
+        if let Some(look) = &mut look {
+            look.notes.append(&mut left);
+            bell::ring(&self.file);
+        }
+        look
     }
 
     /// Another program wrote these clips, or took them away, and may not know the catalogue: a step
     /// for it. Whether each of them is a clip now.
     pub fn written(&self, videos: &[PathBuf]) -> bool {
-        let videos: Vec<&Path> = videos.iter().map(PathBuf::as_path).collect();
-        let are_ours = videos.iter().all(|video| self.holds(video));
-        are_ours && self.step(&videos).is_some_and(|written| written.are_clips)
+        self.step(&videos.iter().map(PathBuf::as_path).collect::<Vec<_>>())
     }
 
-    /// Reads the clips at `videos` into their rows and says so.
-    fn step(&self, videos: &[&Path]) -> Option<Written> {
-        let asked: Vec<Asked> =
-            (1..).zip(videos).map(|(next, video)| asked(video, &videos[next..])).collect();
-        let written = self.refresh(&asked)?;
+    /// Has what the disk says now of the clips whose videos are, or were, at `videos` read into their
+    /// rows and says so (module doc, Steps); whether each of them is a clip now. Every writer of this
+    /// crate calls it after its write. When it does not get there, the next reading finds the change.
+    pub(super) fn step(&self, videos: &[&Path]) -> bool {
+        let videos = videos.iter().map(|video| (*video).to_owned()).collect();
+        let written = self.refresh(&self.roots(), videos);
+        let Some(written) = written else {
+            lock(&self.hold).is_behind = true;
+            tracing::warn!("A change of the library waits for the next look at its folders.");
+            return false;
+        };
         #[cfg(test)]
         seams::at(seams::Moment::Written);
-        if written.is_away {
-            self.look();
-        } else if written.has_changed {
+        if written.has_changed {
             bell::ring(&self.file);
         }
-        Some(written)
+        written.are_clips
     }
 
     /// What the library holds, or only what changed since `since`, the mark of the caller's last
     /// reading. It is whole when nobody can say what changed: for a first reading, after the
-    /// catalogue was made anew, and for a reader too far behind. A library the catalogue does not
-    /// know yet is looked at first.
+    /// catalogue was made anew, when a folder went away or came back, and for a reader too far behind. A
+    /// library the catalogue does not know yet is looked at first.
     pub fn read(&self, since: Option<Mark>) -> Reading {
-        for has_looked in [false, true] {
-            match self.with(|own| own.read(|own| self.read_within(own, since))) {
+        let is_behind = lock(&self.hold).is_behind;
+        for has_looked in [is_behind, true] {
+            if has_looked && self.looked().is_none() {
+                break;
+            }
+            let roots = self.roots();
+            match self.with(|own| own.read(|own| read_within(own, &roots, since))) {
                 Some(Some(reading)) => return reading,
-                Some(None) if !has_looked => drop(look::at_folders(self)),
+                Some(None) if !has_looked => {}
                 _ => break,
             }
         }
@@ -248,10 +293,23 @@ impl Catalogue {
 
     /// The clip `id` as the library lists it.
     pub fn clip(&self, id: ClipId) -> Option<Listed> {
-        match self.with(|own| rows::of_clip(own, &self.roots, id)) {
-            Some(stored) => settle(stored, &mut Vec::new()).pop(),
-            None => self.read_the_files().clips.into_iter().find(|own| own.entry.id == id),
+        match self.rows_of(id) {
+            Some(stored) => settle(stored, &mut Vec::new()).pop().map(|(clip, _)| clip),
+            None => self.read(None).clips.into_iter().find(|own| own.entry.id == id),
         }
+    }
+
+    /// The rows of the clip `id`; `None` without a catalogue, or before a look at the folders.
+    fn rows_of(&self, id: ClipId) -> Option<Vec<Stored>> {
+        if lock(&self.hold).is_behind {
+            return None;
+        }
+        let roots = self.roots();
+        let find = |own: &Database| match Shelf::of(own, &roots)? {
+            Some(ours) => Clips::of(own, &ours)?.find(id).map(Some),
+            None => Ok(None),
+        };
+        self.with(|own| own.read(find))?
     }
 
     /// The clip `id` as the disk has it now, which had its video at `at` when somebody said so. `None`
@@ -266,6 +324,17 @@ impl Catalogue {
         held.ok().and_then(|(_lock, found)| found).or_else(|| self.clip(id))
     }
 
+    /// Whether somebody could see a clip at `video` now, whose files were on `volume`: a drive that is out,
+    /// or another one under its letter, says nothing of the files that are not on it.
+    pub(super) fn reaches(&self, video: &Path, volume: Option<u32>) -> bool {
+        let roots = self.roots();
+        let Some(name) = Name::of(video) else { return false };
+        let Some(root) = roots.iter().find(|root| name.is_in(root)) else { return false };
+        // A game's folder that is gone was one of the clips folder's, if it did not lead elsewhere.
+        let mut now = [video.parent(), Some(&root.path)].into_iter().flatten().map(volume_serial);
+        now.find_map(Result::ok).is_some_and(|now| volume.is_none_or(|was| was == now))
+    }
+
     /// [`Self::find`] with the clip's lock, so what its files say holds while the caller has it. Only
     /// they count here. The look, which may read a whole library, runs without the lock: others
     /// write to the clip meanwhile, so its files are read again after it.
@@ -278,10 +347,8 @@ impl Catalogue {
             let entry = scan::read_listed(video).ok().filter(|entry| entry.id == id)?;
             Some(Listed { is_here: entry.video_path.exists(), entry })
         };
-        let in_its_row = || {
-            let stored = self.with(|own| rows::of_clip(own, &self.roots, id))?;
-            read(&settle(stored, &mut Vec::new()).pop()?.entry.video_path)
-        };
+        let in_its_row =
+            || read(&settle(self.rows_of(id)?, &mut Vec::new()).pop()?.0.entry.video_path);
         let lock = ClipLock::take_within(id, None)?;
         if let Some(found) = read(at).or_else(in_its_row) {
             return Ok((lock, Some(found)));
@@ -294,29 +361,23 @@ impl Catalogue {
         Ok((lock, found))
     }
 
-    /// The next `most` clips whose video is here without a picture of it as it is now, newest
-    /// first: all of them behind `last`, the last clip of the answer before.
-    pub fn without_picture(&self, last: Option<&ClipEntry>, most: usize) -> Vec<ClipEntry> {
-        let last = last.map(|own| (own.sidecar.created, own.id));
-        let known = self.with(|own| rows::without_picture(own, &self.roots, last, most));
-        let stored = known.unwrap_or_else(|| {
-            let mut stored = Vec::new();
-            self.each_file(&mut Vec::new(), |video_path, disk| {
-                if let OnDisk::Clip(clip) = disk
-                    && clip.needs_picture()
-                    && last.is_none_or(|last| (clip.sidecar.created, clip.sidecar.id) < last)
-                {
-                    let (video, sidecar) = (clip.video, Ok(clip.sidecar));
-                    stored.push(Stored { video_path, video, sidecar });
+    /// The next clips whose video is here without a picture of it as it is now, newest first: about
+    /// `most`, from the one behind `last` on, where the answer before ended.
+    pub fn without_picture(&self, last: Option<Behind>, most: usize) -> Pictureless {
+        let roots = self.roots();
+        let known = self.with(|own| own.read(|own| pictureless(own, &roots, last, most)));
+        // Without a catalogue, all of them at once: nobody reads every file for each part.
+        known.flatten().unwrap_or_else(|| {
+            let mut clips = Vec::new();
+            for (own, needs_picture) in self.listed_files(&mut Vec::new()) {
+                let place = (own.entry.sidecar.created, own.entry.id);
+                if needs_picture && last.is_none_or(|last| place < last.0) {
+                    clips.push(own.entry);
                 }
-            });
-            stored
-        });
-        let clips = settle(stored, &mut Vec::new());
-        let mut clips: Vec<ClipEntry> = clips.into_iter().map(|own| own.entry).collect();
-        sort_newest_first(&mut clips);
-        clips.truncate(most);
-        clips
+            }
+            sort_newest_first(&mut clips);
+            Pictureless { clips, behind: None }
+        })
     }
 
     /// The bell of `reader`, the one of this session that reads this library as that.
@@ -326,148 +387,73 @@ impl Catalogue {
 
     /// Lets go of the file and what is in memory of it, until the next question.
     pub fn rest(&self) {
-        let mut hold = lock(&self.hold);
-        if matches!(*hold, Hold::Open(_)) {
-            *hold = Hold::Closed;
-        }
-    }
-
-    /// [`Self::read`] in one transaction, so the mark is the one of the rows; `None` before the
-    /// first look at the roots came to its end.
-    fn read_within(&self, own: &Database, since: Option<Mark>) -> Result<Option<Reading>, Error> {
-        let looked = own
-            .prepare("SELECT count(*) FROM roots WHERE looked AND path IN (?1, ?2)")?
-            .first(&rows::root_values(&self.roots), |row| row.integer(0))?;
-        if looked != i64::try_from(self.roots.len()).ok() {
-            return Ok(None);
-        }
-        let (mark, floor) = rows::mark(own)?;
-        let follows = |since: &Mark| {
-            since.generation == mark.generation && (floor..=mark.seq).contains(&since.seq)
-        };
-        let mut reading = Reading { mark: Some(mark), ..Reading::default() };
-        if let Some(since) = since.filter(follows) {
-            for id in rows::changed_since(own, since.seq)? {
-                match settle(rows::of_clip(own, &self.roots, id)?, &mut Vec::new()).pop() {
-                    Some(clip) => reading.clips.push(clip),
-                    None => reading.gone.push(id),
-                }
-            }
-        } else {
-            reading.is_whole = true;
-            reading.clips = settle(rows::all(own, &self.roots)?, &mut reading.notes);
-        }
-        Ok(Some(reading))
+        lock(&self.hold).open = None;
     }
 
     /// The whole library from its files (module doc, Without a catalogue).
     fn read_the_files(&self) -> Reading {
         let mut reading = Reading { is_whole: true, ..Reading::default() };
-        let (mut stored, mut unread) = (Vec::new(), Vec::new());
-        self.each_file(&mut reading.notes, |video_path, disk| match disk {
-            OnDisk::Nothing => {}
-            OnDisk::Unreadable(why) => unread.push(ScanNote {
-                path: disk::sidecar_path(&video_path),
-                problem: ScanProblem::Unreadable(why),
-            }),
-            OnDisk::Foreign { why, .. } => {
-                stored.push(Stored { video_path, video: None, sidecar: Err(why) });
-            }
-            OnDisk::Clip(clip) => {
-                stored.push(Stored { video_path, video: clip.video, sidecar: Ok(clip.sidecar) });
-            }
-        });
-        reading.notes.append(&mut unread);
-        reading.clips = settle(stored, &mut reading.notes);
+        let clips = self.listed_files(&mut reading.notes);
+        reading.clips = clips.into_iter().map(|(clip, _)| clip).collect();
         reading
     }
 
-    /// Reads every clip under the roots, for `each` with the path of its video.
-    fn each_file(&self, notes: &mut Vec<ScanNote>, mut each: impl FnMut(PathBuf, OnDisk)) {
-        for root in &self.roots {
-            let place = listing::of_root(root, &self.roots, notes);
-            let Place::Here { folders, .. } = place else { continue };
+    /// Reads every clip under the roots from its files; with each whether it needs a picture.
+    fn listed_files(&self, notes: &mut Vec<ScanNote>) -> Vec<(Listed, bool)> {
+        let mut stored = Vec::new();
+        let roots = self.roots();
+        for root in roots.iter() {
+            let place = listing::of_root(root, &roots, (notes, &mut Vec::new()));
+            let Found::Here { folders, .. } = place else { continue };
+            let under = Under::of(&root.path);
             for folder in folders {
-                for (stem, files) in &folder.clips {
-                    if files.sidecar.is_some() {
-                        let video = folder.path.join(format!("{stem}.mp4"));
-                        let disk = disk::read(&video);
-                        each(video, disk);
-                    }
+                for files in folder.clips.values().filter(|files| files.sidecar.is_some()) {
+                    let video = folder.path.join(&files.name).with_extension("mp4");
+                    let read = disk::read(&video, &under);
+                    stored.extend(Stored::of_file(video, read, notes));
                 }
             }
         }
+        settle(stored, notes)
     }
 
-    /// Reads the clips `asked` from the disk into their rows, until nobody was faster (module
-    /// doc, Steps).
-    fn refresh(&self, asked: &[Asked]) -> Option<Written> {
-        let mut all = Written { overtaken: asked.to_vec(), are_clips: true, ..Written::default() };
-        for free in (0..=FREE_READS).rev() {
-            if all.overtaken.is_empty() {
-                break;
+    /// Reads the clips at `videos` from the disk into their rows, until nobody was faster (module
+    /// doc, Steps); `None` when they did not get there.
+    fn refresh(&self, roots: &[Root], videos: Vec<PathBuf>) -> Option<Written> {
+        let mut all = Written { are_clips: true, ..Written::default() };
+        // A rename that only changes the case of a name leaves nothing behind: one clip has both, and the
+        // last one is how it is spelled now.
+        let mut names = HashSet::with_capacity(videos.len());
+        let mut left = videos;
+        left.reverse();
+        left.retain(|own| names.insert(Name::of(own)));
+        left.reverse();
+        for _ in 0..TRIES {
+            if left.is_empty() {
+                return Some(all);
             }
-            let left = std::mem::take(&mut all.overtaken);
-            let written = if free > 0 {
-                let (mark, _floor) = self.with(rows::mark)?;
-                let read: Vec<OnDisk> = left.iter().map(Asked::read).collect();
-                #[cfg(test)]
-                seams::at(seams::Moment::Read);
-                self.with(|own| own.write(|own| self.write(own, &left, &read, Some(mark.seq))))?
-            } else {
-                self.with(|own| {
-                    own.write(|own| {
-                        let read: Vec<OnDisk> = left.iter().map(Asked::read).collect();
-                        self.write(own, &left, &read, None)
-                    })
-                })?
-            };
+            let seen = self.with(rows::state)?;
+            let read = read_disk(roots, &left);
+            #[cfg(test)]
+            seams::at(seams::Moment::Read);
+            let written =
+                self.with(|own| own.write(|own| write(own, roots, (&left, &read), seen)))?;
             all.has_changed |= written.has_changed;
-            all.is_away |= written.is_away;
             all.are_clips &= written.are_clips;
-            all.overtaken = written.overtaken;
+            left = written.overtaken;
         }
-        Some(all)
+        tracing::warn!("Others were faster with a clip each time it was read.");
+        None
     }
 
-    /// Writes what the disk said of the clips `asked` as one step ([`Step::put`]); the caller
-    /// holds the write lock.
-    fn write(
-        &self,
-        own: &Database,
-        asked: &[Asked],
-        read: &[OnDisk],
-        seen: Option<i64>,
-    ) -> Result<Written, Error> {
-        // A drive pulled out while it was read says of every clip that it is not there.
-        let misses = read.iter().any(|disk| matches!(disk, OnDisk::Nothing));
-        let volume_of = |root: &Path| {
-            if misses { volume_serial(root).ok() } else { None }
-        };
-        let mut step = Step::begin(own, &self.roots, volume_of)?;
-        let mut written = Written { are_clips: true, ..Written::default() };
-        for (asked, disk) in asked.iter().zip(read) {
-            let put = step.put(asked.video(), disk, seen)?;
-            written.are_clips &= matches!(put, Put::Overtaken) || matches!(disk, OnDisk::Clip(_));
-            match put {
-                Put::Overtaken => written.overtaken.push(asked.clone()),
-                Put::Away => written.is_away = true,
-                Put::Same | Put::Changed | Put::Pictured => {}
-            }
-        }
-        written.has_changed = step.end()?;
-        Ok(written)
-    }
-
-    /// Runs `work` on the open catalogue, opening it first; `None` when there is none, or when
+    /// Runs `work` on the open catalogue, opening it first; `None` when it does not open now, or when
     /// the work failed, which the log says. A damaged file is made anew and the work runs once more.
     fn with<T>(&self, mut work: impl FnMut(&Database) -> Result<T, Error>) -> Option<T> {
         let mut hold = lock(&self.hold);
-        if matches!(*hold, Hold::Closed) {
-            *hold = self.held(database::open(&self.file));
+        if hold.open.is_none() {
+            self.take(&mut hold, database::open(&self.file));
         }
-        let Hold::Open(database) = &*hold else { return None };
-        let error = match work(database) {
+        let error = match work(hold.open.as_ref()?) {
             Ok(done) => return Some(done),
             Err(error) => error,
         };
@@ -475,47 +461,147 @@ impl Catalogue {
         if !error.is_damaged() {
             return None;
         }
-        *hold = Hold::Closed;
-        *hold = self.held(database::make_anew(&self.file));
-        let Hold::Open(database) = &*hold else { return None };
-        work(database).inspect_err(|error| tracing::warn!("The library's catalogue: {error}")).ok()
+        hold.open = None;
+        self.take(&mut hold, database::make_anew(&self.file));
+        let again = work(hold.open.as_ref()?);
+        again.inspect_err(|error| tracing::warn!("The library's catalogue: {error}")).ok()
     }
 
-    fn held(&self, opened: io::Result<Database>) -> Hold {
-        match opened {
-            Ok(database) => Hold::Open(database),
-            Err(error) => {
-                tracing::warn!(
-                    "The library reads its files, without the catalogue {}: {error}",
-                    self.file.display()
-                );
-                Hold::Without
+    fn take(&self, hold: &mut Hold, opened: io::Result<Database>) {
+        let had_failed = std::mem::replace(&mut hold.has_failed, opened.is_err());
+        hold.open = opened
+            .inspect_err(|error| {
+                if !had_failed {
+                    tracing::warn!(
+                        "The library reads its files, without the catalogue {}: {error}",
+                        self.file.display()
+                    );
+                }
+            })
+            .ok();
+    }
+}
+
+/// What the disk says now of the clips at `videos`.
+fn read_disk(roots: &[Root], videos: &[PathBuf]) -> Vec<Read> {
+    let mut under: Vec<Option<Under<'_>>> = roots.iter().map(|_| None).collect();
+    let read = |video: &PathBuf| {
+        let name = Name::of(video);
+        let is_over = |(root, _): &(&Root, _)| name.as_ref().is_some_and(|own| own.is_in(root));
+        match roots.iter().zip(&mut under).find(is_over) {
+            Some((root, under)) => {
+                disk::read(video, under.get_or_insert_with(|| Under::of(&root.path)))
             }
+            None => disk::read(video, &Under::of(video.parent().unwrap_or(video))),
+        }
+    };
+    videos.iter().map(read).collect()
+}
+
+/// Writes what the disk said of the clips at `videos` as one step ([`Step::put`]); it was read after
+/// the catalogue stood where `seen` says, and the caller holds the write lock.
+fn write(
+    own: &Database,
+    roots: &[Root],
+    (videos, read): (&[PathBuf], &[Read]),
+    seen: State,
+) -> Result<Written, Error> {
+    let mut written = Written { are_clips: true, ..Written::default() };
+    if !seen.holds(rows::state(own)?) {
+        written.overtaken = videos.to_vec();
+        return Ok(written);
+    }
+    let mut step = Step::begin(own)?;
+    // The folders of these clips by the volume that was asked.
+    let mut folders = HashMap::new();
+    for (video, read) in videos.iter().zip(read) {
+        let Some(name) = Name::of(video).filter(|name| roots.iter().any(|root| name.is_in(root)))
+        else {
+            written.are_clips = false;
+            continue;
+        };
+        let put = step.put(&name, read, seen.seq)?;
+        written.are_clips &= matches!(put, Put::Overtaken) || matches!(read.disk, OnDisk::Clip(_));
+        if matches!(put, Put::Overtaken) {
+            written.overtaken.push(video.clone());
+        }
+        if let Some(volume) = read.volume {
+            folders.insert((name.folder.clone(), volume), name);
         }
     }
-
-    /// Whether the clip whose video is at `video` is one of this library's.
-    fn holds(&self, video: &Path) -> bool {
-        let folder = video.parent();
-        let above = folder.and_then(Path::parent);
-        self.roots.iter().any(|root| {
-            let root = Some(root.as_path());
-            folder == root || above == root
-        })
+    written.has_changed = step.end()?;
+    for ((_, volume), name) in folders {
+        written.has_changed |= step::wants_a_look(own, &name, volume)?;
     }
+    Ok(written)
+}
+
+/// [`Catalogue::read`] in one transaction, so the mark is the one of the rows; `None` while a root wants a
+/// look first.
+fn read_within(
+    database: &Database,
+    roots: &[Root],
+    since: Option<Mark>,
+) -> Result<Option<Reading>, Error> {
+    let Some(ours) = Shelf::of(database, roots)? else { return Ok(None) };
+    let state = rows::state(database)?;
+    let mark = ours.mark(state);
+    let follows = |since: &Mark| {
+        (since.generation, since.epochs) == (mark.generation, mark.epochs)
+            && (state.floor..=mark.seq).contains(&since.seq)
+    };
+    let mut reading = Reading { mark: Some(mark), ..Reading::default() };
+    if let Some(since) = since.filter(follows) {
+        let mut find = Clips::of(database, &ours)?;
+        for id in rows::changed_since(database, since.seq)? {
+            match settle(find.find(id)?, &mut Vec::new()).pop() {
+                Some((clip, _)) => reading.clips.push(clip),
+                None => reading.gone.push(id),
+            }
+        }
+    } else {
+        reading.is_whole = true;
+        let clips = settle(rows::all(database, &ours)?, &mut reading.notes);
+        reading.clips = clips.into_iter().map(|(clip, _)| clip).collect();
+    }
+    Ok(Some(reading))
+}
+
+/// [`Catalogue::without_picture`] in one transaction; `None` while a root wants a look first.
+fn pictureless(
+    database: &Database,
+    roots: &[Root],
+    last: Option<Behind>,
+    most: usize,
+) -> Result<Option<Pictureless>, Error> {
+    let Some(ours) = Shelf::of(database, roots)? else { return Ok(None) };
+    let mut find = Clips::of(database, &ours)?;
+    let asked = rows::without_picture(database, last.map(|last| last.0), most)?;
+    let behind = asked.last().filter(|_| asked.len() == most).map(|last| Behind(*last));
+    let mut clips = Vec::new();
+    for (created, id) in asked {
+        // The one the library lists of the clip's copies, at its own place.
+        match settle(find.find(id)?, &mut Vec::new()).pop() {
+            Some((own, true)) if own.entry.sidecar.created == created => clips.push(own.entry),
+            _ => {}
+        }
+    }
+    Ok(Some(Pictureless { clips, behind }))
 }
 
 /// The clips of `stored`, each once: a copied sidecar is a duplicate of the first by its path,
 /// and one beside its video wins over one without. A sidecar whose video is missing is a clip only
-/// on a copy when it records one that stands for it. What is left out is in `notes`.
-fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<Listed> {
+/// on a copy when it records one that stands for it. What is left out is in `notes`. With each whether it
+/// needs a picture.
+fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<(Listed, bool)> {
     stored.sort_by(|a, b| {
-        a.video.is_none().cmp(&b.video.is_none()).then_with(|| a.video_path.cmp(&b.video_path))
+        let is_away = |own: &Stored| own.files.video.is_none();
+        is_away(a).cmp(&is_away(b)).then_with(|| a.video_path.cmp(&b.video_path))
     });
     let mut seen = HashSet::with_capacity(stored.len());
     let mut clips = Vec::with_capacity(stored.len());
     for own in stored {
-        let sidecar_path = disk::sidecar_path(&own.video_path);
+        let sidecar_path = own.sidecar_path;
         let mut left_out = |path, problem| notes.push(ScanNote { path, problem });
         let sidecar = match own.sidecar {
             Ok(sidecar) => sidecar,
@@ -524,9 +610,10 @@ fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<Listed> {
                 continue;
             }
         };
-        let placed = match (own.video, sidecar.standing_copy()) {
-            (Some(video), _) => (video.size(), video.modified()),
-            (None, Some(copy)) => (copy.size, copy.file_modified),
+        let video = own.files.video.map(FileStamp::of_known);
+        let placed = match (video, sidecar.standing_copy()) {
+            (Some(video), _) => (video.size(), video.modified(), own.files),
+            (None, Some(copy)) => (copy.size, copy.file_modified, own.files),
             (None, None) => {
                 left_out(sidecar_path, ScanProblem::VideoMissing);
                 continue;
@@ -536,50 +623,19 @@ fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<Listed> {
             left_out(sidecar_path, ScanProblem::DuplicateId(sidecar.id));
             continue;
         }
-        clips.push(Listed {
-            entry: scan::listed(sidecar, (own.video_path, sidecar_path), placed),
-            is_here: own.video.is_some(),
-        });
+        let entry = scan::listed(sidecar, (own.video_path, sidecar_path), placed);
+        clips.push((Listed { entry, is_here: video.is_some() }, own.needs_picture));
     }
     clips
 }
 
-/// Has what the disk says now of the clips whose videos are, or were, at `videos` read into the
-/// catalogue this process holds of their library (module doc, Steps). Every writer of this crate
-/// calls it after its write; without a catalogue the next look of any process finds the change.
-pub(super) fn step(videos: &[&Path]) {
-    for own in open_for(videos) {
-        // Without a catalogue the next reading finds it in the files.
-        let _written = own.step(videos);
-    }
-}
-
-/// The catalogues this process has open of a library that holds one of `videos`.
-fn open_for(videos: &[&Path]) -> Vec<Arc<Catalogue>> {
-    let open = lock(&OPEN);
-    let open = open.iter().filter_map(Weak::upgrade);
-    open.filter(|own| videos.iter().any(|video| own.holds(video))).collect()
-}
-
-/// How the clip at `video` is read when it has one of the names `later` now: a rename that only
-/// changes the case of a name leaves nothing behind.
-fn asked(video: &Path, later: &[&Path]) -> Asked {
-    let spelled = |video: &Path| video.to_string_lossy().to_lowercase();
-    if later.iter().any(|later| spelled(later) == spelled(video)) {
-        Asked::Gone(video.to_owned())
-    } else {
-        Asked::Read(video.to_owned())
-    }
-}
-
-/// The library at `paths` after a look at its folders.
-pub(super) fn whole(paths: &AppPaths) -> LibraryScan {
-    let catalogue = Catalogue::of(paths);
-    let look = look::at_folders(&catalogue).unwrap_or_default();
-    if look.has_changed {
-        bell::ring(&catalogue.file);
-    }
-    let reading = catalogue.read(None);
+/// The whole library after a look at its folders.
+pub(super) fn whole(catalogue: &Catalogue) -> LibraryScan {
+    // What a look that did not come to its end left in the catalogue is no fresh answer.
+    let (look, reading) = match catalogue.looked() {
+        Some(look) => (look, catalogue.read(None)),
+        None => (look::Look::default(), catalogue.read_the_files()),
+    };
     let mut library =
         LibraryScan { notes: look.notes, parsed: look.parsed, ..LibraryScan::default() };
     library.notes.extend(reading.notes);
@@ -596,6 +652,8 @@ fn lock<T>(own: &Mutex<T>) -> MutexGuard<'_, T> {
     own.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(test)]
+mod moment_tests;
 #[cfg(test)]
 #[path = "catalogue_tests.rs"]
 mod tests;

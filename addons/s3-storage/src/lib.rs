@@ -3,22 +3,19 @@
 
 mod bucket;
 mod page;
+mod place;
 
 use backspin::prelude::*;
-use backspin::storage::{Line, Storage};
-use kit_storage::{Page, Place, Words};
+use backspin::storage::Storage;
+use kit_storage::Chosen;
 
 use bucket::Bucket;
-use page::Form;
 
 #[derive(Default)]
 pub struct S3Storage {
     bucket: Saved<Bucket>,
-    page: Page,
-    /// What the user types; none while the page shows what is saved.
-    form: State<Option<Form>>,
-    /// "Save and test" was clicked and the test has not ended.
-    is_saving: State<bool>,
+    /// Which clips go, when and how fast.
+    chosen: Saved<Chosen>,
 }
 
 #[derive(Settings)]
@@ -58,40 +55,13 @@ impl S3Storage {
         }
         let prefs = settings::<Prefs>();
         let target = bucket.target(&prefs.key_id, &prefs.key);
-        let chosen = self.page.chosen.get();
+        let chosen = self.chosen.get();
         Some(Storage {
             rules: chosen.rules,
             line: Some(chosen.line),
             cache: bucket.cache,
             ..Storage::new(bucket.title(), target)
         })
-    }
-}
-
-impl Place for S3Storage {
-    fn page(&self) -> &Page {
-        &self.page
-    }
-
-    fn words() -> Words {
-        Words {
-            uploads: t!("uploads.title"),
-            switch: t!("uploads.switch"),
-            stored: t!("uploads.stored"),
-            no_place: t!("uploads.no_place"),
-            is_copy: false,
-            what: t!("rules.what"),
-            age: t!("rules.age"),
-            after: t!("rules.after"),
-            kept: t!("rules.kept"),
-            remove_explained: t!("rules.remove_explained"),
-            question: t!("rules.question"),
-            confirm: t!("rules.confirm"),
-            tested: t!("speed.line", free = Line::FREE),
-            typed: t!("speed.typed", free = Line::FREE),
-            to: t!("speed.to"),
-            at: t!("speed.at"),
-        }
     }
 }
 

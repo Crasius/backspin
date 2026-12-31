@@ -169,7 +169,8 @@ fn net_a_deleted_clip_gives_its_space_back() {
     let done = running.done(running.invoke(DELETE_REMOTE, 1));
     assert_eq!(done, Ok(Some("The clip was deleted in Backspin Cloud.".to_owned())));
     assert!(rig.service.now().objects.is_empty() && Rig::copy(&video).is_none());
-    running.pass(1);
+    // The space was read a moment ago for the upload.
+    running.pass(5);
     running.until(|page| used(&page.stand) == 0);
     running.stop();
 }

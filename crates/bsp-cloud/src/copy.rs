@@ -32,6 +32,11 @@
 //! and verified. Until they are deleted the new copy names the old one ([`CloudCopy::left`]), also
 //! when the program ends in between: nothing else would know of them.
 //!
+//! **What another PC may count on stays** ([`Objects::stays`]): a copy that was found at the place and not
+//! sent from here, and one under a name from before names were given once
+//! (`crate::target::Target::retires`). Their objects go with the user's word alone, never because a new
+//! copy came in their place, and the new copy goes on naming them for that day.
+//!
 //! # An older build
 //! A build from before add-ons reads the copies of version 3 and 4 under `cloud`; the base reads
 //! those as copies of this add-on with these same fields in `detail`
@@ -45,8 +50,10 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use serde::{Deserialize, Serialize};
 
+use crate::beside::SIDECAR;
 use crate::settings::TargetId;
 use crate::target::{Recorded, RemoteStat};
+use crate::verify::{bare_etag, is_of_parts, md5_kind};
 
 /// One finished upload of a clip's video to one target (module doc, A copy).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,12 +97,19 @@ pub struct CloudCopy {
     pub left: Vec<Self>,
 }
 
-/// What a target said of the objects of a copy when they were stored (module doc, Its objects).
+/// What is known of the objects of a copy (module doc, Its objects).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Objects {
     /// The version the video is, where the target keeps versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// It is not there any more. The copy stands for nothing then and still names what may lie beside it;
+    /// the clip goes up as one without a copy (`crate::plan`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+    /// They go with the user's word alone (module doc, Its objects).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stays: bool,
     /// The objects beside it by their extension.
     #[serde(default, rename = "objects", skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, Recorded>,
@@ -130,9 +144,34 @@ impl CloudCopy {
         self
     }
 
+    /// This copy after the target said that its video is not there.
+    #[must_use]
+    pub fn lost(mut self) -> Self {
+        self.objects.gone = true;
+        Self { verified: false, ..self }
+    }
+
     /// Whether the copy is of the video as it is now: the same length and modified time.
     pub fn matches_video(&self, size: ByteSize, modified: WallTime) -> bool {
         self.size == size && self.file_modified == modified
+    }
+
+    /// Whether the two are copies of the same bytes, by what their targets said of them; `None` when
+    /// that cannot be told, as of two uploads that were cut in another way.
+    pub fn is_of_the_same_bytes(&self, other: &Self) -> Option<bool> {
+        if self.size != other.size {
+            return Some(false);
+        }
+        if let Some((one, other)) = self.crc64nvme.zip(other.crc64nvme) {
+            return Some(one == other);
+        }
+        let (own, other) = (bare_etag(&self.etag), bare_etag(&other.etag));
+        if !md5_kind(&own) || !md5_kind(&other) {
+            return None;
+        }
+        // Of parts, two different ones may still be of the same bytes.
+        let is_whole = !is_of_parts(&own) && !is_of_parts(&other);
+        (own == other || is_whole).then_some(own == other)
     }
 
     /// The video's object as it was stored.
@@ -154,6 +193,20 @@ impl CloudCopy {
             let object = self.beside.get(extension)?.clone();
             Some(Recorded { object, stat: RemoteStat::default() })
         })
+    }
+
+    /// Whether the copy has no file with `extension` for certain: one that records its sidecar, which
+    /// goes last, records all of them.
+    pub fn has_none(&self, extension: &str) -> bool {
+        let beside = &self.objects.beside;
+        beside.contains_key(SIDECAR) && !beside.contains_key(extension)
+    }
+
+    /// The target does not have the file with `extension` any more: the copy names none.
+    pub fn drops(&mut self, extension: &str) {
+        self.beside.remove(extension);
+        self.objects.beside.remove(extension);
+        self.sent.remove(extension);
     }
 
     /// The object beside the video with `extension` (`jpg` for the picture, `json` for the
@@ -300,6 +353,24 @@ mod tests {
         assert_eq!(CloudCopy::of(&entry), Some(by_id));
     }
 
+    /// Regression: two videos of one length with another sum each counted as one that nobody can tell
+    /// apart, and then their time decided. Only two that were cut another way are not told apart.
+    #[test]
+    fn two_sums_of_one_piece_say_whether_two_copies_are_of_the_same_video() {
+        let of = |etag: &str| CloudCopy { etag: etag.to_owned(), ..copy(true) };
+        let (one, other) = ("9b2cf535f27731c974343645a3985328", "0b2cf535f27731c974343645a3985328");
+        let is_same = |own: &str, other: &str| of(own).is_of_the_same_bytes(&of(other));
+        assert_eq!(is_same(one, one), Some(true));
+        assert_eq!(is_same(one, other), Some(false));
+        assert_eq!(is_same(&format!("{one}-3"), &format!("{one}-3")), Some(true));
+        assert_eq!(is_same(&format!("{one}-3"), &format!("{other}-4")), None, "cut another way");
+        assert_eq!(is_same(one, "opaque"), None);
+        let longer = CloudCopy { size: ByteSize::from_mib(301), ..of(one) };
+        assert_eq!(of(one).is_of_the_same_bytes(&longer), Some(false));
+        let summed = |crc: u64| CloudCopy { crc64nvme: Some(crc), ..of(one) };
+        assert_eq!(summed(1).is_of_the_same_bytes(&summed(2)), Some(false), "the checksum decides");
+    }
+
     /// A copy goes into the sidecar's generic shape and comes back the same; only a verified
     /// one stands for the video.
     #[test]
@@ -322,6 +393,22 @@ mod tests {
         let mut damaged = copy(true).into_copy("R2");
         damaged.detail = serde_json::json!({"object": 5});
         assert_eq!(CloudCopy::of(&damaged), None);
+    }
+
+    /// The checksum of the whole object decides where both targets gave one; an `ETag` can only say
+    /// that the bytes are the same, for it depends on how they were cut.
+    #[test]
+    fn two_copies_are_of_the_same_bytes_when_their_targets_say_so() {
+        let own = copy(true);
+        let cut =
+            CloudCopy { etag: "9b2cf535f27731c974343645a3985328-60".to_owned(), ..copy(true) };
+        let summed = |crc64nvme| CloudCopy { crc64nvme, ..cut.clone() };
+        let shorter = CloudCopy { size: ByteSize::from_mib(299), ..copy(true) };
+        assert_eq!(own.is_of_the_same_bytes(&copy(true)), Some(true));
+        assert_eq!(own.is_of_the_same_bytes(&cut), None);
+        assert_eq!(own.is_of_the_same_bytes(&shorter), Some(false));
+        assert_eq!(summed(Some(1)).is_of_the_same_bytes(&summed(Some(1))), Some(true));
+        assert_eq!(summed(Some(1)).is_of_the_same_bytes(&summed(Some(2))), Some(false));
     }
 
     /// The share add-on's entry is read by its own id only, and the S3 add-on's reads

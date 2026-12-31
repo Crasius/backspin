@@ -1,19 +1,43 @@
 //! What the files of one clip hold now: the one way a row of the catalogue comes to be. A step of
 //! a writer, a look and a reader without a catalogue all read a clip here, so a row is what the
-//! disk said at one moment, never what a caller remembered.
+//! disk said at one moment, never what a caller remembered. That is also how the disk spells the
+//! names and which volume it was: a folder of the same path may be on another one a moment later. The
+//! volume is the one of the clips folder ([`Under`]). A game's folder in it may be the door to another
+//! drive, or to a folder of another name (a junction); its clips are the library's all the same, under
+//! the name the clips folder has for it.
 
-use std::fs::{self, File};
+use std::ffi::OsStr;
+use std::fs::File;
 use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bsp_model::clip::Sidecar;
 
+use super::super::ClipFiles;
 use super::super::picture::{self, Stamp};
+use super::super::proven::sidecar_by;
 use super::listing::FileStamp;
+use super::names;
+#[cfg(test)]
+use super::seams::volume_serial;
+#[cfg(not(test))]
+use crate::platform::volume_serial;
+use crate::platform::{self, FileFacts};
 
 /// How much of a picture is read for its stamp: the comment stands right behind the header
 /// (`super::super::picture`, Stale or not).
 const PICTURE_HEAD: u64 = 1024;
+
+/// What the disk said of one clip.
+#[derive(Debug)]
+pub(super) struct Read {
+    pub disk: OnDisk,
+    /// The volume that said it; `None` when nobody can tell, and then it says nothing.
+    pub volume: Option<u32>,
+    /// The sidecar's name and its folder's as the disk spells them.
+    pub name: String,
+    pub folder: String,
+}
 
 /// What stands on the disk under the name of one clip.
 #[derive(Debug)]
@@ -37,8 +61,8 @@ pub(super) struct Clip {
     pub sidecar: Sidecar,
     /// The sidecar's own words without the space between them.
     pub words: Vec<u8>,
-    /// `None` when the video is not here.
-    pub video: Option<FileStamp>,
+    /// Its video, `None` when that is not here, and its input track.
+    pub files: ClipFiles,
     pub picture: Option<Pictured>,
 }
 
@@ -53,23 +77,82 @@ pub(super) struct Pictured {
 impl Clip {
     /// The clip's video is here, and beside it no picture of the video as it is now.
     pub fn needs_picture(&self) -> bool {
-        self.video.is_some_and(|video| {
-            let right = Stamp { moment: picture::moment(&self.sidecar), video_bytes: video.len };
+        self.files.video.is_some_and(|video| {
+            let video_bytes = video.noted.len;
+            let right = Stamp { moment: picture::moment(&self.sidecar), video_bytes };
             self.picture.and_then(|own| own.made_for) != Some(right)
         })
     }
 }
 
-/// The sidecar of the clip whose video is, or was, at `video`.
-pub(super) fn sidecar_path(video: &Path) -> PathBuf {
-    video.with_extension("json")
+/// A folder clips are read in or under, and the volume it was on before.
+pub(super) struct Under<'r> {
+    root: &'r Path,
+    volume: Option<u32>,
 }
 
-/// Reads the clip whose video is, or was, at `video`.
-pub(super) fn read(video: &Path) -> OnDisk {
-    let (sidecar_stamp, bytes) = match read_stamped(&sidecar_path(video), u64::MAX) {
-        Ok(read) => read,
-        Err(error) if is_gone(&error) => return OnDisk::Nothing,
+impl<'r> Under<'r> {
+    pub fn of(root: &'r Path) -> Self {
+        Self { root, volume: volume_serial(root).ok() }
+    }
+
+    /// The volume the folder was on while a file under it was read from the volume `own`.
+    fn volume_of(&self, own: u32) -> Option<u32> {
+        if self.volume == Some(own) {
+            return self.volume;
+        }
+        let now = volume_serial(self.root).ok();
+        // It is another one since, or the file is behind a junction.
+        now.filter(|now| *now == own || self.volume == Some(*now))
+    }
+
+    /// The volume that has no file at `path`: the same one before it was looked for once more and
+    /// after. A drive that was out for that moment has none.
+    fn volume_without(&self, path: &Path) -> Option<u32> {
+        let volume = volume_serial(self.root).ok()?;
+        let is_sure = File::open(path).is_err_and(|error| is_gone(&error));
+        (is_sure && volume_serial(self.root).ok() == Some(volume)).then_some(volume)
+    }
+}
+
+/// Reads the clip whose video is, or was, at `video`, in or under the folder `under`.
+pub(super) fn read(video: &Path, under: &Under<'_>) -> Read {
+    let (path, opened) = sidecar_by(video, open);
+    let name = |path: Option<&OsStr>| path.unwrap_or_default().to_string_lossy().into_owned();
+    let given = |disk, volume| {
+        let folder = video.parent().and_then(Path::file_name);
+        Read { disk, volume, name: name(path.file_name()), folder: name(folder) }
+    };
+    let (file, facts) = match opened {
+        Ok(own) => own,
+        Err(error) if is_gone(&error) => {
+            return given(OnDisk::Nothing, under.volume_without(&path));
+        }
+        Err(error) => return given(OnDisk::Unreadable(error.to_string()), None),
+    };
+    let own = given(OnDisk::Nothing, under.volume_of(facts.volume));
+    let own = match platform::spelled(&file) {
+        Some(path) => {
+            // Behind a junction or a link it has another name, by which nobody finds it here.
+            let spelled = |of: String, spelled| {
+                let spelled = name(spelled);
+                if names::key(&spelled) == names::key(&of) { spelled } else { of }
+            };
+            Read {
+                name: spelled(own.name, path.file_name()),
+                folder: spelled(own.folder, path.parent().and_then(Path::file_name)),
+                ..own
+            }
+        }
+        None => own,
+    };
+    Read { disk: read_opened(video, (&file, FileStamp::of(&facts))), ..own }
+}
+
+/// Reads the clip at `video`, whose sidecar is open.
+fn read_opened(video: &Path, (file, sidecar_stamp): (&File, FileStamp)) -> OnDisk {
+    let bytes = match read_up_to(file, sidecar_stamp.len, u64::MAX) {
+        Ok(bytes) => bytes,
         Err(error) => return OnDisk::Unreadable(error.to_string()),
     };
     let sidecar: Sidecar = match serde_json::from_slice(&bytes) {
@@ -78,31 +161,35 @@ pub(super) fn read(video: &Path) -> OnDisk {
             return OnDisk::Foreign { sidecar: sidecar_stamp, why: error.to_string() };
         }
     };
-    let here = match fs::metadata(video) {
-        Ok(video) => Some(video).filter(fs::Metadata::is_file),
-        Err(error) if is_gone(&error) => None,
+    let files = match ClipFiles::at(video) {
+        Ok(files) => files,
         Err(error) => return OnDisk::Unreadable(error.to_string()),
     };
-    let picture = read_stamped(&picture::picture_path(video), PICTURE_HEAD).ok();
+    let picture = open(&picture::picture_path(video)).and_then(|(file, facts)| {
+        let head = read_up_to(&file, facts.len, PICTURE_HEAD)?;
+        Ok(Pictured { file: FileStamp::of(&facts), made_for: picture::stamp_of(&head) })
+    });
     OnDisk::Clip(Box::new(Clip {
         sidecar_stamp,
         sidecar,
         words: without_space(&bytes),
-        video: here.as_ref().map(FileStamp::of),
-        picture: picture.map(|(file, head)| Pictured { file, made_for: picture::stamp_of(&head) }),
+        files,
+        picture: picture.ok(),
     }))
 }
 
-/// The file's stamp and its first `limit` bytes, both of the one file that was opened.
-fn read_stamped(path: &Path, limit: u64) -> io::Result<(FileStamp, Vec<u8>)> {
+/// Opens the file at `path` with what Windows says of it.
+fn open(path: &Path) -> io::Result<(File, FileFacts)> {
     let file = File::open(path)?;
-    let own = file.metadata()?;
-    if !own.is_file() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(own.len().min(limit)).unwrap_or(0));
+    let facts = platform::file_facts(&file)?;
+    Ok((file, facts))
+}
+
+/// The first `limit` bytes of `file`, which is `len` long.
+fn read_up_to(file: &File, len: u64, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(usize::try_from(len.min(limit)).unwrap_or(0));
     file.take(limit).read_to_end(&mut bytes)?;
-    Ok((FileStamp::of(&own), bytes))
+    Ok(bytes)
 }
 
 /// The file is not there, or its folder is not.

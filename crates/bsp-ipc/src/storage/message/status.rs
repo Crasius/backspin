@@ -84,4 +84,7 @@ pub struct Status {
     pub space: Option<Space>,
     /// Whether copies on the target may be deleted; `None` while it is not known.
     pub can_delete: Option<bool>,
+    /// What copies at the place as it is set up now are recorded under
+    /// (`bsp_model::clip::ClipCopy::target`); `None` while there is none.
+    pub target: Option<String>,
 }

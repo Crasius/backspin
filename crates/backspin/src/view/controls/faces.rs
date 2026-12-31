@@ -7,8 +7,8 @@
 //!     .by(Turn::Drag(140.0))
 //!     .face(|at| stack((dial(), needle().turn(at.over(-135.0, 135.0)))))
 //!
-//! walk(Walk::Across, each(Mode::ALL, |own| own.id(), |own| {
-//!     pickable(own.name(), self.mode.get() == own, tile(own)).on_click(Self::pick.with(own))
+//! walk(Walk::Across, each(Mode::ALL, |mode| mode.id(), |mode| {
+//!     pickable(mode.name(), self.mode.get() == mode, tile(mode)).on_click(Self::pick.with(mode))
 //! }))
 //! ```
 //!
@@ -27,7 +27,7 @@ fn face_of<V>(name: impl Into<String>, does: Behaviour, face: impl IntoView) -> 
     let mut view = face.into_view().change();
     // What has a behaviour already keeps it, and this one goes around.
     if view.look.does.is_some() {
-        view = View { children: vec![view.change()], ..View::of(Kind::Stack) };
+        view = View::around(Kind::Stack, vec![view.change()]);
     }
     view.look.does = Some(Box::new(does));
     view.look.name = name.into();
@@ -64,7 +64,7 @@ pub fn pickable(name: impl Into<String>, is_picked: bool, face: impl IntoView) -
 #[track_caller]
 pub fn walk(way: Walk, children: impl Children) -> View {
     let kind = if way == Walk::Across { Kind::Row } else { Kind::Column };
-    let mut view = View { children: children.into_views(), ..View::of(kind) };
+    let mut view = View::around(kind, children.into_views());
     view.look.does = Some(Box::new(Behaviour::Walk { way }));
     view
 }
@@ -97,20 +97,20 @@ pub struct Ranging {
 
 impl Ranging {
     /// How far an arrow goes, and where it lands.
-    pub fn step(mut self, own: f64) -> Self {
-        self.own.step = own;
+    pub fn step(mut self, size: f64) -> Self {
+        self.own.step = size;
         self
     }
 
     /// Said behind the number by a screen reader: `%`.
-    pub fn unit(mut self, own: impl Into<String>) -> Self {
-        self.own.unit = own.into();
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.own.unit = unit.into();
         self
     }
 
     /// How the pointer turns it: the place across is the number unless this says otherwise.
-    pub fn by(mut self, own: Turn) -> Self {
-        self.own.by = own;
+    pub fn by(mut self, turn: Turn) -> Self {
+        self.own.by = turn;
         self
     }
 
@@ -165,8 +165,8 @@ type Follows = dyn FnOnce(View<[f64; 2]>) -> View<[f64; 2]>;
 
 impl Pointing {
     /// How far an arrow goes, and where it lands, across and down.
-    pub fn step(mut self, own: [f64; 2]) -> Self {
-        self.own.step = own;
+    pub fn step(mut self, size: [f64; 2]) -> Self {
+        self.own.step = size;
         self
     }
 

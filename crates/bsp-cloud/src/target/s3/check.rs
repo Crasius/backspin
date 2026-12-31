@@ -14,9 +14,7 @@
 //!    returns the CRC64NVME of that object too sums up everything by itself, and proves uploads in
 //!    parts by it ([`Proof::Checksum`]); any other gets each part's sums ahead, also when this step
 //!    fails;
-//! 5. a service that does not document what guards an object is asked to put another one in its place,
-//!    and has to refuse (`guard`);
-//! 6. what the test wrote is deleted, on a bucket that keeps versions each of them (`versions`). A
+//! 5. what the test wrote is deleted, on a bucket that keeps versions each of them (`versions`). A
 //!    refusal for lack of rights is no failure: the probe records that the key may not delete, and
 //!    the app then offers only the local delete.
 //!
@@ -27,7 +25,7 @@ use std::io::Cursor;
 
 use bsp_i18n::text;
 
-use super::{CHECKSUM_HEADER, S3Target, guard, odd, place, takes_no_header, versions};
+use super::{CHECKSUM_HEADER, S3Target, odd, place, takes_no_header, versions};
 use crate::target::{
     ByteRange, ObjectPlan, Piece, Probe, Problem, Proof, Recorded, RemoteRef, RemoteStat,
     Target as _, TargetError,
@@ -38,7 +36,7 @@ use bsp_model::units::ByteSize;
 /// The probe object's name under the prefix.
 const PROBE_NAME: &str = ".backspin-connection-test";
 pub(super) const PROBE_BYTES: &[u8] = b"Backspin connection test. This object may be deleted.\n";
-pub(super) const LEN: u64 = PROBE_BYTES.len() as u64;
+const LEN: u64 = PROBE_BYTES.len() as u64;
 /// The range step 2 reads back: `connection test.`.
 const PROBE_RANGE: ByteRange = ByteRange { start: 9, len: 16 };
 
@@ -81,19 +79,15 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
         }
         made.push(own);
     }
-    let guard = match guard::documented(&target.bucket) {
-        Some(guard) => guard,
-        None => guard::seen(target, &object, &mut made)?,
-    };
     let can_delete = match clear(target, made) {
         Ok(()) => true,
         Err(error) if error.is(Problem::KeysRefused) => false,
         Err(error) => return Err(error),
     };
     tracing::info!(
-        "Connection test passed: {CHECKSUM_HEADER} stored: {stores_crc64nvme}, parts are proven by {proof:?}, objects are guarded by {guard:?}, the key may delete: {can_delete}."
+        "Connection test passed: {CHECKSUM_HEADER} stored: {stores_crc64nvme}, parts are proven by {proof:?}, the key may delete: {can_delete}."
     );
-    Ok(Probe { can_delete, stores_crc64nvme, proof, guard })
+    Ok(Probe { can_delete, stores_crc64nvme, proof })
 }
 
 /// Deletes the objects the test `made`, one after the other under one name: each where the bucket
@@ -122,10 +116,11 @@ fn made_of_parts(target: &S3Target, object: &str) -> Option<Recorded> {
     };
     let stored = target.begin(&plan, None).and_then(|session| {
         let mut body = Cursor::new(PROBE_BYTES);
-        let piece = Piece { number: 1, len: LEN, md5: None, crc64nvme: None, body: &mut body };
+        let piece =
+            Piece { number: 1, len: LEN, md5: None, crc64nvme: None, body: &mut body, cut: None };
         let sent = target.send(&session, piece);
         // In the place of the object that is there, which is the test's own.
-        if let Err(error) = sent.and_then(|done| target.finish_if(&session, &[done], None, None)) {
+        if let Err(error) = sent.and_then(|done| target.finish(&session, &[done], None)) {
             if let Err(error) = target.abort(&session) {
                 tracing::warn!("The test's unfinished upload stays on the target: {error}");
             }
@@ -145,10 +140,16 @@ fn put_probe(
     crc64nvme: Option<u64>,
 ) -> Result<Recorded, TargetError> {
     let mut body = Cursor::new(PROBE_BYTES);
-    let piece =
-        Piece { number: 1, len: LEN, md5: Some(Md5::of(PROBE_BYTES)), crc64nvme, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len: LEN,
+        md5: Some(Md5::of(PROBE_BYTES)),
+        crc64nvme,
+        body: &mut body,
+        cut: None,
+    };
     let put = target.put(object, None, piece, (crc64nvme.is_some(), None))?;
     let size = ByteSize::from_bytes(LEN);
-    let stat = RemoteStat { size, etag: put.etag, crc64nvme: None, version: put.version };
+    let stat = RemoteStat { size, etag: put.etag, version: put.version, ..RemoteStat::default() };
     Ok(Recorded { object: object.to_owned(), stat })
 }

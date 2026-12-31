@@ -306,12 +306,12 @@ const MAX_DISC_SHAPES: usize = 4;
 pub(super) fn resolve_discs(
     file: &ProfileFile,
     banner: Option<&BannerSpec>,
-    fuse: &Fuse,
+    fuse: Option<&Fuse>,
     events: &[&'static EventDef],
 ) -> Result<Option<DiscSpec>, ProfileError> {
     match (&file.discs, banner, fuse) {
         (None, ..) => Ok(None),
-        (Some(discs), Some(banner), Fuse::Tally(_)) => {
+        (Some(discs), Some(banner), Some(Fuse::Tally(_))) => {
             resolve_disc_row(discs, (&file.classes, events), banner).map(Some)
         }
         (Some(_), ..) => {

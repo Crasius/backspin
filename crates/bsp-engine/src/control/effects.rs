@@ -75,7 +75,7 @@ use crate::platform;
 use crate::recording::RecordingRun;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 
-use super::live::{Live, LiveStart, feeds, stages};
+use super::live::{Live, LiveStart, detector, feeds, stages};
 use super::run::Run;
 use super::run::front::MAX_RUNS;
 use super::session::{Effect, Input};
@@ -394,6 +394,14 @@ pub(super) fn follow_device(control: &mut Control) {
     control.runs[at].live = Some(live);
 }
 
+/// The game of the run at `at` has other rules now: what reads its screen follows
+/// (`super::live::detector`), and nothing else of its pipeline.
+pub(super) fn follow_rules(control: &mut Control, at: usize) {
+    let Some(mut live) = control.runs[at].live.take() else { return };
+    detector::follow(&mut live, live_start(control, &control.runs[at]));
+    control.runs[at].live = Some(live);
+}
+
 /// Ends the run at `at`'s buffer: its stages, its ring and in SSD mode its file.
 fn stop_pipeline(control: &mut Control, at: usize) {
     report::buffer_ended(control, at);
@@ -430,7 +438,7 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
     let (facets, known) = (Arc::new(Mutex::new(facets)), Arc::new(Mutex::new(known)));
     let number = control.writes.next_recording();
     let specs = Arc::clone(live.specs());
-    let paths = control.paths.clone();
+    let library = Arc::clone(&control.library);
     let (writes, ended) = (control.writes.clone(), control.sender.clone());
     let input = control.input_for(&settings.recording).cloned();
     let build = |video, audio, markers| WriterParts {
@@ -438,7 +446,7 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
         audio,
         specs,
         draft,
-        paths,
+        library,
         utc_offset_minutes: platform::utc_offset_minutes(),
         markers,
         rate_changed: Arc::default(),

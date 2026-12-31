@@ -5,7 +5,7 @@ use crate::view::{Painted, Roomed, View, row, small, stack};
 
 /// Keys as they look on a keyboard: `keycaps("Ctrl+Shift+R")`.
 #[track_caller]
-pub fn keycaps(own: impl AsRef<str>) -> View {
+pub fn keycaps(keys: impl AsRef<str>) -> View {
     let cap = |name: &str| {
         // The thicker foot is what makes it a key.
         let edge = Sides { bottom: 2.0, ..Sides::from(1.0) };
@@ -16,5 +16,5 @@ pub fn keycaps(own: impl AsRef<str>) -> View {
             .edge(edge, Color::EDGE)
             .corners(4.0)
     };
-    row(own.as_ref().split('+').map(cap).collect::<Vec<_>>()).gap(Space::Tiny)
+    row(keys.as_ref().split('+').map(cap).collect::<Vec<_>>()).gap(Space::Tiny)
 }

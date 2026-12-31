@@ -1,10 +1,16 @@
-//! The end-to-end check of a live settings change (`control::live::changes`), a child of the
-//! engine's e2e module for its helpers and its scope (`super`, module doc, Only the test's own
-//! processes): the game's own bitrate changes while its replay buffer runs, and one clip over the
-//! change holds the frames before and after it, from an encoder that was opened once and took
-//! the rate control in its session. It needs a display, a GPU and NVENC, so the default test run
-//! skips it; run it when no game runs, alone in its process (the seam's counts are process-wide):
-//! `cargo test -p bsp-engine --lib e2e_a_new_bitrate -- --ignored --nocapture --test-threads 1`.
+//! The end-to-end checks of what changes while the replay buffer runs, a child of the engine's e2e
+//! module for its helpers and its scope (`super`, module doc, Only the test's own processes):
+//!
+//! - **A settings change** (`control::live::changes`): the game's own bitrate changes, and one clip
+//!   over the change holds the frames before and after it, from an encoder that was opened once and
+//!   took the rate control in its session.
+//! - **New rules of the game** (`control::games`, New rules): another detector reads the screen, and
+//!   a clip and a recording over that moment hold every frame, from the one encoder.
+//!
+//! They need a display, a GPU and NVENC, so the default test run skips them; run them when no game
+//! runs, each alone in its process (the seam's counts are process-wide):
+//! `cargo test -p bsp-engine --lib e2e_a_new_bitrate -- --ignored --nocapture --test-threads 1`,
+//! and the same with `e2e_new_rules`.
 //!
 //! The bytes do not show the change here: the pattern is a simple picture that takes about
 //! 0.5 Mbit/s at 20 Mbit/s and at 5 Mbit/s alike, and 5 Mbit/s is the
@@ -127,4 +133,72 @@ fn e2e_a_new_bitrate_goes_into_the_running_session_and_a_clip_spans_the_change()
     // The clip starts before the change, so its sidecar names what the file measures.
     let named = sidecar.video.bitrate;
     assert!(named != low && named != Bitrate::from_mbps(20), "a measured bitrate: {named}");
+}
+
+/// Another version of the game whose HUD the pattern game reads, as a package that was replaced
+/// brings it.
+fn bring_new_rules() {
+    let game = bsp_games::crates::whole(&GameId::new(HUD_GAME)).expect("a shipped game");
+    let json = game.to_json().unwrap().replace(game.name, "Its newer version");
+    let folder = bsp_games::crates::folder(HUD_GAME);
+    let addon = HUD_GAME;
+    let newer =
+        bsp_games::Package { json: &json, addon, folder: &folder, is_ours: true, is_on: true };
+    let problems = bsp_games::load(&[newer], Some(&crate::reads_its_screen));
+    assert!(problems.is_empty(), "{problems:?}");
+}
+
+/// The game's package brings new rules while its replay buffer and a recording run
+/// (`detect::renew`): a detector with them takes the place of the one before, the encoder is not
+/// opened again, and the clip and the recording over that moment decode with every frame.
+#[test]
+#[ignore = "e2e: GPU, display"]
+fn e2e_new_rules_take_over_while_the_buffer_and_a_recording_go_on() {
+    let _log = tracing_subscriber::fmt().with_writer(std::io::stderr).try_init();
+    // Declared first, so it drops last: after the engine has closed every file in it.
+    let root = RunRoot::new("e2e-rules");
+    let window = start_children_and_place().window;
+    let (sender, events) = mpsc::channel();
+    let sink = Box::new(move |event| {
+        // The receiver outlives the engine; a send after it is gone has nobody to tell.
+        let _gone = sender.send(event);
+    });
+    let (clock, scope) = (Arc::new(SharedClock::default()), own_scope(&window));
+    let mut engine = Engine::start_scoped(root.paths(), clock, sink, scope).unwrap();
+    engine.apply_settings(&settings());
+    let mut seen = Vec::new();
+    buffering_own_game(&engine, &events, &mut seen);
+    let at = seam::await_packets(frames(EACH_SIDE));
+    engine.command(PipelineCommand::ToggleRecording { at });
+    seam::await_recorded(frames(EACH_SIDE));
+    let (opens, rules) = (seam::encoder_opens(), seam::rules_taken());
+
+    bring_new_rules();
+    let changed = seam::last_pts();
+    engine.apply_settings(&settings());
+    seam::await_until(|| seam::rules_taken() > rules);
+    let at = seam::await_recorded(frames(EACH_SIDE));
+    let length = at.since(changed) + TimeSpan::from_secs(3);
+    engine.command(PipelineCommand::SaveClip { length: Some(length), at });
+    engine.command(PipelineCommand::ToggleRecording { at });
+    let status = await_status(&engine, &events, &mut seen, |s| s.stats.clips_saved >= 2);
+    let after = (seam::encoder_opens(), seam::rules_taken());
+    Box::new(engine).shutdown();
+    assert!(window.close().success(), "the pattern window process");
+    println!("status {status:#?}");
+
+    let is_failure = |event: &&PipelineEvent| matches!(event, PipelineEvent::CommandFailed { .. });
+    assert_eq!(seen.iter().find(is_failure), None);
+    assert_eq!(after, (opens, rules + 1), "one encoder, and the new rules once");
+    for (name, kind, least) in [
+        ("clip over the change", ClipKind::Manual, length),
+        ("recording over the change", ClipKind::Recording, at.since(changed)),
+    ] {
+        let back = read_back(&saved(&seen, kind));
+        describe(name, &back);
+        check_frames(name, &back);
+        assert!(back.video >= least - frame().mul(3), "{name}: {} for {least}", back.video);
+    }
+    let (dropped, doubled) = (status.stats.frames_dropped, status.stats.frames_duplicated);
+    println!("over the change: {dropped} frames dropped, {doubled} duplicated");
 }

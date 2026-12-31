@@ -236,6 +236,11 @@ impl Texts {
     pub(crate) fn tile(&self, id: &GameId) -> Option<&Tile> {
         self.tiles.iter().find(|tile| tile.game.id == *id)
     }
+
+    /// The name of the game `id`; the id itself of one the gallery does not list.
+    pub(crate) fn name<'a>(&'a self, id: &'a GameId) -> &'a str {
+        self.tile(id).map_or(id.as_str(), |tile| &tile.game.name)
+    }
 }
 
 /// The gallery's tiles (module doc): `games` are the games with auto clips.
@@ -478,9 +483,9 @@ mod tests {
         let mut settings = Settings::default();
         let cs2 = GameId::new("cs2");
         settings.integrations.installed.insert(cs2.clone());
-        // As shipped, before the recorder said anything: the Multi-kill row alone.
+        // As shipped, before the recorder said anything: the Multi-kill and Clutch rows.
         let texts = build(&settings, None, None);
-        let shipped = ("Auto clips on, 1 target".to_owned(), Dot::On);
+        let shipped = ("Auto clips on, 2 targets".to_owned(), Dot::On);
         assert_eq!(texts.game(&cs2).unwrap().status, shipped);
         assert_eq!(texts.tile(&cs2).unwrap().status, shipped, "no entry, no mark");
         rules::edit(&mut settings.auto_clips, &cs2, |table| {
@@ -490,9 +495,9 @@ mod tests {
         });
         let texts = build(&settings, None, None);
         let game = texts.game(&cs2).unwrap();
-        assert_eq!(game.status, ("Auto clips on, 3 targets".to_owned(), Dot::On));
+        assert_eq!(game.status, ("Auto clips on, 4 targets".to_owned(), Dot::On));
         let tile = texts.tile(&cs2).unwrap();
-        assert_eq!(tile.status.0, "Auto clips on, 3 targets, own settings", "its entry");
+        assert_eq!(tile.status.0, "Auto clips on, 4 targets, own settings", "its entry");
         let dota = GameId::new("dota-2");
         settings.auto_clips.disabled_games.push(dota.clone());
         let texts = build(&settings, None, None);

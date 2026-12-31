@@ -636,11 +636,7 @@ impl<'d, 'a> Hand<'d, 'a> {
     /// Whether the keys of a menu on this view work now: while something in it has the focus. A
     /// view that is on every page listens to none, or it would take the app's own.
     pub fn listens(&self, ui: &Ui) -> bool {
-        let Some(focused) = ui.memory(egui::Memory::focused).filter(|_| !self.nest.is_quiet())
-        else {
-            return false;
-        };
-        let place = ui.ctx().read_response(focused);
+        let place = ui_theme::keys::focused(ui.ctx()).filter(|_| !self.nest.is_quiet());
         place.is_some_and(|own| self.room.contains_rect(own.rect) && own.layer_id == ui.layer_id())
     }
 }

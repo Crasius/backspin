@@ -333,13 +333,13 @@ fn follow_focus(ui: &Ui, view: &mut View) {
         return;
     }
     view.focused = focused;
-    let Some(response) = focused.and_then(|id| ctx.read_response(id)) else {
+    let Some(own) = ui_theme::keys::focused(ctx) else {
         return;
     };
     let clip = ui.clip_rect();
-    let is_on_page = clip.x_range().contains(response.rect.center().x);
-    if focus::is_visible(ctx) && is_on_page && !clip.contains_rect(response.rect) {
-        ui.scroll_to_rect_animation(response.rect.expand(tokens::SPACE_L), None, animation(ui));
+    let is_on_page = clip.x_range().contains(own.rect.center().x);
+    if focus::is_visible(ctx) && is_on_page && !clip.contains_rect(own.rect) {
+        ui.scroll_to_rect_animation(own.rect.expand(tokens::SPACE_L), None, animation(ui));
     }
 }
 

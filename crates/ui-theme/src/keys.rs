@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 use bsp_i18n::t;
-use egui::{Context, Event, InputState, Key, KeyboardShortcut};
+use egui::{Context, Event, InputState, Key, KeyboardShortcut, WidgetRect};
 
 /// Consumes the presses of `key` made with no modifier held; with Alt, Shift, Ctrl or Win they
 /// stay for the shortcut that has them. True when there was one.
@@ -46,6 +46,17 @@ pub fn consume_shortcut(input: &mut InputState, shortcut: KeyboardShortcut) -> b
 /// shortcut while the user tabs through the controls.
 pub fn is_typing(ctx: &Context) -> bool {
     ctx.text_edit_focused()
+}
+
+/// What has the keyboard, where it was drawn last. Only to look at: `Context::read_response` of it, in a frame
+/// with a press beside it, takes the keyboard from what was given it in that very frame, such as the search
+/// field over a list in which the user ticked a line.
+pub fn focused(ctx: &Context) -> Option<WidgetRect> {
+    let id = ctx.memory(egui::Memory::focused)?;
+    ctx.viewport(|own| {
+        let drawn = own.this_pass.widgets.get(id).or_else(|| own.prev_pass.widgets.get(id));
+        drawn.copied()
+    })
 }
 
 /// A single-key shortcut (Space, J, K, L, I, O, Delete): `key` pressed with no modifier while no

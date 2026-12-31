@@ -141,7 +141,7 @@ pub(crate) fn key(ui: &Ui, key: &str, takes: &dyn Fn(Keys) -> bool) -> Option<Ke
 /// Where what has the keyboard stands on this layer, and whether its ring shows.
 pub(crate) fn focused(ui: &Ui) -> Option<(Rect, bool)> {
     let ctx = ui.ctx();
-    let own = ctx.read_response(ctx.memory(egui::Memory::focused)?)?;
+    let own = ui_theme::keys::focused(ctx)?;
     (own.layer_id == ui.layer_id()).then(|| (own.rect, focus::is_visible(ctx)))
 }
 

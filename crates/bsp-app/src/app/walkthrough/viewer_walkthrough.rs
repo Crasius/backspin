@@ -363,6 +363,9 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
         collections_of(app, clip) == [(funny, "Funny".to_owned())]
     });
     stage.settle();
+    // Regression: the view of the add-on looked where the field stands, and that took the keyboard from it.
+    let field = stage.harness.get_by_role_and_label(Role::TextInput, "Find or create a collection");
+    assert!(field.is_focused(), "the user types on after a tick");
     if let Some(path) = shots::save(&stage.harness, "collections-04-viewer").unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }

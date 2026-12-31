@@ -169,10 +169,10 @@ fn self_zoom_has_keys(ctx: &Context) -> bool {
 
 /// The focused widget on screen (a widget on a transformed layer mapped through it).
 fn focused_rect(ctx: &Context) -> Option<Rect> {
-    let response = ctx.memory(egui::Memory::focused).and_then(|id| ctx.read_response(id))?;
+    let own = keys::focused(ctx)?;
     Some(
-        ctx.layer_transform_to_global(response.layer_id)
-            .map_or(response.rect, |to_screen| to_screen * response.rect),
+        ctx.layer_transform_to_global(own.layer_id)
+            .map_or(own.rect, |to_screen| to_screen * own.rect),
     )
 }
 

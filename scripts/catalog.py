@@ -278,29 +278,40 @@ def dedent(lines):
 
 
 class Reference:
-    """The generated reference: every public word with its line and what it is for."""
+    """The generated reference: every public word with its line and what it is for. Words of several types
+    are called the same, and some like a function, so a method is known with its dot and with its type:
+    `picture`, `.picture` and `Player::picture`."""
 
     def __init__(self, text):
-        self.rows = {}
         self.sections = {}
-        section = ""
+        words = []
+        section, type = "", ""
         for line in text.splitlines():
             if line.startswith("## "):
-                section = line[3:]
+                section, type = line[3:], ""
             if about := re.match(r"`(\w+)`: (.+)", line):
-                self.rows.setdefault(about[1], (about[1], about[2]))
+                type = about[1]
+                words.append((section, type, (type, about[2])))
             row = re.match(r"\| `(.+?)` \| (.*) \|$", line)
             if not row:
                 continue
             signature, says = row[1].replace("\\|", "|"), row[2].replace("\\|", "|")
-            name = re.match(r"\.?([\w:]+)", signature)
+            name = re.match(r"(\.?)([\w:]+)", signature)
             if name:
-                self.rows.setdefault(name[1], (signature, says))
-                self.sections.setdefault(section, []).append(name[1])
+                words.append((section, name[0], (signature, says)))
+                words.append((section, f"{type}::{name[2]}", (signature, says)))
+                self.sections.setdefault(section, []).append(name[2])
+        # Without a type it is what a view has, not what is called the same where nothing is seen.
+        words.sort(key=lambda word: not word[0].startswith(SEEN))
+        self.rows = {}
+        for _, name, row in words:
+            self.rows.setdefault(name, row)
 
-    def find(self, name):
-        last = name.split("::")[-1]
-        return self.rows.get(name) or self.rows.get(last)
+    def find(self, name, code):
+        """The line of a word a specimen shows. Its code tells `columns(..)` from `.columns(..)`."""
+        is_method = f".{name}(" in code and not re.search(rf"(?<![.\w]){name}\(", code)
+        first, second = (f".{name}", name) if is_method else (name, f".{name}")
+        return self.rows.get(first) or self.rows.get(second)
 
 
 class Wrong(Exception):
@@ -309,9 +320,9 @@ class Wrong(Exception):
 
 def entry(own, reference, released, out):
     """What the catalogue has of a specimen, or what is wrong with it."""
-    known = reference.find(own["name"])
+    known = reference.find(own["name"], own["code"])
     signature, says = known or (own["name"], "")
-    is_out = released.find(own["name"]) is not None or not known
+    is_out = released.find(own["name"], own["code"]) is not None or not known
     try:
         pictures, film = cut(own, out)
     except Wrong as wrong:

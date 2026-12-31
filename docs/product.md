@@ -56,6 +56,10 @@ Optional and off by default (the design: `docs/architecture.md`, Cloud).
 - Re-encode: old or very large clips encoded again smaller in their own place, also clips in a cloud storage. One question before it starts names what is replaced and what loses size or frame rate. A clip that would not get smaller stays as it is.
 - Events of the clip shown on the timeline (kill markers), so trimming to the moment is one click.
 - An input layer: the mouse's trail on a pad and the pressed keys, recorded beside the video while the game is in front. It shows over the clip as a layer you switch on per clip, place and style; it is never burned in at recording. Typed text is not stored: only the keys of a capture set are kept, and none while you type.
+- Your own pictures: a PNG or JPEG, such as a logo, lies over a clip in one list with the input layer. You drag and size it on the clip and choose when it shows, for one clip, a game or all games. "Save with overlay" puts it into a new video; an upload does not take it along.
+
+## Add-ons
+Every game, input layer and storage is an add-on that runs in a sandbox and gets only what its manifest names (`docs/architecture.md`, Add-ons). Settings, Add-ons shows them by group and switches each one on or off. Ours come with Backspin; there is no store and no download.
 
 ## Settings
 - **Per game.** Recording and Audio are the defaults for all games; a game follows them until you set a value for it. A change for the running game says what it does: it applies from the next use, applies now, or restarts the replay buffer, and then it waits for your Apply.

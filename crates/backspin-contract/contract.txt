@@ -1,4 +1,4 @@
-Contract 7. Written by tests/schema.rs; `?` may be left out.
+Contract 8. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand
@@ -94,6 +94,7 @@ Shape
   | Circle at: [f32;2] radius: f32 fill?: Option<Color> line?: Option<Stroke> dashes?: u8
   | Ink points: Packed<Dot>
   | Glow at: [f32;2] size: [f32;2] round: f32 reach: f32 color: Color
+  | Shade at: [f32;2] size: [f32;2] round: f32 strength: f32
   | Blur at: [f32;2] size: [f32;2] round: f32
   | Cut at: [f32;2] size: [f32;2] shapes: Vec<Shape>
   | Word center: [f32;2] text: String size: f32 most: f32 color: Color face?: Face is_bold?: bool is_number?: bool

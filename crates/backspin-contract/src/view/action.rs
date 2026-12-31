@@ -275,3 +275,27 @@ pub enum Value {
     #[serde(other)]
     Newer,
 }
+
+impl From<bool> for Value {
+    fn from(is_on: bool) -> Self {
+        Self::Bool(is_on)
+    }
+}
+
+impl From<f64> for Value {
+    fn from(number: f64) -> Self {
+        Self::Number(number)
+    }
+}
+
+impl From<&str> for Value {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+impl From<String> for Value {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}

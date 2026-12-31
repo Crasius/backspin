@@ -19,7 +19,8 @@
 //! - **Where the target makes a checksum of its own** that is the proof ([`Proof::Checksum`]): a part is
 //!   summed up as it passes.
 //! - **A video of one piece** has its MD5 in its copy's `ETag`, so it is there before the first byte
-//!   ([`Stored::sum`]).
+//!   ([`Stored::sum`]). Beside a checksum the `ETag` says nothing for sure, since a KMS key makes one that
+//!   has the form of an MD5 and is none: then the piece is held in memory and summed up before it goes.
 //! - **Any other part** is summed up as it passes too, and the answer to it has to name the MD5 of what
 //!   went ([`Proof::Passing`]).
 //! - **A target that wants the MD5 ahead of a part** says so by refusing the part without one. From
@@ -67,9 +68,11 @@ impl<'a> Stored<'a> {
         FileStamp { size: self.copy.size, modified: self.copy.file_modified }
     }
 
-    /// The sums of a video of one piece, as the copy records them.
+    /// The sums of a video of one piece, as far as the copy is sure to record them.
     pub(super) fn sum(self) -> Sum {
-        Sum { md5: Md5::from_hex(&bare_etag(&self.copy.etag)), crc64nvme: self.copy.crc64nvme }
+        let crc64nvme = self.copy.crc64nvme;
+        let md5 = Md5::from_hex(&bare_etag(&self.copy.etag)).filter(|_| crc64nvme.is_none());
+        Sum { md5, crc64nvme }
     }
 
     /// What proves the parts of `plan` at `to` (module doc, Sums).

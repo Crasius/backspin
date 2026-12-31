@@ -53,9 +53,12 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         })
     }
 
-    /// The keys of what has the keyboard, from the innermost outwards. Whether one did something.
+    /// The keys of what has the keyboard, from the innermost outwards; while nothing in the view has it, those
+    /// of its outermost node, where the view is a page ([`Stage::page_hears`]). Whether one did something.
     pub(super) fn typed(&mut self, on: &S::Floor) -> bool {
-        let chain: Vec<_> = self.alive.chain(self.under.focus).collect();
+        let is_page = self.under.focus.is_none() && self.stage.is_page();
+        let page = self.alive.root().filter(|_| is_page);
+        let chain: Vec<_> = self.alive.chain(self.under.focus.or(page)).collect();
         let mut has_typed = false;
         for (at, own) in chain {
             if !self.can_be_used(at) {
@@ -68,6 +71,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             let look = own.what.look();
             for hand in &look.hands {
                 let Gesture::Key(key) = &hand.what else { continue };
+                if is_page && !self.stage.page_hears(on, key) {
+                    continue;
+                }
                 let same = |own: &Gesture| *own == hand.what;
                 let takes = |keys: Keys| {
                     let own = answering(&look.hands, same, keys).and_then(|at| look.hands.get(at));
@@ -92,7 +98,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 self.click_on(on, at, keys);
                 has_typed = true;
             }
-            has_typed |= self.arrows(on, (at, own));
+            if !is_page {
+                has_typed |= self.arrows(on, (at, own));
+            }
         }
         has_typed
     }

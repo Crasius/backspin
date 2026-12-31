@@ -100,8 +100,8 @@ impl View<String> {
         self
     }
 
-    /// Takes the keyboard when it appears; the field of [`tokens`](super::tokens) also when its view
-    /// begins to say so.
+    /// The field takes the keyboard when it appears; the one of [`tokens`](super::tokens) also when its
+    /// view begins to say so. Only a field can: a page hears its keys without it ([`Key`](super::Key)).
     #[must_use]
     pub fn focused(mut self) -> Self {
         if let Kind::Field { takes_focus, .. } | Kind::Tokens { takes_focus, .. } = &mut self.kind {

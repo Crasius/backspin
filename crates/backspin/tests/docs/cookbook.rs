@@ -52,6 +52,8 @@ impl Addon for Discord {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
         app.clip_menu("Send to Discord", Self::send).group(group::SHARE).needs_video();
+        app.clip_menu("Send or say", Self::send_or_say);
+        app.clip_menu("Send from a dialog", Self::open_dialog);
         app.card(Self::face);
         app.on(Self::over);
         app.may_reach("discord.com", "to send the clip");
@@ -68,6 +70,23 @@ impl Discord {
         clip.set_fact(&Sent { at: app::now() });
         app::tell("The clip is in your channel");
         Ok(())
+    }
+
+    async fn send_or_say(&self, clip: Clip) -> Result {
+        let webhook = settings::<Prefs>().webhook;
+        let answer =
+            http::post(&webhook).file("file", "clip.mp4", clip.video()).any_status().await?;
+        match answer.status() {
+            200..=299 => app::tell("The clip is in your channel"),
+            401 | 404 => app::tell_warning("The webhook is gone. Enter a new one in the settings."),
+            413 => app::tell_warning("The clip is too large for this channel."),
+            other => bail!("The channel answered {other}"),
+        }
+        Ok(())
+    }
+
+    fn open_dialog(&self, clip: Clip) {
+        sheet::open("Send to Discord", SendDialog::new(clip));
     }
 
     fn face(&self, clip: &Clip) -> Option<CardFace> {
@@ -118,6 +137,45 @@ impl Discord {
         let matches = inject::<Riot>().matches.get();
         matches.len()
     }
+}
+
+/// Sends a clip, and shows how far that is.
+#[component]
+struct SendDialog {
+    clip: Clip,
+    sending: State<Task>,
+    part: State<f32>,
+}
+
+impl Component for SendDialog {
+    fn view(&self) -> View {
+        column((
+            progress(self.part.get()),
+            button("Send").on_click(Self::send),
+            button("Stop").on_click(Self::stop),
+        ))
+    }
+}
+
+impl SendDialog {
+    fn send(&self) {
+        let work = send_to_channel(self.clip.clone(), self.part.clone());
+        self.sending.set(spawn(work).while_shown());
+    }
+
+    fn stop(&self) {
+        self.sending.get().stop();
+    }
+}
+
+impl Sheet for SendDialog {}
+
+async fn send_to_channel(clip: Clip, part: State<f32>) -> Result {
+    let job = jobs::start("Sending to Discord");
+    let webhook = settings::<Prefs>().webhook;
+    let request = http::post(&webhook).file("file", "clip.mp4", clip.video());
+    request.progress((&job, &part)).await?;
+    Ok(())
 }
 
 #[event("league-of-legends/match-over")]
@@ -224,7 +282,7 @@ async fn add_or_say(clips: Vec<ClipId>, tags: Vec<String>) -> Result {
 
 mod tests {
     use backspin::prelude::*;
-    use backspin::test::{TestApp, clip};
+    use backspin::test::{Op, TestApp, clip};
 
     use super::{Discord, MatchNotes};
 
@@ -252,6 +310,35 @@ mod tests {
 
         assert_eq!(app.requests()[0].url, "{webhook}");
         assert!(app.card(ace).unwrap().badges[0].hint.starts_with("Sent"));
+    }
+
+    #[test]
+    fn each_answer_has_words_of_its_own() {
+        for (status, said) in [(404, "The webhook is gone"), (413, "The clip is too large")] {
+            let mut app = TestApp::<Discord>::new();
+            app.secret("webhook", "https://discord.com/api/webhooks/1/x");
+            app.answer_http(status, "");
+            let ace = app.clip(clip("cs2"));
+            app.pick("Send or say", [ace]);
+            assert!(
+                app.did()
+                    .iter()
+                    .any(|op| matches!(op, Op::Tell { text, .. } if text.starts_with(said)))
+            );
+        }
+    }
+
+    #[test]
+    fn closing_the_dialog_ends_what_it_sends() {
+        let mut app = TestApp::<Discord>::new();
+        app.secret("webhook", "https://discord.com/api/webhooks/1/x");
+        app.holds_up(|op| matches!(op, Op::Http(_)));
+        let ace = app.clip(clip("cs2"));
+        app.pick("Send from a dialog", [ace]);
+        app.sheet().click("Send");
+        assert_eq!(app.jobs(), ["Sending to Discord"]);
+        app.close_sheet();
+        assert_eq!(app.jobs(), Vec::<String>::new());
     }
 
     #[test]

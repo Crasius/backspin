@@ -2,12 +2,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId, Described, MomentKind, Origin, Span, Time};
 use backspin_contract::message::GameRun;
 use backspin_contract::op::{
-    Answer, Fault, FaultKind, HttpRequest, Query, Question, Samples, Track, Words, origin_of,
+    Answer, Fault, FaultKind, HttpRequest, Query, Question, Samples, Track, Words, host_of,
+    origin_of,
 };
 use backspin_contract::package::{
     Entered, Fit, Other, Permission, SettingValue, SettingValues, Setup, missing_for, reaches,
@@ -141,6 +143,13 @@ impl Library {
         }
         let entered = self.entered.borrow();
         if reaches(&self.may.borrow(), &entered, &url) {
+            if let Some(host) = plain_host(&url).filter(|host| !is_at_home(host)) {
+                let text = format!(
+                    "`{host}` is not at home, and `http://` leads only there and to this PC: \
+                     everywhere else it is `https://`"
+                );
+                return refused(FaultKind::NotAllowed, text);
+            }
             return Ok(());
         }
         refused(FaultKind::NotAllowed, missing_for(&entered, &url))
@@ -306,6 +315,22 @@ impl World {
         self.clips.borrow_mut().push(Clip { id, created, origin, is_here: true, ..clip });
         self.changed();
         id
+    }
+}
+
+/// The host of an address that is not encrypted.
+fn plain_host(url: &str) -> Option<String> {
+    origin_of(url).filter(|own| own.starts_with("http:")).and_then(|_| host_of(url))
+}
+
+/// Whether a host is one of the user's own, as far as its name says so: Backspin itself looks where the name
+/// leads.
+fn is_at_home(host: &str) -> bool {
+    const ENDS: [&str; 6] = [".local", ".lan", ".home", ".internal", ".home.arpa", ".fritz.box"];
+    match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        Ok(IpAddr::V4(own)) => own.is_loopback() || own.is_private(),
+        Ok(IpAddr::V6(own)) => own.is_loopback() || own.is_unique_local(),
+        Err(_) => !host.contains('.') || ENDS.iter().any(|end| host.ends_with(end)),
     }
 }
 

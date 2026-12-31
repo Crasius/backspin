@@ -1,40 +1,20 @@
 {
   "refusal": {
-    "unknown_addon": "dieses Setup enthält kein Add-on „{id}“",
-    "foreign_folder": "{folder} enthält schon andere Dateien; wähle einen leeren Ordner oder den Ordner von Backspin"
-  },
-  "setup": {
-    "no_payload": "dieses Setup enthält keine Programme"
+    "unknown_addon": "Dieses Setup enthält kein Add-on „{id}“.",
+    "foreign_folder": "{folder} enthält schon andere Dateien. Wähle einen leeren Ordner oder den, in dem Backspin liegt."
   },
   "failed": {
-    "not_moved": "{file} wird verwendet oder lässt sich nicht verschieben: {error}",
-    "still_running": "{program} läuft noch und ließ sich nicht beenden",
+    "not_moved": "{file} lässt sich nicht ersetzen, wahrscheinlich benutzt es ein anderes Programm. Windows sagt: {error}",
+    "still_running": "{program} läuft noch. Beende es und versuche es noch einmal.",
     "not_removed": "Backspin ließ sich nicht entfernen",
     "not_finished": "Das Setup ließ sich nicht abschließen",
-    "not_started": "Backspin ist nicht gestartet: {error}",
+    "not_started": "Backspin ist nicht gestartet. Windows sagt: {error}",
     "back": "Zurück"
   },
   "payload": {
-    "path": "Pfad {path} im Setup: {why}",
-    "plain_names": "jeder Teil muss ein einfacher Datei- oder Ordnername sein",
-    "other_files": "nur Dateien von Backspin und aus addons2/<id>/ dürfen darin stehen",
-    "trailer_length": "die Längenangabe am Ende der Datei ist beschädigt",
-    "trailer_too_long": "am Ende der Datei stehen mehr Bytes, als sie hat",
-    "no_manifest": "in addons2/{id}/ fehlt {file}",
-    "manifest": "addons2/{id}/{file}: {why}",
     "and": "{first} und {second}",
     "adds": "Erweitert Backspin um {name}.",
     "keeps": "Bewahrt Kopien deiner Clips auf: {places}."
-  },
-  "archive": {
-    "ends": "das Archiv endet mitten in einer Datei",
-    "entry_type": "{path} hat den Eintragstyp {kind}, den das Setup nicht schreibt",
-    "too_long": "eine Datei mit {bytes} Bytes, mehr als {limit}",
-    "checksum_unread": "die Prüfsumme eines Kopfs ist nicht oktal",
-    "damaged": "die Prüfsumme eines Kopfs stimmt nicht; das Setup ist beschädigt",
-    "not_ustar": "ein Eintrag hat nicht das Format ustar",
-    "size_unread": "{path}: die Größe ist nicht oktal",
-    "not_utf8": "ein Pfad im Archiv ist nicht UTF-8"
   },
   "window": {
     "reading": "Setup wird gelesen…",
@@ -42,7 +22,8 @@
   },
   "broken": {
     "title": "Dieses Setup kann nicht installieren",
-    "again": "Lade das Setup noch einmal herunter."
+    "again": "Die Datei ist beschädigt oder unvollständig. Lade das Setup noch einmal herunter.",
+    "unread": "Das Backspin auf diesem PC lässt sich nicht lesen. Windows sagt: {error}"
   },
   "choose": {
     "install_title": "Backspin installieren",

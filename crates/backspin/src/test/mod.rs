@@ -108,6 +108,8 @@ pub struct TestApp<T> {
     id: String,
     runtime: Rc<Runtime>,
     setup: Setup,
+    /// What it adds in the words of the language the user reads now, once that is another one.
+    translated: Vec<Contribution>,
     library: Rc<Library>,
     /// The changes of clips the add-on has heard of.
     seen: u64,
@@ -203,11 +205,13 @@ pub struct InHand {
 
 #[expect(clippy::multiple_inherent_impl, reason = "what a test does with the app stands by topic")]
 impl<T: Addon> TestApp<T> {
+    #[track_caller]
     pub fn new() -> Self {
         Self::named("test")
     }
 
     /// With the id the add-on has when it is installed, which stands before its facts.
+    #[track_caller]
     pub fn named(id: &str) -> Self {
         Self::with(id, Library::in_a_new_world(), |_| {})
     }
@@ -217,6 +221,7 @@ impl<T: Addon> TestApp<T> {
     /// ```ignore
     /// let mut app = TestApp::<Organise>::before(|app| app.saved_before("Shelf", &old));
     /// ```
+    #[track_caller]
     pub fn before(prepare: impl FnOnce(&mut Self)) -> Self {
         Self::with("test", Library::in_a_new_world(), prepare)
     }
@@ -224,6 +229,7 @@ impl<T: Addon> TestApp<T> {
     /// The same app tomorrow: the add-on starts anew with what it saved, the library and the
     /// settings stay.
     #[must_use]
+    #[track_caller]
     pub fn started_again(self) -> Self {
         let library = Library::clone(&self.library);
         Self::with(&self.id.clone(), library, |_| {})
@@ -295,6 +301,7 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
+    #[track_caller]
     fn with(id: &str, library: Library, prepare: impl FnOnce(&mut Self)) -> Self {
         let library = Rc::new(library);
         // It stays the current one: what a test asks for by itself (`inject`) is the last app's.
@@ -303,6 +310,7 @@ impl<T: Addon> TestApp<T> {
             id: id.to_owned(),
             runtime,
             setup: Setup::default(),
+            translated: Vec::new(),
             library,
             seen: 0,
             subjects: BTreeMap::new(),
@@ -349,11 +357,13 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// The user reads another language from now on: `app.speaks("de")`. Every view says its words
-    /// anew, from the files in `locales`.
+    /// anew, from the files in `locales`. What `setup` adds is found by its words in that language too.
     pub fn speaks(&mut self, language: &str) {
         let language = if language == "en" { "" } else { language };
         self.library.world.language.replace(language.to_owned());
         self.tell(ToAddon::Changed(Changed::Language));
+        let _entered = run::enter(&self.runtime);
+        self.translated = program::setup_of::<T>().contributions;
     }
 
     /// What `setup` says.
@@ -363,6 +373,11 @@ impl<T: Addon> TestApp<T> {
 }
 
 impl<T> TestApp<T> {
+    /// What `setup` adds, first in the words the test began with and then in those the user reads now.
+    fn adds(&self) -> impl Iterator<Item = &Contribution> {
+        self.setup.contributions.iter().chain(&self.translated)
+    }
+
     /// The errors the test has not looked at.
     fn unseen(&self) -> Vec<String> {
         let [failed, logged] = &self.looked_at;
@@ -382,11 +397,18 @@ impl<T> Drop for TestApp<T> {
         run::end();
         drop(entered);
         let unseen = self.unseen();
+        if unseen.is_empty() {
+            return;
+        }
+        let unseen = unseen.join("\n  ");
         assert!(
-            unseen.is_empty() || std::thread::panicking(),
-            "the test ended without a look at what went wrong:\n  {}",
-            unseen.join("\n  ")
+            std::thread::panicking(),
+            "the test ended without a look at what went wrong:\n  {unseen}"
         );
+        #[expect(clippy::print_stderr, reason = "it is often why the test failed")]
+        {
+            eprintln!("before that this went wrong, and the test did not look at it:\n  {unseen}");
+        }
     }
 }
 

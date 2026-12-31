@@ -275,7 +275,7 @@ fn tags(&self) -> View {
 }
 ```
 
-Let the output bring it when every user of the component would add the same `.with(..)`. Leave it out when they want to know different things.
+Let the output bring it when every user of the component would add the same `.with(..)`. Leave it out when they want to know different things. Two values are one tuple: `on_move: Output<(NoteId, Spot)>` calls `fn moved(&self, (id, spot): (NoteId, Spot))`.
 
 An output without a value goes wherever a handler goes: `.on_click(&self.on_delete)`, `.on(Key::DELETE, &self.on_delete)`.
 
@@ -329,6 +329,8 @@ It is the add-on's then. When the user leaves the page and comes back, the month
 `NoteRow::new(..)` only says what is to stand there. The part lives while a view shows it: `async fn run(&self) -> Result` in `impl Component` begins when it appears and ends when it goes. That is the place for a picture to load or a number to count up.
 
 What is in a closed folder starts nothing, what you make for a dialog starts with the dialog, and a page works only while it is open.
+
+What a button starts and the end of the part stops is `spawn(..)` with `.while_shown()`: [long work](cookbook.md#work-that-a-dialog-starts-and-ends).
 
 `run` keeps the inputs it began with; with another `.id(..)` it is another component, which begins anew.
 

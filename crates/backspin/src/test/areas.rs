@@ -12,6 +12,7 @@ use backspin_contract::view::Guest;
 use backspin_contract::{Blob, answer, decode, encode};
 use serde::Serialize;
 
+use super::seen::names::{OrSay, not_there};
 use super::{Around, Op, Place, Shown, Subject, TestApp};
 use crate::area::{AnyArea, AreaName};
 use crate::setup::OnWall;
@@ -97,6 +98,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When `setup` replaces no such area.
+    #[track_caller]
     pub fn replaced<N: AreaName>(
         &mut self,
         name: N,
@@ -110,6 +112,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When `setup` wraps no such area.
+    #[track_caller]
     pub fn wrapped<N: AreaName>(
         &mut self,
         name: N,
@@ -123,6 +126,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When `setup` puts nothing beside such an area.
+    #[track_caller]
     pub fn beside<N: AreaName>(
         &mut self,
         name: N,
@@ -140,8 +144,17 @@ impl<T: Addon> TestApp<T> {
     /// app.has_guests("match", [guest("Build tips", "Tips"), guest("Notes", "")]);
     /// assert!(app.page("matches").sees("Tips"));
     /// ```
+    ///
+    /// # Panics
+    /// When `setup` opens no such region.
+    #[track_caller]
     pub fn has_guests(&mut self, place: impl AreaName, guests: impl IntoIterator<Item = Guest>) {
         let name = place.name();
+        let is_it = |own: &String| own.rsplit('/').next() == Some(name);
+        let is_open = name.contains('/') || self.setup.regions.iter().any(is_it);
+        let all = self.setup.regions.iter().cloned();
+        let called = format!("`setup` opens no region `{name}`: `app.opens(\"{name}\")`");
+        assert!(is_open, "{}", not_there(&called, all));
         let name = if name.contains('/') { name.to_owned() } else { format!("{}/{name}", self.id) };
         self.library.guests.borrow_mut().insert(name, guests.into_iter().collect());
         self.tell(ToAddon::Changed(Changed::Guests));
@@ -152,6 +165,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When `setup` puts nothing beside such an area.
+    #[track_caller]
     pub fn has_beside<N: AreaName>(&mut self, name: N, about: impl AboutArea<N::About>) -> bool {
         let about = Subject::Whether(Box::new(about.subject(self)));
         !self.standing(Stands::Beside, name.name(), about).is_empty()
@@ -166,13 +180,14 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When `setup` gives nothing to it.
+    #[track_caller]
     pub fn gives<P: point::Point>(&mut self, about: &P::About) -> P::Value {
         let about = Subject::Own(Blob(encode(about)));
         let value = match self.look(&Place::Point(point::of::<P>()), about) {
             Content::Value(value) => decode(&value.0).ok(),
             _ => None,
         };
-        value.unwrap_or_else(|| panic!("nothing was given to `{}`", P::NAME))
+        value.or_say(|| format!("nothing was given to `{}`", P::NAME))
     }
 
     /// Other add-ons give to a point this one reads, each by its name; `None` is still on its way.
@@ -246,6 +261,7 @@ impl<T: Addon> TestApp<T> {
         }
     }
 
+    #[track_caller]
     fn standing(&mut self, stands: Stands, area: &str, about: Subject) -> Shown<'_, T> {
         let place = Place::Region(area.to_owned());
         let is_it = |own: &&Contribution| own.place == place && own.stands == stands;

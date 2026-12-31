@@ -1,40 +1,20 @@
 {
   "refusal": {
-    "unknown_addon": "this setup holds no add-on \"{id}\"",
-    "foreign_folder": "{folder} already holds other files; pick an empty folder or the folder of Backspin"
-  },
-  "setup": {
-    "no_payload": "this setup holds no programs (no payload)"
+    "unknown_addon": "This setup holds no add-on \"{id}\".",
+    "foreign_folder": "{folder} holds other files already. Pick an empty folder or the one Backspin is in."
   },
   "failed": {
-    "not_moved": "{file} is in use or cannot be moved: {error}",
-    "still_running": "{program} is still running and could not be stopped",
+    "not_moved": "{file} cannot be replaced, most likely because another program uses it. Windows says: {error}",
+    "still_running": "{program} is still running. End it, then try again.",
     "not_removed": "Backspin could not be removed",
     "not_finished": "The setup could not finish",
-    "not_started": "Backspin did not start: {error}",
+    "not_started": "Backspin did not start. Windows says: {error}",
     "back": "Back"
   },
   "payload": {
-    "path": "payload path {path}: {why}",
-    "plain_names": "each part must be a plain file or folder name",
-    "other_files": "only base files and files of addons2/<id>/ may stand in it",
-    "trailer_length": "the trailer's length",
-    "trailer_too_long": "the trailer names more bytes than the file",
-    "no_manifest": "addons2/{id}/ has no {file}",
-    "manifest": "addons2/{id}/{file}: {why}",
     "and": "{first} and {second}",
     "adds": "Adds {name} to Backspin.",
     "keeps": "Keeps copies of your clips on {places}."
-  },
-  "archive": {
-    "ends": "the archive ends in a file",
-    "entry_type": "{path} has the entry type {kind}, which the setup does not write",
-    "too_long": "a file of {bytes} bytes, more than {limit}",
-    "checksum_unread": "a header checksum is not octal",
-    "damaged": "a header's checksum does not match; the payload is damaged",
-    "not_ustar": "an entry is not in the ustar format",
-    "size_unread": "{path}: its size is not octal",
-    "not_utf8": "a path in the archive is not UTF-8"
   },
   "window": {
     "reading": "Reading the setup…",
@@ -42,7 +22,8 @@
   },
   "broken": {
     "title": "This setup cannot install",
-    "again": "Download the setup again."
+    "again": "The file is damaged or incomplete. Download the setup again.",
+    "unread": "The Backspin on this PC cannot be read. Windows says: {error}"
   },
   "choose": {
     "install_title": "Install Backspin",

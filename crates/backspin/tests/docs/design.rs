@@ -320,8 +320,8 @@ impl Matches {
             .drags_as(chip("short"))
             .takes_items("Move to Sunday", Self::moved_to.with("Sunday"))
             .takes_beside("Move here")
-            .refuses([7], None, "It cannot go into itself")
-            .refuses([8], None, "")
+            .refuses([7], "It cannot go into itself")
+            .refuses([8], "")
             .takes_clips(|count| format!("Add {count}"), Self::clips)
     }
 

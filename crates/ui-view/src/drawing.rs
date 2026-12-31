@@ -11,6 +11,7 @@
 mod laid;
 
 use backspin_contract::drawing::{Anchor, Color, Drawing, Face, Shape, Stroke as Line};
+use bsp_draw::mesh;
 use bsp_view::Frame;
 use egui::epaint::{Mesh, PathShape, PathStroke, RectShape};
 use egui::{
@@ -123,7 +124,7 @@ fn settle(shape: &mut Shape, palette: &Palette) {
                 settle(shape, palette);
             }
         }
-        Shape::Ink { .. } | Shape::Blur { .. } | Shape::Picture { .. } => {}
+        Shape::Ink { .. } | Shape::Shade { .. } | Shape::Blur { .. } | Shape::Picture { .. } => {}
     }
 }
 
@@ -180,6 +181,14 @@ impl Hand {
             | Shape::Blur { .. } => {
                 let per_point = self.painter.pixels_per_point();
                 self.painter.add(laid::triangles(&self.frame, per_point, shape, ink));
+            }
+            // From the corner of the screen, where its pixels are whole ones.
+            Shape::Shade { at, size, round, strength } => {
+                let (room, per_point) = (self.room(*at, *size), self.painter.pixels_per_point());
+                let edges = [room.min, room.max].map(|own| [own.x * per_point, own.y * per_point]);
+                let mut mesh = mesh::Mesh::default();
+                mesh::veil(&mut mesh, edges.into(), round * scale * per_point, *strength);
+                self.painter.add(laid::mesh(&mut mesh, Pos2::ZERO, per_point));
             }
             Shape::Cut { at, size, shapes } => {
                 let clip = self.painter.clip_rect().intersect(self.room(*at, *size));

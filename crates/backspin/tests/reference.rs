@@ -3,6 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -10,12 +11,12 @@ use backspin::contract::area::{ALL, Gives, Side};
 use quote::ToTokens;
 use syn::{
     Attribute, FnArg, GenericArgument, Item, ItemImpl, PathArguments, Signature, TraitItem, Type,
-    TypeParamBound, Visibility,
+    TypeParamBound, UseTree, Visibility,
 };
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 57] = [
+const TYPES: [(&str, &str, &[&str]); 76] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
@@ -55,11 +56,17 @@ const TYPES: [(&str, &str, &[&str]); 57] = [
     ("A part with inputs, outputs and a state: `#[component]`", "Component", &[]),
     ("What it tells: `on_save: Output<String>`", "Output", &[]),
     ("A value of somebody else that it changes: `volume: Binding<f64>`", "Binding", &[]),
+    ("What a component or the add-on remembers", "State", &[]),
+    ("The same for good", "Saved", &[]),
+    ("Values by a key, for good", "SavedMap", &[]),
+    ("What is worked out once: `won: Memo<usize>`", "Memo", &[]),
+    ("Work that goes on: `spawn(work)`", "Task", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),
     ("A length of time", "Span", &[]),
     ("A day", "Day", &[]),
+    ("Which day of the week", "Weekday", &[]),
     ("What happened in a clip", "Moment", &[]),
     ("A card on the wall", "CardFace", &[]),
     ("A badge: `badge(icon)`", "Badge", &[]),
@@ -67,10 +74,27 @@ const TYPES: [(&str, &str, &[&str]); 57] = [
     ("On the timeline", "Mark", &[]),
     ("An entry in a menu: `entry(words, method)`", "Entry", &[]),
     ("A picture", "Picture", &[]),
+    ("How long a change takes: `.eases(..)`", "Ease", &[]),
+    ("A row to pick: `pick_action(key, words)`", "PickRow", &[]),
+    ("A part of a board: `board_part((key, words), at, size, drawing)`", "BoardPart", &[]),
+    ("What the wall shows: with `area::LIBRARY`", "OnWall", &[]),
+    ("What belongs together on the wall: `.group(..)`", "Group", &[]),
+    ("A run of a game: `app::running_games()`", "GameRun", &[]),
+    ("Colours of your own: `app.theme(..)`", "Theme", &[]),
     ("What a colour says", "Tone", &[]),
     ("A request: `http::get(url)`", "Request", &[]),
     ("Its answer", "Reply", &[]),
-    ("An error", "Error", &[]),
+    ("A password or a key: a field of the settings", "Secret", &[]),
+    ("Work the user sees and can stop: `jobs::start(title)`", "Job", &[]),
+    ("A new video: `media::compose(title)`", "Video", &[]),
+    ("A clip for elsewhere: `media::portable(&clip)`", "Portable", &[]),
+    ("The sound of a clip: `media::sound(&clip, track)`", "Sound", &[]),
+    ("A file another device can fetch: `files::offer(file, title)`", "Offered", &[]),
+    (
+        "An error, and `.context(\"Could not read the match\")` on a result or an option",
+        "Error",
+        &["Context"],
+    ),
     ("Why something failed", "FaultKind", &[]),
     ("What an add-on asks the user for: `app.may(..)`", "Permission", &[]),
     ("What a line about it is about: `app.rule(..)`", "Matter", &[]),
@@ -79,8 +103,39 @@ const TYPES: [(&str, &str, &[&str]); 57] = [
     ("What an output brought: `NoteRow::new(note).on_save(&saved)`", "Received", &[]),
 ];
 
+/// What is picked from a few: the type, its file, and where it is asked for. In the order of the
+/// alphabet.
+const CHOICES: [(&str, &str, &str); 21] = [
+    ("Align", "view/mod.rs", "`.align(..)`, across the way the children run"),
+    ("Anchor", "drawing.rs", "which point of a drawing's words stands at their place"),
+    ("Arrange", "view/arrange.rs", "`.arrange(..)`, on a place of your own"),
+    ("Axis", "view/style.rs", "the way of `Fill`, `Scrolls` and `Turn`"),
+    ("Column", "view/style.rs", "`.columns(..)` of a `grid` or a `table`"),
+    ("Cursor", "view/style.rs", "`.cursor(..)`"),
+    ("Curve", "view/live.rs", "`Ease`"),
+    ("Dist", "view/style.rs", "`.gap(..)`, `.pad(..)`"),
+    ("Hue", "drawing.rs", "`Color::Of(..)`"),
+    ("Media", "op/media.rs", "in a test, what a request sent: `.file(\"file\")`"),
+    ("Origin", "clip.rs", "`clip.origin`"),
+    ("Phase", "view/hands.rs", "`HandAt`, of a drag"),
+    ("Side", "view/hands.rs", "`.opens_at(..)`"),
+    ("Sizing", "view/kind.rs", "how the user sizes a `BoardPart`"),
+    ("Space", "view/mod.rs", "`.gap(..)`, `.pad(..)`"),
+    ("Spot", "view/action.rs", "`Carried`, where it was dropped"),
+    ("Spread", "view/style.rs", "`.spread(..)`, along the way the children run"),
+    ("Target", "op/mod.rs", "`app::open(..)`"),
+    ("Track", "op/media.rs", "`media::sound(..)`, `.tracks(..)`"),
+    ("Walk", "view/hands.rs", "`walk(..)`"),
+    ("SheetWidth", "view/sheet.rs", "`Sheet::width`"),
+];
+
+/// Names of the prelude nobody writes, or whose methods stand with the type they are for.
+const UNSAID: [&str; 8] =
+    ["ClipExt", "TimeExt", "Context", "Fact", "Condition", "IntoView", "Children", "Words"];
+
 /// The modules whose functions an add-on calls; what each is for.
-const MODULES: [(&str, &str); 11] = [
+const MODULES: [(&str, &str); 12] = [
+    ("lib", "Without a module before it"),
     ("view", "Widgets"),
     ("region", "Areas and regions, in a view"),
     ("app", "The app and the PC"),
@@ -102,6 +157,13 @@ the same words. Every place is a method of `Setup`: [places.md](places.md), or t
 
 Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 ";
+
+const EVENTS: &str = "\
+## What happens
+
+`app.on(Self::saved)` hears it, and the method takes it apart: \
+`fn saved(&self, ClipSaved(clip): ClipSaved)`. Events of another add-on are its own structs with \
+`#[event(\"..\")]`.";
 
 const AREAS: &str = "\
 ## The areas of the app
@@ -125,18 +187,61 @@ fn the_reference_says_what_the_code_says() {
     );
 }
 
-fn written(root: &Path) -> String {
-    let mut items = Vec::new();
-    for folder in ["../backspin-contract/src", "src"] {
-        items.extend(items_in(&root.join(folder)));
+/// Whoever imports the prelude sees these names in the editor, and a name no page says is one to guess at.
+#[test]
+fn every_name_of_the_prelude_is_on_a_page() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let pages = std::fs::read_dir(root.join("../../docs/addons")).unwrap();
+    let pages: String = pages
+        .map(|own| own.unwrap().path())
+        .filter(|own| own.extension().is_some_and(|ending| ending == "md"))
+        .map(|own| std::fs::read_to_string(own).unwrap())
+        .collect();
+    let said: BTreeSet<&str> =
+        pages.split(|own: char| !(own.is_alphanumeric() || own == '_')).collect();
+    let items = items_in(&root.join("src/lib.rs"));
+    let prelude = items.iter().find_map(|item| match item {
+        Item::Mod(own) if own.ident == "prelude" => own.content.as_ref(),
+        _ => None,
+    });
+    let mut names = Vec::new();
+    for item in &prelude.unwrap().1 {
+        if let Item::Use(own) = item {
+            named(&own.tree, &mut names);
+        }
     }
+    assert!(names.len() > 200, "{names:?}");
+    names.retain(|own| !said.contains(own.as_str()) && !UNSAID.contains(&own.as_str()));
+    assert!(
+        names.is_empty(),
+        "say what they are for in `TYPES`, `CHOICES` or on a page: {names:?}"
+    );
+}
+
+/// The names a `use` brings.
+fn named(tree: &UseTree, names: &mut Vec<String>) {
+    match tree {
+        UseTree::Path(own) => named(&own.tree, names),
+        UseTree::Name(own) if own.ident != "self" => names.push(own.ident.to_string()),
+        UseTree::Rename(own) => names.push(own.rename.to_string()),
+        UseTree::Group(own) => own.items.iter().for_each(|own| named(own, names)),
+        _ => {}
+    }
+}
+
+fn written(root: &Path) -> String {
+    let sdk = items_in(&root.join("src"));
+    let mut all = items_in(&root.join("../backspin-contract/src"));
+    all.extend(items_in(&root.join("src")));
     let mut page = HEAD.to_owned();
     for (module, heading) in MODULES {
         writeln!(page, "\n## {heading}").unwrap();
         table(&mut page, functions(root, module));
     }
     for (heading, name, traits) in TYPES {
-        let (about, rows) = described(&items, name, traits);
+        // A name of the SDK's own can be one of the contract too, which nobody sees.
+        let items = if sdk.iter().any(|own| is_called(own, name)) { &sdk } else { &all };
+        let (about, rows) = described(items, name, traits);
         writeln!(page, "\n## {heading}\n\n`{name}`: {about}").unwrap();
         if name == "Key" {
             writeln!(page, "\n{}", keys(root)).unwrap();
@@ -145,6 +250,9 @@ fn written(root: &Path) -> String {
         assert!(!rows.is_empty(), "`{name}` is not there any more");
         table(&mut page, rows);
     }
+    writeln!(page, "\n{EVENTS}").unwrap();
+    table(&mut page, events(root));
+    writeln!(page, "\n{}", choices(root)).unwrap();
     writeln!(page, "\n{AREAS}\n\n{}", areas(root)).unwrap();
     let icons = backspin::contract::icons::ALL.iter();
     let icons = icons.map(|icon| format!("`{}`", icon.0.to_uppercase())).collect::<Vec<_>>();
@@ -155,6 +263,60 @@ fn written(root: &Path) -> String {
     )
     .unwrap();
     page
+}
+
+/// A row for each type of [`CHOICES`] with what there is to pick.
+fn choices(root: &Path) -> String {
+    let mut page = "## What you pick from\n\n| | What there is | For |\n|---|---|---|\n".to_owned();
+    for (name, file, about) in CHOICES {
+        let items = items_in(&root.join("../backspin-contract/src").join(file));
+        let (_, rows) = described(&items, name, &[]);
+        let of_it = format!("{name}::");
+        let variant = |(code, _): &(String, String)| {
+            let own = code.strip_prefix(&of_it).filter(|own| own.starts_with(char::is_uppercase));
+            own.map(|own| format!("`{own}`"))
+        };
+        let all: Vec<_> = rows.iter().filter_map(variant).collect();
+        assert!(!all.is_empty(), "`{name}` is not in {file} any more");
+        let name = if name == "SheetWidth" { "Width" } else { name };
+        writeln!(page, "| `{name}::` | {} | {about} |", all.join(", ")).unwrap();
+    }
+    page.trim_end().to_owned()
+}
+
+/// A row for each event the SDK knows: the struct, or the name one of its macros makes it of, with the
+/// words above it.
+fn events(root: &Path) -> Vec<(String, String)> {
+    let source = std::fs::read_to_string(root.join("src/services/event.rs")).unwrap();
+    let mut said = String::new();
+    let mut rows = Vec::new();
+    for line in source.lines().map(str::trim) {
+        if let Some(words) = line.strip_prefix("///") {
+            said.push_str(words);
+            continue;
+        }
+        let holds = |inside: &str| format!("({})", inside.trim_end_matches([';', ')']));
+        let made = line.split_once(": ").filter(|_| line.ends_with(';'));
+        let own = match (line.strip_prefix("pub struct "), made) {
+            (Some(own), _) if own.starts_with(char::is_uppercase) => {
+                own.split_once("(pub ").map(|(name, inside)| (name, holds(inside)))
+            }
+            (None, Some((name, topic))) if name.chars().all(char::is_alphanumeric) => {
+                let inside = topic.split_once(" of ").map(|(_, inside)| holds(inside));
+                Some((name, inside.unwrap_or_default()))
+            }
+            _ => None,
+        };
+        if let Some((name, inside)) = own.filter(|_| !said.is_empty()) {
+            let words = said.split(". ").next().unwrap_or_default().trim().trim_end_matches('.');
+            rows.push((format!("{name}{inside}"), format!("{}.", unlinked(words))));
+        }
+        if !line.starts_with('#') {
+            said.clear();
+        }
+    }
+    assert!(rows.len() >= 6, "{rows:?}");
+    rows
 }
 
 /// A row for each area of the app: its constant, its name, and what it takes.
@@ -234,12 +396,22 @@ fn functions(root: &Path, module: &str) -> Vec<(String, String)> {
             // The prelude has these by their own names.
             let code = called(&own.sig, module);
             let code = code.replace("settings::", "").replace("view::clips(", "clip_grid(");
-            let code = code.replace("view::", "");
+            let code = code.replace("view::", "").replace("lib::", "");
             Some((code, first(&own.attrs)))
         }
         _ => None,
     });
     rows.collect()
+}
+
+/// Whether this declares the type.
+fn is_called(own: &Item, name: &str) -> bool {
+    match own {
+        Item::Struct(own) => own.ident == name,
+        Item::Enum(own) => own.ident == name,
+        Item::Trait(own) => own.ident == name,
+        _ => false,
+    }
 }
 
 /// What is said about a type, and a row for each of its parts and methods.
@@ -383,10 +555,25 @@ fn plain(tokens: &impl ToTokens) -> String {
     ] {
         text = text.replace(from, to);
     }
-    text
+    short(&text)
 }
 
-/// Everything said about something, as one paragraph and without its examples.
+/// The names of a type as an add-on writes them: without the way through this crate, which leads nowhere there.
+fn short(text: &str) -> String {
+    let mut parts = text.split("crate::");
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |mut out, mut part| {
+        while let Some((module, rest)) = part.split_once("::")
+            && module.chars().all(|own| own.is_ascii_lowercase() || own == '_')
+        {
+            part = rest;
+        }
+        out.push_str(part);
+        out
+    })
+}
+
+/// Everything said about something, as one paragraph, without its examples and what leads to them.
 fn whole(attrs: &[Attribute]) -> String {
     let lines = attrs.iter().filter_map(|attr| match &attr.meta {
         syn::Meta::NameValue(own) if own.path.is_ident("doc") => match &own.value {
@@ -396,16 +583,25 @@ fn whole(attrs: &[Attribute]) -> String {
         _ => None,
     });
     let mut is_code = false;
-    let mut words = Vec::new();
+    let mut paragraphs = vec![Vec::new()];
     for line in lines {
         let line = line.trim().to_owned();
         if line.starts_with("```") {
             is_code = !is_code;
-        } else if !is_code && !line.is_empty() {
-            words.push(line);
+            let leads = |own: &mut Vec<String>| own.last().is_none_or(|own| own.ends_with(':'));
+            if is_code && paragraphs.len() > 1 {
+                while paragraphs.len() > 1 && paragraphs.last_mut().is_some_and(leads) {
+                    paragraphs.pop();
+                }
+                paragraphs.push(Vec::new());
+            }
+        } else if !is_code && line.is_empty() {
+            paragraphs.push(Vec::new());
+        } else if !is_code {
+            paragraphs.last_mut().expect("there is one").push(line);
         }
     }
-    unlinked(&words.join(" "))
+    unlinked(&paragraphs.concat().join(" "))
 }
 
 /// Its first sentence.
@@ -415,7 +611,7 @@ fn first(attrs: &[Attribute]) -> String {
     end.map_or(whole.clone(), |end| whole[..end].to_owned())
 }
 
-/// `[`Time`]` and `[`Time`](crate::Time)` as `Time`: the page has nowhere to lead.
+/// Links as their words alone, without the way to the type in front: the page has nowhere to lead.
 fn unlinked(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -428,5 +624,5 @@ fn unlinked(text: &str) -> String {
             rest = link.split_once(')').map_or("", |(_, after)| after);
         }
     }
-    out + rest
+    (out + rest).replace("`mod@crate::", "`").replace("`crate::", "`").replace("`super::", "`")
 }

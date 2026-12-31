@@ -1,6 +1,8 @@
 //! A second start of the app (rule `desktop`, Processes and rights): the first instance holds the
 //! single-instance marker, so this process brings its window to the front, restored when
-//! minimized, and exits. It never opens a window or a log of its own.
+//! minimized, and exits. It never opens a log of its own, and a window only when the first
+//! instance shows none or does not answer ([`Handed`]): then the user reads so, for a start that
+//! does nothing at all looks broken.
 //!
 //! Only the user's own start brings the window forward. `--background` ([`BACKGROUND_ARG`], the
 //! start of `scripts/start-background.ps1`) is not one: that start leaves the window where it
@@ -18,8 +20,9 @@
 //!   both hold. Whoever comes first creates the event.
 //! - It lets the event go as soon as it woke, so a set event does not outlive the start it told
 //!   of and wake a second start of the next instance too early.
-//! - It looks once more after the wait, also when [`WAIT`] ran out, and exits without a window
-//!   then: the first instance may have ended, or be a version that knows no event.
+//! - It looks once more after the wait, also when [`WAIT`] ran out. Without a window then, the
+//!   first instance may have ended meanwhile: `main` takes the marker once more and runs as the
+//!   first one when it is free.
 
 use std::ffi::OsString;
 use std::io;
@@ -32,6 +35,17 @@ use crate::platform::{AppWindow, Shown};
 
 /// Marks a start that is not the user's own (module doc).
 pub const BACKGROUND_ARG: &str = "--background";
+/// What came of handing the user's start over to the first instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handed {
+    /// Its window comes forward, or nobody asked for it.
+    Over,
+    /// It shows no window, also after [`WAIT`].
+    NoWindow,
+    /// Its window is there and does not answer.
+    Silent,
+}
+
 /// How long a second start waits for the first window. Our own bound, long against a start of the
 /// app: past it the first instance has most likely ended.
 const WAIT: Duration = Duration::from_secs(3);
@@ -68,9 +82,9 @@ fn is_owner_start(args: impl IntoIterator<Item = OsString>) -> bool {
 }
 
 /// Brings the first instance's window to the front when the user started this process (module doc).
-pub fn hand_over(args: impl IntoIterator<Item = OsString>) {
+pub fn hand_over(args: impl IntoIterator<Item = OsString>) -> Handed {
     if !is_owner_start(args) {
-        return;
+        return Handed::Over;
     }
     // Before the look (module doc). Without the event there is only the look.
     let up = event::waited(&window_up());
@@ -85,12 +99,16 @@ pub fn hand_over(args: impl IntoIterator<Item = OsString>) {
             let _up = event::wait(&up, Some(WAIT));
         }
     });
-    let Some((window, shown)) = found else { return };
+    let Some((window, shown)) = found else { return Handed::NoWindow };
+    if !window.answers() {
+        return Handed::Silent;
+    }
     if shown.minimized {
         window.restore();
     }
     // A refusal flashes the taskbar button, which is all Windows allows then.
     let _came_forward = window.to_front();
+    Handed::Over
 }
 
 /// The first window once it is visible: `look` finds it now, or after `wait`.

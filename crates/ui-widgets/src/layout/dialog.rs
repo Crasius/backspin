@@ -2,7 +2,7 @@
 //! frame with these parts, so a dialog reads the same wherever it opens.
 //!
 //! - **The frame** ([`show`]): egui's modal on the menus' floating surface over the scrim,
-//!   24 inside, [`WIDTH`] wide for a question and [`WIDE`] for a dialog that holds a card or a
+//!   24 inside, at most [`tallest`] high, [`WIDTH`] wide for a question and [`WIDE`] for a dialog that holds a card or a
 //!   list. An add-on's sheet takes the frame without its padding on the page colour ([`show_bare`])
 //!   and draws its parts inside with the same functions.
 //! - **The parts**, top to bottom: the [`title`] (16/600, a heading for screen readers), its
@@ -46,9 +46,18 @@ pub fn show<R>(
     let frame = style::popup_frame(&palette).inner_margin(Margin::same(PAD));
     Modal::new(id).frame(frame).backdrop_color(palette.scrim).show(ctx, |ui| {
         ui.set_width(width);
+        // egui gives a dialog 400 points as it opens and from then on what it took, so a list in it that is
+        // higher would scroll in that for good.
+        ui.set_max_height(tallest(ctx));
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         add(ui)
     })
+}
+
+/// The most room a dialog's parts have: all of the window but 48 above and below it.
+pub fn tallest(ctx: &Context) -> f32 {
+    let around = 2.0 * tokens::SPACE_3XL + padding().sum().y;
+    (ctx.content_rect().height() - around).max(1.0)
 }
 
 /// The dialog `id` without its padding on the page colour: an add-on's sheet, whose view draws

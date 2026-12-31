@@ -38,10 +38,11 @@ pub async fn keep_picture(name: impl Into<String>, data: Vec<u8>) -> Result {
     run::work_only(Op::KeepPicture { name: name.into(), data: Blob(data) }).await
 }
 
-/// Draws a view as a picture and keeps it under a name.
+/// Draws a view as a picture and keeps it under a name; it is always 360 points high, whatever its
+/// pixels.
 ///
-/// The picture is always 360 points high, whatever its pixels: lay a cover out for 640 by 360
-/// points and draw it with 2560 by 1440 pixels, so it is sharp in any video. A `stack` puts words
+/// Lay a cover out for 640 by 360 points and draw it with 2560 by 1440 pixels, so it is sharp in any
+/// video. A `stack` puts words
 /// over a clip's picture. It has the app's dark colours, and controls are left out.
 pub async fn draw(name: impl Into<String>, size: (u32, u32), view: impl IntoView) -> Result {
     let view = Box::new(view.into_view().into_node(&mut Vec::new()));
@@ -97,6 +98,7 @@ impl Video {
         self
     }
 
+    /// Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`.
     pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
         self.shown = Some(shown.into());
         self
@@ -153,11 +155,13 @@ impl Drop for Made {
 /// ```ignore
 /// let copy = media::portable(&clip).at_most(10_000_000).progress(&job).await?;
 /// ```
-pub fn portable(clip: &Clip) -> Portable {
-    Portable { clip: clip.id, max_height: 1080, max_bytes: None, shown: None }
+///
+/// A clip's id does too, as [`Video::make`] says it.
+pub fn portable(clip: impl Into<ClipId>) -> Portable {
+    Portable { clip: clip.into(), max_height: 1080, max_bytes: None, shown: None }
 }
 
-/// See [`portable`].
+/// A copy of a clip on its way ([`portable`]): `.await` makes the file.
 #[must_use = "`.await` makes it"]
 pub struct Portable {
     clip: ClipId,
@@ -179,6 +183,7 @@ impl Portable {
         self
     }
 
+    /// Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`.
     pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
         self.shown = Some(shown.into());
         self
@@ -223,7 +228,7 @@ pub fn sound(clip: &Clip, track: Track) -> Sound {
     Sound { clip: clip.id, track, block: 480, delay: 0, shown: None }
 }
 
-/// See [`sound`].
+/// The sound of a clip to work on ([`sound`]).
 #[must_use = "`.through(..).into_copy(..)` does the work"]
 pub struct Sound {
     clip: ClipId,
@@ -247,6 +252,7 @@ impl Sound {
         self
     }
 
+    /// Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`.
     pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
         self.shown = Some(shown.into());
         self

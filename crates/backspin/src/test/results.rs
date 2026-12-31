@@ -5,6 +5,7 @@ use backspin_contract::message::{Level, ToAddon};
 use backspin_contract::op::{Compose, Fault, FaultKind, HttpRequest, MediaOp, Target};
 use backspin_contract::view::Tone;
 
+use super::seen::names::{OrSay, not_there};
 use super::{Op, TestApp};
 use crate::Addon;
 use crate::event::Event;
@@ -95,10 +96,15 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// The user stops the job of this title in the activity list.
+    #[track_caller]
     pub fn stops_job(&mut self, title: &str) {
         let is_it = |op: &Op| matches!(op, Op::Job { title: own } if own == title);
         let at = self.open.iter().position(|(_, op)| is_it(op));
-        let (ticket, _) = self.open.remove(at.unwrap_or_else(|| panic!("no job `{title}` runs")));
+        let at = at.or_say(|| {
+            let all = self.jobs().into_iter().map(str::to_owned);
+            not_there(&format!("no job `{title}` runs"), all)
+        });
+        let (ticket, _) = self.open.remove(at);
         let text = "The user stopped it".to_owned();
         let result = Err(Fault { kind: FaultKind::Declined, text });
         self.tell(ToAddon::Done { ticket, result });

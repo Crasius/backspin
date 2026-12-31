@@ -201,6 +201,18 @@ pub trait Stage<'d>: Sized {
     /// it before the view is drawn again leaves it to the view.
     fn keeps(&mut self, _: &Self::Floor, _key: &str, _takes: &dyn Fn(Keys) -> bool) {}
 
+    /// Whether the view is a page: its outermost node hears its keys without having the keyboard, so it is no
+    /// stop for Tab.
+    fn is_page(&self) -> bool {
+        false
+    }
+
+    /// Whether a page hears `key` while nothing in it has the keyboard: nothing stands over it, and what else
+    /// has the keyboard has no use for the key.
+    fn page_hears(&self, _: &Self::Floor, _key: &str) -> bool {
+        false
+    }
+
     /// Where what has the keyboard stands, if it is on this floor, and whether the user moves with
     /// it: when the app draws its ring.
     fn focus(&self, on: &Self::Floor) -> Option<(Rect, bool)>;

@@ -49,11 +49,24 @@ const KINDS: &[Kind] = &[
 /// and in no other.
 const IN_WORKSPACE: &str = include_str!("../templates/Cargo.workspace.toml");
 const ALONE: &str = include_str!("../templates/Cargo.alone.toml");
-/// Where somebody outside this repository gets the SDK.
+/// Where somebody outside this repository gets the SDK: the one this tool was released with.
 const SDK: &str = r#"{ git = "https://github.com/Crasius/backspin" }"#;
+const RELEASED: &str = concat!(
+    r#"{ git = "https://github.com/Crasius/backspin", tag = "v"#,
+    env!("CARGO_PKG_VERSION"),
+    r#"" }"#
+);
 
 pub(crate) fn create(words: &[String]) -> Result {
-    let (name, kind) = match words {
+    let mut words = words.to_vec();
+    let called = match words.iter().position(|own| own == "--title") {
+        Some(at) if at + 1 < words.len() => words.drain(at..at + 2).next_back(),
+        Some(_) => {
+            return Err("`--title` needs the title behind it: `--title \"Coach\"`".to_owned());
+        }
+        None => None,
+    };
+    let (name, kind) = match words.as_slice() {
         [name] => (name, ask()?),
         // `--theme` is as good as `theme`.
         [name, kind] => (name, named(kind.trim_start_matches("--"))?),
@@ -69,7 +82,8 @@ pub(crate) fn create(words: &[String]) -> Result {
     if folder.exists() {
         return Err(format!("{} is there already", folder.display()));
     }
-    for (file, content) in files(name, kind, &here) {
+    let title = called.unwrap_or_else(|| title(name));
+    for (file, content) in files((name, &title), kind, &here) {
         write(&folder.join(file), &content)?;
     }
     // `addons/backspin.cmd` works from the folder above; the installed tool from any.
@@ -118,10 +132,13 @@ fn ask() -> Result<&'static Kind> {
     }
 }
 
-fn files(id: &str, kind: &Kind, here: &Path) -> Vec<(&'static str, String)> {
+fn files((id, title): (&str, &str), kind: &Kind, here: &Path) -> Vec<(&'static str, String)> {
+    // The struct is called as the add-on is, where code can say that.
+    let code: String = title.to_lowercase().replace(' ', "-");
+    let code = if is_id(&code) { code } else { id.to_owned() };
     let own = |text: &str| {
-        let text = text.replace("\r\n", "\n").replace("MyAddon", &type_name(id));
-        text.replace("My addon", &title(id)).replace("my-addon", id)
+        let text = text.replace("\r\n", "\n").replace("MyAddon", &type_name(&code));
+        text.replace("My addon", &title.replace(['"', '\\'], "")).replace("my-addon", id)
     };
     let manifest = (kind.name != THEME).then(|| ("Cargo.toml", own(&manifest(here, id))));
     let files = kind.files.iter().map(|(file, text)| (*file, own(text)));
@@ -141,7 +158,7 @@ fn manifest(here: &Path, id: &str) -> String {
     {
         return IN_WORKSPACE.to_owned();
     }
-    let Some(sdk) = sdk_around(here) else { return ALONE.to_owned() };
+    let Some(sdk) = sdk_around(here) else { return ALONE.replace(SDK, RELEASED) };
     let path = sdk.display().to_string().replace('\\', "/");
     ALONE.replace(SDK, &format!("{{ path = \"{path}\" }}"))
 }
@@ -200,7 +217,8 @@ mod tests {
     #[test]
     fn a_new_one_carries_its_name_everywhere() {
         for kind in KINDS {
-            let files = files("clip-of-the-day", kind, Path::new("Z:/nowhere"));
+            let id = "clip-of-the-day";
+            let files = files((id, &title(id)), kind, Path::new("Z:/nowhere"));
             for (file, content) in files {
                 let mut own = ["MyAddon", "My addon", "my-addon"].iter();
                 assert_eq!(own.find(|own| content.contains(**own)), None, "{}: {file}", kind.name);
@@ -222,9 +240,25 @@ mod tests {
         assert!(!next_steps("my-colors", false, None).contains("test"));
     }
 
+    /// Regression: it followed the newest state of the repository, which the installed Backspin may not run.
     #[test]
-    fn one_outside_the_repository_gets_the_sdk_from_the_web() {
-        assert!(manifest(Path::new("Z:/nowhere"), "my-page").contains(SDK));
+    fn one_outside_the_repository_gets_the_sdk_this_tool_was_released_with() {
+        let own = manifest(Path::new("Z:/nowhere"), "my-page");
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(own.contains(&format!("backspin\", tag = \"v{version}\" }}")), "{own}");
+    }
+
+    #[test]
+    fn a_title_is_what_the_user_reads_and_the_code_calls_it() {
+        let named = |title: &str| {
+            let files = files(("c", title), &KINDS[0], Path::new("Z:/nowhere"));
+            let of = |own: &str| files.iter().find(|(file, _)| *file == own).unwrap().1.clone();
+            (of("src/lib.rs"), of("locales/en.json"), of("Cargo.toml"))
+        };
+        let (code, words, manifest) = named("Match coach");
+        assert!(code.contains("struct MatchCoach") && words.contains("Match coach"), "{words}");
+        assert!(manifest.contains("name = \"c\""), "{manifest}");
+        assert!(named("Übung").0.contains("struct C"), "a name code cannot have");
     }
 
     #[test]

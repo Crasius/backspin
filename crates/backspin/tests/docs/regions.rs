@@ -77,7 +77,7 @@ impl Coach {
     }
 
     fn matches(&self) -> View {
-        column((self.own_match(&Match { id: 1 }), self.marks_of_others(7)))
+        column((self.tabs(&Match { id: 1 }), self.marks_of_others(7)))
     }
 
     fn marks(&self, id: MatchId) -> Vec<Mark> {
@@ -139,4 +139,12 @@ fn a_test_says_what_others_give() {
     app.has_gifts::<MatchMarks>(&7, [("Build tips", Some(vec![Mark { at: 62 }])), ("Notes", None)]);
     assert!(app.page("matches").sees("Notes is on its way"));
     assert_eq!(app.gives::<MatchMarks>(&7), []);
+}
+
+#[test]
+fn a_test_says_who_stands_in_a_region() {
+    use backspin::test::guest;
+    let mut app = backspin::test::TestApp::<Coach>::new();
+    app.has_guests("match", [guest("Build tips", "Tips"), guest("Notes", "")]);
+    assert!(app.page("matches").sees("Tips"));
 }

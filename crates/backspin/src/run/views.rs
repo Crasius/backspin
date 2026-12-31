@@ -26,8 +26,9 @@ pub(super) struct Live {
     /// The point it gives to, and what about; none for a view.
     pub(super) gives: Option<Within>,
     pub(super) draw: Draw,
-    /// The sheet it is; none for the add-on itself.
-    pub(super) owners: Option<Owners>,
+    /// The sheet it is, or the view itself.
+    pub(super) owners: Owners,
+    is_sheet: bool,
     pub(super) subject: Rc<Subject>,
     pub(super) revision: u64,
     /// The handlers of the last [`ANSWERS`] answers, newest first: a click may still be about one
@@ -55,10 +56,11 @@ pub(super) fn show(
         passed_over(&contribution);
     }
     let sheet = with(|own| own.sheets.borrow().get(&contribution).cloned());
+    let is_sheet = sheet.is_some();
     let (draw, owners) = match sheet {
-        Some(sheet) => (Rc::clone(&sheet.draw), Some(sheet.owners.clone())),
+        Some(sheet) => (Rc::clone(&sheet.draw), sheet.owners.clone()),
         None => match program.draw(&contribution) {
-            Some(draw) => (draw, None),
+            Some(draw) => (draw, Owners::of_view()),
             None => {
                 return crate::warn(format!(
                     "The app asked for `{contribution}`, which is not in `setup`"
@@ -74,6 +76,7 @@ pub(super) fn show(
         name: contribution,
         draw,
         owners,
+        is_sheet,
         subject: Rc::new(subject),
         revision: 0,
         handlers: VecDeque::new(),
@@ -83,22 +86,30 @@ pub(super) fn show(
         instances: BTreeMap::new(),
         grips: BTreeMap::new(),
     };
-    let gone = with(|own| {
+    let (gone, left) = with(|own| {
         let mut views = own.views.borrow_mut();
         let mut live = live;
         let mut gone = BTreeMap::new();
+        let mut left = None;
         if let Some(was) = views.remove(&view) {
             // The same view with another subject goes on counting, so an old click cannot hit it.
             // One on what only changed meanwhile means what it did.
             live.revision = was.revision;
-            if was.name == live.name && subject::is_about_the_same(&was.subject, &live.subject) {
+            let mut is_left = was.name != live.name;
+            if !is_left && subject::is_about_the_same(&was.subject, &live.subject) {
                 live.handlers = was.handlers;
             }
             if subject::is_another_clip(&was.subject, &live.subject) {
                 // What a component remembers and does was about that one.
                 gone = was.instances;
+                is_left = true;
             } else {
                 live.instances = was.instances;
+            }
+            if is_left {
+                left = (!was.is_sheet).then_some(was.owners);
+            } else {
+                live.owners = was.owners;
             }
             live.rows = was.rows;
             live.locals = was.locals;
@@ -106,8 +117,9 @@ pub(super) fn show(
         }
         views.insert(view, live);
         own.stale.borrow_mut().insert(view);
-        gone
+        (gone, left)
     });
+    left.iter().for_each(Owners::end);
     components::goes(gone.into_values().map(Gone::Component));
 }
 
@@ -139,7 +151,10 @@ fn close(view: ViewId) -> Option<String> {
         own.stale.borrow_mut().remove(&view);
         own.views.borrow_mut().remove(&view)
     });
-    let Live { grips, name, subject, mut instances, .. } = gone?;
+    let Live { grips, name, subject, mut instances, owners, is_sheet, .. } = gone?;
+    if !is_sheet {
+        owners.end();
+    }
     reads::forget(view);
     components::put_away(&name, &subject, &mut instances);
     components::goes(instances.into_values().map(Gone::Component));
@@ -224,7 +239,7 @@ pub(super) fn draw(view: ViewId) {
     held::begin_names(view);
     points::begins(view);
     let before = reads::begin();
-    let mut content = owned(owners, || draw(&subject, &mut handlers));
+    let mut content = owned(Some(owners), || draw(&subject, &mut handlers));
     reads::end(view, before);
     points::ends();
     held::end_names(view, &mut content, &mut handlers);

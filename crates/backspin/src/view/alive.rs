@@ -34,6 +34,19 @@ fn takes<A: Alive>(own: &mut A) -> &mut Takes {
     look.takes.get_or_insert_default()
 }
 
+/// The items it does not take; `beside` for before and after it alone, or for on it alone.
+fn refuses<A: Alive>(
+    own: &mut A,
+    items: impl IntoIterator<Item = impl ToString>,
+    beside: Option<bool>,
+    because: impl Into<String>,
+) {
+    let items: Vec<String> = items.into_iter().map(|item| item.to_string()).collect();
+    if !items.is_empty() {
+        takes(own).refuses.push(Refuses { items, because: because.into(), beside });
+    }
+}
+
 fn takes_carried<A: Alive, T: 'static, M: 'static>(own: &mut A, action: impl Hears<T, Carried, M>) {
     let read = |own: Dropped| {
         let (others, spot) = (own.others, own.spot);
@@ -192,22 +205,39 @@ pub trait Alive: Painted {
         self
     }
 
-    /// The items that cannot be dropped here, and why; `beside` for before and after it alone, or
-    /// for on it alone. A drop comes all the same, and the handler says no with the same words. Of
-    /// several that go together one is enough. With `""` they are for what is around it: the cards
-    /// of a board leave its columns to each other.
+    /// The items that cannot be dropped here, and why: `.refuses(["harbor"], "Sunday is full")`. A drop
+    /// comes all the same, and the handler says no with the same words. Of several that go together one is
+    /// enough. With `""` they are for what is around it: the cards of a board leave its columns to each
+    /// other.
     #[must_use]
     fn refuses(
         mut self,
         items: impl IntoIterator<Item = impl ToString>,
-        beside: impl Into<Option<bool>>,
         because: impl Into<String>,
     ) -> Self {
-        let items: Vec<String> = items.into_iter().map(|item| item.to_string()).collect();
-        if !items.is_empty() {
-            let own = Refuses { items, because: because.into(), beside: beside.into() };
-            takes(&mut self).refuses.push(own);
-        }
+        refuses(&mut self, items, None, because);
+        self
+    }
+
+    /// Those that cannot be dropped on it and can go before and after it ([`Alive::refuses`]).
+    #[must_use]
+    fn refuses_on(
+        mut self,
+        items: impl IntoIterator<Item = impl ToString>,
+        because: impl Into<String>,
+    ) -> Self {
+        refuses(&mut self, items, Some(false), because);
+        self
+    }
+
+    /// Those that cannot go before or after it and can be dropped on it ([`Alive::refuses`]).
+    #[must_use]
+    fn refuses_beside(
+        mut self,
+        items: impl IntoIterator<Item = impl ToString>,
+        because: impl Into<String>,
+    ) -> Self {
+        refuses(&mut self, items, Some(true), because);
         self
     }
 

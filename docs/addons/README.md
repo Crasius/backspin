@@ -118,12 +118,12 @@ Every command begins with `cargo backspin`. Without a name it works on the add-o
 
 | Command | What it does |
 |---|---|
-| `cargo backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: a `page`, groups on the `wall`, an entry in a `clip`'s menu, a `command` with a key, or a `theme` |
+| `cargo backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: a `page`, groups on the `wall`, an entry in a `clip`'s menu, a `command` with a key, or a `theme`. `--title "KD tracker"` says what the user reads, where the folder's name is not it |
 | `cargo backspin dev [name]` | Builds on every save and hands the result to the running Backspin. The add-on's log and its errors stand in the terminal |
 | `cargo backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
 | `cargo backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
 | `cargo backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
-| `cargo backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes nothing |
+| `cargo backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes no package |
 | `cargo backspin pack [name..]` | Makes one file you can give to others, `clip-goal-0.1.0.bspaddon`, and says what it adds, under which ids, and what it may do. They open it with "Install from a file" under Settings, Add-ons |
 
 ### See a view without Backspin
@@ -147,7 +147,7 @@ For pictures of the same, `cargo backspin shot --states hover,focus --widths 380
 
 ```
 clip-goal/
-  Cargo.toml        its version and its icon
+  Cargo.toml        its version, its icon and the version of the SDK
   locales/en.json   its words, with its name and its sentence
   locales/de.json   the same in German, and es.json in Spanish
   src/lib.rs        the add-on and its tests

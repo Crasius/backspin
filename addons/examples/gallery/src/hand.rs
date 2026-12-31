@@ -190,7 +190,7 @@ impl Gallery {
     fn refuses(&self) -> View {
         let full_day = card("Sunday")
             .takes_items("Move to Sunday", Self::dropped.with("Sunday".to_owned()))
-            .refuses(["harbor"], None, "Sunday is full")
+            .refuses(["harbor"], "Sunday is full")
             .when(DropRefused, |look| look.edge(1.0, Tone::Bad));
         row((chip("Harbor").drags("harbor"), full_day)).gap(Space::Large)
     }

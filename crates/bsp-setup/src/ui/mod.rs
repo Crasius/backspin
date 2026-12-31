@@ -51,7 +51,7 @@ pub struct Loaded {
 /// The work behind the buttons.
 pub trait Runner: Send + Sync + 'static {
     /// Reads the payload and finds the existing install.
-    fn load(&self) -> io::Result<Loaded>;
+    fn load(&self) -> Result<Loaded, Unread>;
     /// How many clips are only at a storage, by its add-on ([`only_there`]).
     fn only_there(&self) -> BTreeMap<String, u32>;
     fn install(&self, request: &Request, progress: &mut dyn FnMut(Progress)) -> io::Result<()>;
@@ -60,9 +60,18 @@ pub trait Runner: Send + Sync + 'static {
     fn start_app(&self, dir: &Path) -> io::Result<()>;
 }
 
+/// What a start of the setup could not read.
+#[derive(Debug)]
+pub enum Unread {
+    /// Its own payload.
+    Setup(io::Error),
+    /// The Backspin that is installed.
+    Installed(io::Error),
+}
+
 /// What the worker reports.
 enum Message {
-    Loaded(io::Result<Loaded>),
+    Loaded(Result<Loaded, Unread>),
     Counted(BTreeMap<String, u32>),
     Progress(Progress),
     Finished(io::Result<()>),
@@ -81,7 +90,9 @@ pub enum Work {
 pub enum Page {
     Loading,
     /// The payload could not be read.
-    Broken(String),
+    Broken,
+    /// The Backspin that is installed could not be read, and why.
+    Unread(String),
     Choose,
     ConfirmUninstall,
     Working(Work, Progress),
@@ -174,7 +185,10 @@ impl Setup {
         while let Ok(message) = self.receiver.try_recv() {
             match message {
                 Message::Loaded(Ok(loaded)) => self.take_loaded(loaded),
-                Message::Loaded(Err(error)) => self.page = Page::Broken(error.to_string()),
+                Message::Loaded(Err(Unread::Setup(_))) => self.page = Page::Broken,
+                Message::Loaded(Err(Unread::Installed(error))) => {
+                    self.page = Page::Unread(t!("broken.unread", error = error.to_string()));
+                }
                 Message::Counted(counts) => self.leaving.counted(counts),
                 Message::Progress(progress) => {
                     if let Page::Working(work, _) = self.page {

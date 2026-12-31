@@ -72,14 +72,21 @@ impl Find {
         self
     }
 
+    /// From this moment on.
     pub fn since(mut self, time: Time) -> Self {
         self.0.from = Some(time);
         self
     }
 
+    /// Up to this moment, with those of the moment itself.
     pub fn until(mut self, time: Time) -> Self {
         self.0.to = Some(time);
         self
+    }
+
+    /// Before this moment: what belongs to the week that begins then is left out.
+    pub fn before(self, time: Time) -> Self {
+        self.until(Time(time.0 - 1))
     }
 
     pub fn tag(mut self, tag: impl Into<String>) -> Self {
@@ -111,7 +118,8 @@ impl Find {
     }
 }
 
-/// Puts words on clips: `clips::tag([clip.id], &["ace", "clutch"])`.
+/// Puts words on clips, after `app.may(Permission::ChangeClips, "to ..")` in `setup`:
+/// `clips::tag([clip.id], &["ace", "clutch"])`.
 pub fn tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>]) {
     let clips = clips.into_iter().collect();
     let add = words.iter().map(|word| word.as_ref().to_owned()).collect();

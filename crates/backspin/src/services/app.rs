@@ -119,7 +119,8 @@ pub fn copy(text: impl Into<String>) {
     run::order(Op::Copy(text.into()));
 }
 
-/// Lets the user pick a folder; `None` when they close the dialog.
+/// Lets the user pick the folder a [`storage`](crate::storage) keeps its clips in; `None` when they close
+/// the dialog. An add-on writes no files of its own into one.
 pub async fn pick_folder(title: impl Into<String>) -> Result<Option<String>> {
     run::work(Op::PickFolder { title: title.into() }, answer::FOLDER).await
 }

@@ -74,7 +74,7 @@ use serde::de::DeserializeOwned;
 /// [`Film`](layer::Film), an icon, or something a place takes ([`Place::takes`](place::Place::takes))
 /// raises it: a Backspin from before refuses a package with a word it does not know as a whole, and
 /// only by this number it can say that a newer Backspin is needed.
-pub const CONTRACT: u32 = 7;
+pub const CONTRACT: u32 = 8;
 
 /// The oldest generation this one still reads. What a later one only added to it is unknown to its
 /// add-ons and harms none of them; one that takes something away or changes what it means raises

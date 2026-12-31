@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread::ThreadId;
@@ -10,6 +11,7 @@ use bsp_media::ByteSource as _;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock as _, TimeSpan};
 use bsp_model::units::Bitrate;
+use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
 use super::super::test_support::{Bench, bytes};
 use super::super::{ClipUpload, Lanes, PART_SIZE, TRIES, TransferError, file_stamp};
@@ -599,6 +601,57 @@ fn a_download_with_a_map_goes_on_and_fetches_again_what_the_disk_does_not_hold()
         assert_eq!(fs::read(&dest).unwrap(), bytes(3500), "{is_summed}");
         assert_eq!((beside(&dest), map.exists()), (vec!["clip.mp4".to_owned()], false));
     }
+}
+
+/// Regression: a file that a virus scanner held in that moment counted as nobody's and was deleted, and all
+/// that came of the clip was fetched again.
+#[test]
+fn what_came_stays_while_another_program_holds_the_file() {
+    let (bench, target) = (Bench::new("held-by-another"), FakeTarget::new());
+    let copy = bench.upload_to(&target, &bench.file(VIDEO, 3500));
+    let (dest, map) = (bench.path(BACK), bench.path("downloads/7.json"));
+    let bringing = Bringing { copy: &copy, dest: &dest, map: Some(&map), held: None };
+    let reads = Mutex::new(Vec::new());
+    let bring = |last: u64| {
+        let on_read = Box::new(|range: ByteRange| {
+            reads.lock().unwrap().push(range.start);
+            let ends = || TargetError::new(Problem::KeysRefused, "test");
+            if range.start > last { Err(ends()) } else { Ok(()) }
+        });
+        let watched = Watched { inner: &target, on_read };
+        bench.with(&watched, |transfer| transfer.download(bringing, &|_, _| {}))
+    };
+    bring(2000).unwrap_err();
+    let left = beside(&dest);
+    let scans = fs::OpenOptions::new().read(true).share_mode(0).open(dest.with_file_name(&left[0]));
+    reads.lock().unwrap().clear();
+    let held = bring(u64::MAX);
+    assert!(matches!(held, Err(TransferError::File { .. })), "{held:?}");
+    drop(scans.unwrap());
+    assert_eq!(
+        (beside(&dest), reads.lock().unwrap().len()),
+        (left, 0),
+        "nothing went, nothing came"
+    );
+
+    // One that lets nobody move the file, just when it is whole.
+    let scans = Mutex::new(None);
+    let opens = Box::new(|range: ByteRange| {
+        reads.lock().unwrap().push(range.start);
+        let mut open = fs::OpenOptions::new();
+        let own = open.read(true).share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0);
+        *scans.lock().unwrap() = own.open(dest.with_file_name(&beside(&dest)[0])).ok();
+        Ok(())
+    });
+    let watched = Watched { inner: &target, on_read: opens };
+    let held = bench.with(&watched, |transfer| transfer.download(bringing, &|_, _| {}));
+    assert!(matches!(held, Err(TransferError::File { .. })), "{held:?}");
+    assert!(scans.lock().unwrap().take().is_some());
+    assert_eq!(*reads.lock().unwrap(), [3000], "the last piece alone");
+
+    assert!(bring(u64::MAX).unwrap().proven);
+    assert_eq!((fs::read(&dest).unwrap(), reads.lock().unwrap().len()), (bytes(3500), 1));
+    assert_eq!(beside(&dest), ["clip.mp4"]);
 }
 
 /// A copy may be let go of for the file that came, so the file is what is proven, not the bytes on

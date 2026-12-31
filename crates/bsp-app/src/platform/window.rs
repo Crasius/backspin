@@ -9,7 +9,7 @@
 //! the marker of `bsp_ipc::SingleInstance` says our first instance runs.
 #![expect(
     unsafe_code,
-    reason = "FindWindowExW, IsWindowVisible, DwmGetWindowAttribute, IsIconic, ShowWindow and SetForegroundWindow on the app's own window; one call per block"
+    reason = "FindWindowExW, IsWindowVisible, DwmGetWindowAttribute, IsIconic, IsHungAppWindow, ShowWindowAsync and SetForegroundWindow on the app's own window; one call per block"
 )]
 
 use std::ptr;
@@ -17,7 +17,8 @@ use std::ptr;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DWM_CLOAKED_APP, DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    FindWindowExW, IsHungAppWindow, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow,
+    ShowWindowAsync,
 };
 
 use super::event::wide;
@@ -76,11 +77,18 @@ impl AppWindow {
         result == 0 && cloak & DWM_CLOAKED_APP != 0
     }
 
-    /// Restores the minimized window to where it stood.
+    /// Whether the app still takes what Windows tells its window. Windows' own judgement: `false`
+    /// once it has asked for nothing for five seconds \[docs\].
+    pub fn answers(&self) -> bool {
+        // SAFETY: any window handle may be asked; a closed one reads as answering.
+        unsafe { IsHungAppWindow(self.0) == 0 }
+    }
+
+    /// Asks for the minimized window where it stood. `ShowWindow` would wait for the app's own
+    /// thread, and hang here with an app that hangs.
     pub fn restore(&self) {
-        // SAFETY: any window handle may be passed; the result is the previous visibility, which
-        // the caller already knows.
-        let _was_visible = unsafe { ShowWindow(self.0, SW_RESTORE) };
+        // SAFETY: any window handle may be passed; a refusal leaves the window minimized.
+        let _asked = unsafe { ShowWindowAsync(self.0, SW_RESTORE) };
     }
 
     /// Asks Windows to bring the window to the front; `false` when Windows refused.
@@ -88,5 +96,52 @@ impl AppWindow {
         // SAFETY: any window handle may be passed; Windows decides whether this process may set
         // the foreground (module doc).
         unsafe { SetForegroundWindow(self.0) != 0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+
+    use super::*;
+
+    /// The window stays hidden: its thread never takes the request. Waiting for it hangs the test.
+    #[test]
+    fn restoring_the_window_of_an_app_that_hangs_does_not_wait_for_it() {
+        let (made, window) = channel();
+        let (goes_on, hangs) = channel::<()>();
+        let app = std::thread::spawn(move || {
+            let class = wide("STATIC");
+            // SAFETY: a class of Windows' own and no title, both alive for the call; no parent.
+            let window = unsafe {
+                CreateWindowExW(
+                    0,
+                    class.as_ptr(),
+                    ptr::null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            };
+            made.send(window.expose_provenance()).unwrap();
+            // The test's end lets it go on, and so does its failure.
+            let _ended = hangs.recv();
+            // SAFETY: this thread made the window.
+            unsafe { DestroyWindow(window) };
+        });
+        let window = AppWindow(ptr::with_exposed_provenance_mut(window.recv().unwrap()));
+        assert!(!window.0.is_null());
+        window.restore();
+        assert!(!window.shown().visible);
+        drop(goes_on);
+        app.join().unwrap();
     }
 }

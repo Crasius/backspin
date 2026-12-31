@@ -13,7 +13,8 @@
 //! ([`PartPlan`]).
 //!
 //! A map that is not of this object, that is older than [`MAX_AGE`] or that is damaged goes with its
-//! file, and the download begins anew.
+//! file, and the download begins anew. A file that another program holds, a virus scanner for example,
+//! keeps what came: that try fails, and the next one goes on.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
@@ -27,6 +28,7 @@ use bsp_i18n::text;
 use bsp_model::time::WallTime;
 use bsp_store::library::{FileIdentity, wall_time};
 use serde::{Deserialize, Serialize};
+use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_SHARE_DELETE, FILE_SHARE_READ,
 };
@@ -106,7 +108,8 @@ impl Partial {
             return Err(TransferError::file(text!("file.place"))(taken));
         }
         if let Some(own) = map.and_then(Map::load) {
-            if let Some(partial) = Self::again(&own, bringing, now) {
+            let again = Self::again(&own, bringing, now);
+            if let Some(partial) = again.map_err(TransferError::file(text!("file.open")))? {
                 return Ok(partial);
             }
             forget(&own.file);
@@ -137,16 +140,23 @@ impl Partial {
         Ok(partial)
     }
 
-    /// The file `own` names, when it is what is brought now.
-    fn again(own: &Map, bringing: Bringing<'_>, now: WallTime) -> Option<Self> {
+    /// The file `own` names, when it is what is brought now; an error when another program holds it.
+    fn again(own: &Map, bringing: Bringing<'_>, now: WallTime) -> io::Result<Option<Self>> {
         let Bringing { copy, dest, map, .. } = bringing;
-        let pieces = PartPlan::with_part_size(copy.size, own.cut)?;
-        if !own.is_of(copy, now) || own.file.parent() != dest.parent() {
-            return None;
+        let pieces = PartPlan::with_part_size(copy.size, own.cut);
+        let is_ours = own.is_of(copy, now) && own.file.parent() == dest.parent();
+        let Some(pieces) = pieces.filter(|_| is_ours) else { return Ok(None) };
+        let partial = match Self::on(own.clone(), (dest, pieces), map, false) {
+            Ok(partial) => partial,
+            Err(error) if is_held(&error) => return Err(error),
+            Err(_) => return Ok(None),
+        };
+        let len = partial.file.metadata()?.len();
+        // One that could not take its place was cut to the video's length before.
+        if len == copy.size.as_bytes() {
+            partial.file.set_len(partial.room())?;
         }
-        let partial = Self::on(own.clone(), (dest, pieces), map, false).ok()?;
-        let has_its_length = partial.file.metadata().is_ok_and(|now| now.len() == partial.room());
-        has_its_length.then_some(partial)
+        Ok([copy.size.as_bytes(), partial.room()].contains(&len).then_some(partial))
     }
 
     fn on(
@@ -364,6 +374,12 @@ impl Partial {
             forget(path);
         }
     }
+}
+
+/// Whether a file did not open because another program has it.
+pub(super) fn is_held(error: &io::Error) -> bool {
+    let code = error.raw_os_error().map(i32::cast_unsigned);
+    [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION].iter().any(|held| code == Some(held.0))
 }
 
 /// Removes a file of a download; one that stays is skipped by every reader.

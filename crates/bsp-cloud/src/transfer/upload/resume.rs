@@ -156,7 +156,7 @@ impl Resuming<'_, '_, '_> {
         journal: Journal,
         backoff: &mut Backoff,
     ) -> Result<Option<Start>, TransferError> {
-        let Some(sent) = whole(&journal) else { return Ok(None) };
+        let Some(sent) = whole(&journal, self.target.proof()) else { return Ok(None) };
         let remote = RemoteRef::named(journal.object.clone());
         let look = || there(self.target, &remote.object);
         let Some(stat) = self.attempt_on_lane(backoff, text!("call.ask"), look)? else {
@@ -195,15 +195,16 @@ fn stuck(journal: &Journal) -> Option<String> {
     is_stuck.then(|| format!("it got no further {} rounds in a row", journal.stalled))
 }
 
-/// What the parts of `journal` make, when all of them went.
-fn whole(journal: &Journal) -> Option<Sent> {
+/// What the parts of `journal` make, when all of them went to a target that proves by `target`.
+fn whole(journal: &Journal, target: Proof) -> Option<Sent> {
     let is_single = journal.upload_id.is_none();
     if journal.parts.is_empty() || journal.bytes_done() != journal.file_size {
         return None;
     }
     let md5s: Vec<_> = journal.parts.iter().map(|part| part.md5).collect();
     let crc64nvme = crc64_of_parts(journal.parts.iter().map(|part| (part.crc64nvme, part.len)));
-    let is_wanted = journal.checksum || journal.proof == Proof::Checksum || md5s.contains(&None);
+    let is_kept = [journal.proof, target].contains(&Proof::Checksum);
+    let is_wanted = journal.checksum || is_kept || md5s.contains(&None);
     Some(Sent {
         size: ByteSize::from_bytes(journal.file_size),
         etag: etag_of_parts(&md5s, is_single),

@@ -7,7 +7,7 @@ use crate::project::{Code, Project};
 use crate::{Result, complain, say};
 
 const TARGET: &str = "wasm32-wasip1";
-const NO_BUILD: &str = "it does not build; it says above where";
+pub(crate) const NO_BUILD: &str = "it does not build; it says above where";
 
 /// The stack is memory an add-on holds from its start, a megabyte by default for each one that
 /// runs. An eighth is far more than any of ours uses; one that overflows it stops with a trap.

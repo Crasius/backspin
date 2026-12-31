@@ -61,18 +61,18 @@ impl Place {
     pub fn of(path: &str) -> io::Result<Self> {
         let parts: Vec<&str> = path.split('/').collect();
         let bad = |why: &str| {
-            let words = t!("payload.path", path = format!("{path:?}"), why);
+            let words = format!("payload path {path:?}: {why}");
             io::Error::new(io::ErrorKind::InvalidData, words)
         };
         if parts.iter().any(|part| !is_plain_name(part)) {
-            return Err(bad(t!("payload.plain_names")));
+            return Err(bad("each part must be a plain file or folder name"));
         }
         match parts.as_slice() {
             [file] if *file != ADDONS_DIR => Ok(Self::Base((*file).to_owned())),
             [ADDONS_DIR, id, file @ ..] if is_id(id) && !file.is_empty() => {
                 Ok(Self::Addon { id: (*id).to_owned(), file: file.iter().collect() })
             }
-            _ => Err(bad(t!("payload.other_files"))),
+            _ => Err(bad("only base files and files of addons2/<id>/ may stand in it")),
         }
     }
 
@@ -140,11 +140,9 @@ impl Payload {
         let len = std::str::from_utf8(digits)
             .ok()
             .and_then(|digits| u64::from_str_radix(digits, 16).ok())
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, t!("payload.trailer_length"))
-            })?;
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the trailer's length"))?;
         let offset = start.checked_sub(len).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, t!("payload.trailer_too_long"))
+            io::Error::new(io::ErrorKind::InvalidData, "the trailer names more bytes than the file")
         })?;
         Ok(Some(Self { file: file.to_owned(), offset, len }))
     }
@@ -190,7 +188,7 @@ impl Payload {
             } else {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    t!("payload.no_manifest", id = &id, file = PACKAGE_FILE),
+                    format!("addons2/{id}/ has no {PACKAGE_FILE}"),
                 ));
             }
         }
@@ -203,7 +201,7 @@ impl Payload {
 /// language in use, where the package brings them.
 pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
     let invalid = |why: String| {
-        let words = t!("payload.manifest", id, file = PACKAGE_FILE, why);
+        let words = format!("addons2/{id}/{PACKAGE_FILE}: {why}");
         io::Error::new(io::ErrorKind::InvalidData, words)
     };
     let package: Package =

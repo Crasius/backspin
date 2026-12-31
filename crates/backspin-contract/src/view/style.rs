@@ -279,7 +279,7 @@ pub struct Scrolls {
     pub follows_end: bool,
 }
 
-/// How words are set, beyond their [`super::TextStyle`]. What is not said is the style's.
+/// How words are set, beyond what `text`, `small` or `title` makes of them. What is not said is as there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Letters {

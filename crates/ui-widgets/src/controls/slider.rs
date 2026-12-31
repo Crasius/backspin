@@ -174,12 +174,9 @@ fn track(
             ..EventFilter::default()
         };
         keeps::focused(ui, response.id, filter);
-        let (less, more) = ui.input(|input| {
-            (
-                input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowDown),
-                input.key_pressed(Key::ArrowRight) || input.key_pressed(Key::ArrowUp),
-            )
-        });
+        // Nothing around it hears them again.
+        let less = keeps::take_either(ui.ctx(), [Key::ArrowLeft, Key::ArrowDown]);
+        let more = keeps::take_either(ui.ctx(), [Key::ArrowRight, Key::ArrowUp]);
         *value += step * (f32::from(u8::from(more)) - f32::from(u8::from(less)));
     }
     *value = value.clamp(low, high);

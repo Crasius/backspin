@@ -8,6 +8,8 @@
 //!   wherever the pointer goes; a click comes when the button is let go over the same one.
 //! - **A drag begins** when the pointer is [`MOVED`] points away, and only where one is heard: a
 //!   button that is pressed with an unsteady hand is still clicked.
+//! - **What is turned** follows from the press on, but for a press on a part of it that hears a click, such
+//!   as a mark on a timeline: there it is turned once the pointer moves away.
 
 use backspin_contract::view::{
     Behaviour, Button, Effect, Gesture, Hand, Keys, Look, On, Phase, answering,
@@ -224,6 +226,15 @@ struct Down {
     drag: Option<Drag>,
 }
 
+impl Down {
+    /// `who` is turned from where the press was.
+    fn turns(&mut self, who: Id, done: &mut Done) {
+        self.drag = Some(Drag { who, heard: None });
+        let Self { button, keys, from, .. } = *self;
+        done.acts.push(Act { who, did: Did::Turn(Phase::Start), at: from, from, button, keys });
+    }
+}
+
 #[derive(Debug)]
 struct Drag {
     who: Id,
@@ -365,9 +376,17 @@ impl Hands {
         }
         // A knob is turned from the press on: a place on a track is a number already.
         if let Some((own, Answer::Turn)) = hears(chain, Want::Drag(button), keys) {
-            down.drag = Some(Drag { who: own.id, heard: None });
-            let did = Did::Turn(Phase::Start);
-            done.acts.push(Act { who: own.id, did, at, from: at, button, keys });
+            let is_inside = |one: &&Taker<'_>| one.id != own.id;
+            let inside: Vec<Taker<'_>> = chain.iter().take_while(is_inside).copied().collect();
+            let first = [
+                Want::Click(button),
+                Want::Single(button),
+                Want::Double(button),
+                Want::Hold(button),
+            ];
+            if first.into_iter().all(|want| hears(&inside, want, keys).is_none()) {
+                down.turns(own.id, done);
+            }
         }
         self.down = Some(down);
     }
@@ -408,6 +427,10 @@ impl Hands {
             let did = Did::Hand(heard.clone(), Phase::Move);
             done.acts.extend([start, Act { who: own.id, did, at, from, button, keys }]);
             down.drag = Some(Drag { who: own.id, heard: Some(heard) });
+        } else if let Some((own, Answer::Turn)) = heard {
+            down.turns(own.id, done);
+            let did = Did::Turn(Phase::Move);
+            done.acts.push(Act { who: own.id, did, at, from, button, keys });
         } else if let Some((own, Answer::Keeps)) = heard {
             let look = own.what.look();
             let is_carried = look.drags.is_some() || look.clip.is_some();
@@ -723,6 +746,18 @@ mod tests {
         let steps = [press(0.0, 5.0), go(0.1, 6.0), release(0.2, 6.0)];
         let expected = ["turn Start 5", "turn Move 6", "turn Move 6", "turn End 6"];
         assert_eq!(heard(&[&knob], &steps), expected);
+        // A mark on a timeline is clicked; a drag that begins on it goes through the timeline.
+        let mark = node(vec![hand(Gesture::Click(LEFT), 2)]);
+        assert_eq!(heard(&[&mark, &knob], &steps), ["2"]);
+        // So is one that hears one click and two of them apart, or that it is held.
+        let both = node(vec![hand(Gesture::Single(LEFT), 3), hand(Gesture::Double(LEFT), 4)]);
+        let held = node(vec![hand(Gesture::Hold { button: LEFT, ms: 500 }, 5)]);
+        for mark in [&both, &held] {
+            assert_eq!(heard(&[mark, &knob], &steps[..1]), [""; 0], "the press turns nothing");
+        }
+        let steps = [press(0.0, 5.0), go(0.1, 15.0), release(0.2, 15.0)];
+        let expected = ["turn Start 5", "turn Move 15", "turn Move 15", "turn End 15"];
+        assert_eq!(heard(&[&mark, &knob], &steps), expected);
         // What was dragged is not there any more.
         let mut hands = Hands::default();
         let taker = Taker { at: 0, id: Id::of(0), what: What::Node(&own), can_be_used: true };

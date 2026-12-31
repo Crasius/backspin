@@ -131,10 +131,6 @@ pub(crate) fn wall_of(tree: &Tree, collection: &Collection) -> Shows {
     }
 }
 
-/// Where on a line something is dropped, as `refuses` asks for it.
-const ON_LINE: bool = false;
-const BESIDE_LINE: bool = true;
-
 /// What can be dropped on the line of `collection`, and why something cannot.
 fn drops(line: View, rail: &Rail, collection: &Collection) -> View {
     let id = collection.id;
@@ -155,13 +151,13 @@ fn drops(line: View, rail: &Rail, collection: &Collection) -> View {
     let itself_and_outer: Vec<Id> = rail.tree.up_from(id).map(|outer| outer.id).collect();
     let outer_only = itself_and_outer.iter().skip(1);
     let into_itself = Refusal::IntoItself.to_string();
-    line = line.refuses(&itself_and_outer, ON_LINE, &into_itself);
-    line = line.refuses(outer_only, BESIDE_LINE, &into_itself);
+    line = line.refuses_on(&itself_and_outer, &into_itself);
+    line = line.refuses_beside(outer_only, &into_itself);
     for taken in rail.taken_names.inside(Some(id)) {
-        line = line.refuses(&taken.same_name, ON_LINE, &taken.reason);
+        line = line.refuses_on(&taken.same_name, &taken.reason);
     }
     for taken in rail.taken_names.inside(collection.parent) {
-        line = line.refuses(&taken.same_name, BESIDE_LINE, &taken.reason);
+        line = line.refuses_beside(&taken.same_name, &taken.reason);
     }
     line
 }

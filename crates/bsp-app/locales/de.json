@@ -451,6 +451,7 @@
   },
   "copy_message": "Meldung kopieren",
   "its_copy": "seiner Kopie",
+  "no_answer": "Backspin läuft schon, antwortet aber nicht. Warte einen Moment. Wenn nichts passiert, beende Backspin im Task-Manager und öffne es wieder.",
   "no_window": "Backspin kann sein Fenster nicht zeichnen. Aktualisiere den Grafiktreiber oder starte Windows neu und öffne Backspin dann wieder.",
   "closes_later": "Backspin schließt, sobald der Editor gespeichert hat.",
   "layout": {

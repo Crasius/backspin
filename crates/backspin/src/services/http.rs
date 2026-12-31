@@ -166,13 +166,14 @@ impl Request {
         self
     }
 
-    /// Shows how far it is, in a job or in a view.
+    /// Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`.
     pub fn progress(mut self, shown: impl Into<Progress>) -> Self {
         self.shown = Some(shown.into());
         self
     }
 
-    /// Takes an answer of 400 and above too.
+    /// Takes an answer of 400 and above too, instead of ending with an error: for a word of your own to a
+    /// key that is wrong (`401`) or a file that is too large (`413`), by [`Reply::status`].
     pub fn any_status(mut self) -> Self {
         self.takes_any_status = true;
         self

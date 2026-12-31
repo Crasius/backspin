@@ -516,6 +516,7 @@ fn shapes(
             Shape::Rect { .. }
             | Shape::Circle { .. }
             | Shape::Glow { .. }
+            | Shape::Shade { .. }
             | Shape::Blur { .. }
             | Shape::Icon { .. }
             | Shape::Picture { .. } => {}

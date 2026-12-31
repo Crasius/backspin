@@ -226,8 +226,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let Some(entry) = self.alive.entry(at) else { return own };
         let look = entry.what.look();
         let has_keys = look.hands.iter().any(|own| matches!(own.what, Gesture::Key(_)));
+        let is_page = self.alive.root() == Some(at) && self.stage.is_page();
         // The keyboard moves what can be taken in the hand, so that has a stop already.
-        let mut has_keyboard = own.is_stop || has_keys;
+        let mut has_keyboard = own.is_stop || (has_keys && !is_page);
         own.is_clickable |= Self::is_pressed(entry.what);
         match look.does.as_deref() {
             Some(Behaviour::Press) => own.is = Is::Button,

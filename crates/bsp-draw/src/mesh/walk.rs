@@ -20,7 +20,7 @@
 
 use backspin_contract::drawing::{Color, Dot, Face, Shape, Stroke};
 
-use super::{Line, Mesh, faded, sub, unit_to_byte};
+use super::{Line, Mesh, faded, sub, unit_to_byte, veil};
 
 /// Two points further apart than this get a curve between them.
 const SMOOTH_FROM_PX: f32 = 2.0;
@@ -239,6 +239,9 @@ impl<'a, 'w> Way<'a, 'w> {
                     self.mesh.halo(min, max, round * scale, reach * scale, colour);
                 }
             }
+            Shape::Shade { at, size, round, strength } => {
+                veil(self.mesh, self.corners(*at, *size), round * scale, *strength);
+            }
             _ => {}
         }
     }
@@ -325,6 +328,7 @@ fn is_triangles(shape: &Shape) -> bool {
         | Shape::Circle { .. }
         | Shape::Ink { .. }
         | Shape::Glow { .. }
+        | Shape::Shade { .. }
         | Shape::Blur { .. } => true,
         Shape::Cut { .. }
         | Shape::Word { .. }
@@ -366,6 +370,7 @@ mod tests {
     use backspin_contract::drawing::Drawing;
 
     use super::*;
+    use crate::raster::Canvas;
 
     const INK: Color = Color::Rgba(10, 20, 30, 200);
 
@@ -392,6 +397,21 @@ mod tests {
         assert_eq!(strength, [0, 100, 200], "a point that is there twice counts once");
         let one = Drawing::new(10.0, 10.0).shape(trail(points[..1].to_vec()));
         assert_eq!(built(&one, 1.0).0.indices, [] as [u32; 0]);
+    }
+
+    /// Regression: 48 surfaces lay over each other and were seen as stripes, and the last row of the
+    /// picture stood under them as a light line.
+    #[test]
+    fn a_shade_gets_darker_without_a_step_down_to_a_whole_pixel() {
+        let drawing = Drawing::new(10.0, 40.0).shade([0.0, 8.0], [10.0, 31.8], 0.0, 0.9);
+        let (mesh, _) = built(&drawing, 1.0);
+        let mut canvas = Canvas::new(10, 40);
+        canvas.draw(&mesh, [0.0; 2]);
+        let darks: Vec<u8> = canvas.pixels().chunks(40).map(|row| row[4 * 5 + 3]).collect();
+        assert!(darks[..8].iter().all(|own| *own == 0), "{darks:?}");
+        assert!(darks[8..].is_sorted() && darks[39] >= 218, "{darks:?}");
+        let largest = darks.windows(2).map(|two| two[1] - two[0]).max();
+        assert!(largest <= Some(16), "{darks:?}");
     }
 
     #[test]

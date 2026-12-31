@@ -25,6 +25,8 @@ let prefs = settings::<Prefs>();
 
 The first line of a field's comment is its name, the rest is the hint below it. An add-on with [languages](languages.md) has both in its files instead. `settings_for::<Prefs>("cs2")` gives the values of one game where `per_game` is set.
 
+On a page of your own a secret is typed into `secret_field(&prefs.webhook)`, and a button with `.keeps([&prefs.webhook])` keeps it. Your add-on never gets what was typed.
+
 A field you add later has its shipped value. When you change what a field holds, a saved value that no longer fits falls back to the shipped one, the log names it, and the others stay as the user set them.
 
 One of several is an enum beside the struct:
@@ -56,7 +58,20 @@ app.may_reach("api.example.com", "to look up your matches");
 let matches: Vec<Match> = http::get("https://api.example.com/matches").await?.json()?;
 ```
 
-A status that is an error is an error here too, so `?` is all there is to do. A `Secret` stands in an address or in `.secret_header(..)`; you never hold its value.
+A status that is an error is an error here too, so `?` is all there is to do. For words of your own take every answer and ask for its status:
+
+```rust
+let answer =
+    http::post(&webhook).file("file", "clip.mp4", clip.video()).any_status().await?;
+match answer.status() {
+    200..=299 => app::tell("The clip is in your channel"),
+    401 | 404 => app::tell_warning("The webhook is gone. Enter a new one in the settings."),
+    413 => app::tell_warning("The clip is too large for this channel."),
+    other => bail!("The channel answered {other}"),
+}
+```
+
+A `Secret` stands in an address or in `.secret_header(..)`; you never hold its value.
 
 ## A server of the user's own
 
@@ -95,6 +110,45 @@ async fn send(&self, clip: Clip) -> Result {
 A server has 30 seconds to begin its answer. For a program on this PC that may not be there, say less: `http::get(&url).timeout(secs(3))`. `http://` works for `127.0.0.1` and `localhost`, every other host you name is `https://`. The permission names the host alone, without a port: `app.may_reach("127.0.0.1", "to ask which song plays")`.
 
 The job stands in the app while `job` lives. When the user stops it, the handler ends where it waits.
+
+`.progress(..)` takes a `&job`, a `&State<f32>` that your view shows, or both: `.progress((&job, &self.part))`.
+
+### Work that a dialog starts and ends
+
+A handler goes on when its dialog closes. Work that ends with the dialog, or by a button, is a `Task` you keep:
+
+```rust
+/// Sends a clip, and shows how far that is.
+#[component]
+struct SendDialog {
+    clip: Clip,
+    sending: State<Task>,
+    part: State<f32>,
+}
+
+impl Component for SendDialog {
+    fn view(&self) -> View {
+        column((
+            progress(self.part.get()),
+            button("Send").on_click(Self::send),
+            button("Stop").on_click(Self::stop),
+        ))
+    }
+}
+
+impl SendDialog {
+    fn send(&self) {
+        let work = send_to_channel(self.clip.clone(), self.part.clone());
+        self.sending.set(spawn(work).while_shown());
+    }
+
+    fn stop(&self) {
+        self.sending.get().stop();
+    }
+}
+```
+
+`send_to_channel` is an `async fn` that returns `Result`. It ends where it waits, and its job ends with it.
 
 ## Ask before you act
 
@@ -135,6 +189,8 @@ clips::find().with_fact::<Sent>().all()
 
 A fact lies in the clip's own file. It is there after a move to another folder or another PC.
 
+Words the user finds a clip by are tags: `clips::tag([clip.id], &["ace"])`, with `app.may(Permission::ChangeClips, "to tag your aces")` in `setup`.
+
 ## Say what the game is doing
 
 ```rust
@@ -157,6 +213,8 @@ app::open_clip(id);
 ```
 
 It is encoded by the graphics card and lands in the library.
+
+`media::draw(name, (2560, 1440), view)` makes a picture of a view, such as a cover. The view is 360 points high there, whatever the pixels: lay it out for 640 by 360. `media::portable(&clip).at_most(8_000_000)` makes a file of a clip with no more bytes than that.
 
 ## A dialog
 
@@ -188,7 +246,7 @@ impl Sheet for Phone {}
 sheet::open("Send to your phone", Phone::new(clip));
 ```
 
-`sheet::close()` in a handler of the sheet, or in its `run`, closes that sheet and no other, also when one opened the next.
+`sheet::close()` in a handler of the sheet, in its `run`, or in work that one of them spawned closes that sheet and no other, also when one opened the next.
 
 ## Several structs
 
@@ -291,7 +349,7 @@ fn over(&self, event: MatchOver) {
 
 ## Tests
 
-`use backspin::test::{TestApp, clip};` brings what a test needs; `Op`, `Place` and `Subject` lie beside them. [A breakpoint works there](for-prism-people.md#debugging).
+`use backspin::test::{TestApp, clip};` brings what most tests need; `Received`, `guest`, `Op`, `Place` and `Subject` lie beside them. [A breakpoint works there](for-prism-people.md#debugging).
 
 ```rust
 #[test]
@@ -311,6 +369,7 @@ fn a_clip_goes_to_the_channel_and_says_so() {
 | To | Write |
 |---|---|
 | Open a page, read it, click | `app.page("week").sees("3 of 10")`, `.click("One more")` |
+| Pick a choice, turn a switch, press a key | `.click("25 MB")`, `.set("Loud", true)`, `.presses(Key::N)`: [the hands of a user](design.md#look-at-it-and-test-it) |
 | Read all of a view, in its order | `app.page("week").text()`, a line for each text; `.is_empty()` when it shows nothing |
 | Have the recorder save a clip | `let id = app.saves_clip(clip("cs2"));`, which `app.on(Self::saved)` hears; `app.clip(..)` is one that was there before |
 | Put what a game knows on a clip | `app.fact(id, "kovaaks", &Run { score: 812.5, ..Run::default() })` |

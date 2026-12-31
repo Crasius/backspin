@@ -199,7 +199,7 @@ pub(crate) fn put_up<C: Component>(
     component: &Rc<C>,
     draw: impl Fn(&mut Vec<Handler>) -> Node + 'static,
 ) -> Owners {
-    let owners = Owners::of(Rc::clone(component) as _, None);
+    let owners = Owners::of(Rc::clone(component) as _);
     let draw: Draw = Rc::new(move |_, handlers| Content::View(draw(handlers)));
     run::open_sheet(id.to_owned(), Rc::new(OpenSheet { draw, owners: owners.clone() }));
     owners
@@ -230,8 +230,9 @@ fn has_surface(node: &Node) -> bool {
     matches!(node.kind, Kind::Surface) || node.children.iter().any(has_surface)
 }
 
-/// Closes the sheet this is called in: from a handler of its view or from its `run`. Another one
-/// that is open below it, or was opened from it, stays. Anywhere else it closes nothing.
+/// Closes the sheet this is called in: from a handler of its view, from its `run`, or from work that one of
+/// them [`spawn`](crate::spawn)ed. Another one that is open below it, or was opened from it, stays. Anywhere
+/// else it closes nothing.
 pub fn close() {
     let id = run::at_work();
     if id.starts_with(SHEET) {

@@ -172,6 +172,12 @@ impl<V> View<V> {
         self
     }
 
+    /// The same while `is_so`: `.disabled_if(self.is_busy.get(), t!("busy"))`.
+    #[must_use]
+    pub fn disabled_if(self, is_so: bool, because: impl Into<String>) -> Self {
+        if is_so { self.disabled(because) } else { self }
+    }
+
     /// Its tooltip; what a screen reader says of an icon or a picture.
     #[must_use]
     pub fn hint(mut self, hint: impl Into<String>) -> Self {

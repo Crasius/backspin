@@ -4,6 +4,9 @@
 //! Each ground is laid over the same pieces of the form (`body`), cut where its colours turn
 //! (`ground`), so grounds that lie over each other have one edge. A picture is the painter's: it
 //! gets the form in white and says itself what is in it ([`Pictured`]).
+//!
+//! A rectangle with sharp corners ends at whole pixels, as egui has its rectangles and pictures. Off them it
+//! covered the last row of a picture under it by half, which stood there as a light line.
 
 use backspin_contract::view::{Fit, Picture};
 use bsp_view::{Along, Filled, Form, Pos, Rect, Rgba, Surface};
@@ -11,7 +14,7 @@ use bsp_view::{Along, Filled, Form, Pos, Rect, Rgba, Surface};
 use super::body::{Body, SHARP, quarter, round};
 use super::ground::{Ground, flat};
 use super::shade::{Cast, Shades};
-use super::{Mesh, sub};
+use super::{Mesh, sub, unit_to_byte};
 
 /// A ground that is a picture: the painter has the pixels.
 pub struct Pictured<'a> {
@@ -112,7 +115,8 @@ pub fn surface<'a>(
             if let Form::Rect { rect, corners } = own.form {
                 let corners = corners.map(|own| own * per_point);
                 let width = width.map(|own| (own * per_point).max(0.0));
-                let sides = Sides { min: px(rect.min), max: px(rect.max), corners, width };
+                let [min, max] = edges(rect, corners, per_point);
+                let sides = Sides { min, max, corners, width };
                 sides.lay(mesh, &mut works.line, *color);
             }
         }
@@ -130,6 +134,29 @@ pub fn surface<'a>(
     mesh.works = works;
 }
 
+/// Goes dark from `min` down to `max`, to `strength` from 0 to 1 at the foot, all in pixels. It ends at whole
+/// ones: a picture does, and lies under it.
+pub fn veil(mesh: &mut Mesh, (min, max): ([f32; 2], [f32; 2]), round: f32, strength: f32) {
+    // On the way down each stop takes the same share of the light that is left.
+    const STOPS: u8 = 8;
+    let clear = 1.0 - strength.clamp(0.0, 1.0);
+    let stop = |number: u8| {
+        let at = f32::from(number) / f32::from(STOPS);
+        (at, Rgba([0, 0, 0, unit_to_byte(1.0 - clear.powf(at))]))
+    };
+    let [min, max] = [min, max].map(|[x, y]| Pos::new(x.round(), y.round()));
+    let rect = Rect::new(min, max);
+    let stops = (0..=STOPS).map(stop).collect();
+    let own = Surface {
+        form: Form::Rect { rect, corners: [round; 4] },
+        around: rect,
+        fills: vec![Filled::Along { angle: 90.0, stops }],
+        line: None,
+        shade: 0.0,
+    };
+    surface(mesh, &own, (1.0, Rgba([0; 4])), &mut |_, _| {});
+}
+
 fn times(at: Pos, by: f32) -> Pos {
     Pos::new(at.x * by, at.y * by)
 }
@@ -138,12 +165,23 @@ fn is_real(at: [f32; 2]) -> bool {
     at.iter().all(|own| own.is_finite())
 }
 
+/// The left top and the right bottom of a rectangle in pixels: at whole ones where its `corners` are sharp
+/// (module doc) and it is a pixel wide and high at least.
+fn edges(rect: Rect, corners: [f32; 4], per_point: f32) -> [[f32; 2]; 2] {
+    let own = [rect.min, rect.max].map(|at| [at.x * per_point, at.y * per_point]);
+    let whole = own.map(|at| at.map(f32::round));
+    let is_sharp = corners.iter().all(|own| *own < SHARP);
+    let has_room = sub(whole[1], whole[0]).iter().all(|own| *own >= 1.0);
+    if is_sharp && has_room { whole } else { own }
+}
+
 fn formed(body: &mut Body, form: &Form, per_point: f32) {
     let px = |at: &Pos| [at.x * per_point, at.y * per_point];
     match form {
         Form::Rect { rect, corners } => {
-            let (min, max) = (px(&rect.min), px(&rect.max));
-            body.rect(min, max, corners.map(|own| own * per_point));
+            let corners = corners.map(|own| own * per_point);
+            let [min, max] = edges(*rect, corners, per_point);
+            body.rect(min, max, corners);
         }
         Form::Circle { center, radius } => body.circle(px(center), radius * per_point),
         Form::Areas(areas) => {

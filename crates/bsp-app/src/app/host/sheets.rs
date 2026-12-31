@@ -26,7 +26,6 @@ use egui::{
     ViewportCommand,
 };
 use ui_theme::theme::motion;
-use ui_theme::theme::tokens;
 use ui_view::sheet::{self, Leave, Open};
 use ui_view::{Added, Painter, Picked, looks, popup};
 use ui_widgets::feedback::states::{self, Ways};
@@ -365,9 +364,7 @@ fn show_over(app: &mut App, ctx: &Context, is_covered: bool) {
             goes: None,
         };
         let (id, width) = (Id::unique(("add-on dialog", ask)), sheet::width(places, &sheet.added));
-        let around = 2.0 * tokens::SPACE_3XL + dialog::padding().sum().y;
-        let tallest = (ctx.content_rect().height() - around).max(1.0);
-        let draw = |ui: &mut Ui| painter.dialog(ui, own, tallest);
+        let draw = |ui: &mut Ui| painter.dialog(ui, own);
         let show = || dialog::show(ctx, id, width, draw);
         let modal = looks::dressed_over(places, ctx, &addon, show);
         let is_heard = !is_covered && modal.is_top_modal && !modal.any_popup_open;

@@ -18,7 +18,7 @@ use serde_json::Value;
 use ui_theme::test_support::clip_check::inspect;
 use ui_theme::test_support::painted;
 
-use super::{Loaded, Page, Runner, Setup, Work, view};
+use super::{Loaded, Page, Runner, Setup, Unread, Work, view};
 use crate::install::{Progress, Request};
 use crate::payload::{AddonPackage, Contents};
 use crate::session::Existing;
@@ -94,6 +94,8 @@ struct Fake {
     only_there: u32,
     /// The setup is the one with Backspin Cloud.
     has_our_cloud: bool,
+    /// The folder of the installed Backspin does not open.
+    is_locked: bool,
     asked: Mutex<Vec<Asked>>,
 }
 
@@ -104,7 +106,10 @@ impl Fake {
 }
 
 impl Runner for Fake {
-    fn load(&self) -> io::Result<Loaded> {
+    fn load(&self) -> Result<Loaded, Unread> {
+        if self.is_locked {
+            return Err(Unread::Installed(io::ErrorKind::PermissionDenied.into()));
+        }
         let count = if self.has_our_cloud { OURS.len() } else { OURS.len() - 1 };
         let addons: BTreeMap<_, _> = OURS.into_iter().take(count).map(package).collect();
         let contents = Contents { base: vec!["Backspin.exe".into()], base_bytes: 1, addons };
@@ -315,13 +320,26 @@ fn a_start_from_apps_and_features_opens_on_the_uninstall_question_and_cancel_clo
     assert!(fake.asked.lock().unwrap().is_empty());
 }
 
+/// Regression: a folder that Windows does not open was told as a damaged setup, to be downloaded again.
+#[test]
+fn an_installed_backspin_that_does_not_open_is_not_called_a_damaged_setup() {
+    let fake = Arc::new(Fake { is_locked: true, ..Fake::default() });
+    let mut harness = harness(&fake, false);
+    harness.run();
+    let Page::Unread(why) = harness.state().page().clone() else { panic!("another page") };
+    assert!(why.starts_with("The Backspin on this PC cannot be read."), "{why}");
+}
+
 /// Every page but the one with the choice, by the name of its picture.
-fn other_pages() -> [(&'static str, Page); 10] {
+fn other_pages() -> [(&'static str, Page); 11] {
+    let denied =
+        t!("broken.unread", error = io::Error::from(io::ErrorKind::PermissionDenied).to_string());
     let refused = t!("refusal.foreign_folder", folder = r"D:\Apps");
     let runs = t!("failed.still_running", program = r"D:\Apps\Backspin\Backspin.exe");
     [
         ("asks-uninstall", Page::ConfirmUninstall),
-        ("broken", Page::Broken(t!("archive.damaged").to_owned())),
+        ("broken", Page::Broken),
+        ("unread", Page::Unread(denied)),
         ("installs", Page::Working(Work::Install, Progress::Copying(0.5))),
         ("changes", Page::Working(Work::Change, Progress::Stopping)),
         ("uninstalls", Page::Working(Work::Uninstall, Progress::Finishing)),

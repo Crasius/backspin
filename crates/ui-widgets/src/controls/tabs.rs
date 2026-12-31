@@ -276,12 +276,9 @@ fn arrow_step(ui: &Ui, id: Id, index: usize, count: usize) -> Option<usize> {
     let filter =
         EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
     keeps::focused(ui, id, filter);
-    let (back, on) = ui.input(|input| {
-        (
-            input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowUp),
-            input.key_pressed(Key::ArrowRight) || input.key_pressed(Key::ArrowDown),
-        )
-    });
+    // Nothing around it hears them again.
+    let back = keeps::take_either(ui.ctx(), [Key::ArrowLeft, Key::ArrowUp]);
+    let on = keeps::take_either(ui.ctx(), [Key::ArrowRight, Key::ArrowDown]);
     match (back, on) {
         (true, false) => Some(index.checked_sub(1).unwrap_or(count.saturating_sub(1))),
         (false, true) => Some(if index + 1 < count { index + 1 } else { 0 }),

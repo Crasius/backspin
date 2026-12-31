@@ -61,6 +61,7 @@ impl TestApp<Nobody> {
     /// row.click("Save");
     /// assert_eq!(saved.all(), ["Smoke too late"]);
     /// ```
+    #[track_caller]
     pub fn component(mut component: impl Component) -> Shown<'static, Nobody> {
         let mut app = Self::new();
         let entered = run::enter(&app.runtime);

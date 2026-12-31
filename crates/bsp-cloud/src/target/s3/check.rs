@@ -7,13 +7,14 @@
 //!    checksum header gets the object again without it;
 //! 2. a range of it is read back with `If-Match` on the `ETag` the write returned, and must be
 //!    the bytes that were written;
-//! 3. the target is asked what it holds: the size and the MD5 as `ETag`, and whether it
-//!    returns the CRC64NVME it was given, which is what "stores a full-object CRC64NVME"
-//!    means here;
+//! 3. the target is asked what it holds: the size, and whether it returns the CRC64NVME it was
+//!    given, which is what "stores a full-object CRC64NVME" means here. One that does not has to
+//!    name the MD5 as `ETag`; with a KMS key as its default encryption a bucket never does
+//!    (`crate::verify`, The proof);
 //! 4. a target that does gets the object once more, as an upload in parts without any sum. One that
 //!    returns the CRC64NVME of that object too sums up everything by itself, and proves uploads in
 //!    parts by it ([`Proof::Checksum`]); any other gets each part's sums ahead, also when this step
-//!    fails;
+//!    fails. Where the `ETag` was no MD5 nothing else could prove a part, so there the test fails too;
 //! 5. what the test wrote is deleted, on a bucket that keeps versions each of them (`versions`). A
 //!    refusal for lack of rights is no failure: the probe records that the key may not delete, and
 //!    the app then offers only the local delete.
@@ -63,20 +64,31 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
         Err(error) if sent_checksum && takes_no_header(&error) => target.head(&object, false)?,
         other => other?,
     };
-    let whole =
-        stat.size.as_bytes() == LEN && bare_etag(&stat.etag) == Md5::of(PROBE_BYTES).to_string();
-    if !whole {
-        return Err(odd(text!("call.ask_test"), text!("odd.not_written")));
-    }
     let stores_crc64nvme = sent_checksum && stat.crc64nvme == Some(crc);
+    let is_md5 = bare_etag(&stat.etag) == Md5::of(PROBE_BYTES).to_string();
+    let not_written = || odd(text!("call.ask_test"), text!("odd.not_written"));
+    if stat.size.as_bytes() != LEN || !(stores_crc64nvme || is_md5) {
+        return Err(not_written());
+    }
 
     let mut made = vec![own];
     let mut proof = Proof::Ahead;
-    if stores_crc64nvme && let Some(own) = made_of_parts(target, &object) {
-        if own.stat.crc64nvme == Some(crc) {
-            proof = Proof::Checksum;
+    if stores_crc64nvme {
+        match made_of_parts(target, &object) {
+            Ok(own) => {
+                if own.stat.crc64nvme == Some(crc) {
+                    proof = Proof::Checksum;
+                }
+                made.push(own);
+            }
+            Err(error) if !is_md5 => return Err(error),
+            Err(error) => {
+                tracing::info!("The target did not take the test's upload in parts: {error}");
+            }
         }
-        made.push(own);
+    }
+    if !is_md5 && proof != Proof::Checksum {
+        return Err(not_written());
     }
     let can_delete = match clear(target, made) {
         Ok(()) => true,
@@ -101,8 +113,8 @@ fn clear(target: &S3Target, made: Vec<Recorded>) -> Result<(), TargetError> {
 }
 
 /// The object an upload in parts makes, with the checksum the target has of it by itself (module doc,
-/// step 4); `None` where it takes no such upload.
-fn made_of_parts(target: &S3Target, object: &str) -> Option<Recorded> {
+/// step 4).
+fn made_of_parts(target: &S3Target, object: &str) -> Result<Recorded, TargetError> {
     let size = ByteSize::from_bytes(LEN);
     let plan = ObjectPlan {
         name: object.to_owned(),
@@ -113,7 +125,7 @@ fn made_of_parts(target: &S3Target, object: &str) -> Option<Recorded> {
         checksum: false,
         over: None,
     };
-    let stored = target.begin(&plan, None).and_then(|session| {
+    let stat = target.begin(&plan, None).and_then(|session| {
         let mut body = Cursor::new(PROBE_BYTES);
         let piece =
             Piece { number: 1, len: LEN, md5: None, crc64nvme: None, body: &mut body, cut: None };
@@ -126,11 +138,8 @@ fn made_of_parts(target: &S3Target, object: &str) -> Option<Recorded> {
             return Err(error);
         }
         target.head(object, true)
-    });
-    let failed =
-        |error| tracing::info!("The target did not take the test's upload in parts: {error}");
-    let stat = stored.map_err(failed).ok()?;
-    Some(Recorded { object: object.to_owned(), stat })
+    })?;
+    Ok(Recorded { object: object.to_owned(), stat })
 }
 
 fn put_probe(

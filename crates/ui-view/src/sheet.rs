@@ -20,9 +20,8 @@ use backspin_contract::place::Content;
 use backspin_contract::view::{Kind, MenuEntry, Node, SheetParts, SheetWidth};
 use bsp_i18n::t;
 use bsp_view::{Id, Lane, Size, sheet_parts};
-use egui::{
-    DragAndDrop, Key, KeyboardShortcut, Modifiers, Popup, Rect, ScrollArea, Ui, pos2, vec2,
-};
+use egui::{DragAndDrop, Key, KeyboardShortcut, Modifiers, Rect, ScrollArea, Ui, pos2, vec2};
+use ui_theme::surfaces;
 use ui_theme::theme::tokens::{self, viewer};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::dialog;
@@ -89,8 +88,8 @@ pub fn width(places: &Places, added: &Added) -> f32 {
     reason = "a view and what stands around it are two topics"
 )]
 impl Painter<'_> {
-    /// An open dialog in `ui`, at most `tallest` high; whether the user closes it.
-    pub fn dialog(&mut self, ui: &mut Ui, own: Open<'_>, tallest: f32) -> bool {
+    /// An open dialog in `ui`, at most as high as the window has room for; whether the user closes it.
+    pub fn dialog(&mut self, ui: &mut Ui, own: Open<'_>) -> bool {
         let (about, content) = (About::None, self.places.show(own.added, About::None));
         let top = ui.cursor().top();
         if let Some(from) = own.from {
@@ -113,7 +112,7 @@ impl Painter<'_> {
         let size = foot.map(|foot| foot_size(&mut d, ui, foot, ui.available_width()));
         let below = tokens::SPACE_L + size.map_or(tokens::ROW_CONTROL, |size| size.y);
         if let Some(view) = view {
-            let room = tallest - (ui.cursor().top() - top) - below;
+            let room = dialog::tallest(ui.ctx()) - (ui.cursor().top() - top) - below;
             within(&mut d, ui, view, room.max(0.0));
         }
         let is_closed = if let (Some(foot), Some(size)) = (foot, size) {
@@ -321,7 +320,7 @@ struct Ear {
 impl Ear {
     fn of(ui: &Ui, is_on_top: bool) -> Self {
         let ctx = ui.ctx();
-        let is_listening = is_on_top && !Popup::is_any_open(ctx);
+        let is_listening = is_on_top && !surfaces::popup_is_open(ctx);
         // egui has let go of the field by now when Esc came in.
         let (at, is_typing) = (ui.scope_id().with("types"), ui_theme::keys::is_typing(ctx));
         let was_typing = ctx.data_mut(|data| {

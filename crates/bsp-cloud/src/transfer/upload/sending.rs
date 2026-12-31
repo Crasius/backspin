@@ -78,7 +78,9 @@ impl Uploading<'_, '_> {
         run: &mut Run,
     ) -> Result<(), TransferError> {
         let (session, is_resumed) = (&run.session, run.is_resumed);
-        let is_held = AtomicBool::new(false);
+        // What goes as one piece is an object at once, so its sums are made before.
+        let is_held =
+            AtomicBool::new(run.proof == Proof::Passing && run.session.upload_id.is_none());
         let (plan, proof) = (run.plan, run.proof);
         let sending = Sending { bytes, plan, session, proof, is_resumed, is_held };
         let held: Vec<u32> = run.parts.iter().map(|part| part.number).collect();
@@ -94,7 +96,8 @@ impl Uploading<'_, '_> {
         let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, start);
         let is_over = || {
             self.lanes.entered();
-            book.failed()
+            // With every part there already, nobody waits for a lane and hears it.
+            book.failed() || self.pace.wait.stopped()
         };
         let sums = || {
             let source = match bytes {
@@ -115,6 +118,9 @@ impl Uploading<'_, '_> {
             let ended = summing.run(&summed, &is_near, &mut |part, sum| book.summed(part, sum));
             if let Err(error) = ended {
                 book.fail(error);
+            } else if self.pace.wait.stopped() {
+                // Then not every part was summed up.
+                book.fail(TransferError::Stopped);
             }
         };
         if let [only] = *missing {
@@ -321,7 +327,11 @@ impl Uploading<'_, '_> {
             (Err(_), Some(Unread::Other)) => {
                 Err(TargetError::new(Problem::Replaced, text!("copy.etag")))
             }
-            (sent, _) => sent.and_then(|done| held_against(done, own)),
+            // What was told beside an MD5 that went ahead is as sure as that.
+            (sent, _) => {
+                let own = Sum { crc64nvme: own.crc64nvme.or(crc64nvme), ..own };
+                sent.and_then(|done| held_against(done, own, sending.proof))
+            }
         };
         (sent, unread, passed)
     }
@@ -345,6 +355,12 @@ impl Uploading<'_, '_> {
             Ok(held) => held,
             Err(error) => return (Err(error.clone()), Some(Unread::Copy(error))),
         };
+        let like = self.like.filter(|_| sending.session.upload_id.is_none());
+        let own = (range.len, Sum { md5, crc64nvme });
+        if like.is_some_and(|copy| holds_piece(copy, own).is_err()) {
+            let other = TargetError::new(Problem::Replaced, text!("copy.etag"));
+            return (Err(other), Some(Unread::Other));
+        }
         let mut body = Watched::new(held.as_slice(), self.pace, self.progress);
         let piece =
             Piece { number, len: range.len, md5, crc64nvme: None, body: &mut body, cut: None };

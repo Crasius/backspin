@@ -193,6 +193,7 @@ pub(crate) struct Kept {
 pub(crate) struct Alive<'d> {
     entries: Vec<Entry<'d>>,
     by_node: ByNode<usize, usize>,
+    root: Option<usize>,
     /// All with one name ([`Look::group`]).
     groups: HashMap<&'d str, Vec<usize>>,
     kept: Arc<Mutex<Kept>>,
@@ -251,6 +252,7 @@ impl<'d> Alive<'d> {
         let is_on = !root.look.lives.is_empty() || probe.is_some() || is_dragged;
         let mut own = Self { kept, world, is_on, probe, ..Self::default() };
         own.enter(root, id, None);
+        own.root = own.by_node.get(&address(root)).copied();
         if own.is_on {
             let (now, is_still) = (world.now, world.is_still);
             let mut kept = own.kept();
@@ -260,6 +262,7 @@ impl<'d> Alive<'d> {
             own.entries.clear();
             own.groups.clear();
             own.by_node.clear();
+            own.root = None;
         }
         own
     }
@@ -352,6 +355,11 @@ impl<'d> Alive<'d> {
 
     pub fn entry(&self, at: usize) -> Option<Entry<'d>> {
         self.entries.get(at).copied()
+    }
+
+    /// The entry of the outermost node, where that has something to say itself.
+    pub const fn root(&self) -> Option<usize> {
+        self.root
     }
 
     /// The entry that had this id in the frame before.

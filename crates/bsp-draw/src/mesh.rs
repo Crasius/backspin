@@ -25,7 +25,7 @@ mod stroke;
 mod surface;
 mod walk;
 
-pub use surface::{Pictured, surface};
+pub use surface::{Pictured, surface, veil};
 pub use walk::{Between, Cut, Scales, Word, walk, without_triangles};
 
 /// Half the width of the anti-aliasing fringe, in pixels.

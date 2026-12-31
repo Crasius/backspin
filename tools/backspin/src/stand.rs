@@ -194,9 +194,7 @@ impl Stand {
     fn dialog(&mut self, ui: &Ui) {
         let (mut painter, added) = self.painter(ui.ctx());
         let (id, width) = (Id::unique("dialog"), sheet::width(painter.places, added));
-        let around = 2.0 * tokens::SPACE_3XL + dialog::padding().sum().y;
-        let tallest = ui.ctx().content_rect().height() - around;
-        dialog::show(ui.ctx(), id, width, |ui| painter.dialog(ui, open(added), tallest));
+        dialog::show(ui.ctx(), id, width, |ui| painter.dialog(ui, open(added)));
     }
 
     /// Draws all of it in the room of `ui`, which [`Self::high`] gave.

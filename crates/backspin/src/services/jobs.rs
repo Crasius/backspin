@@ -45,7 +45,8 @@ impl Job {
     }
 }
 
-/// Where the parts of long work are shown: `&job`, or a `&State<f32>` with 0 to 1.
+/// Where the parts of long work are shown: `&job`, a `&State<f32>` with 0 to 1 that a view shows, or both,
+/// `.progress((&job, &self.part))`.
 pub struct Progress(Box<dyn Fn(f32)>);
 
 impl From<&Job> for Progress {
@@ -59,6 +60,16 @@ impl From<&State<f32>> for Progress {
     fn from(shown: &State<f32>) -> Self {
         let shown = shown.clone();
         Self(Box::new(move |part| shown.set(part)))
+    }
+}
+
+impl From<(&Job, &State<f32>)> for Progress {
+    fn from((job, shown): (&Job, &State<f32>)) -> Self {
+        let (job, shown) = (Self::from(job), Self::from(shown));
+        Self(Box::new(move |part| {
+            job.part(part);
+            shown.part(part);
+        }))
     }
 }
 

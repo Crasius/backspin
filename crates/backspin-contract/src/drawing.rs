@@ -146,6 +146,9 @@ pub enum Shape {
     Ink { points: Packed<Dot> },
     /// Light around a rectangle: `color` at its edge, gone `reach` points outside it.
     Glow { at: [f32; 2], size: [f32; 2], round: f32, reach: f32, color: Color },
+    /// Black that begins as nothing and is as strong as `strength` at its foot, from 0 to 1. It ends at
+    /// whole pixels, as a picture does.
+    Shade { at: [f32; 2], size: [f32; 2], round: f32, strength: f32 },
     /// What lies under the drawing there, the picture, out of focus: frosted glass. This version
     /// draws none, so lay a plate over it.
     Blur { at: [f32; 2], size: [f32; 2], round: f32 },
@@ -400,22 +403,10 @@ impl Drawing {
     }
 
     /// Goes dark towards its foot, to `strength` from 0 to 1, so that words stand out on a
-    /// picture.
+    /// picture. As `round` as the picture.
     #[must_use]
-    pub fn shade(self, at: [f32; 2], size: [f32; 2], strength: f32) -> Self {
-        // Each surface reaches to the foot and lies over the ones before: no seams between them.
-        const STEPS: u8 = 48;
-        let clear = (1.0 - strength.clamp(0.0, 1.0)).powf(1.0 / f32::from(STEPS));
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a byte's share"
-        )]
-        let dark = Color::Rgba(0, 0, 0, ((1.0 - clear) * 255.0).round() as u8);
-        (0..STEPS).fold(self, |drawing, step| {
-            let down = size[1] * f32::from(step) / f32::from(STEPS);
-            drawing.rect([at[0], at[1] + down], [size[0], size[1] - down], 0.0, dark)
-        })
+    pub fn shade(self, at: [f32; 2], size: [f32; 2], round: f32, strength: f32) -> Self {
+        self.shape(Shape::Shade { at, size, round, strength })
     }
 
     /// Words whose top left is `at`.

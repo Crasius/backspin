@@ -40,7 +40,7 @@ const CORNER: u8 = tokens::RADIUS_MEDIUM;
 /// A card head's padding (`10px 16px`) and a row's (`8px 16px`).
 const HEAD_PAD_Y: f32 = tokens::GAP_10;
 pub const ROW_PAD_X: f32 = tokens::SPACE_L;
-pub const ROW_PAD_Y: f32 = tokens::SPACE_S;
+const ROW_PAD_Y: f32 = tokens::SPACE_S;
 /// The gap between a row's label and its hint (`gap: 3px`) and before the controls (12).
 pub const HINT_GAP: f32 = 3.0;
 const CONTROL_GAP: f32 = tokens::SPACE_M;

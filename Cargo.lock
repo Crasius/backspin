@@ -120,18 +120,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "addon-release"
-version = "0.8.0"
-dependencies = [
- "backspin-contract",
- "bsp-signed",
- "semver",
- "serde",
- "serde_json",
- "zip",
-]
-
-[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -607,7 +595,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "beside"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
 ]
@@ -1012,21 +1000,18 @@ dependencies = [
  "bsp-media",
  "bsp-model",
  "bsp-process",
- "bsp-signed",
  "bsp-storage",
  "bsp-store",
  "bsp-studio",
  "bsp-wasm",
  "oauth2",
  "ring",
- "semver",
  "serde",
  "serde_json",
  "tracing",
  "ureq",
  "wat",
  "winresource",
- "zip",
 ]
 
 [[package]]
@@ -1165,7 +1150,6 @@ dependencies = [
  "backspin-contract",
  "bsp-i18n",
  "bsp-model",
- "bsp-signed",
  "bsp-store",
  "eframe",
  "egui",
@@ -1176,18 +1160,6 @@ dependencies = [
  "ui-widgets",
  "windows",
  "winresource",
-]
-
-[[package]]
-name = "bsp-signed"
-version = "0.8.0"
-dependencies = [
- "backspin-contract",
- "ring",
- "semver",
- "serde",
- "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -1227,10 +1199,9 @@ dependencies = [
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
- "bsp-signed",
  "bsp-sqlite",
  "bsp-testkit",
- "semver",
+ "ring",
  "serde",
  "serde_json",
  "tracing",
@@ -1509,15 +1480,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
-]
-
-[[package]]
-name = "constant_time_eq"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
-dependencies = [
- "rustversion",
 ]
 
 [[package]]
@@ -2705,10 +2667,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
- "js-sys",
  "libc",
  "r-efi 6.0.0",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -3692,18 +3652,6 @@ dependencies = [
  "backspin",
  "kit-storage",
  "serde",
-]
-
-[[package]]
-name = "nix"
-version = "0.32.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases",
- "libc",
 ]
 
 [[package]]
@@ -5810,12 +5758,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "typed-path"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
-
-[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7461,20 +7403,6 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
-dependencies = [
- "zeroize_derive",
-]
-
-[[package]]
-name = "zeroize_derive"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "zerotrie"
@@ -7509,25 +7437,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
-]
-
-[[package]]
-name = "zip"
-version = "9.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
-dependencies = [
- "constant_time_eq",
- "crc32fast",
- "flate2",
- "getrandom 0.4.3",
- "indexmap",
- "libc",
- "memchr",
- "nix",
- "typed-path",
- "windows-sys 0.101.0",
- "zeroize",
 ]
 
 [[package]]

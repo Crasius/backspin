@@ -659,7 +659,7 @@ fn a_share_shows_its_own_bytes_before_the_copy_goes() {
         let video = video.into_iter().find(|own| own.extension().is_some_and(|own| own == "mp4"));
         let video = video.unwrap();
         let object = format!("cs2/{}", video.file_name().unwrap().to_string_lossy());
-        let stat = looks.stat(&RemoteRef { object: object.clone(), etag: None, version: None });
+        let stat = looks.stat(&RemoteRef::named(object.clone()));
         bsp_cloud::damage(&video, 300).unwrap();
         let held = looks.hold(&Recorded { object, stat: stat.unwrap() }).unwrap();
         tells.send(held.is_some()).unwrap();

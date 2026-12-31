@@ -34,11 +34,13 @@ pub(super) struct Board<'p> {
 
 struct State {
     missing: VecDeque<Run>,
+    /// A thread waits for a lane to take the next of them.
+    is_awaited: bool,
     /// What each thread fetches, by its number.
     works: Vec<Work>,
     /// What came so far, the pieces of an earlier try with it.
     came: u64,
-    /// Threads that fetch.
+    /// Threads that fetch or wait for a lane.
     working: usize,
     failure: Option<TransferError>,
 }
@@ -90,8 +92,14 @@ impl<'p> Board<'p> {
         let most = u32::try_from(most).unwrap_or(u32::MAX).max(1);
         let each = u32::try_from(missing.len().div_ceil(lanes)).unwrap_or(u32::MAX);
         let missing: VecDeque<Run> = Run::cut(&missing, each.clamp(1, most)).into();
-        let works = (0..lanes.min(missing.len())).map(|_| Work::default()).collect();
-        let state = State { missing, works, came: partial.bytes(), working: 0, failure: None };
+        let state = State {
+            missing,
+            is_awaited: false,
+            works: Vec::new(),
+            came: partial.bytes(),
+            working: 0,
+            failure: None,
+        };
         let (done, moved) = (Condvar::new(), Condvar::new());
         Self { partial, progress, clock, state: Mutex::new(state), done, moved }
     }
@@ -106,11 +114,17 @@ impl<'p> Board<'p> {
         self.moved.notify_all();
     }
 
-    /// One for each thread that is to fetch.
-    pub(super) fn workers(&self) -> Vec<Worker<'_, 'p>> {
+    /// One more thread that waits for a lane, for the next run nobody fetches; none when there is no such
+    /// run, or one waits already.
+    pub(super) fn joins(&self) -> Option<Worker<'_, 'p>> {
         let mut state = self.state();
-        state.working = state.works.len();
-        (0..state.working).map(|number| Worker { board: self, number }).collect()
+        if state.failure.is_some() || state.missing.is_empty() || state.is_awaited {
+            return None;
+        }
+        state.is_awaited = true;
+        state.working += 1;
+        state.works.push(Work::default());
+        Some(Worker { board: self, number: state.works.len() - 1 })
     }
 
     /// The first `len` bytes of `pages` go to `at` of the file.
@@ -153,10 +167,16 @@ impl<'p> Board<'p> {
         told(came.max(most));
     }
 
-    /// Notes why the download ends; the first failure stays.
+    /// Notes why the download ends, and ends every call that is on its way; the first failure stays.
     pub(super) fn fail(&self, error: TransferError) {
-        self.state().failure.get_or_insert(error);
+        let mut state = self.state();
+        state.failure.get_or_insert(error);
+        let cuts: Vec<_> = state.works.iter().map(|own| Arc::clone(&own.cut)).collect();
+        drop(state);
         self.tell();
+        for own in cuts {
+            own.end();
+        }
     }
 
     pub(super) fn failed(&self) -> bool {
@@ -170,7 +190,7 @@ impl<'p> Board<'p> {
     }
 }
 
-/// A thread that fetches ([`Board::workers`]), until this is dropped.
+/// A thread that fetches ([`Board::joins`]), until this is dropped.
 pub(super) struct Worker<'a, 'p> {
     board: &'a Board<'p>,
     number: usize,
@@ -186,12 +206,13 @@ impl<'p> Worker<'_, 'p> {
         self.board.state().works.get_mut(self.number).map(with)
     }
 
-    /// Takes the next run nobody fetches; `false` when there is none or the download ended.
+    /// It has its lane and takes the run it waited for; `false` when the download ended.
     pub(super) fn takes_next(&self) -> bool {
         let mut state = self.board.state();
         if state.failure.is_some() {
             return false;
         }
+        state.is_awaited = false;
         let run = state.missing.pop_front();
         let Some((run, own)) = run.zip(state.works.get_mut(self.number)) else { return false };
         *own = Work::of(run);
@@ -272,7 +293,9 @@ impl<'p> Worker<'_, 'p> {
     /// `bytes` more of its piece came; `false` when that is not its any more.
     pub(super) fn came(&self, bytes: u64) -> bool {
         let mut state = self.board.state();
-        let Some(own) = state.works.get_mut(self.number).filter(|own| !own.run.is_over()) else {
+        let is_over = state.failure.is_some();
+        let own = state.works.get_mut(self.number).filter(|own| !is_over && !own.run.is_over());
+        let Some(own) = own else {
             drop(state);
             self.board.progress.went(bytes);
             return false;

@@ -127,14 +127,14 @@ pub fn run(
     beside::keep_apart(&mut loaded.settings);
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
     let programs_dir = programs_dir();
-    let host = start_host_link(programs_dir.clone(), &clock, &paths);
+    let queue = ControlQueue::new();
+    let host = start_host_link(programs_dir.clone(), &clock, &paths, &queue);
     let (added, _) = load_addons(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
     }
     let tested = tested_codecs(&paths);
-    let queue = ControlQueue::new();
     let server = start_server(&queue, &clock, host.clone());
     let (capture, (depth, reader), front) = input_log(&loaded.settings, Arc::clone(&clock));
     let shell = match Shell::start(queue.clone(), Arc::clone(&clock), Some(capture)) {
@@ -213,17 +213,27 @@ fn start_server(
     }
 }
 
-/// The line to the add-on host; without it add-ons say nothing, and everything else goes on.
+/// The line to the add-on host; without it add-ons say nothing, and everything else goes on. Before the
+/// packages are read, for `queue` hears when a host put others back.
 fn start_host_link(
     programs: PathBuf,
     clock: &Arc<dyn Clock>,
     paths: &AppPaths,
+    queue: &ControlQueue,
 ) -> Option<HostLink> {
     let start = Box::new(move || platform::start_host(&programs));
     let name = host_pipe_name();
-    name.and_then(|name| HostLink::new(name, start, Arc::clone(clock), paths.untold_clips_file()))
+    let host = name
+        .and_then(|name| HostLink::new(name, start, Arc::clone(clock), paths.untold_clips_file()))
         .inspect_err(|e| error!("add-ons say nothing: the line to their host did not start: {e}"))
-        .ok()
+        .ok()?;
+    let queue = queue.clone();
+    host.put_back(paths, move || {
+        if let Err(dropped) = queue.push(ControlMsg::AddonsBack) {
+            warn!(?dropped, "the control queue is full");
+        }
+    });
+    Some(host)
 }
 
 /// What add-ons have in the tray menu goes there, and what they say about it to the icon.

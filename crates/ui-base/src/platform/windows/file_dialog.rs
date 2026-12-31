@@ -15,10 +15,10 @@
 //!   filter "Pictures (*.jpg, *.jpeg, *.png)", with the program picker's options. It starts in the
 //!   folder the user last picked a picture from (its own client GUID), and in the Pictures folder
 //!   the first time.
-//! - **Add-on picker** ([`pick_package`]): one existing file under the filter "Add-ons (*.bspaddon,
-//!   addon.json)", so a package in one file and the description in a package's folder, with the
-//!   program picker's options. It starts where the user last picked one (its own client GUID), and
-//!   in the Downloads folder the first time.
+//! - **Add-on picker** ([`pick_package`]): one existing file under the filter "Add-ons
+//!   (addon.json)", the description in a package's folder, with the program picker's options. It
+//!   starts where the user last picked one (its own client GUID), and in the Downloads folder the
+//!   first time.
 //! - **Its own thread.** A dialog is modal and runs its own message loop until the user answers. On
 //!   the UI thread that loop would stop egui's frames, so each dialog shows on a fresh thread that
 //!   enters a single-threaded apartment (the shell's dialogs need one \[docs\]) and leaves it
@@ -266,10 +266,8 @@ fn prepare_picture(dialog: &IFileOpenDialog) -> ::windows::core::Result<()> {
 /// The add-on picker's filter, title, button and first folder (module doc, Add-on picker).
 fn prepare_package(dialog: &IFileOpenDialog) -> ::windows::core::Result<()> {
     let name = HSTRING::from(t!("picker.package.files"));
-    let packages = [COMDLG_FILTERSPEC {
-        pszName: PCWSTR(name.as_ptr()),
-        pszSpec: w!("*.bspaddon;addon.json"),
-    }];
+    let packages =
+        [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("addon.json") }];
     // SAFETY: `dialog` is a live dialog of this thread; the filter's strings outlive the call.
     unsafe { dialog.SetFileTypes(&packages) }?;
     // SAFETY: as above; the GUID is a constant that outlives the call.

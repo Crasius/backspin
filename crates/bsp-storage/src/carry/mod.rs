@@ -24,8 +24,10 @@
 //! # Memory
 //! The list of the clips, about 100 bytes for each, and what is to be said of those that did not go or left
 //! something, about as much again for each of them; a thread for each open clip
-//! (`End::at_once` of them at most) and for each part on a line, with the buffers of its two
-//! connections. Nothing of it stays once the move ended.
+//! (`End::at_once` of them at most), two more while its video is read from the disk or comes to it, and
+//! one for each part on a line, with the buffers of its two connections. What videos are read into for
+//! their sums has one bound for all of them (`bsp_cloud::transfer`, `summing`). Nothing of it stays once
+//! the move ended.
 
 #[cfg(test)]
 mod carry_measure;

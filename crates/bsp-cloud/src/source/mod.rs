@@ -188,4 +188,4 @@ mod net_tests;
 #[cfg(test)]
 mod stream_tests;
 #[cfg(test)]
-mod test_target;
+pub(crate) mod test_target;

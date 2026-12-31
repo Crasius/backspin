@@ -4,14 +4,10 @@
 //! - **Where they lie.** The shipped ones in `addons2\<id>` beside the programs, the user's in
 //!   `<local>\addons\<id>` ([`AppPaths::user_packages_dir`]). A folder without `addon.json` is no
 //!   package (the data folders of the add-ons before this contract lie there too).
-//! - **Whose they are.** Ours are the shipped ones, and those in the user's folder that carry our
-//!   signature ([`proof`]). A stranger's never takes the place of a shipped one with its id, so
-//!   nobody else takes over its settings and permissions; nor does one with a name that stands for a
-//!   shipped storage in the user's files ([`is_reserved`]).
-//! - **An update** is one of ours in the user's folder with the id of a shipped one. It counts while
-//!   its version is the higher one and it can be used here; else the shipped one does, so a new
-//!   Backspin that brings the same or a newer version wins by itself, and [`sweep`] deletes the
-//!   update. Settings, permissions and data hang on the id and stay.
+//! - **Whose they are.** Ours are the shipped ones, and they change with Backspin alone. Settings,
+//!   permissions, data and secrets hang on the id and stay when an add-on is uninstalled, so an id of
+//!   ours is nobody else's, also where the user left the add-on out of the setup; nor is a name that
+//!   stands for a shipped storage in the user's files ([`is_reserved`]).
 //! - **A package that cannot be used** ([`Found::problem`]) is still listed: the user sees what
 //!   is wrong with it and can remove it. Every read judges it (`Setup::problems`,
 //!   `bsp_integration::Description`, its size), so nothing rests on how it was made or came here.
@@ -21,8 +17,7 @@
 //!   recorder read them, also while no host runs. An add-on nobody switched is
 //!   off, but for a shipped one that says it stands for something Backspin did before
 //!   (`Setup::enabled_by_default`), and a storage that was on before Backspin 2 ([`name_in_sidecars`]):
-//!   the clips that lie there still play before the host first ran. An update leaves that as it was:
-//!   what it says of itself switches nothing on.
+//!   the clips that lie there still play before the host first ran.
 //! - **One order** ([`in_order`]) for everything several add-ons fill together, in the host, the app
 //!   and the tray: as the user put them, then by their ids, so nothing moves with a new language or
 //!   a new name.
@@ -41,8 +36,6 @@ use backspin_contract::{CONTRACT, is_known};
 use bsp_i18n::t;
 use bsp_integration::Description;
 use bsp_model::addon::{AddonId, AddonSettings};
-use bsp_signed::Keys;
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -51,8 +44,8 @@ use crate::AppPaths;
 use crate::json_file::{self, LoadNote};
 
 pub mod arriving;
+pub mod files;
 pub mod needs;
-pub mod proof;
 
 /// The folder of the shipped packages, beside the programs.
 pub const SHIPPED_FOLDER: &str = "addons2";
@@ -78,25 +71,12 @@ pub struct Found {
     /// the same.
     pub stamp: u64,
     pub folder: PathBuf,
-    /// Whether it is ours: it came with Backspin or carries our signature.
+    /// Whether it came with Backspin.
     pub is_ours: bool,
-    /// Whether it lies beside the programs, as it came with them.
-    pub is_shipped: bool,
-    /// The version that came with Backspin, while this update of it counts.
-    pub came_with: Option<String>,
     /// Why it cannot be used, in words for the user.
     pub problem: Option<String>,
     /// It is on until the user says otherwise (module doc).
     starts_on: bool,
-}
-
-/// Where a package lies, which says whose it can be (module doc).
-#[derive(Clone, Copy, Debug)]
-pub enum Lies<'a> {
-    /// Beside the programs, as it came with them: ours.
-    BesidePrograms,
-    /// In the user's folder: ours with a proof by one of these keys, else a stranger's.
-    WithUser(&'a Keys),
 }
 
 /// The id under which clips know the copies of the add-on `addon`. The first two storages wrote it
@@ -117,10 +97,33 @@ pub fn with_name_in_sidecars(name: &str) -> &str {
     RENAMED.into_iter().find(|own| name_in_sidecars(own) == name).unwrap_or(name)
 }
 
-/// Whether `id` is another add-on's name in the user's files ([`name_in_sidecars`]): a package of
-/// that id would get its clips, its folder and its pipes.
+/// The ids of the add-ons that come with Backspin, whether they are installed or not.
+const OURS: [&str; 18] = [
+    "aimlab",
+    "apex-legends",
+    "backspin-cloud",
+    "battlefield-6",
+    "beside",
+    "cs2",
+    "deadlock",
+    "dota-2",
+    "keyboard-overlay",
+    "kovaaks",
+    "league-of-legends",
+    "mouse-overlay",
+    "network-share",
+    "organise",
+    "overwatch",
+    "s3-storage",
+    "the-finals",
+    "valorant",
+];
+
+/// Whether `id` is of an add-on of ours, by its own name or by the one it has in the user's files
+/// ([`name_in_sidecars`]): a stranger's package of that id would get its settings, its secrets, its
+/// clips and its pipes.
 pub fn is_reserved(id: &str) -> bool {
-    with_name_in_sidecars(id) != id
+    OURS.contains(&with_name_in_sidecars(id))
 }
 
 /// What the user calls the storage of `package`: the title of its page in the settings, which is short, or
@@ -134,16 +137,12 @@ pub fn title_of(package: &Package) -> &str {
 /// running program.
 pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
     let before = old_switches(paths);
-    let own = in_folder(&paths.user_packages_dir(), Lies::WithUser(&proof::keys(paths)));
-    let own = own.into_iter().map(|own| (own.package.id.clone(), own));
-    let mut own: BTreeMap<String, Found> = own.collect();
-    let shipped = in_folder(&programs.join(SHIPPED_FOLDER), Lies::BesidePrograms).into_iter();
-    let shipped = shipped.filter_map(|shipped| {
-        let own = own.remove(&shipped.package.id);
-        counting(Some(shipped), own, &before)
-    });
-    let mut found: Vec<Found> = shipped.collect();
-    found.extend(own.into_values().filter_map(|own| counting(None, Some(own), &before)));
+    let shipped = in_folder(&programs.join(SHIPPED_FOLDER), true).into_iter();
+    let mut found: Vec<Found> = shipped.map(|own| starting(own, &before)).collect();
+    let ours: BTreeSet<String> = found.iter().map(|own| own.package.id.clone()).collect();
+    let is_taken = |id: &str| ours.contains(id) || is_reserved(id);
+    let theirs = in_folder(&paths.user_packages_dir(), false).into_iter();
+    found.extend(theirs.filter(|own| !is_taken(&own.package.id)));
     found.sort_by(|a, b| {
         let name = |own: &Found| (own.package.name.to_lowercase(), own.package.id.clone());
         name(a).cmp(&name(b))
@@ -153,37 +152,17 @@ pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
 
 /// The package of the add-on `id` that counts on this PC ([`find`]).
 pub fn one(paths: &AppPaths, programs: &Path, id: &str) -> Option<Found> {
-    let own = read(&paths.user_packages_dir().join(id), Lies::WithUser(&proof::keys(paths)));
-    counting(shipped(programs, id), own, &old_switches(paths))
+    if let Some(shipped) = read(&programs.join(SHIPPED_FOLDER).join(id), true) {
+        return Some(starting(shipped, &old_switches(paths)));
+    }
+    let own = read(&paths.user_packages_dir().join(id), false)?;
+    (!is_reserved(&own.package.id)).then_some(own)
 }
 
-/// The package of its add-on that counts once `new` lies among the user's.
-pub fn with(paths: &AppPaths, programs: &Path, new: Found) -> Option<Found> {
-    counting(shipped(programs, &new.package.id), Some(new), &old_switches(paths))
-}
-
-/// The add-on `id` as it came with Backspin.
-pub fn shipped(programs: &Path, id: &str) -> Option<Found> {
-    read(&programs.join(SHIPPED_FOLDER).join(id), Lies::BesidePrograms)
-}
-
-/// Which of the shipped package of an add-on and the user's one counts (module doc), and whether it
-/// is on `before` the user said anything.
-fn counting(shipped: Option<Found>, own: Option<Found>, before: &AddonSettings) -> Option<Found> {
-    let starts_on = shipped.as_ref().is_some_and(|own| own.package.setup.enabled_by_default);
-    let mut counts = match (shipped, own) {
-        (Some(shipped), Some(own)) if own.takes_the_place_of(&shipped) => {
-            let came_with = shipped.problem.is_none().then_some(shipped.package.version);
-            Found { came_with, ..own }
-        }
-        (Some(shipped), _) => shipped,
-        (None, own) => own.filter(|own| !is_reserved(&own.package.id))?,
-    };
-    let was_on = counts.is_ours
-        && counts.is_storage()
-        && before.enabled(name_in_sidecars(&counts.package.id));
-    counts.starts_on = starts_on || was_on;
-    Some(counts)
+/// The shipped package `own`, which is on `before` the user said anything or is not (module doc).
+fn starting(own: Found, before: &AddonSettings) -> Found {
+    let was_on = own.is_storage() && before.enabled(name_in_sidecars(&own.package.id));
+    Found { starts_on: own.package.setup.enabled_by_default || was_on, ..own }
 }
 
 /// The switches from before Backspin 2. The file is the app's: one that does not read is left to it.
@@ -202,11 +181,6 @@ fn old_switches(paths: &AppPaths) -> AddonSettings {
     switches
 }
 
-/// Whether `version` of an add-on is newer than `other` of it, also where nobody can read that one.
-pub fn is_newer(version: &Version, other: &str) -> bool {
-    Some(version) > Version::parse(other).ok().as_ref()
-}
-
 /// Uninstalls the package in `folder`: its description's name goes in one step, and from then on
 /// nobody finds the add-on, not even while Windows still holds one of its files. The rest goes with
 /// the host, or with the next [`sweep`]. What the add-on kept is not in there and stays.
@@ -214,39 +188,8 @@ pub fn uninstall(folder: &Path) -> io::Result<()> {
     fs::rename(folder.join(PACKAGE_FILE), folder.join(UNINSTALLED_FILE))
 }
 
-/// Takes an [`uninstall`] back.
-pub fn install_again(folder: &Path) -> io::Result<()> {
-    fs::rename(folder.join(UNINSTALLED_FILE), folder.join(PACKAGE_FILE))
-}
-
-/// Uninstalls the update of the add-on `id`, if there is one (module doc): the add-on that came with
-/// Backspin goes.
-pub fn remove_update(paths: &AppPaths, id: &str) {
-    let folder = paths.user_packages_dir().join(id);
-    if !read(&folder, Lies::WithUser(&proof::keys(paths))).is_some_and(|own| own.is_ours) {
-        return;
-    }
-    match uninstall(&folder) {
-        Ok(()) => sweep_package(&folder),
-        Err(error) => tracing::warn!("the update of {id} stays: {error}"),
-    }
-}
-
-/// Deletes what is left of uninstalled add-ons ([`sweep_package`]), and the updates Backspin has
-/// caught up with (module doc).
+/// Deletes what is left of uninstalled add-ons ([`sweep_package`]).
 pub fn sweep(paths: &AppPaths, programs: &Path) {
-    let mut updates = in_folder(&paths.user_packages_dir(), Lies::WithUser(&proof::keys(paths)));
-    updates.retain(|own| own.is_ours);
-    for update in updates {
-        let shipped = shipped(programs, &update.package.id);
-        if !shipped.is_some_and(|shipped| shipped.is_level_with(&update)) {
-            continue;
-        }
-        match uninstall(&update.folder) {
-            Ok(()) => tracing::info!("{} came with Backspin meanwhile", update.package.id),
-            Err(error) => tracing::warn!("an old update of {} stays: {error}", update.package.id),
-        }
-    }
     for root in [programs.join(SHIPPED_FOLDER), paths.user_packages_dir()] {
         let Ok(listing) = fs::read_dir(root) else { continue };
         for folder in listing.flatten().map(|item| item.path()) {
@@ -275,10 +218,10 @@ pub fn sweep_package(folder: &Path) {
     }
 }
 
-fn in_folder(folder: &Path, lies: Lies<'_>) -> Vec<Found> {
+fn in_folder(folder: &Path, is_ours: bool) -> Vec<Found> {
     let Ok(listing) = fs::read_dir(folder) else { return Vec::new() };
     let folders = listing.flatten().map(|item| item.path());
-    folders.filter_map(|folder| read(&folder, lies)).collect()
+    folders.filter_map(|folder| read(&folder, is_ours)).collect()
 }
 
 /// What the package in `folder` says of itself, or why nobody can read it, for the user; `None`
@@ -357,29 +300,19 @@ fn stranger(contract: u32) -> Option<String> {
     (!is_known(contract)).then(|| text.to_owned())
 }
 
-/// The package in `folder`; `None` for a folder that is none.
-pub fn read(folder: &Path, lies: Lies<'_>) -> Option<Found> {
+/// The package in `folder`; `None` for a folder that is none. `is_ours` when it lies beside the
+/// programs, as it came with them.
+pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     let name = folder.file_name()?.to_string_lossy().into_owned();
     let description = description(folder)?;
-    let (is_shipped, proof) = match lies {
-        Lies::BesidePrograms => (true, None),
-        Lies::WithUser(keys) => (false, proof::of(folder, keys, description.as_deref().ok())),
-    };
-    let is_ours = is_shipped || matches!(proof, Some(Ok(_)));
-    // Before what else is wrong with it: one for a later Backspin may say things nobody knows here.
-    let not_ours = proof.and_then(|proof| match proof {
-        Ok(proof) => (proof.backspin > this_version())
-            .then(|| t!("package.needs", version = proof.backspin.to_string())),
-        Err(refusal) => Some(proof::why(refusal).to_owned()),
-    });
     let stamp = description.as_ref().map_or(0, |bytes| stamp(folder, bytes));
     let (package, problem) = match description.and_then(|bytes| understood(folder, &bytes)) {
         Ok(mut package) => {
             package.setup.skip_unknown();
-            let problem = not_ours.or_else(|| problem_of(&package, folder, &name, is_ours));
+            let problem = problem_of(&package, folder, &name, is_ours);
             (package, problem)
         }
-        Err(problem) => (Package::default(), Some(not_ours.unwrap_or(problem))),
+        Err(problem) => (Package::default(), Some(problem)),
     };
     // A package that cannot be used is known by its folder: its own words may be anybody's.
     let package = match &problem {
@@ -387,21 +320,7 @@ pub fn read(folder: &Path, lies: Lies<'_>) -> Option<Found> {
         _ => package,
     };
     let folder = folder.to_owned();
-    let (came_with, starts_on) = (None, false);
-    Some(Found { package, stamp, folder, is_ours, is_shipped, came_with, problem, starts_on })
-}
-
-/// Why a package for this contract and for the Backspins from `backspin` on does not run here, for the
-/// user.
-pub fn why_not_here(contract: u32, backspin: &Version) -> Option<String> {
-    let is_later = *backspin > this_version();
-    let later = is_later.then(|| t!("package.needs_version", version = backspin.to_string()));
-    later.or_else(|| stranger(contract))
-}
-
-/// The version of this Backspin.
-fn this_version() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or(Version::new(0, 0, 0))
+    Some(Found { package, stamp, folder, is_ours, problem, starts_on: false })
 }
 
 fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Option<String> {
@@ -566,25 +485,6 @@ impl Choice {
 }
 
 impl Found {
-    /// Whether this one from the user's folder counts instead of the shipped one with its id
-    /// (module doc).
-    fn takes_the_place_of(&self, shipped: &Self) -> bool {
-        let is_usable = self.is_ours && self.problem.is_none();
-        is_usable && (shipped.problem.is_some() || !shipped.is_level_with(self))
-    }
-
-    /// Whether this one can be used and `other`, of the same add-on, is no newer.
-    fn is_level_with(&self, other: &Self) -> bool {
-        self.problem.is_none() && !other.is_newer_than(&self.package.version)
-    }
-
-    /// Whether it is newer than `version` of the same add-on. A version nobody can read is newer than
-    /// none, and older than every other.
-    pub fn is_newer_than(&self, version: &str) -> bool {
-        let own = Version::parse(&self.package.version);
-        own.is_ok_and(|own| is_newer(&own, version))
-    }
-
     /// Whether it keeps clips elsewhere.
     pub fn is_storage(&self) -> bool {
         self.package.setup.is_storage()
@@ -637,8 +537,7 @@ mod tests {
         ];
         for (id, contract, expected) in all {
             put(&user, id, &own(id, contract));
-            let found =
-                read(&user.join(id), Lies::WithUser(&proof::keys(&scratch.paths()))).unwrap();
+            let found = read(&user.join(id), false).unwrap();
             assert_eq!((found.package.id.as_str(), found.problem.as_deref()), (id, Some(expected)));
         }
     }
@@ -650,8 +549,7 @@ mod tests {
         let scratch = Scratch::new("stamps");
         let user = scratch.paths().user_packages_dir();
         let own = |name: &str| format!(r#"{{"id":"a","name":"{name}","contract":{CONTRACT}}}"#);
-        let stamp =
-            || read(&user.join("a"), Lies::WithUser(&proof::keys(&scratch.paths()))).unwrap().stamp;
+        let stamp = || read(&user.join("a"), false).unwrap().stamp;
         put(&user, "a", &own("A"));
         let bare = stamp();
         assert!(bare > 0 && bare == stamp());
@@ -701,8 +599,7 @@ mod tests {
             all.join(",")
         );
         put(&user, "newer", &json);
-        let found =
-            read(&user.join("newer"), Lies::WithUser(&proof::keys(&scratch.paths()))).unwrap();
+        let found = read(&user.join("newer"), false).unwrap();
         assert_eq!(found.problem, None);
         let ids: Vec<_> = found.package.setup.contributions.iter().map(|own| &*own.id).collect();
         assert_eq!(ids, ["page", "player", "later"]);
@@ -768,6 +665,40 @@ mod tests {
                 ("tomorrow", false, true),
             ]
         );
+    }
+
+    /// Regression: once an add-on of ours was uninstalled, or left out of the setup, a stranger's
+    /// package with its id got its settings and its secrets.
+    #[test]
+    fn an_id_of_ours_is_nobody_elses_when_the_add_on_is_not_installed() {
+        let scratch = Scratch::new("packages-ours");
+        let paths = scratch.paths();
+        let programs = paths.local_dir().join("programs");
+        let user = paths.user_packages_dir();
+        let json = |id: &str| format!(r#"{{"id":"{id}","name":"{id}","contract":{CONTRACT}}}"#);
+        // The last two are what the programs before Backspin 2 called themselves.
+        for id in OURS.into_iter().chain(["cloud-s3", "share"]) {
+            put(&user, id, &json(id));
+            assert_eq!(one(&paths, &programs, id), None, "{id}");
+        }
+        put(&user, "tags", &json("tags"));
+        let ids = find(&paths, &programs).into_iter().map(|own| own.package.id);
+        assert_eq!(ids.collect::<Vec<_>>(), ["tags"]);
+        assert!(one(&paths, &programs, "tags").is_some());
+    }
+
+    /// Whoever adds an add-on to the repository's `addons` names it in [`OURS`].
+    #[test]
+    fn every_add_on_that_ships_has_its_id_in_the_list_of_ours() {
+        let here = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+        let is_addon = |folder: &Path| {
+            let code = fs::read_to_string(folder.join("src").join("lib.rs")).unwrap_or_default();
+            folder.join(PACKAGE_FILE).is_file() || code.contains("backspin::export!(")
+        };
+        let folders = fs::read_dir(here.join("../../addons")).unwrap();
+        let folders = folders.map(|item| item.unwrap().path()).filter(|own| is_addon(own));
+        let ids = folders.map(|own| own.file_name().unwrap().to_str().unwrap().to_owned());
+        assert_eq!(ids.collect::<BTreeSet<_>>(), OURS.map(str::to_owned).into());
     }
 
     /// An uninstalled add-on is found no more at once, also while a file of it is held; the sweep

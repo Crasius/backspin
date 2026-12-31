@@ -51,7 +51,7 @@ use self::games::brought::{self, Brought};
 use self::line::{Line, State, kept, pipe};
 use self::manage::list::Asked;
 use self::manage::values::{self, Changed, Whose};
-use self::manage::{others, uninstall, updates};
+use self::manage::{arrivals, others, uninstall};
 use super::App;
 use super::nav::{Move, Page};
 use super::retention;
@@ -130,7 +130,7 @@ pub struct Host {
     pub asks: asks::Asks,
     pub switches: others::Switches,
     pub uninstalls: uninstall::Uninstalls,
-    pub arrivals: updates::Arrivals,
+    pub arrivals: arrivals::Arrivals,
     pub commands: commands::Commands,
     pub first: first::First,
     pub drafts: ui_view::form::Drafts,
@@ -161,7 +161,7 @@ impl Host {
             asks: asks::Asks::default(),
             switches: others::Switches::default(),
             uninstalls: uninstall::Uninstalls::default(),
-            arrivals: updates::Arrivals::default(),
+            arrivals: arrivals::Arrivals::default(),
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
             drafts: ui_view::form::Drafts::default(),
@@ -278,7 +278,6 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.host.asks.forget();
         app.host.uninstalls.forget();
         app.host.arrivals.forget();
-        app.host.switches.forget();
         app.exports.forget_host();
     }
     brought::tell_of_host(app, line);
@@ -303,8 +302,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     asks::follow(app, ctx);
     let now = ctx.input(|input| input.time);
     uninstall::follow(app, now);
-    updates::follow(app, now);
-    others::follow(app, ctx);
+    arrivals::follow(app, now);
     jobs::follow(app);
     first::follow(app);
     // The page of an add-on that was switched off is gone.
@@ -350,7 +348,7 @@ pub fn show_over(app: &mut App, ctx: &Context) {
         asks::show(app, ctx);
         others::show(app, ctx);
         uninstall::show(app, ctx);
-        updates::show(app, ctx);
+        arrivals::show(app, ctx);
         commands::show(app, ctx);
     }
 }
@@ -392,10 +390,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         }
         Asked::StartHost => app.host.start(),
         Asked::Uninstall(addon) => uninstall::ask(app, &addon),
-        Asked::LookForUpdates => updates::look(app),
-        Asked::Update(ids) => updates::update(app, ids),
-        Asked::InstallFile => updates::pick(app, ctx),
-        Asked::GoBack(addon) => app.host.places.send(ToHost::GoBack { addon }),
+        Asked::InstallFile => arrivals::pick(app, ctx),
         Asked::Values(Changed::Value(whose, value)) => save(&app.host, whose, value),
         Asked::Values(Changed::Secret(addon, name, value)) => {
             app.host.places.keep_secrets(&addon, vec![(name, value)]);

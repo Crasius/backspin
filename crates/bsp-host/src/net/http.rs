@@ -129,8 +129,8 @@ impl Own {
 
 /// The connections of all add-ons (module doc).
 pub(crate) struct Lines {
-    pub(super) kept: http::Lines,
-    pub(super) world: World,
+    kept: http::Lines,
+    world: World,
 }
 
 impl Lines {
@@ -212,15 +212,6 @@ impl Address {
         Ok(Self { uri, is_here: is_this_pc(&host), host })
     }
 
-    pub(super) const fn uri(&self) -> &Uri {
-        &self.uri
-    }
-
-    /// Whether it is a server elsewhere that nobody on the way there can stand in for.
-    pub(super) fn is_secret(&self) -> bool {
-        self.uri.scheme_str() == Some("https") && !self.is_here
-    }
-
     /// Whether what goes there can be read on the way.
     fn is_plain(&self) -> bool {
         self.uri.scheme_str() == Some("http") && !self.is_here
@@ -232,7 +223,7 @@ impl Address {
     }
 
     /// Where `location`, an answer of this address, leads.
-    pub(super) fn on(&self, location: &str) -> String {
+    fn on(&self, location: &str) -> String {
         if location.contains("://") {
             return location.to_owned();
         }

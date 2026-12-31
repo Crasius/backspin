@@ -10,10 +10,11 @@ use backspin_contract::link::{Who, Whose};
 use backspin_contract::message::{GameRun, topic};
 use backspin_contract::op::{Fault, FaultKind, RecorderOp};
 use backspin_contract::package::{Package, Setup};
-use bsp_integration::{LogQuery, PollMemory, Reach, Reached, Said, SaidEvent};
+use bsp_integration::{LogQuery, PollMemory, Reach, Reached, Said};
 use bsp_ipc::{ClientId, HostServer};
 use bsp_model::game::GameId;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_store::packages::arriving::Arriving;
 
 use super::keeper::{LIVES, MOST_KEPT, MOST_TRIES};
 use super::*;
@@ -300,44 +301,6 @@ fn a_question_that_ends_its_add_on_is_given_up_after_a_few_tries() {
     code.stop();
     assert!(matches!(waits.join().unwrap(), GameAnswer::Gone(_)));
     assert!(matches!(code.ask(question()), GameAnswer::Gone(_)), "from now on");
-}
-
-/// The add-on of a game updates by itself, so its answer may be of a later version than the recorder:
-/// what is new in it is passed over, what is missing is as if nobody said it, and an answer of
-/// another kind is none, after which the next question is asked.
-#[test]
-fn an_answer_of_another_version_counts_but_for_what_is_new() {
-    let (serves, up) = mpsc::channel();
-    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(parser());
-    let code = stage.link.code(kovaaks());
-    let ask = || {
-        let code = Arc::clone(&code);
-        thread::spawn(move || code.ask(question()))
-    };
-    let kill = serde_json::json!({ "kind": "kill", "time": 7, "weather": "rain" });
-    let said = serde_json::json!({ "events": [kill], "wants_tomorrow": true });
-    let answers = [
-        serde_json::json!({ "Tomorrow": [said] }),
-        serde_json::json!({ "Pushed": [[said, null], "{}"] }),
-    ];
-    let mut waits = ask();
-    let (host, heard) = up.recv().unwrap();
-    for (at, later) in answers.iter().enumerate() {
-        let (client, ask_number) = asked(&heard);
-        let answer = Some(Answered { ask: ask_number, result: Ok(Blob(encode(later))) });
-        let step = FromHost::Step { addon: String::new(), ops: Vec::new(), answer };
-        host.send(client, &step).unwrap();
-        if at == 0 {
-            let next = std::mem::replace(&mut waits, ask());
-            assert!(matches!(next.join().unwrap(), GameAnswer::Gone(_)));
-        }
-    }
-    let GameAnswer::Pushed(said, _) = waits.join().unwrap() else { panic!("another answer") };
-    let time = Timestamp::from_hns(7);
-    let (value, lead) = (0, TimeSpan::ZERO);
-    let events = vec![SaidEvent { kind: "kill".to_owned(), value, lead, time }];
-    assert_eq!(said, [Some(Said { events, step: Some(FIRST + 1), ..Said::default() }), None]);
 }
 
 /// An add-on that works in the background has its host without a game and without a word.
@@ -821,4 +784,36 @@ fn an_entry_of_the_tray_menu_starts_the_host_and_its_word_comes_back() {
     host.send(client, &FromHost::Say { from, text, is_warning: false }).unwrap();
     let Balloon { title, text, is_warning } = said.recv().unwrap();
     assert_eq!((title.as_str(), text.as_str(), is_warning), ("Lamp", "The lamp is on.", false));
+}
+
+/// The PC went down between the two moves of an installation: the add-on that had the only code is
+/// aside, so nothing asks for a host, and only the host brings it back.
+#[test]
+fn what_an_installation_left_that_was_cut_off_has_a_host_once() {
+    let (serves, up) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    let (says, is_back) = mpsc::channel();
+    let paths = stage.folder.paths();
+    let put_back = || {
+        let says = says.clone();
+        stage.link.put_back(&paths, move || says.send(()).unwrap());
+    };
+    put_back();
+    stage.link.needs(Needs::default());
+    assert!(!stage.look(), "nothing was cut off");
+
+    let cut_off = Arriving::new(&paths).unwrap();
+    put_back();
+    let (host, heard) = up.recv().unwrap();
+    // Nobody needs any add-on, and this is over only with its word.
+    stage.link.needs(Needs::default());
+    let (client, _hello) = heard.heard.recv().unwrap();
+    assert!(stage.look() && is_back.try_recv().is_err());
+    let welcome = FromHost::Welcome { contract: CONTRACT, addons: Vec::new() };
+    host.send(client, &welcome).unwrap();
+    is_back.recv().unwrap();
+    drop(cut_off);
+    drop((host, heard));
+    stage.is_left();
+    assert_eq!(stage.starts.try_iter().count(), 1, "once");
 }

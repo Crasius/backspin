@@ -261,7 +261,7 @@ fn a_file_of_full_length_that_lacks_pieces_is_nowhere_a_whole_one() {
     assert!(left.len() == 1 && left[0].starts_with("cs2/clip.mp4.bsppart-"), "{left:?}");
     assert_eq!(fs::metadata(folder.join(&left[0])).unwrap().len(), all.len() as u64);
 
-    let clip = RemoteRef { object: "cs2/clip.mp4".to_owned(), etag: None, version: None };
+    let clip = RemoteRef::named("cs2/clip.mp4".to_owned());
     assert_eq!(target.stat(&clip).unwrap_err().problem, Problem::Missing);
     let refused = target.finish(&session, &[last], None).unwrap_err();
     assert_eq!(refused.problem, Problem::Damaged);

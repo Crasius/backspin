@@ -164,7 +164,9 @@ fn net_a_deleted_clip_gives_its_space_back() {
     let used = |stand: &Stand| {
         if let Stand::Running { used, .. } = stand { *used } else { u64::MAX }
     };
-    running.pass(1);
+    // The add-on reads the space while the files go up, and then again 5 s later: as long as the
+    // clock stands, it does not know of the last one.
+    running.pass(5);
     running.until(|page| used(&page.stand) > 300_000);
     let done = running.done(running.invoke(DELETE_REMOTE, 1));
     assert_eq!(done, Ok(Some("The clip was deleted in Backspin Cloud.".to_owned())));

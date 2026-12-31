@@ -476,7 +476,8 @@ fn refusal(what: &str, status: u16, body: &str) -> Error {
         ("not-enough-space", _) => (FaultKind::Full, t!("why.full")),
         ("too-many-uploads", _) => (FaultKind::Busy, t!("why.too_many_uploads")),
         ("upload-expired", _) => (FaultKind::Missing, t!("why.expired")),
-        ("parts-missing" | "parts-mismatch", _) => (FaultKind::Missing, t!("why.lacks_part")),
+        // The store answered every part, so it may pass; the program starts over when it does not.
+        ("parts-missing" | "parts-mismatch", _) => (FaultKind::Busy, t!("why.lacks_part")),
         ("upload-discarded", _) => (FaultKind::Missing, t!("why.other_content")),
         ("store-refused", _) => (FaultKind::Failed, t!("why.store_refused_call")),
         ("too-many-requests", _) | (_, 429) => (FaultKind::Busy, t!("why.too_many_calls")),
@@ -500,7 +501,7 @@ mod tests {
         let typed = |name: &str| format!(r#"{{"type":"{PROBLEM}storage/{name}"}}"#);
         for (status, body, kind) in [
             (409, typed("not-enough-space"), FaultKind::Full),
-            (409, typed("parts-missing"), FaultKind::Missing),
+            (409, typed("parts-missing"), FaultKind::Busy),
             (403, typed("no-plan"), FaultKind::NotAllowed),
             (502, typed("store-refused"), FaultKind::Failed),
             (502, "<html>".to_owned(), FaultKind::Busy),

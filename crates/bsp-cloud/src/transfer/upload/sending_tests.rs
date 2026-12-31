@@ -45,8 +45,8 @@ struct Roads<'a> {
     bench: &'a Bench,
     /// The slow part's first connection and its second one.
     comes: [Comes; 2],
-    /// Runs before the last part is there.
-    before_the_last: Box<dyn Fn() + Send + Sync + 'a>,
+    /// Runs once the last part is there, before its connection hears of it.
+    on_the_last: Box<dyn Fn() -> Result<(), TargetError> + Send + Sync + 'a>,
     /// Connections that took bytes of the slow part.
     begun: Mutex<usize>,
     changed: Condvar,
@@ -55,7 +55,7 @@ struct Roads<'a> {
 impl<'a> Roads<'a> {
     fn new(inner: &'a FakeTarget, bench: &'a Bench, comes: [Comes; 2]) -> Self {
         let (begun, changed) = (Mutex::new(0), Condvar::new());
-        Self { inner, bench, comes, before_the_last: Box::new(|| ()), begun, changed }
+        Self { inner, bench, comes, on_the_last: Box::new(|| Ok(())), begun, changed }
     }
 
     fn await_begun(&self, count: usize) {
@@ -76,8 +76,11 @@ impl<'a> Roads<'a> {
 
     /// Uploads a clip of [`LEN`] bytes ([`Self::has`]).
     fn upload(&self, checksum: bool) {
-        let video = self.bench.file("cs2/clip.mp4", LEN);
-        self.has(&self.bench.upload(self, &video, checksum).unwrap());
+        self.has(&self.tries(checksum).unwrap());
+    }
+
+    fn tries(&self, checksum: bool) -> Result<Uploaded, TransferError> {
+        self.bench.upload(self, &self.bench.file("cs2/clip.mp4", LEN), checksum)
     }
 
     /// The same right from its copy at another target.
@@ -142,10 +145,12 @@ impl Target for Roads<'_> {
         if piece.number != SLOW {
             self.await_begun(1);
             self.bench.clock.advance(TimeSpan::from_secs(1));
-            if piece.number == LAST {
-                (self.before_the_last)();
+            let is_the_last = piece.number == LAST;
+            let done = self.inner.send(session, piece)?;
+            if is_the_last {
+                (self.on_the_last)()?;
             }
-            return self.inner.send(session, piece);
+            return Ok(done);
         }
         let (comes, head) = self.begins(piece.body);
         let broken = || Err(TargetError::new(Problem::Unreachable, "the connection broke"));
@@ -284,9 +289,10 @@ fn nothing_goes_twice_while_somebody_waits_for_a_connection() {
     let (bench, target) = (Bench::new("wanted").lanes(2), FakeTarget::new());
     let (tell, asks) = mpsc::channel();
     let mut roads = Roads::new(&target, &bench, [Comes::WhenAlone, Comes::AtOnce]);
-    roads.before_the_last = Box::new(|| {
+    roads.on_the_last = Box::new(|| {
         tell.send(()).unwrap();
         bench.lanes.await_wanted();
+        Ok(())
     });
     let bench = &bench;
     std::thread::scope(|scope| {
@@ -296,5 +302,33 @@ fn nothing_goes_twice_while_somebody_waits_for_a_connection() {
         });
         roads.upload(true);
     });
+    assert_eq!(roads.times(), 1);
+}
+
+/// The upload is given up while a part stands still: that one's call ends, and it does not go again. With
+/// the fault this test does not end.
+#[test]
+fn an_upload_that_is_given_up_ends_the_parts_on_their_way() {
+    let (bench, target) = (Bench::new("given-up").lanes(2), FakeTarget::new());
+    let mut roads = Roads::new(&target, &bench, [Comes::Never, Comes::AtOnce]);
+    roads.on_the_last = Box::new(|| Err(TargetError::new(Problem::Rejected, "test")));
+    let failed = roads.tries(false);
+    let is_the_last =
+        matches!(&failed, Err(TransferError::Target(error)) if error.is(Problem::Rejected));
+    assert!(is_the_last, "{failed:?}");
+    assert_eq!((roads.times(), bench.wait.waits().len()), (1, 0));
+}
+
+/// A stop comes while the last part gets its answer: its connection takes no other part.
+#[test]
+fn nothing_goes_twice_after_a_stop() {
+    let (bench, target) = (Bench::new("stop-twice").lanes(2), FakeTarget::new());
+    let mut roads = Roads::new(&target, &bench, [Comes::WhenAlone, Comes::AtOnce]);
+    roads.on_the_last = Box::new(|| {
+        bench.wait.stop();
+        Ok(())
+    });
+    let stopped = roads.tries(false);
+    assert!(matches!(stopped, Err(TransferError::Stopped)), "{stopped:?}");
     assert_eq!(roads.times(), 1);
 }

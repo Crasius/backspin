@@ -1,9 +1,7 @@
-//! The order of what the app hears. The test stands in for the core's thread and takes the events
-//! itself, so everything a new start can do before the core gets to tell has happened.
+//! The order of what the app hears, on a [`Stage`].
 
 use std::cell::Cell;
-use std::fs::{self, File, OpenOptions};
-use std::os::windows::fs::OpenOptionsExt as _;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -13,38 +11,30 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, Cause, Condition, FromHost, SPEAKS, ToHost, Who, Whose};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
 use backspin_contract::op::Question;
-use backspin_contract::package::{Package, Permission, Setup, Wish};
+use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::storage::{Folder, STORAGE, Storage};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, CONTRACT, encode};
-use bsp_cloud::KeyStore;
-use bsp_ipc::{HostClient, HostServer, PipeEvent};
-use bsp_store::packages::{CODE_FILE, PACKAGE_FILE};
-use bsp_wasm::{Engine, Limits};
+use bsp_ipc::{HostClient, PipeEvent};
+use bsp_store::packages::CODE_FILE;
+use bsp_wasm::Engine;
 
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_storage::pacing::Pacing;
 
 use crate::core::clients::Open;
 use crate::core::packages::seam;
+use crate::core::stage::{Here, Stage, alone, line, window, with_one, with_own};
 use crate::core::{Core, Event, Then};
+use crate::module;
 use crate::permission;
 use crate::runner::code::{Codes, Kept};
 use crate::runner::mail::Letter;
 use crate::runner::seam as after;
 use crate::scratch::Scratch;
-use crate::support::module;
-use crate::{Compile, Launch, Made, RESTS_AFTER, Seams, Storages};
-
-struct Here;
-
-impl Compile for Here {
-    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
-        let made = Engine::new().and_then(|engine| engine.compile(module));
-        fs::write(code, made.map_err(|error| error.to_string())?).map_err(|error| error.to_string())
-    }
-}
+use crate::testing::{InTest, Natives};
+use crate::{Compile, RESTS_AFTER, Seams, Storages};
 
 /// One that has the module of another version in the package's file by the time it begins.
 struct Late(PathBuf);
@@ -69,103 +59,6 @@ impl Compile for Slow {
         }
         Here.compile(module, code)
     }
-}
-
-/// A host whose thread is the test. It ends as one does, and then its folders go.
-struct Stage {
-    core: Core,
-    arrived: Receiver<Event>,
-    pipe: String,
-    _events: Sender<Event>,
-    _server: HostServer,
-    /// The last one: it waits for what the core lets go of.
-    own: Scratch,
-}
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            self.core.end(&self.arrived);
-        }
-    }
-}
-
-/// A host with one package `bad`, that does what `code` says in every call.
-fn with_one(name: &str, setup: Setup, code: &[u8]) -> Stage {
-    with_own(name, setup, code, (Box::new(Here), Seams::default()))
-}
-
-/// [`with_one`] with a compiler and seams of the test's own.
-fn with_own(
-    name: &str,
-    setup: Setup,
-    code: &[u8],
-    (compiler, seams): (Box<dyn Compile>, Seams),
-) -> Stage {
-    let own = Scratch::new(name);
-    let folder = own.paths.user_packages_dir().join("bad");
-    fs::create_dir_all(&folder).unwrap();
-    let package = Package {
-        id: "bad".to_owned(),
-        name: "bad".to_owned(),
-        contract: CONTRACT,
-        has_code: true,
-        setup,
-        ..Package::default()
-    };
-    fs::write(folder.join(PACKAGE_FILE), serde_json::to_vec(&package).unwrap()).unwrap();
-    fs::write(folder.join(CODE_FILE), code).unwrap();
-    let pipe = format!(r"\\.\pipe\bsp-host-{name}-{}", std::process::id());
-    let made = Made::of(Launch {
-        paths: own.paths.clone(),
-        programs: own.paths.local_dir().join("programs"),
-        pipe: pipe.clone(),
-        compiler,
-        secrets: Box::new(|_| KeyStore::in_memory()),
-        limits: Limits::default(),
-        seams,
-        language: &bsp_i18n::LANGUAGES[0],
-        stays: true,
-    });
-    let Made { mut core, events, arrived, gone, server } = made.unwrap();
-    core.find_addons();
-    own.goes_after(gone);
-    Stage { core, arrived, pipe, _events: events, _server: server, own }
-}
-
-/// Opens `file` so that nobody else can.
-fn alone(file: &Path) -> File {
-    OpenOptions::new().read(true).share_mode(0).open(file).unwrap()
-}
-
-/// A window the host has welcomed, and what it hears from then on.
-fn window(
-    core: &mut Core,
-    arrived: &Receiver<Event>,
-    pipe: &str,
-) -> (HostClient, Receiver<FromHost>) {
-    line(core, arrived, pipe, Who::App)
-}
-
-/// The line of `who`, whom the host has welcomed, and what it hears from then on.
-fn line(
-    core: &mut Core,
-    arrived: &Receiver<Event>,
-    pipe: &str,
-    who: Who,
-) -> (HostClient, Receiver<FromHost>) {
-    let (seen, notices) = channel();
-    let app = HostClient::connect(pipe, move |event| {
-        if let PipeEvent::Notice(notice) = event {
-            let _over = seen.send(notice);
-        }
-    });
-    let app = app.unwrap();
-    app.send(&ToHost::Hello { who, contract: CONTRACT, speaks: SPEAKS }).unwrap();
-    while core.clients.is_empty() {
-        core.take(arrived.recv().unwrap());
-    }
-    (app, notices)
 }
 
 /// Regression: an event that came while an add-on was loading went with the start that failed, so
@@ -475,6 +368,10 @@ fn heard() -> Vec<FromAddon> {
     vec![FromAddon::Cancel(Ticket(9))]
 }
 
+fn listening() -> Setup {
+    Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() }
+}
+
 /// What a test of a saved clip looks at, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Seen {
@@ -494,13 +391,13 @@ struct Listens {
 
 impl Listens {
     fn new(name: &str, it: &str) -> Self {
-        Self::with_compiler(name, it, Box::new(Here))
+        Self::with(name, it, (Box::new(Here), Seams::default()))
     }
 
-    fn with_compiler(name: &str, it: &str, compiler: Box<dyn Compile>) -> Self {
-        let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
+    fn with(name: &str, it: &str, own: (Box<dyn Compile>, Seams)) -> Self {
+        let setup = listening();
         let code = module::Module::new(setup.clone()).on("Event", it, heard()).made();
-        let mut host = with_own(name, setup, &code, (compiler, Seams::default()));
+        let mut host = with_own(name, setup, &code, own);
         let Stage { core, arrived, pipe, own, .. } = &mut host;
         let video = own.paths.clips_dir().join("one.mp4");
         fs::write(video.with_extension("json"), include_str!("../../tests/clip.json")).unwrap();
@@ -528,7 +425,10 @@ impl Listens {
             seen.extend(match &event {
                 Event::Told(_) => Some(Seen::Told),
                 Event::Ended { .. } => Some(Seen::Ended),
-                Event::Said { said, .. } if *said == heard() => Some(Seen::Heard),
+                Event::Said { addon, run, said, .. } if *said == heard() => {
+                    // What one says that counts no more is not heard.
+                    self.host.core.current(addon, *run).map(|_| Seen::Heard)
+                }
                 _ => None,
             });
             self.host.core.take(event);
@@ -566,7 +466,8 @@ fn a_clip_the_recorder_says_twice_is_told_once() {
     assert_eq!(stage.answers(), 1);
     stage.is_saved();
     assert_eq!(stage.answers(), 1, "at once");
-    assert_eq!(stage.until_done(), []);
+    // It may have rested in between.
+    assert!(!stage.until_done().contains(&Seen::Heard));
 }
 
 /// Regression: the recorder heard that everybody was told of its clip once the word lay in the
@@ -592,7 +493,7 @@ fn a_clip_counts_as_told_once_its_listener_has_run() {
 fn what_an_add_on_did_not_hear_the_one_in_its_place_does() {
     let ((lets_go, first), (begins, has_begun)) = (channel(), channel());
     let slow = Box::new(Slow(Mutex::new(Some((begins, first)))));
-    let mut stage = Listens::with_compiler("told-replaced", "", slow);
+    let mut stage = Listens::with("told-replaced", "", (slow, Seams::default()));
     stage.is_saved();
     while stage.host.core.addons["bad"].up.is_none() {
         let event = stage.host.arrived.recv().unwrap();
@@ -616,15 +517,59 @@ fn what_an_add_on_did_not_hear_the_one_in_its_place_does() {
     assert_eq!(before, []);
 }
 
+/// Regression: a clip counted as told once an add-on's turn with it was over, also where that was cut
+/// off and nothing of it counted: a new version that took its place never heard of the clip, and the
+/// recorder told nobody else.
+#[test]
+fn a_clip_in_a_turn_that_was_cut_off_goes_to_the_next_start() {
+    let ((begins, begun), (goes_on, may)) = (channel(), channel());
+    let first = Mutex::new(Some((begins, may)));
+    let native: Natives = Arc::new(move |_, _| {
+        let first = first.lock().unwrap().take();
+        Box::new(move |message| match message {
+            ToAddon::Setup => {
+                vec![FromAddon::Setup { contract: CONTRACT, setup: Box::new(listening()) }]
+            }
+            ToAddon::Event { .. } => {
+                if let Some((begins, may)) = &first {
+                    begins.send(()).unwrap();
+                    may.recv().unwrap();
+                }
+                heard()
+            }
+            _ => Vec::new(),
+        })
+    });
+    let in_test = InTest { native: Some(native), ..InTest::default() };
+    let seams = Seams { in_test, ..Seams::default() };
+    let mut stage = Listens::with("told-cut-off", "", (Box::new(Here), seams));
+    stage.is_saved();
+    while stage.host.core.addons["bad"].up.is_none() {
+        let event = stage.host.arrived.recv().unwrap();
+        stage.host.core.take(event);
+    }
+    begun.recv().unwrap();
+    stage.host.core.reload("bad");
+    goes_on.send(()).unwrap();
+    let (mut before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
+    // The end of the first may come at any moment.
+    before.retain(|own| *own != Seen::Ended);
+    assert_eq!((before, stage.answers()), (vec![Seen::Heard], 0));
+}
+
 /// One that ends on a clip has heard of it: the recorder does not wait for it, and its next start is
 /// not told again.
 #[test]
 fn a_listener_that_ends_on_a_clip_was_told_of_it() {
     let mut stage = Listens::new("told-trap", "unreachable");
     stage.is_saved();
-    let (before, ended) = stage.before(|event| matches!(event, Event::Ended { .. }));
-    assert_eq!((before, stage.answers()), (vec![Seen::Told], 1));
-    stage.host.core.take(ended);
+    // In either order: the word of the clip goes through the core.
+    for _ in 0..2 {
+        let is_one = |event: &Event| matches!(event, Event::Told(_) | Event::Ended { .. });
+        let (_, event) = stage.before(is_one);
+        stage.host.core.take(event);
+    }
+    assert_eq!(stage.answers(), 1);
     assert_eq!(stage.until_done(), []);
 }
 

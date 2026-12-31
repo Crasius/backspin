@@ -1109,3 +1109,21 @@ fn an_upload_with_parts_that_lands_none_for_its_rounds_starts_over() {
     assert_eq!(target.object(NEXT), Some(bytes(LEN)));
     assert_eq!(unfinished(&target), 0, "the old upload is aborted");
 }
+
+/// A target has every part and never finishes the upload: it starts over after `MAX_STALLED` rounds that
+/// got no further, and not sooner.
+#[test]
+fn an_upload_that_is_never_finished_starts_over() {
+    let (bench, target) = (Bench::new("stuck-finish"), FakeTarget::new());
+    let video = bench.file(VIDEO, LEN);
+    for round in 0..=MAX_STALLED {
+        target.fail_next(Call::Finish, usize::try_from(TRIES).unwrap(), &error(Problem::Busy));
+        assert!(bench.upload(&target, &video, false).is_err());
+        let journal = Journal::load(&bench.journal()).expect("it goes on");
+        assert_eq!((journal.parts.len(), journal.stalled), (4, round));
+    }
+    assert_eq!(target.sent_parts(), [1, 2, 3, 4], "no part went again");
+    let uploaded = bench.upload(&target, &video, false).unwrap();
+    assert_eq!((uploaded.parts_sent, uploaded.parts_kept), (4, 0), "begun anew");
+    assert_eq!(unfinished(&target), 0, "the old upload is aborted");
+}

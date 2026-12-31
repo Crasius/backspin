@@ -2,19 +2,24 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread::ThreadId;
 
+use bsp_media::ByteSource as _;
 use bsp_model::time::{Clock as _, TimeSpan};
+use bsp_model::units::Bitrate;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{FileUpload, TransferError, file_stamp};
+use super::super::{ClipUpload, PART_SIZE, TRIES, TransferError, file_stamp};
 use super::*;
+use crate::source::Cache;
+use crate::source::test_target::{env, open};
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
     ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
     TargetError, TargetTraits, Unfinished,
 };
+use crate::verify::count_of_parts;
 
 const VIDEO: &str = "cs2/clip.mp4";
 const BACK: &str = "back/cs2/clip.mp4";
@@ -57,54 +62,82 @@ fn a_download_is_the_file_that_was_uploaded_with_its_time() {
     }
 }
 
-/// Another build may have cut the clip smaller, and its `ETag` proves it all the same. Regression: such a
-/// copy was refused as another one than was recorded.
+/// A video of [`CUT`] bytes at `target`, sent in parts of `part_size`.
+fn sent_in_parts_of(bench: &Bench, target: &FakeTarget, video: &[u8], part_size: u64) -> CloudCopy {
+    let path = bench.path(VIDEO);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, video).unwrap();
+    fs::write(path.with_extension("json"), Bench::sidecar()).unwrap();
+    let copy = bench.with(target, |own| {
+        let (part_size, lanes) = (ByteSize::from_bytes(part_size), Arc::clone(&own.lanes));
+        let (id, journal) = (Bench::target_id(), bench.journal());
+        Transfer { part_size, lanes, ..*own }.upload_clip(&ClipUpload {
+            clip: Bench::clip(),
+            target: &id,
+            video: &path,
+            recording: false,
+            journal: &journal,
+            checksum: false,
+        })
+    });
+    copy.unwrap()
+}
+
+/// Brings `copy` back as the product does.
+fn back(bench: &Bench, target: &FakeTarget, copy: &CloudCopy) -> Result<Downloaded, TransferError> {
+    let dest = &bench.path(BACK);
+    bench.with(target, |own| {
+        let (part_size, lanes) = (ByteSize::from_bytes(PART_SIZE), Arc::clone(&own.lanes));
+        let bringing = Bringing { copy, dest, map: None, held: None };
+        Transfer { part_size, lanes, ..*own }.download(bringing, &|_, _| {})
+    })
+}
+
+/// No whole number of anything.
+const CUT: usize = (34 << 20) + 5;
+
+/// A later build may cut a clip in another way, and this one has to bring it back and play it all the
+/// same (`crate::transfer::parts`, What a later build may choose). Regression: a copy in smaller parts was
+/// refused as another one than was recorded.
 #[test]
-fn a_copy_that_went_up_in_smaller_parts_comes_back_proven() {
-    const MIB: u64 = 1 << 20;
-    let len = 11 * usize::try_from(MIB).unwrap() + 5;
-    let bench = Bench::new("smaller-parts");
-    let target = FakeTarget::new();
-    let video = bench.file(VIDEO, len);
-    let cut = |mib: u64, transfer: &Transfer<'_>, work: &dyn Fn(&Transfer<'_>)| {
-        let (part_size, lanes) = (ByteSize::from_bytes(mib * MIB), Arc::clone(&transfer.lanes));
-        work(&Transfer { part_size, lanes, ..*transfer });
-    };
-    let (sent, back) = (OnceLock::new(), bench.path(BACK));
-    bench.with(&target, |transfer| {
-        cut(5, transfer, &|transfer| {
-            let (id, journal) = (Bench::target_id(), bench.journal());
-            let (path, name, checksum) = (video.as_path(), VIDEO, false);
-            let own = FileUpload {
-                clip: Bench::clip(),
-                target: &id,
-                path,
-                name,
-                journal: &journal,
-                checksum,
-            };
-            sent.set(transfer.upload_file(&own).unwrap()).unwrap();
-        });
-    });
-    let sent = sent.into_inner().unwrap();
-    assert_eq!(sent.parts_sent, 3);
-    let small = Bench::new("smaller-parts-record");
-    let copy = small.upload_to(&FakeTarget::new(), &small.file(VIDEO, 1));
-    let copy = CloudCopy {
-        object: sent.remote.object,
-        etag: sent.remote.etag.unwrap(),
-        size: sent.file.size,
-        file_modified: sent.file.modified,
-        verified: true,
-        ..copy
-    };
-    bench.with(&target, |transfer| {
-        cut(16, transfer, &|transfer| {
-            let bringing = Bringing { copy: &copy, dest: &back, map: None, held: None };
-            assert!(transfer.download(bringing, &|_, _| {}).unwrap().proven);
-        });
-    });
-    assert!(fs::read(&back).unwrap() == bytes(len), "the file that went up");
+fn a_clip_comes_back_and_plays_whatever_parts_it_went_up_in() {
+    let video = bytes(CUT);
+    for (mib, count) in [(5, 7), (7, 5), (16, 3)] {
+        let (bench, target) = (Bench::new("other-parts"), Arc::new(FakeTarget::new()));
+        let copy = sent_in_parts_of(&bench, &target, &video, mib * MIB);
+        assert_eq!((count_of_parts(&copy.etag), copy.verified), (Some(count), true));
+        assert!(back(&bench, &target, &copy).unwrap().proven, "parts of {mib} MiB");
+        assert!(fs::read(bench.path(BACK)).unwrap() == video, "parts of {mib} MiB");
+
+        let cache = Cache::open(bench.path("cache"), ByteSize::from_gib(1));
+        let target: Arc<dyn Target> = target;
+        let (played, _stream) =
+            open(&target, &cache, (7, &copy), Bitrate::from_mbps(50), &env(None));
+        // From one part into the next, and the end.
+        for at in [usize::try_from(mib * MIB).unwrap() - 500, CUT - 1000] {
+            let mut into = [0; 1000];
+            let mut got = 0;
+            while got < into.len() {
+                let from = u64::try_from(at + got).unwrap();
+                got += played.read_at(from, &mut into[got..]).unwrap();
+            }
+            assert!(into[..] == video[at..at + 1000], "parts of {mib} MiB, from {at} on");
+        }
+    }
+}
+
+/// The count of the parts does not tell a cut that is no whole number of mebibytes. The copy is not taken
+/// for a proven one then; with a checksum of the whole nobody asks for the cut.
+#[test]
+fn a_cut_that_nobody_can_tell_proves_nothing_without_a_checksum() {
+    let (video, bench, target) = (bytes(CUT), Bench::new("odd-parts"), FakeTarget::new());
+    let copy = sent_in_parts_of(&bench, &target, &video, 7 * MIB + 4_321);
+    let refused = back(&bench, &target, &copy);
+    assert!(matches!(refused, Err(TransferError::WrongCopy(Mismatch::Etag))), "{refused:?}");
+    assert!(beside(&bench.path(BACK)).is_empty(), "no file stays");
+    let summed = CloudCopy { crc64nvme: Some(Crc64Nvme::of(&video)), ..copy };
+    assert!(back(&bench, &target, &summed).unwrap().proven);
+    assert!(fs::read(bench.path(BACK)).unwrap() == video, "all of it");
 }
 
 /// A target whose reads a test looks at before they are answered.
@@ -221,6 +254,36 @@ fn ranges_come_side_by_side_on_every_lane() {
     assert!(back.proven);
     assert_eq!(fs::read(bench.path(BACK)).unwrap(), bytes(8500));
     assert_eq!(bench.progress.bytes(), (8500, 8500));
+}
+
+/// Regression: on a clock that stood still a connection that was done took the piece of one that had asked
+/// for it and not gone on yet, so [`ranges_come_side_by_side_on_every_lane`] waited for ever on a full PC.
+#[test]
+fn nothing_comes_twice_on_a_clock_that_stands_still() {
+    let bench = Bench::new("still-clock").lanes(2);
+    let target = FakeTarget::new();
+    let copy = bench.upload_to(&target, &bench.file(VIDEO, 4000));
+    let (reads, more) = (Mutex::new(Vec::new()), Condvar::new());
+    let watched = Watched {
+        inner: &target,
+        on_read: Box::new(|range| {
+            let mut held = reads.lock().unwrap();
+            let is_held_up = range.start == 0 && !held.contains(&0);
+            held.push(range.start);
+            more.notify_all();
+            if is_held_up {
+                // Until the other connection brought all the rest and is free.
+                drop(more.wait_while(held, |held| !held.contains(&3000)).unwrap());
+                bench.lanes.await_free();
+            }
+            Ok(())
+        }),
+    };
+    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None, held: None };
+    bench.with(&watched, |own| own.download(bringing, &|_, _| {})).unwrap();
+    let mut reads = reads.lock().unwrap().clone();
+    reads.sort_unstable();
+    assert_eq!(reads, [0, 1000, 2000, 3000]);
 }
 
 const MIB: u64 = 1 << 20;
@@ -361,27 +424,53 @@ fn a_connection_somebody_waits_for_takes_nothing_of_another_run() {
     assert!(asked[..4].iter().all(|(_, thread)| *thread == asked[0].1));
 }
 
-/// A connection that breaks costs what was on its way and nothing that is here.
+/// A connection that breaks costs what was on its way and nothing that is here, however often it does:
+/// here with every piece of a run, which are more than a call has tries.
 #[test]
 fn a_run_goes_on_where_its_connection_broke() {
+    const PIECES: u32 = TRIES + 2;
     let bench = Bench::new("broke");
     let target = FakeTarget::new();
-    let (copy, video) = large(&bench, &target, 4);
+    let (copy, video) = large(&bench, &target, u64::from(PIECES));
     let reads = Mutex::new(Vec::new());
     let watched = Watched {
         inner: &target,
         on_read: Box::new(|range| {
             let mut reads = reads.lock().unwrap();
+            let breaks = !reads.contains(&range);
             reads.push(range);
-            let breaks = reads.len() == 3;
             if breaks { Err(TargetError::new(Problem::Unreachable, "test")) } else { Ok(()) }
         }),
     };
     bring_large(&bench, &watched, &copy, &|_, _| {});
     assert!(fs::read(bench.path(BACK)).unwrap() == video, "all of it");
-    let from = |start: u64| ByteRange { start: start * MIB, len: MIB };
-    assert_eq!(*reads.lock().unwrap(), [0, 1, 2, 2, 3].map(from));
-    assert_eq!(bench.wait.waits().len(), 1);
+    let from = |start: u32| ByteRange { start: u64::from(start) * MIB, len: MIB };
+    let twice: Vec<_> = (0..PIECES).flat_map(|own| [from(own), from(own)]).collect();
+    assert_eq!(*reads.lock().unwrap(), twice);
+    assert_eq!(bench.wait.waits().len(), 1, "only before the first one came");
+}
+
+/// The file does not take what came, as on a full disk: that is no failure of the target, and nothing is
+/// asked for again.
+#[test]
+fn what_the_disk_does_not_take_is_not_asked_for_again() {
+    let (bench, target) = (Bench::new("not-written"), FakeTarget::new());
+    let copy = bench.upload_to(&target, &bench.file(VIDEO, 800));
+    let (dest, locks) = (bench.path(BACK), Mutex::new(Vec::new()));
+    let watched = Watched {
+        inner: &target,
+        on_read: Box::new(|_| {
+            // Nobody writes to a file while somebody else has such a lock on it.
+            let partial = fs::File::open(dest.with_file_name(&beside(&dest)[0])).unwrap();
+            partial.lock_shared().unwrap();
+            locks.lock().unwrap().push(partial);
+            Ok(())
+        }),
+    };
+    let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
+    let failed = bench.with(&watched, |own| own.download(bringing, &|_, _| {}));
+    assert!(matches!(failed, Err(TransferError::File { .. })), "{failed:?}");
+    assert_eq!((locks.lock().unwrap().len(), bench.wait.waits().len()), (1, 0));
 }
 
 /// A download that ended goes on with the pieces it lacks, and with those that are no longer what

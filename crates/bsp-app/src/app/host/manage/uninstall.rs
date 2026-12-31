@@ -67,9 +67,8 @@ pub fn ask(app: &mut App, id: &str) {
         .sum();
     let alone = (only_there > 0).then(|| t!("uninstall.only_there", count = only_there));
     // The setup has only what came with Backspin.
-    let is_in_setup = addon.is_ours && !addon.is_loaded;
     let stays =
-        if is_in_setup { t!("uninstall.stays") } else { t!("uninstall.stays_without_setup") };
+        if addon.is_ours { t!("uninstall.stays") } else { t!("uninstall.stays_without_setup") };
     let rests = others::rest_without(&addons, id);
     let lines = alone.into_iter().chain(rests).chain([stays.to_owned()]).collect();
     let (id, name) = (id.to_owned(), addon.package.name.clone());

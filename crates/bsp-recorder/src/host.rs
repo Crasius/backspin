@@ -34,6 +34,8 @@ use bsp_games::Needs;
 use bsp_integration::{Game, GameAnswer, GameAsk, GameCode};
 use bsp_ipc::ClientId;
 use bsp_model::time::Clock;
+use bsp_store::AppPaths;
+use bsp_store::packages::arriving;
 
 use crate::tray::Balloon;
 use crate::tray::added;
@@ -68,6 +70,8 @@ enum Do {
     Needs(Needs),
     /// An app has a line to a host now, or it left.
     App(ClientId, bool),
+    /// A host has something to put back, and this hears that it did.
+    PutBack(Box<dyn FnOnce() + Send>),
     /// A question has its answer, or nobody waits for one any more.
     Settled(u64),
     /// The add-on ended on a question; why, for the log.
@@ -127,6 +131,14 @@ impl HostLink {
     /// to say which games run (`keeper`, A host that runs already).
     pub fn app_has_host(&self, app: ClientId, is_there: bool) {
         self.0.does(Do::App(app, is_there));
+    }
+
+    /// Has a host put back what an installation left that the PC went down in, if one did, and does
+    /// `then` once that is over: the packages are others from there on.
+    pub fn put_back(&self, paths: &AppPaths, then: impl FnOnce() + Send + 'static) {
+        if arriving::is_unfinished(paths) {
+            self.0.does(Do::PutBack(Box::new(then)));
+        }
     }
 
     /// Tells the host something; never waits.

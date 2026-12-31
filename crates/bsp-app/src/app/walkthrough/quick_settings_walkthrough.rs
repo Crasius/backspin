@@ -16,6 +16,7 @@
 use backspin_contract::link::AddonState;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::view::Kind;
 use bsp_ipc::Command;
 use bsp_model::control::{DeviceInfo, RunningGame};
 use bsp_model::game::{DetectedGame, Discovery, GameId};
@@ -588,8 +589,11 @@ fn an_add_on_has_its_control_at_the_end_of_its_row_and_no_row_without_one() {
     let world = World::new("quick-added");
     world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
     world.recorder.serve();
-    let host = FakeHost::new(vec![row("silent", "Silent"), row("goal", "Goal")])
+    let own = vec![row("silent", "Silent"), row("goal", "Goal"), row("team", "Team chat")];
+    let toggle = Kind::Toggle { label: String::new(), is_on: true }.into();
+    let host = FakeHost::new(own)
         .with_content("silent/row", Content::Nothing)
+        .with_view("team/row", toggle)
         .with_view("goal/row", words("Three kills"));
     let mut parts = world.parts();
     parts.host = host.parts();
@@ -602,6 +606,9 @@ fn an_add_on_has_its_control_at_the_end_of_its_row_and_no_row_without_one() {
     let own = stage.harness.get_by_label("Three kills").rect();
     let apps = stage.harness.get_by_role_and_label(Role::Switch, "Other apps' sound").rect();
     assert!((own.right() - apps.right()).abs() <= 1.0, "{own:?} ends where {apps:?} ends");
+    // A screen reader says the row's name for a control that has none.
+    let team = stage.harness.get_by_role_and_label(Role::Switch, "Team chat").rect();
+    assert!((team.right() - apps.right()).abs() <= 1.0, "{team:?} ends where {apps:?} ends");
 }
 
 #[test]

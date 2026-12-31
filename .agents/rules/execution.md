@@ -15,7 +15,7 @@
 - Tests and probes use their own processes, ports, data folders and temp folders. Only what the session started is stopped, by process id.
 - Never touch audio, windows, dialogs or screen capture on the maintainer's desktop, or the maintainer's personal and production data. Local dev data, tools on the host and the maintainer's agent config are yours to repair.
 - Scratch repositories live in the OS temp folder, never inside a repository.
-- Run builds, tests, format, sweep and warm runs under the maintainer's resource guard. It confines work while a game runs and pauses on overload. Use one guard per job, e.g. `sh ~/Tools/resource-guard/resource-guard run --cwd <worktree> -- sh scripts/rust-check.sh --files <list> --dependents`. Nesting guards adds a startup wait. Never bypass limits.
+- Run builds, tests and format under the maintainer's resource guard. It confines work while a game runs and pauses on overload. Use one guard per job, e.g. `sh ~/Tools/resource-guard/resource-guard run --cwd <worktree> -- sh scripts/rust-check.sh --files <list> --dependents`. Nesting guards adds a startup wait. Never bypass limits.
 - Games run on this machine. Agents never start, join or automate a game, never record the maintainer's screen, windows, microphone or system audio, never play sound on the real device, and never open a window that takes focus (rule `testing`; rule `anticheat`, AC-08).
 - GPU-heavy work (end-to-end checks, offline detection) waits while a game runs. The resource guard's game mode is the signal. The recorder is ready when its pipe answers a status request; the GSI listener when its port answers on `127.0.0.1`.
 

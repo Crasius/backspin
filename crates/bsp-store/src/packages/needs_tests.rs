@@ -186,16 +186,4 @@ fn switching_on_takes_the_whole_chain_and_says_what_no_switch_mends() {
     assert_eq!(stopped("league", &[]), ["coach", "notes"]);
     assert_eq!(stopped("league", &["coach"]), ["notes"]);
     assert_eq!(stopped("coach", &[]), [""; 0]);
-
-    // The same for a version in the place of another one.
-    let with = |version: &str, needs: &[(&str, &str)]| -> Vec<String> {
-        let needs = addon("league", version, needs).setup.needs_addons;
-        let (addon, version) = ("league".to_owned(), version.to_owned());
-        let new = NewVersion { addon, version, needs, ..NewVersion::default() };
-        let all = stands(&all[..4], &[]);
-        stopped_by_version(&all, &new).into_iter().map(|own| own.id.clone()).collect()
-    };
-    assert_eq!(with("1.9.0", &[]), [""; 0]);
-    assert_eq!(with("2.0.0", &[]), ["coach", "notes"], "they were made for the first");
-    assert_eq!(with("1.9.0", &[("nobody", "1")]), ["coach", "notes"], "it would rest itself");
 }

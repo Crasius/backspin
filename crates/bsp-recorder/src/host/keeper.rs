@@ -31,6 +31,8 @@
 //! - **The clips outlive the recorder** ([`Keeper::write_untold`]): those nobody took when it ends
 //!   are written down by their ids and go to the first host after its next start. The file stays
 //!   until they were taken.
+//! - **An installation the PC went down in** is put back by the host alone, before it says Welcome
+//!   (`bsp_store::packages::arriving`). So there is one for that too ([`Do::PutBack`]), whoever is on.
 //! - **The host always hears last which games run now** ([`Keeper::pass_on`]), after whatever was
 //!   kept from before, and also that none does: it may know of some from the recorder before.
 
@@ -96,6 +98,7 @@ pub(super) fn spawn(
         does,
         later: VecDeque::new(),
         kept: VecDeque::new(),
+        put_back: None,
         untold,
         is_written: false,
         is_due: false,
@@ -192,6 +195,8 @@ struct Keeper {
     /// What came while the host was looked for.
     later: VecDeque<Do>,
     kept: VecDeque<Kept>,
+    /// Hears that a host put an installation back; until then one is needed (module doc).
+    put_back: Option<Box<dyn FnOnce() + Send>>,
     /// The file for the clips nobody took (module doc), and whether there is one.
     untold: PathBuf,
     is_written: bool,
@@ -214,6 +219,10 @@ impl Keeper {
                 Ok(Do::Say(message)) => self.say(*message),
                 Ok(Do::Needs(needs)) => self.needs(needs),
                 Ok(Do::App(app, is_there)) => self.app(app, is_there),
+                Ok(Do::PutBack(done)) => {
+                    self.put_back = Some(done);
+                    self.follow();
+                }
                 Ok(Do::Settled(ask)) => drop(self.open.remove(&ask)),
                 Ok(Do::Again(ask, why)) => self.again(ask, &why),
                 Ok(Do::Welcome(number)) => self.welcome(number),
@@ -311,7 +320,10 @@ impl Keeper {
 
     /// Whether a host has to be started where there is none.
     fn is_missed(&self) -> bool {
-        self.is_wanted() || !self.open.is_empty() || !self.kept.is_empty()
+        self.is_wanted()
+            || !self.open.is_empty()
+            || !self.kept.is_empty()
+            || self.put_back.is_some()
     }
 
     /// Has the line that is needed now (module doc, When there is a host): the one there is, a host
@@ -357,7 +369,7 @@ impl Keeper {
         }
         if self.needs.is_nothing() {
             self.kept.clear();
-            self.is_due = false;
+            self.is_due &= self.put_back.is_some();
             self.nobody("no add-on is on");
         } else {
             // One is on since this moment: its game runs already, or it works without one.
@@ -428,6 +440,9 @@ impl Keeper {
         let Some(there) = self.there.as_mut().filter(|own| own.number == number) else { return };
         there.is_welcome = true;
         tracing::info!("the add-on host is there");
+        if let Some(done) = self.put_back.take() {
+            done();
+        }
         self.pass_on();
         let Some(there) = &self.there else { return };
         for open in self.open.values() {

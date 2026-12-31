@@ -3,8 +3,7 @@
 //! A compiled module is machine code with every right of this process, so only our own compiler's
 //! work is loaded: the shipped add-ons' file from the program folder, where it lies beside the
 //! programs themselves, and for everybody else the file this host had made from `addon.wasm`, in
-//! its own cache. An `addon.cwasm` in a stranger's package is never looked at, nor in an update of
-//! ours: our signature gives it the rights of an add-on and no more.
+//! its own cache. An `addon.cwasm` in a stranger's package is never looked at.
 //!
 //! The cache names a file by the module's digest and the engine, so a new version of an add-on or
 //! of Backspin makes a new file and never writes over one that runs; the add-on's older ones go.
@@ -97,17 +96,17 @@ impl Codes {
     pub(crate) fn load(
         &self,
         kept: &Kept,
-        (id, folder, is_shipped): (&str, &Path, bool),
+        (id, folder, is_ours): (&str, &Path, bool),
     ) -> Result<Code, String> {
         if let Some(code) = kept.get() {
             return Ok(code.clone());
         }
-        let code = self.found(id, folder, is_shipped)?;
+        let code = self.found(id, folder, is_ours)?;
         Ok(kept.get_or_init(|| code).clone())
     }
 
-    fn found(&self, id: &str, folder: &Path, is_shipped: bool) -> Result<Code, String> {
-        if is_shipped {
+    fn found(&self, id: &str, folder: &Path, is_ours: bool) -> Result<Code, String> {
+        if is_ours {
             match self.open(&folder.join(COMPILED_FILE)) {
                 Ok(code) => return Ok(code),
                 Err(error) => tracing::info!("{id} is compiled on this PC: {error}"),
@@ -161,7 +160,7 @@ impl Codes {
 pub(crate) enum Works {
     Module(Instance),
     /// In this process, which a test asks for.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     Native(crate::testing::Native),
 }
 
@@ -172,11 +171,11 @@ impl Works {
         answers: impl Fn(Question) -> Answer + Send + 'static,
     ) -> Result<Self, String> {
         let shared = &run.shared;
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         if let Some(natives) = &shared.native {
             return Ok(Self::Native(natives(&run.package.id, Box::new(answers))));
         }
-        let code = shared.codes.load(&run.code, (&run.package.id, &run.folder, run.is_shipped))?;
+        let code = shared.codes.load(&run.code, (&run.package.id, &run.folder, run.is_ours))?;
         let instance = Instance::new(&shared.codes.engine, &code, shared.limits, answers);
         instance.map(Self::Module).map_err(|error| error.to_string())
     }
@@ -184,7 +183,7 @@ impl Works {
     pub(crate) fn handle(&mut self, message: &ToAddon) -> Result<Vec<FromAddon>, Trap> {
         match self {
             Self::Module(own) => own.handle(message),
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             Self::Native(own) => crate::testing::handle(own, message).map_err(Trap),
         }
     }
@@ -193,7 +192,7 @@ impl Works {
     pub(crate) fn memory(&self) -> usize {
         match self {
             Self::Module(own) => own.memory(),
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             Self::Native(_) => 0,
         }
     }

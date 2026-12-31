@@ -4,9 +4,8 @@
 //! add-ons were programs of their own (before Backspin 2), then uninstalls from the installed copy,
 //! which hands over to a copy in the temp folder (`bsp_setup::handover`). Every step checks the
 //! folder and the Uninstall entry under a registry root of the test's own
-//! (`BSP_SETUP_REGISTRY_ROOT`), a Start menu folder (`BSP_SETUP_START_MENU`) and user data
-//! (`BSP_SETUP_USER_DATA`) of its own, so what is the user's is never touched. Nothing it starts
-//! opens a window.
+//! (`BSP_SETUP_REGISTRY_ROOT`) and a Start menu folder of its own (`BSP_SETUP_START_MENU`), so the
+//! user's entries are never touched. Nothing it starts opens a window.
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
 use std::io::Write;
@@ -21,7 +20,6 @@ use bsp_setup::layout::{RUN_VALUE, SETUP_EXE};
 use bsp_setup::payload::tar::Builder;
 use bsp_setup::platform::System;
 use bsp_setup::registry::Value;
-use bsp_signed::testing::sign;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
@@ -91,7 +89,6 @@ impl World {
             .current_dir(&self.root)
             .env("BSP_SETUP_REGISTRY_ROOT", &self.registry_root)
             .env("BSP_SETUP_START_MENU", self.root.join("start"))
-            .env("BSP_SETUP_USER_DATA", self.root.join("data"))
             .output()
             .expect("the setup starts");
         let said = String::from_utf8_lossy(&output.stderr);
@@ -158,25 +155,10 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     assert_eq!(world.entry("UninstallString"), Some(uninstall));
     assert!(world.root.join(r"start\Backspin.lnk").is_file(), "no Start menu shortcut");
 
-    // Both were updated since, and a stranger's add-on has the name of one that is not installed.
-    let user = world.root.join(r"data\local\addons");
-    for id in ["alpha", "beta", "network-share"] {
-        put(&user.join(id).join("addon.json"), &manifest(id, true));
-    }
-    for updated in ["alpha", "beta"] {
-        sign(&user.join(updated));
-    }
-    // The host was ended while a newer one of beta was about to take the place of its update.
-    let aside = world.root.join(r"data\local\addons.new\0\before~");
-    std::fs::create_dir_all(&aside).unwrap();
-    std::fs::rename(user.join("beta"), aside.join("beta")).unwrap();
-
     // The downloaded setup again, without a folder: it finds the install by its entry.
     world.run(&setup, &["--addons", "alpha", "--quiet"]);
-    assert_files(&user, &[r"alpha\addon.json", r"network-share\addon.json"], &["beta"]);
     assert_files(&dir, &["Backspin.exe", alpha], &[beta, r"addons2\beta"]);
     assert_files(&dir, &[game], &[]);
-    assert!(!world.root.join(r"data\local\addons.new").exists(), "beta would come back");
 
     // An update of an install from before Backspin 2: its share stays installed, as the add-on that
     // came after it; what was uninstalled there stays away, and the old folders go. An add-on of

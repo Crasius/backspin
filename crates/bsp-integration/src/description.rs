@@ -155,7 +155,7 @@ impl Description {
         &self.id
     }
 
-    /// What is wrong with it, a sentence for each; `is_ours` when its package is (module
+    /// What is wrong with it, a sentence for each; `is_ours` when it came with Backspin (module
     /// doc).
     pub fn problems(&self, is_ours: bool) -> Vec<String> {
         let mut problems = Vec::new();

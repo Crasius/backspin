@@ -68,9 +68,7 @@
       "needed_by": "Needed by"
     },
     "reason": "{name}, {why}.",
-    "reason_missing": "{name}, {why}. It is not installed.",
-    "is_not_there": "That is not on this PC yet. Backspin may have it: look for updates first.",
-    "is_loaded": "Backspin loads {other} {version} first ({size}) and then asks again."
+    "reason_missing": "{name}, {why}. It is not installed."
   },
   "stream": {
     "no_answer": "{name} did not answer.",
@@ -567,30 +565,14 @@
     "failed": "{name} was not uninstalled: {error}",
     "stays_without_setup": "Its settings stay on this PC."
   },
-  "updates": {
-    "look": "Look for updates",
-    "looking": "Looking…",
+  "arrivals": {
     "from_file": "Install from a file",
-    "title": "New versions",
-    "all": "Update all",
-    "none": "All add-ons are up to date",
-    "again": "Try again",
-    "update": "Update",
-    "install": "Install",
-    "named": "{action}: {name}",
-    "done": "Updated",
-    "loading": "Loading {name}",
-    "versions": "{before} → {version}",
-    "stops": "{count, plural, one {{names} does not work with {version} and would rest then.} other {{count} add-ons do not work with {version} and would rest then: {names}.}}",
-    "left_out": "\"Update all\" leaves this one out.",
-    "lacks": "It would rest: it needs {name} {from}, which is not there yet.",
-    "is_open": "Its page that is open starts anew.",
     "installed": "{name} {version} is installed.",
     "ask": "Install {name} {version}?",
     "ask_update": "Update {name} to {version}?",
+    "update": "Update",
+    "install": "Install",
     "wants_more": "It wants to do more than version {before}:",
-    "wants": "It is switched on and wants to do this:",
-    "back": "Back to {version}",
-    "back_tip": "The version that came with Backspin"
+    "wants": "It is switched on and wants to do this:"
   }
 }

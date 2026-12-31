@@ -52,16 +52,11 @@ pub fn is_id(id: &str) -> bool {
     let is_word = |word: &str| {
         !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     };
-    id.len() <= 48 && id.split('-').all(is_word) && !is_device_name(id) && id != area::OWNER
-}
-
-/// Whether Windows opens a device for `name` in every folder, `CON` or `com1`: a file's name up to its
-/// first dot, compared without case.
-pub fn is_device_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let numbered = name.strip_prefix("com").or_else(|| name.strip_prefix("lpt"));
-    matches!(&*name, "con" | "prn" | "aux" | "nul")
-        || numbered.is_some_and(|own| own.len() == 1 && own.bytes().all(|own| own.is_ascii_digit()))
+    let is_device = matches!(id, "con" | "prn" | "aux" | "nul")
+        || id.len() == 4
+            && (id.starts_with("com") || id.starts_with("lpt"))
+            && id.ends_with(|c: char| c.is_ascii_digit());
+    id.len() <= 48 && id.split('-').all(is_word) && !is_device && id != area::OWNER
 }
 
 /// `addon.json`.

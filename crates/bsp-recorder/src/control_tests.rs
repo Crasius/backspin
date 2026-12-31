@@ -557,6 +557,17 @@ fn new_rules_of_a_game_that_cannot_be_read_are_told_to_the_apps() {
     harness.stop(|harness| harness.send(&Command::Shutdown));
 }
 
+/// The host put an add-on back after the packages were read.
+#[test]
+fn add_ons_that_were_put_back_are_read_again() {
+    let harness = Harness::start("put-back", 0);
+    let _started = harness.started();
+    harness.queue.push(ControlMsg::AddonsBack).unwrap();
+    let Call::Apply(_) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
+    assert!(harness.desktop.try_iter().any(|call| matches!(call, DesktopCall::Addons)));
+    harness.stop(|harness| harness.send(&Command::Shutdown));
+}
+
 #[test]
 fn an_app_saves_a_clip_queries_the_status_reloads_settings_and_stops_the_recorder() {
     let harness = Harness::start("app", 0);

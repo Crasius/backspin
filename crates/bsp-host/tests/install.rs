@@ -13,12 +13,12 @@ use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use backspin_contract::link::{About, AddonState, Agreed, Condition, FromHost, ToHost, Who};
-use backspin_contract::package::{PACKED, Permission, Wish};
+use backspin_contract::package::{PACKED, Permission, Setup, Wish};
 use backspin_contract::place::Content;
 use backspin_contract::view::Kind;
 use backspin_contract::{Blob, encode};
 use bsp_host::Seams;
-use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
+use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE, SHIPPED_FOLDER};
 use bsp_wasm::{Engine, Limits};
 use support::module::{page, showing};
 use support::{App, Place};
@@ -200,4 +200,38 @@ fn an_add_on_that_cannot_go_stays_as_it_is() {
     let app = place.app(Who::App);
     app.until(|notice| matches!(notice, FromHost::Welcome { .. }).then_some(()));
     assert!(!installed.join(CODE_FILE).exists());
+}
+
+/// The setup brings an add-on back that the user uninstalled in the app: a game is on then, as it was
+/// when it came with Backspin, and what waits for its settings is off.
+#[test]
+fn what_the_setup_brings_back_is_on_where_it_was_on_from_the_start() {
+    let place = Place::new("back-by-setup");
+    let write = |id: &str, enabled_by_default: bool| {
+        let own = place.package(id, &[], Some(Setup { enabled_by_default, ..Setup::default() }));
+        let file = place.programs.join(SHIPPED_FOLDER).join(id).join(PACKAGE_FILE);
+        fs::write(file, serde_json::to_vec(&own).unwrap()).unwrap();
+    };
+    let bring = || {
+        write("a-game", true);
+        write("a-place", false);
+    };
+    bring();
+    let host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("a-place", true);
+    for addon in ["a-game", "a-place"] {
+        app.send(ToHost::Remove { addon: addon.to_owned() });
+    }
+    app.until(|notice| match notice {
+        FromHost::Addons(addons) if addons.is_empty() => Some(()),
+        _ => None,
+    });
+    drop((app, host));
+
+    bring();
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.stands("a-game", |own| own.is_on);
+    app.stands("a-place", |own| !own.is_on);
 }

@@ -26,6 +26,8 @@ pub(crate) struct Project {
     pub(crate) folder: PathBuf,
     /// Its crate; `None` without code.
     pub(crate) code: Option<Code>,
+    /// Cargo's folder for what is built in its workspace; outside one a `target` of its own.
+    pub(crate) target: PathBuf,
     /// The add-ons in reach, itself among them.
     pub(crate) beside: Arc<Names>,
     /// The languages its workspace asks of it, besides English.
@@ -49,10 +51,8 @@ impl Project {
     /// What its author changes: all of its workspace, for what several add-ons share counts too.
     #[cfg(windows)]
     pub(crate) fn watched(&self) -> Watched {
-        match &self.code {
-            Some(code) => Watched { root: code.root.clone(), target: code.target.clone() },
-            None => Watched { root: self.folder.clone(), target: self.folder.join("target") },
-        }
+        let root = self.code.as_ref().map_or(&self.folder, |code| &code.root);
+        Watched { root: root.clone(), target: self.target.clone() }
     }
 
     /// Whether it lies in a folder `examples`: `--all` leaves it out, by its name it is made.
@@ -66,8 +66,6 @@ pub(crate) struct Code {
     pub(crate) manifest: PathBuf,
     /// The folder its workspace lies in.
     pub(crate) root: PathBuf,
-    /// Cargo's folder for what it builds.
-    pub(crate) target: PathBuf,
     /// Itself and the crates it shares code with, for their words.
     pub(crate) homes: Vec<Home>,
 }
@@ -122,26 +120,33 @@ fn list(own: &[Project]) -> String {
 }
 
 pub(crate) fn in_reach(here: &Path) -> Result<Vec<Project>> {
-    // A folder that is a package already, on its own.
-    if let Some(folder) = here.ancestors().find(|own| own.join(PACKAGE_FILE).is_file())
-        && !folder.join("Cargo.toml").exists()
-    {
-        return Ok(vec![without_code(folder, Vec::new())]);
+    // A folder that is a package already.
+    let whole = here.ancestors().find(|own| own.join(PACKAGE_FILE).is_file());
+    let whole = whole.filter(|own| !own.join("Cargo.toml").exists());
+    if here.ancestors().any(|own| own.join("Cargo.toml").is_file()) {
+        return Ok(in_workspace(&metadata(here)?, whole));
     }
-    if !here.ancestors().any(|own| own.join("Cargo.toml").is_file()) {
-        return Ok(Vec::new());
+    let alone = whole.map(|own| without_code(own, Vec::new(), own.join("target")));
+    Ok(alone.into_iter().collect())
+}
+
+/// The add-ons of the workspace cargo tells `about`, where we stand in the package `whole` or in none.
+fn in_workspace(about: &Value, whole: Option<&Path>) -> Vec<Project> {
+    let root = PathBuf::from(text(about, "workspace_root"));
+    let target = PathBuf::from(text(about, "target_directory"));
+    // Beside the crates it is one of the workspace's add-ons.
+    if let Some(own) = whole.filter(|own| own.parent() != Some(&*root)) {
+        return vec![without_code(own, Vec::new(), target)];
     }
-    let about = metadata(here)?;
-    let root = PathBuf::from(text(&about, "workspace_root"));
     let mut own = Vec::new();
     let members = about["workspace_members"].as_array().cloned().unwrap_or_default();
     let packages = about["packages"].as_array().into_iter().flatten();
     for package in packages.filter(|own| members.contains(&own["id"])) {
-        own.extend(with_code(package, &about));
+        own.extend(with_code(package, about));
     }
     for folder in std::fs::read_dir(&root).into_iter().flatten().flatten().map(|own| own.path()) {
         if folder.join(PACKAGE_FILE).is_file() && !folder.join("Cargo.toml").exists() {
-            own.push(without_code(&folder, languages(&about)));
+            own.push(without_code(&folder, languages(about), target.clone()));
         }
     }
     own.sort_by(|a, b| a.package.id.cmp(&b.package.id));
@@ -150,7 +155,7 @@ pub(crate) fn in_reach(here: &Path) -> Result<Vec<Project>> {
     for own in &mut own {
         own.beside = Arc::clone(&names);
     }
-    Ok(own)
+    own
 }
 
 #[expect(clippy::disallowed_methods, reason = "a tool in a terminal has nothing else to do")]
@@ -213,9 +218,9 @@ fn with_code(package: &Value, about: &Value) -> Option<Project> {
     let root = PathBuf::from(text(about, "workspace_root"));
     let target = PathBuf::from(text(about, "target_directory"));
     let homes = homes(&package.id, about);
-    let code = Some(Code { manifest, root, target, homes });
+    let code = Some(Code { manifest, root, homes });
     let (beside, languages) = (Arc::default(), languages(about));
-    Some(Project { package, folder, code, beside, languages, fault })
+    Some(Project { package, folder, code, target, beside, languages, fault })
 }
 
 /// The crate `name` of the workspace and every crate it is built from that brings words.
@@ -271,7 +276,7 @@ fn edits(a: &str, b: &str) -> usize {
 }
 
 /// A package without code is written by hand; the contract is the tool's to say.
-fn without_code(folder: &Path, languages: Vec<String>) -> Project {
+fn without_code(folder: &Path, languages: Vec<String>, target: PathBuf) -> Project {
     let file = folder.join(PACKAGE_FILE);
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
     let (package, fault) = match by_hand(&file) {
@@ -282,7 +287,7 @@ fn without_code(folder: &Path, languages: Vec<String>) -> Project {
     let fault = fault.map(|fault| format!("{}: {fault}", file.display()));
     let package = Package { id: name.into(), contract: CONTRACT, has_code: false, ..package };
     let (folder, beside) = (folder.to_owned(), Arc::default());
-    Project { package, folder, code: None, beside, languages, fault }
+    Project { package, folder, code: None, target, beside, languages, fault }
 }
 
 fn by_hand(file: &Path) -> Result<Package> {
@@ -302,5 +307,26 @@ mod tests {
     fn an_unknown_icon_is_told_with_the_ones_near_it() {
         assert_eq!(near("trofy")[0], "trophy");
         assert!(near("arrow-dwn").contains(&"arrow_down"));
+    }
+
+    /// What the tool makes of a package lies with what cargo builds, never in the author's own files:
+    /// also when they stand in the folder of a package without code.
+    #[cfg(windows)]
+    #[test]
+    fn a_package_without_code_is_made_where_its_workspace_builds() {
+        let place = bsp_model::scratch::Folder::new("backspin-tool-target");
+        let (theme, inside) = (place.join("dusk"), place.join("dusk").join("pictures"));
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(theme.join(PACKAGE_FILE), r#"{ "id": "dusk", "name": "Dusk" }"#).unwrap();
+        let alone = in_reach(&inside).unwrap();
+        assert_eq!(alone[0].target, theme.join("target"), "there is no workspace");
+
+        // Beside the crates of a workspace, and further inside one.
+        for root in [&*place, place.parent().unwrap()] {
+            let target = root.join("target");
+            let about = serde_json::json!({ "workspace_root": root, "target_directory": target });
+            let own = in_workspace(&about, Some(&theme));
+            assert_eq!((own.len(), &*own[0].package.id, &own[0].target), (1, "dusk", &target));
+        }
     }
 }

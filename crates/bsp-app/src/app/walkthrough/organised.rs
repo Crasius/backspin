@@ -88,7 +88,13 @@ pub fn host_with(
     more: impl FnOnce(Stage) -> Stage + 'static,
 ) -> HostParts {
     let line = move |wake| -> Box<dyn Line> { line_of(more(filed(paths, now)), beside, wake) };
-    HostParts { line: Box::new(line), kept: Box::new(kept::Nothing), starts: true, programs: None }
+    HostParts {
+        line: Box::new(line),
+        kept: Box::new(kept::Nothing),
+        starts: true,
+        programs: None,
+        setup: None,
+    }
 }
 
 /// The app's line to the add-ons on `stage`, which lists those `beside` them too.
@@ -104,7 +110,7 @@ fn filed(paths: AppPaths, now: WallTime) -> Stage {
 
 /// The add-on for collections and tags at work beside a made-up host, whose own add-ons stay as the test made them.
 pub fn beside(theirs: HostParts, paths: AppPaths, now: WallTime) -> HostParts {
-    let HostParts { line: other, kept, starts, programs } = theirs;
+    let HostParts { line: other, kept, starts, programs, setup } = theirs;
     let line = move |wake: Wake| -> Box<dyn Line> {
         let (stage, beside) = (filed(paths, now), Beside::default());
         let own = Box::new(Staged { stage, beside, wake: Arc::clone(&wake) });
@@ -112,7 +118,7 @@ pub fn beside(theirs: HostParts, paths: AppPaths, now: WallTime) -> HostParts {
         let (own_ids, lists) = (RefCell::default(), RefCell::default());
         Box::new(Both { own, theirs, own_ids, lists, has_heard_them: Cell::new(false) })
     };
-    HostParts { line: Box::new(line), kept, starts, programs }
+    HostParts { line: Box::new(line), kept, starts, programs, setup }
 }
 
 /// Two hosts as one line: what is about the add-on goes to its own, everything else to the other.

@@ -24,14 +24,7 @@
     "details": "Detalles de {name}",
     "uninstall": "Desinstalar",
     "title": "Add-ons",
-    "groups": {
-      "games": "Juegos",
-      "overlays": "Overlays",
-      "storages": "Almacenamiento",
-      "library": "Biblioteca",
-      "more": "Más"
-    },
-    "none": "No hay add-ons instalados. Cada add-on es una carpeta propia dentro de la carpeta addons, junto a Backspin.",
+    "none": "No hay add-ons instalados.",
     "version": "Versión {version}",
     "version_by": "Versión {version} de {author}",
     "by": "De {author}.",
@@ -561,13 +554,14 @@
   },
   "uninstall": {
     "title": "¿Desinstalar {name}?",
-    "only_there": "{count, plural, one {{count} clip está solo ahí. Se queda ahí, pero Backspin no puede reproducirlo sin el add-on.} many {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.} other {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.}}",
     "stays": "Sus ajustes se quedan en esta PC. Puedes volver a agregarlo con el instalador de Backspin.",
     "done": "{name} se desinstaló.",
     "failed": "{name} no se desinstaló: {error}",
     "stays_without_setup": "Sus ajustes se quedan en esta PC."
   },
   "arrivals": {
+    "add_or_remove": "Añadir o quitar",
+    "no_setup": "El instalador no se abrió: {error}",
     "from_file": "Instalar desde un archivo",
     "installed": "{name} {version} está instalado.",
     "ask": "¿Instalar {name} {version}?",

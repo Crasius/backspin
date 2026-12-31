@@ -11,6 +11,7 @@
 use backspin_contract::link::ToHost;
 use bsp_i18n::t;
 use bsp_store::library::view::storage_by_target;
+use bsp_store::packages::groups::only_there as only_copies;
 use bsp_store::packages::name_in_sidecars;
 use egui::{Context, Id};
 use ui_theme::toasts::{ToastAction, WaysOut};
@@ -65,10 +66,11 @@ pub fn ask(app: &mut App, id: &str) {
         .filter(|place| place.addon.as_str() == there)
         .map(|place| place.only_there.count)
         .sum();
-    let alone = (only_there > 0).then(|| t!("uninstall.only_there", count = only_there));
+    let alone = (only_there > 0).then(|| only_copies(only_there));
     // The setup has only what came with Backspin.
+    let comes_back = addon.is_ours && app.host.setup.is_some();
     let stays =
-        if addon.is_ours { t!("uninstall.stays") } else { t!("uninstall.stays_without_setup") };
+        if comes_back { t!("uninstall.stays") } else { t!("uninstall.stays_without_setup") };
     let rests = others::rest_without(&addons, id);
     let lines = alone.into_iter().chain(rests).chain([stays.to_owned()]).collect();
     let (id, name) = (id.to_owned(), addon.package.name.clone());

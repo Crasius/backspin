@@ -192,10 +192,9 @@ pub(crate) fn gone(before: &Setup, now: &Setup) -> Vec<String> {
     lines.collect()
 }
 
-/// `target/packages`, or the folder itself for a package without code.
+/// Where a package goes when the author names no folder.
 fn beside(own: &Project) -> PathBuf {
-    let target = own.code.as_ref().map(|code| code.target.clone());
-    target.unwrap_or_else(|| own.folder.join("target")).join("packages")
+    own.target.join("packages")
 }
 
 /// A package before it is written.

@@ -56,8 +56,10 @@
     "apply": "Übernehmen",
     "install": "Installieren",
     "uninstall": "Deinstallieren",
-    "what": "Was installiert wird",
-    "base": "Der Recorder und die App. Immer dabei."
+    "counting": "Es wird nach Clips gesucht, die nur dort liegen…",
+    "some": "{on} von {all}",
+    "remove": "{name} weglassen?",
+    "remove_yes": "Weglassen"
   },
   "uninstall": {
     "title": "Backspin deinstallieren?",

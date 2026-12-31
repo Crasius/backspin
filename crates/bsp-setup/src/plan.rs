@@ -1,10 +1,14 @@
 //! What a run changes, as plain data: the base is always placed (the setup's version
 //! replaces what is there), every add-on the user wants that the payload carries is placed, an
-//! installed add-on the user no longer wants is removed, and an installed add-on this payload
-//! does not carry stays as it is when wanted.
+//! installed add-on the user no longer wants is removed, and an installed storage this payload
+//! does not carry stays as it is when wanted, for clips lie there. Every other add-on this version
+//! lacks goes ([`left_over`]).
 //!
-//! The add-ons that are part of Backspin (`crate::payload`) are no choice: they are always placed,
-//! and one this version lacks goes ([`left_over`]).
+//! **Which add-ons the user wants until they say so** ([`usual`]). The first install has all of them; a
+//! storage is off there until it is set up. An update keeps what is installed and adds what is new. One
+//! that a setup offered before and that is not there was left out or uninstalled, so it stays away; the
+//! Uninstall entry keeps which ones were offered (`crate::registry`). Before 0.8.0 nothing did, and the
+//! storages alone were a choice.
 //!
 //! Before Backspin 2 each add-on was a program of its own in `addons\<id>\`. One that is installed
 //! there counts as its successor being installed ([`package_of`]), so an update keeps the user's
@@ -22,10 +26,10 @@ use std::path::{Path, PathBuf};
 
 use backspin_contract::package::{PACKAGE_FILE, is_id};
 use bsp_i18n::t;
-use bsp_store::packages;
+use bsp_store::packages::{self, groups::Group};
 
 use crate::layout::{ADDONS_DIR, OLD_ADDONS_DIR, RETIRED_DIR, SETUP_EXE, STAGING_DIR};
-use crate::payload::Contents;
+use crate::payload::{AddonPackage, Contents};
 
 /// What says that an add-on from before Backspin 2 was uninstalled in the app.
 const OLD_UNINSTALLED: &str = "addon.json.uninstalled";
@@ -85,14 +89,35 @@ pub fn package_of(id: &str) -> String {
     packages::with_name_in_sidecars(id).to_owned()
 }
 
-/// The add-ons the user picked that are installed in `dir`, those from before Backspin 2 among them
-/// (module doc).
-pub fn installed_addons(dir: &Path) -> io::Result<BTreeSet<String>> {
+/// The add-ons a run ends with where nobody picked any (module doc): `installed` are the ones that are
+/// there, none for a first install, and `offered` what setups offered before.
+pub fn usual(
+    contents: &Contents,
+    installed: Option<&BTreeSet<String>>,
+    offered: Option<&BTreeSet<String>>,
+) -> BTreeSet<String> {
+    let Some(installed) = installed else { return contents.addons.keys().cloned().collect() };
+    let was_offered = |own: &&AddonPackage| match offered {
+        Some(offered) => offered.contains(&own.id),
+        None => own.group == Group::Storages,
+    };
+    let new = contents.addons.values().filter(|own| !was_offered(own)).map(|own| own.id.clone());
+    installed.iter().cloned().chain(new).collect()
+}
+
+/// The add-ons installed in `dir` that a run may keep (module doc): those of `contents`, the storages,
+/// and those from before Backspin 2.
+pub fn installed_addons(dir: &Path, contents: &Contents) -> io::Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     let own = dir.join(ADDONS_DIR);
     for id in folders(&own)?.into_iter().filter(|id| is_id(id)) {
-        let found = packages::described(&own.join(&id));
-        if found.is_some_and(|read| read.is_ok_and(|package| package.setup.is_storage())) {
+        let folder = own.join(&id);
+        let is_storage = || {
+            packages::described(&folder)
+                .is_some_and(|read| read.is_ok_and(|package| package.setup.is_storage()))
+        };
+        let is_ours = contents.addons.contains_key(&id) && folder.join(PACKAGE_FILE).is_file();
+        if is_ours || is_storage() {
             ids.insert(id);
         }
     }
@@ -103,10 +128,8 @@ pub fn installed_addons(dir: &Path) -> io::Result<BTreeSet<String>> {
 }
 
 /// The add-ons' folders in `dir` that `plan` neither places nor keeps, relative to `dir`.
-pub fn left_over(contents: &Contents, plan: &Plan) -> io::Result<Vec<PathBuf>> {
-    let stays = |id: &String| {
-        contents.always.contains(id) || plan.place.contains(id) || plan.keep.contains(id)
-    };
+pub fn left_over(plan: &Plan) -> io::Result<Vec<PathBuf>> {
+    let stays = |id: &String| plan.place.contains(id) || plan.keep.contains(id);
     let found = folders(&plan.dir.join(ADDONS_DIR))?;
     Ok(found.iter().filter(|id| !stays(id)).map(|id| Path::new(ADDONS_DIR).join(id)).collect())
 }
@@ -152,7 +175,6 @@ pub fn check_folder(dir: &Path) -> Result<(), Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::payload::AddonPackage;
 
     fn contents(ids: &[&str]) -> Contents {
         let addons = ids
@@ -162,6 +184,7 @@ mod tests {
                     id: (*id).to_owned(),
                     name: (*id).to_owned(),
                     line: String::new(),
+                    group: if id.starts_with("nas") { Group::Storages } else { Group::Games },
                     version: "1".to_owned(),
                     bytes: 1,
                 };
@@ -169,7 +192,7 @@ mod tests {
             })
             .collect();
         let base = vec!["Backspin.exe".into()];
-        Contents { base, base_bytes: 1, addons, ..Contents::default() }
+        Contents { base, base_bytes: 1, addons }
     }
 
     fn set(ids: &[&str]) -> BTreeSet<String> {
@@ -183,6 +206,19 @@ mod tests {
         let plan = plan.unwrap();
         assert_eq!(plan.place, vec!["b".to_owned(), "c".to_owned()]);
         assert_eq!(plan.remove, vec!["a".to_owned()]);
+    }
+
+    #[test]
+    fn an_update_keeps_the_users_choice_and_adds_what_no_setup_offered_before() {
+        let holds = contents(&["cs2", "kovaaks", "nas", "nas-two", "new"]);
+        assert_eq!(usual(&holds, None, None).len(), 5, "a first install has all of them");
+        // Before 0.8.0: a storage that is not there was left out, and nothing else could be.
+        let before = usual(&holds, Some(&set(&["nas"])), None);
+        assert_eq!(before, set(&["cs2", "kovaaks", "nas", "new"]));
+        // Kovaaks was uninstalled, and nas-two never picked.
+        let offered = set(&["cs2", "kovaaks", "nas", "nas-two"]);
+        let after = usual(&holds, Some(&set(&["cs2", "nas", "cloud"])), Some(&offered));
+        assert_eq!(after, set(&["cloud", "cs2", "nas", "new"]), "one this setup lacks stays too");
     }
 
     #[test]

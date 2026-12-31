@@ -15,7 +15,7 @@ pub trait Host: Sync {
     /// The ids of the processes that hold `file` open (a running program holds its own).
     fn holders(&self, file: &Path) -> io::Result<Vec<u32>>;
     /// Asks the process `pid` to close as from its window's close box or the tray's Quit:
-    /// `WM_CLOSE` to its top-level windows, what `taskkill` without `/F` does.
+    /// `WM_CLOSE` to each of its top-level windows.
     fn ask_to_close(&self, pid: u32) -> io::Result<()>;
     /// Ends every process that still holds one of `files`.
     fn end(&self, files: &[&Path]) -> io::Result<()>;

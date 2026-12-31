@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 /// The setup's file name, in the download and in the install folder.
-pub const SETUP_EXE: &str = "Backspin Setup.exe";
+pub const SETUP_EXE: &str = bsp_model::exe::SETUP;
 /// The add-ons' folder inside the install folder.
 pub const ADDONS_DIR: &str = bsp_store::packages::SHIPPED_FOLDER;
 /// Where the add-ons lay before Backspin 2 (`crate::plan`).

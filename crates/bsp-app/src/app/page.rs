@@ -255,7 +255,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
 /// The Add-ons page.
 fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     app.host.start();
-    let (body, asked) = host::manage::arrivals::head(page, content);
+    let (body, asked) = host::manage::arrivals::head(page, content, app.host.setup.is_some());
     let mut below = page.new_child(UiBuilder::new().max_rect(body));
     let known = app.host.places.addons();
     let shown = known.iter().map(|addon| {

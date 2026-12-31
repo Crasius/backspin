@@ -154,7 +154,7 @@ fn the_viewer_stands_over_the_scrim_with_two_cards_and_the_chevrons_beside_the_c
     let (rig, _) = viewer("viewer-overlay");
     let places = rig.places();
     let around = places.around;
-    assert!(around.is_wide);
+    assert!(around.margins.is_wide);
     assert_eq!(places.aside.y_range(), around.card.y_range());
     assert!(places.aside.top() > around.scrim.top() + 56.0);
     assert!(around.scrim.contains_rect(around.card));

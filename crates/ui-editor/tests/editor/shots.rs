@@ -227,7 +227,7 @@ fn popup(rig: &Rig) -> Option<(String, Rect)> {
 fn overlay_grid(rig: &Rig) {
     let places = rig.places();
     let around = places.around;
-    assert!(around.is_wide);
+    assert!(around.margins.is_wide);
     at(places.aside, (1076.0, 104.0, 348.0, 701.0), "the separate details card");
     assert_eq!(around.card.y_range(), places.aside.y_range());
     let ratio = places.picture.width() / places.picture.height();

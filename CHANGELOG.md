@@ -2,6 +2,15 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.8.2
+
+- **Long dialogs use the whole window.** They scroll only when the window is full.
+- **Stopping an upload works right away,** also when it goes on with one from earlier. A game that starts holds such an upload at once too.
+- **A download keeps what it already has** when another program, such as a virus scanner, uses its file for a moment. The next try goes on from there.
+- **Your own S3 storage can encrypt with a KMS key.** Backspin refused such a bucket before. Now you can set it up, and your clips move into it and out of it.
+- **Backspin tells you when it hangs.** Open it a second time while the first one does not answer, and it says what you can do.
+- **The setup says in plain words what went wrong** and what to do next.
+
 ## v0.8.1
 
 - **One download with everything.** The setup and the portable version bring Backspin Cloud too, so the downloads called "WithCloud" are gone. In the setup you pick it or leave it out, like every other add-on, and it stays off until you sign in. If you used "WithCloud" before, just take the normal download from now on.

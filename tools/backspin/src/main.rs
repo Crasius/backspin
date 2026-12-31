@@ -51,8 +51,9 @@ pub(crate) type Result<T = ()> = std::result::Result<T, String>;
 const HELP: &str = "\
 backspin: make add-ons for Backspin
 
-  backspin new <name> [page|wall|clip|command|theme]
-                                                  a new add-on in a folder of its name
+  backspin new <name> [page|wall|clip|command|theme] [--title \"My title\"]
+                                                  a new add-on in a folder of its name; the title is
+                                                  what the user reads
   backspin dev [name]                             build on every save, in the running Backspin at once
   backspin test [name..]                          run its tests, without Backspin
   backspin preview [name..] [--light]             a window with the views its tests show and the kit's
@@ -98,8 +99,12 @@ fn run(args: &[String]) -> Result {
         "test" => {
             let projects = project::find(&asked.names, asked.all)?;
             // Both are told, so nobody mends the one to hear of the other; what is wrong with the
-            // words last, where it is not lost above what cargo says.
+            // words last, where it is not lost above what cargo says. Code that does not compile says
+            // half of its words, and what the compiler says of it stands last then.
             let tests = build::test(&projects);
+            if tests.as_ref().is_err_and(|error| error == build::NO_BUILD) {
+                return tests;
+            }
             let languages = locales::test(&projects);
             tests.and(languages)
         }

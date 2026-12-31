@@ -14,10 +14,10 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use backspin::test::{InHand, OnIt, Shot, carries, is_called, takes_there};
 use backspin_contract::op::SheetKind;
 use backspin_contract::place::{Content, Contribution, Place};
-use backspin_contract::view::{Button, Gesture, Kind, LiveValue, Node, Spot, State};
+use backspin_contract::view::{Button, Gesture, Kind, LiveValue, Look, Node, On, Spot, State};
 use backspin_contract::{area, decode};
 use bsp_model::settings::Theme;
-use bsp_view::{Drawn, Forced, Pos, applies};
+use bsp_view::{Drawn, Forced, Pos, applies, look};
 use egui::mutex::RwLock;
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use egui_kittest::Harness;
@@ -162,18 +162,21 @@ pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
         each.extend(views.iter().map(|own| (author, folder.as_path(), own)));
     }
     let views = Mutex::new(each.into_iter());
-    let draws = || -> Result {
+    // One that cannot be drawn is told at the end; the others are drawn all the same.
+    let draws = || -> Vec<String> {
+        let mut faults = Vec::new();
         loop {
             let next = views.lock().unwrap_or_else(PoisonError::into_inner).next();
-            let Some((author, folder, own)) = next else { return Ok(()) };
-            pictures((author, own), wanted, (&guests, folder))?;
+            let Some((author, folder, own)) = next else { return faults };
+            faults.extend(pictures((author, own), wanted, (&guests, folder)).err());
         }
     };
-    std::thread::scope(|scope| {
+    let faults: Vec<String> = std::thread::scope(|scope| {
         let all: Vec<_> = (0..AT_ONCE).map(|_| scope.spawn(draws)).collect();
-        let broke = || Err("a picture could not be drawn".to_owned());
-        all.into_iter().try_for_each(|own| own.join().unwrap_or_else(|_| broke()))
-    })
+        let broke = || vec!["a picture could not be drawn; it says above why".to_owned()];
+        all.into_iter().flat_map(|own| own.join().unwrap_or_else(|_| broke())).collect()
+    });
+    if faults.is_empty() { Ok(()) } else { Err(faults.join("\n       ")) }
 }
 
 /// So many pictures are drawn at a time.
@@ -186,11 +189,11 @@ fn pictures(
     (guests, folder): (&[Guest], &Path),
 ) -> Result {
     let View { name, own, node, pose } = view;
-    if let Some(field) = nameless(node) {
-        let at = &field.source;
-        return Err(format!(
-            "{name}: a screen reader has no name for the field at {at}: `.named(..)`"
-        ));
+    let mut lacks = Vec::new();
+    nameless(node, &mut lacks);
+    if !lacks.is_empty() {
+        let lacks = lacks.join(" and ");
+        return Err(format!("{name}: a screen reader has no name for {lacks}: `.named(\"..\")`"));
     }
     let light = if wanted.is_light { LIGHT } else { "" };
     let given = pose.size.map(|size| size + around(&own.place) + PANEL);
@@ -218,19 +221,41 @@ fn pictures(
     Ok(())
 }
 
-/// The first field that nobody can call by a name; the harness ends at one, without a word on which.
-fn nameless(node: &Node) -> Option<&Node> {
-    let is_it = match &node.kind {
+/// What the user types into or clicks and nobody can call by a name; the harness ends at one, without a word
+/// on which.
+fn nameless(node: &Node, all: &mut Vec<String>) {
+    let is_field = match &node.kind {
         Kind::Field { placeholder: own, .. }
         | Kind::Finder { placeholder: own, .. }
         | Kind::Tokens { placeholder: own, .. }
         | Kind::Secret { placeholder: own, .. } => own.is_empty() && node.look.said().is_empty(),
         Kind::Number { .. } | Kind::Rate { .. } | Kind::Hour(_) => node.look.said().is_empty(),
         // Its label is the name of what stands in it.
-        Kind::Setting { .. } => return None,
+        Kind::Setting { .. } => return,
         _ => false,
     };
-    if is_it { Some(node) } else { node.children.iter().find_map(nameless) }
+    let hears_click = |own: &Look| own.hands.iter().any(|own| is_click(&own.what));
+    let is_clicked = node.action(On::Click).is_some() || hears_click(&node.look);
+    let at = &node.source;
+    if is_field {
+        all.push(format!("the field at {at}"));
+    } else if is_clicked && look::name_of(node).is_empty() {
+        all.push(format!("what is clicked at {at}"));
+    }
+    if let Kind::Drawing(own) = &node.kind {
+        own.each_part(&mut |part| {
+            let is_clicked =
+                part.on.iter().any(|own| own.on == On::Click) || hears_click(&part.look);
+            if is_clicked && part.look.said().is_empty() {
+                all.push(format!("the area `{}` of the drawing at {at}", part.key));
+            }
+        });
+    }
+    node.children.iter().for_each(|own| nameless(own, all));
+}
+
+const fn is_click(what: &Gesture) -> bool {
+    matches!(what, Gesture::Click(_) | Gesture::Single(_) | Gesture::Double(_))
 }
 
 /// The room a view has in a window of common size: all of it for a page, for a dialog and a stage with

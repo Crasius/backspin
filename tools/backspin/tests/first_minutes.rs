@@ -89,7 +89,7 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
     assert!(said.contains(r#"with `.id("command-look-back")`"#), "{said}");
     // The other one is in no project of its author and not on this PC.
     assert!(said.contains("  with  my-wall 1.0, to show the day around it"), "{said}");
-    assert!(said.contains("nobody here knows what `my-wall` is called"), "{said}");
+    assert!(said.contains("`cargo backspin pack my-command my-wall`"), "{said}");
     backspin(&here, &["new", "my-colors", "theme"]);
     backspin(&here.join("my-colors"), &["pack", "--to", "packed"]);
     assert_eq!(inside(&here.join("my-colors/packed/my-colors-0.1.0.bspaddon")), ["addon.json"]);

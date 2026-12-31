@@ -115,6 +115,8 @@ fn write_file(own: &Project, made: &Made, to: Option<&Path>) -> Result {
         .and_then(|()| fs::write(&file, sealed(&folder)?))
         .map_err(|error| format!("{}: {error}", file.display()))?;
     say(made.told(Some(&file)));
+    let bytes = fs::metadata(&file).map_or(0, |own| own.len());
+    say(format!("  size  {} KB to download", bytes.div_ceil(1024)));
     before.iter().flat_map(|before| gone(before, &made.package.setup)).for_each(say);
     Ok(())
 }
@@ -319,10 +321,9 @@ impl Made {
     /// What the author reads: the size, whom it needs, what it adds and what it may.
     fn told(&self, to: Option<&Path>) -> String {
         let own = &self.package;
-        let size = self
-            .module
-            .as_ref()
-            .map_or("no code".to_owned(), |wasm| format!("{} KB", wasm.len().div_ceil(1024)));
+        let size = self.module.as_ref().map_or("no code".to_owned(), |wasm| {
+            format!("{} KB of code", wasm.len().div_ceil(1024))
+        });
         let adds = adds(&own.setup).into_iter().map(|line| format!("  adds  {line}"));
         let wishes = own.setup.permissions.iter();
         let may = wishes.map(|wish| format!("  may   {}, {}", may(&wish.permission), wish.reason));

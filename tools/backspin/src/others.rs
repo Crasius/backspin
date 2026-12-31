@@ -47,7 +47,7 @@ pub(crate) fn told(setup: &Setup) -> Vec<String> {
 /// A line for each other add-on it stands with and does not name, and for each it names whose name
 /// nobody here knows.
 pub(crate) fn hints(own: &Package) -> Vec<String> {
-    let setup = &own.setup;
+    let (id, setup) = (&own.id, &own.setup);
     let places = setup.contributions.iter().filter_map(|own| {
         let (addon, name, verb) = place_of_another(&own.place)?;
         Some((addon, format!("`{}` {verb} {name}", own.id)))
@@ -66,9 +66,9 @@ pub(crate) fn hints(own: &Package) -> Vec<String> {
     });
     let nameless = setup.others().filter(|own| own.name.is_empty()).map(|own| {
         format!(
-            "  look  nobody here knows what `{0}` is called, so a user without it reads `{0}`. Have it \
-             on this PC when you pack",
-            own.addon
+            "  look  the name of the add-on `{0}` is not known here, so a user without it reads `{0}`. \
+             Install it in the Backspin of this PC, or name it with yours: `cargo backspin pack {1} {0}`",
+            own.addon, id
         )
     });
     unsaid.chain(nameless).collect()

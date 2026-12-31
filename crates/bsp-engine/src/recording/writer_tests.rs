@@ -338,7 +338,7 @@ fn a_recording_whose_clips_folder_cannot_be_made_fails_at_its_start_and_names_th
     assert!(error.ends_with("Connect its drive or choose another folder."), "{error}");
     assert_eq!(outcome.cut_short, None, "it never ran, so it was not cut short");
     assert!(!paths.fallback_clips_dir().exists(), "a recording never goes to the fallback folder");
-    assert!(!paths.recording_state_file().exists());
+    assert_eq!(state::on_record(paths.local_dir()).unwrap(), [] as [std::path::PathBuf; 0]);
     std::fs::remove_dir_all(root).unwrap();
 }
 

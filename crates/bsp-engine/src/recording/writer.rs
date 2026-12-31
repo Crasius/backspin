@@ -272,7 +272,7 @@ fn open_file(
     // The video lies there from here on, which holds the name.
     drop(name);
     let under_way = UnderWay { video_path: path.clone(), sidecar: sidecar.clone() };
-    state::begin(&paths.recording_state_file(), &under_way);
+    state::begin(&paths.recording_state_file(sidecar.id), &under_way);
     let timelines = vec![TrackTimeline::new(origin); specs.len()];
     let input = None;
     Ok(Open {
@@ -399,12 +399,12 @@ fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
         }
         Err(error) => {
             tracing::error!("the recording did not finish cleanly, reading it back: {error}");
-            state::finish_from_probe(&parts.library, &path, sidecar)
+            state::finish_from_probe(&parts.library, &path, sidecar).map_err(|e| e.to_string())
         }
     };
     parts.library.rest();
-    if entry.is_ok() {
-        state::over(&parts.library.paths().recording_state_file(), &path);
+    if let Ok(entry) = &entry {
+        state::over(&parts.library.paths().recording_state_file(entry.id));
     }
     entry
 }

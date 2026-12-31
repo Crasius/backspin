@@ -27,8 +27,8 @@ pub(crate) struct Films {
     within: Vec<(TextureId, Slot<ID3D11ShaderResourceView>)>,
     /// The page has a film that has no picture yet.
     pub(crate) lacks_one: bool,
-    /// What each part that moves by itself covers now, in the page's order; none for one that shows nothing.
-    pub(crate) moving: Vec<Option<RECT>>,
+    /// What the parts that move by themselves cover now, if they show anything.
+    pub(crate) moving: Option<RECT>,
 }
 
 /// Whether what `call` painted may change without the page.
@@ -58,14 +58,15 @@ impl Films {
             } else if let Some(live) = call.callback.downcast_ref::<Live>() {
                 let clip = call.rect.intersect(job.clip_rect);
                 let drawn = live.drawn(clip, canvas.pixels_per_point);
-                films.moving.push(covered(&drawn, canvas));
+                films.moves_at(covered(&drawn, canvas));
                 Call::Live(drawn)
             } else if let Some(over) = call.callback.downcast_ref::<over::Call>() {
                 // One without a picture is not missed: its time may not have come.
                 let area = canvas.area(call.rect.intersect(job.clip_rect));
-                let view = area.and_then(|_| over.view(card));
-                films.moving.push(area.filter(|_| view.is_some()));
-                films.within.extend(view);
+                if let Some(view) = area.and_then(|_| over.view(card)) {
+                    films.within.push(view);
+                    films.moves_at(area);
+                }
                 Call::Nothing
             } else {
                 tracing::warn!("a paint callback this painter does not know");
@@ -74,6 +75,11 @@ impl Films {
             films.calls.push(drawn);
         }
         films
+    }
+
+    /// Something at `area` moves by itself.
+    fn moves_at(&mut self, area: Option<RECT>) {
+        self.moving = area.map(|own| canvas::around(self.moving, own)).or(self.moving);
     }
 
     /// Takes a film whose whole picture and shown part have `place`, if anything of it shows.
@@ -90,7 +96,7 @@ impl Films {
             }
             Some(Showing::Within { view, card: own }) if own.device == card.device => {
                 self.within.push((film.id(), view));
-                self.moving.push(Some(place.1));
+                self.moves_at(Some(place.1));
             }
             // A view of another device cannot be drawn with; the player follows the window's.
             Some(Showing::Within { .. }) | None => self.lacks_one = true,
@@ -188,8 +194,7 @@ pub(crate) mod tests {
         let (jobs, mut letters) = jobs(film, at);
         letters.clear();
         let films = Films::of(&Card::of(gpu), CANVAS, &jobs);
-        let [area] = films.moving[..] else { return None };
-        area.map(|area| [area.left, area.top, area.right, area.bottom])
+        films.moving.map(|area| [area.left, area.top, area.right, area.bottom])
     }
 
     #[test]

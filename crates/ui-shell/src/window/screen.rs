@@ -3,9 +3,11 @@
 //!
 //! **The last frame once more** ([`Screen::draw`] of the same [`Drawn`]) draws only where its moving parts
 //! are or were since the page was drawn (`crate::live`), once both buffers of the chain hold the page: the
-//! first time after a page the other buffer still has the page before. Each part has an area of its own: a
-//! clip that plays has the playhead below it, up to 35 times a second, and the layers of add-ons in its
-//! corners, up to once for each of its pictures.
+//! first time after a page the other buffer still has the page before. A clip that plays has the playhead
+//! below it, up to 35 times a second, and the layers of add-ons on it, up to once for each of its pictures.
+//! All of them share one area. One for each was dearer: at 144 pictures a second the app took 132 to 138 ms
+//! a second with them and 114 to 119 with one, as every area is another round of calls to the card and
+//! another region for the desktop.
 //!
 //! **What the desktop took is what is there** ([`Screen::show`]). Its tree changes after it took the
 //! interface's frame, never before: the new chain, the films that come, go or move below, and with them
@@ -25,7 +27,7 @@ use bsp_gpu::GpuDevice;
 use windows::Win32::Foundation::{HWND, RECT};
 
 use super::page::Drawn;
-use crate::canvas::{Canvas, apart, around};
+use crate::canvas::{Canvas, around};
 use crate::error::DrawError;
 use crate::film;
 use crate::films::Films;
@@ -93,31 +95,14 @@ pub(crate) struct Screen {
     lacks_film: bool,
     /// How many of the chain's buffers hold the page drawn last, its moving parts wherever they were.
     copies: u32,
-    /// Where its moving parts were since then.
-    moved: Moved,
+    /// Where its moving parts were since then: either buffer may still have them there.
+    moved: Option<RECT>,
     /// What the frame drawn last differs in from the one before it; none for all of it.
-    areas: Option<Vec<RECT>>,
+    area: Option<RECT>,
     /// How the frame drawn last was to be shown, which the desktop did not take.
     refused: Option<When>,
     /// What the desktop has.
     tree: Tree,
-}
-
-/// Where each moving part of a page was since that was drawn, in the page's order: any buffer of the chain
-/// may still have it there.
-#[derive(Default)]
-struct Moved(Vec<Option<RECT>>);
-
-impl Moved {
-    /// The parts are at `moving` now: all that has to be drawn anew, in areas that share no pixel.
-    fn with(&mut self, moving: &[Option<RECT>]) -> Vec<RECT> {
-        // The same page has the same parts.
-        self.0.resize(moving.len(), None);
-        for (all, own) in self.0.iter_mut().zip(moving) {
-            *all = own.map(|own| around(*all, own)).or(*all);
-        }
-        apart(self.0.iter().copied().flatten())
-    }
 }
 
 /// The largest side of a picture (Direct3D 11's own limit for feature level 11,
@@ -140,8 +125,8 @@ impl Screen {
             films: Vec::new(),
             lacks_film: false,
             copies: 0,
-            moved: Moved::default(),
-            areas: None,
+            moved: None,
+            area: None,
             refused: None,
             tree,
         })
@@ -218,11 +203,11 @@ impl Screen {
         self.chain.has_slot_within(most)
     }
 
-    /// The pixels of the frame shown last, and how many areas of it were drawn; none for all of it.
+    /// The pixels of the frame shown last, and whether only an area of it was drawn.
     #[cfg(test)]
-    pub(crate) fn shown(&self) -> (Vec<u8>, Option<usize>) {
+    pub(crate) fn shown(&self) -> (Vec<u8>, bool) {
         let _held = self.drawer.gpu.hold();
-        (self.chain.shown(&self.card), self.areas.as_ref().map(Vec::len))
+        (self.chain.shown(&self.card), self.area.is_some())
     }
 
     /// Draws a frame of `size` pixels, for [`Self::show`]: a new one, or the last one once more.
@@ -256,12 +241,12 @@ impl Screen {
         }
         if turn == Turn::New || is_new_chain || films.below != self.films {
             self.copies = 0;
-            self.moved = Moved::default();
+            self.moved = None;
         }
-        let areas = self.moved.with(&films.moving);
-        self.areas = Some(areas).filter(|areas| self.copies >= BUFFERS && !areas.is_empty());
+        self.moved = films.moving.map(|own| around(self.moved, own)).or(self.moved);
+        self.area = self.moved.filter(|_| self.copies >= BUFFERS);
         let target = self.chain.target(&self.card, size)?;
-        painter.paint(&target, canvas, (&drawn.jobs, &films), self.areas.as_deref())?;
+        painter.paint(&target, canvas, (&drawn.jobs, &films), self.area)?;
         painter.free(&drawn.pictures);
         self.films = std::mem::take(&mut films.below);
         self.lacks_film = films.lacks_one;
@@ -293,7 +278,7 @@ impl Screen {
         story.end(Step::Desktop);
         let held = self.drawer.gpu.hold();
         story.end(Step::Device);
-        let shown = self.chain.show(when, self.areas.as_deref())?;
+        let shown = self.chain.show(when, self.area)?;
         drop(held);
         if shown == Shown::NotYet {
             self.refused = Some(when);

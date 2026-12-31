@@ -7,8 +7,8 @@
 //!   lock that is held for microseconds and wait for nothing else.
 //! - **It stands at its place** in the page's order: what the page paints later lies above it.
 //! - **Only where its shapes are or were is drawn anew**, with everything of the page that reaches into it,
-//!   once each of the window's buffers holds the page (`crate::window`, screen). Several parts have an area
-//!   each.
+//!   once each of the window's buffers holds the page (`crate::window`, screen). Several parts share one
+//!   area, the smallest around all of them.
 //! - **Text only as a galley the page's pass laid out.** egui makes a letter's picture in the pass that
 //!   first shows it.
 //! - **Without a window** (a test) a redraw is a pass of the page.

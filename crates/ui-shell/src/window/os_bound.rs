@@ -300,9 +300,8 @@ impl Rig {
         taken.recv().expect("the window's thread lost it");
     }
 
-    /// What the window shows, once nothing is due any more, and how many areas of it were drawn; none for
-    /// all of it.
-    fn shown(&self) -> (Vec<u8>, Option<usize>) {
+    /// What the window shows, once nothing is due any more, and whether only an area of it was drawn.
+    fn shown(&self) -> (Vec<u8>, bool) {
         let (tell, told) = channel();
         self.meddle(move |open| tell.send(open.shown()).expect("the test waits"));
         told.recv().expect("the window's thread read its picture")
@@ -794,13 +793,13 @@ fn a_part_that_moves_by_itself_is_drawn_again_without_a_pass_of_the_page() {
         drawn.recv().expect("it is drawn again");
         assert_eq!(rig.settle(), []);
     }
-    let (again, areas) = rig.shown();
-    assert_eq!(areas, Some(2), "both buffers hold the page, and the parts lie apart");
+    let (again, is_part) = rig.shown();
+    assert!(is_part, "by now both buffers hold the page");
     rig.ask();
     rig.until(|pass| pass.page.is_some());
     rig.settle();
-    let (anew, areas) = rig.shown();
-    assert_eq!(areas, None);
+    let (anew, is_part) = rig.shown();
+    assert!(!is_part);
     let differs = again.iter().zip(&anew).position(|(own, other)| own != other);
     assert_eq!(differs, None, "the page as it is drawn anew");
     rig.close();

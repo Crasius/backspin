@@ -71,19 +71,6 @@ pub(crate) fn around(area: Option<RECT>, other: RECT) -> RECT {
     })
 }
 
-/// As few areas as cover all of `areas` and share no pixel: two that meet become the one around both.
-pub(crate) fn apart(areas: impl IntoIterator<Item = RECT>) -> Vec<RECT> {
-    let mut own: Vec<RECT> = Vec::new();
-    for mut area in areas {
-        // The one around two may meet a third.
-        while let Some(at) = own.iter().position(|other| shared(*other, area).is_some()) {
-            area = around(Some(own.swap_remove(at)), area);
-        }
-        own.push(area);
-    }
-    own
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,20 +93,5 @@ mod tests {
         for (min, max, expected) in cases {
             assert_eq!(area(min, max), expected, "{min:?} to {max:?}");
         }
-    }
-
-    #[test]
-    fn areas_that_meet_become_one_and_no_pixel_is_in_two() {
-        let area = |[left, top, right, bottom]: [i32; 4]| RECT { left, top, right, bottom };
-        let apart = |all: &[[i32; 4]]| {
-            let own = apart(all.iter().copied().map(area)).into_iter();
-            own.map(|area| [area.left, area.top, area.right, area.bottom]).collect::<Vec<_>>()
-        };
-        let (left, right) = ([0, 0, 10, 10], [20, 0, 30, 10]);
-        assert_eq!(apart(&[left, right]), [left, right]);
-        assert_eq!(apart(&[left, [10, 0, 20, 10], right]).len(), 3, "side by side they share none");
-        assert_eq!(apart(&[left, right, [9, 5, 15, 8]]), [right, [0, 0, 15, 10]]);
-        assert_eq!(apart(&[left, right, [9, 5, 21, 8]]), [[0, 0, 30, 10]], "one meets two");
-        assert_eq!(apart(&[]), [[0; 4]; 0]);
     }
 }

@@ -589,7 +589,7 @@ impl Open {
 
     /// [`Screen::shown`].
     #[cfg(test)]
-    pub(crate) fn shown(&self) -> (Vec<u8>, Option<usize>) {
+    pub(crate) fn shown(&self) -> (Vec<u8>, bool) {
         self.screen.as_ref().expect("the window has its device").shown()
     }
 

@@ -32,7 +32,6 @@ mod bare;
 mod happens;
 mod known;
 mod library;
-mod others;
 mod places;
 mod pointer;
 mod results;

@@ -52,6 +52,13 @@ const REPLAY_BUFFER_FOLDER: &str = "replay-buffer";
 /// The add-ons' data folders under the local folder.
 const ADDONS_FOLDER: &str = "addons";
 
+/// Where Backspin lies unless the user chose another folder in its setup:
+/// `%LOCALAPPDATA%\Programs\Backspin`, where per-user programs go.
+pub fn default_install_dir() -> Option<PathBuf> {
+    let local = known_folder(KnownFolder::LocalAppData).ok()?;
+    Some(local.join("Programs").join(APP_FOLDER))
+}
+
 /// The data folders of one user (or one test).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPaths {

@@ -77,11 +77,8 @@ pub fn along(all: &[Stands<'_>], id: &str) -> (Vec<Rests>, Option<Rests>) {
             own.is_on = true;
         }
         let Some(rests) = resting(&all).remove(id) else { return (along, None) };
-        next = match &rests.lack {
-            Lack::Off(other) => other.addon.clone(),
-            Lack::Unprovided { by, .. } if !by.is_empty() => by[0].clone(),
-            _ => return (along, Some(rests)),
-        };
+        let Some(mended_by) = rests.lack.mended_by() else { return (along, Some(rests)) };
+        mended_by.clone_into(&mut next);
         along.push(rests);
     }
 }
@@ -191,9 +188,18 @@ impl<'l, 'a> Look<'l, 'a> {
     }
 }
 
-/// `rests` as the user reads it at the add-on `id`; `name` knows the add-ons of this PC by their ids,
-/// as they are called in the user's language.
+/// `rests` as the user reads it at the add-on `id`, as [`lack`].
 pub fn line(id: &str, rests: &Rests, name: impl Fn(&str) -> Option<String>) -> String {
+    match rests.lack {
+        Lack::Newer => t!("package.newer").to_owned(),
+        _ => t!("rests.line", lack = lack(id, rests, name)),
+    }
+}
+
+/// What the add-on `id` lacks, as it goes on after a colon: "League of Legends is off". It begins with
+/// what the user can do something about, since a row has room for little more. `name` knows the
+/// add-ons of this PC by their ids, as they are called in the user's language.
+pub fn lack(id: &str, rests: &Rests, name: impl Fn(&str) -> Option<String>) -> String {
     let is_itself = rests.addon == id;
     let own = name(&rests.addon).unwrap_or_else(|| rests.name.clone());
     let own = own.as_str();
@@ -213,7 +219,7 @@ pub fn line(id: &str, rests: &Rests, name: impl Fn(&str) -> Option<String>) -> S
         Lack::Unprovided { interface, by } => match by.first() {
             Some(first) => {
                 let other = name(first).unwrap_or_else(|| first.clone());
-                t!("rests.one_of", is_itself, own, other)
+                t!("rests.off", is_itself, own, other)
             }
             None => t!("rests.nobody", is_itself, own, interface = interface.as_str()),
         },

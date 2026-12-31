@@ -46,6 +46,28 @@
     "page_off": "Dieses Add-on ist ausgeschaltet.",
     "page_starting": "Add-on startet…"
   },
+  "others": {
+    "switch_on": "Einschalten",
+    "switch_on_named": "{name} einschalten",
+    "on": "{name} einschalten?",
+    "off": "{name} ausschalten?",
+    "needs": "{is_itself, select, true {Es braucht} other {{own} braucht}} {other}, {why}.",
+    "needs_any": "{is_itself, select, true {Es braucht} other {{own} braucht}} {other} oder ein anderes Add-on dafür.",
+    "would_rest": "{name} würde ruhen: {lack}.",
+    "both": "Beide einschalten",
+    "all": "Alle {count} einschalten",
+    "switch_off": "Ausschalten",
+    "rest_until": "{count, plural, one {{names} braucht es und ruht, bis es wieder an ist.} other {{count} Add-ons brauchen es und ruhen, bis es wieder an ist: {names}.}}",
+    "rest_without": "{count, plural, one {{names} braucht es und ruht ohne es.} other {{count} Add-ons brauchen es und ruhen ohne es: {names}.}}",
+    "may": "Was es darf",
+    "kind": {
+      "needs": "Braucht",
+      "goes_with": "Passt gut zu",
+      "needed_by": "Gebraucht von"
+    },
+    "reason": "{name}, {why}.",
+    "reason_missing": "{name}, {why}. Es ist nicht installiert."
+  },
   "stream": {
     "no_answer": "{name} hat nicht geantwortet.",
     "too_slow": "{name} hat den Clip nicht rechtzeitig geöffnet.",

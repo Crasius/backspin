@@ -51,7 +51,7 @@ fn an_add_on_rests_with_what_it_needs_and_goes_on_with_it() {
     let _host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
     app.switch("notes", true);
-    assert_eq!(why(&app.stands("notes", |_| true)), "Rests: it needs league, which is off");
+    assert_eq!(why(&app.stands("notes", |_| true)), "Rests: league is off");
     app.start("league");
     app.stands("notes", |own| own.rests.is_none());
     let none = app.stands("notes", |_| true).settings;
@@ -76,7 +76,7 @@ fn an_add_on_rests_with_what_it_needs_and_goes_on_with_it() {
     set_version(&league, "2.0.0");
     app.send(ToHost::Reload { addon: "league".to_owned() });
     let notes = app.state("notes", |own| own.rests.is_some());
-    assert_eq!(why(&notes), "Rests: it was made for league 1.2. You have 2.0.0");
+    assert_eq!(why(&notes), "Rests: league 2.0.0 is too new, it was made for 1.2");
     app.send(ToHost::Remove { addon: "league".to_owned() });
     let is_gone = |own: &AddonState| {
         own.rests.as_ref().is_some_and(|own| matches!(own.lack, Lack::Missing(_)))
@@ -86,7 +86,7 @@ fn an_add_on_rests_with_what_it_needs_and_goes_on_with_it() {
     let from = place.paths.local_dir().join("from");
     support::write_package(&from, "league", &showing(1, ""), page());
     set_version(&from, "1.3.0");
-    app.send(ToHost::Install { path: from.display().to_string(), agreed: Vec::new() });
+    app.send(ToHost::Install { path: from.display().to_string(), agreed: None });
     app.state("league", |own| own.package.version == "1.3.0");
     app.switch("league", true);
     app.shown(1);

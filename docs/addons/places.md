@@ -305,9 +305,10 @@ app.opens("match");
 region("match").about(&own.id)
 ```
 
-Yours fills it, and neither of you knows the other:
+Yours fills it. The other one does not know you, and you say that you build on it, so the user reads why your part is missing without it ([more](cookbook.md#work-with-another-add-on)):
 
 ```rust
+app.needs("league-of-legends", "1.2", "to show tips beside each match");
 app.beside("league-of-legends/match", Self::tips);
 ```
 

@@ -24,12 +24,12 @@
     "wrong": "Su autor tiene que arreglar su descripción: {problem}"
   },
   "rests": {
-    "circle": "En reposo: {is_itself, select, true {este complemento} other {{own}}} y {other} se necesitan mutuamente",
-    "missing": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other}, que no está instalado",
-    "new": "En reposo: {is_itself, select, true {se hizo} other {{own} se hizo}} para {other} {from}. Tienes la {has}",
-    "nobody": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} un complemento que ofrezca `{interface}`",
-    "off": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other}, que está desactivado",
-    "old": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other} {from}. Tienes la {has}",
-    "one_of": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other} u otro complemento que haga lo mismo"
+    "circle": "{is_itself, select, true {este complemento} other {{own}}} y {other} se necesitan mutuamente",
+    "line": "En reposo: {lack}",
+    "missing": "{is_itself, select, true {{other} no está instalado} other {{own} necesita {other}, que no está instalado}}",
+    "new": "{other} {has} es demasiado nuevo, {is_itself, select, true {se hizo} other {{own} se hizo}} para la {from}",
+    "nobody": "{is_itself, select, true {necesita} other {{own} necesita}} un complemento que ofrezca `{interface}`",
+    "off": "{is_itself, select, true {{other} está desactivado} other {{own} necesita {other}, que está desactivado}}",
+    "old": "{other} {has} es demasiado antiguo, {is_itself, select, true {necesita} other {{own} necesita}} la {from}"
   }
 }

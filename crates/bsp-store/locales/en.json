@@ -24,12 +24,12 @@
     "wrong": "Its author has to mend its description: {problem}"
   },
   "rests": {
-    "circle": "Rests: {is_itself, select, true {it} other {{own}}} and {other} need each other",
-    "missing": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other}, which is not installed",
-    "new": "Rests: {is_itself, select, true {it} other {{own}}} was made for {other} {from}. You have {has}",
-    "nobody": "Rests: {is_itself, select, true {it needs} other {{own} needs}} an add-on that provides `{interface}`",
-    "off": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other}, which is off",
-    "old": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other} {from}. You have {has}",
-    "one_of": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other} or another add-on for the same"
+    "circle": "{is_itself, select, true {it} other {{own}}} and {other} need each other",
+    "line": "Rests: {lack}",
+    "missing": "{is_itself, select, true {{other} is not installed} other {{own} needs {other}, which is not installed}}",
+    "new": "{other} {has} is too new, {is_itself, select, true {it} other {{own}}} was made for {from}",
+    "nobody": "{is_itself, select, true {it needs} other {{own} needs}} an add-on that provides `{interface}`",
+    "off": "{is_itself, select, true {{other} is off} other {{own} needs {other}, which is off}}",
+    "old": "{other} {has} is too old, {is_itself, select, true {it} other {{own}}} needs {from}"
   }
 }

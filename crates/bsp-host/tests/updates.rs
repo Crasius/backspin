@@ -17,7 +17,7 @@ use backspin_contract::view::Kind;
 use backspin_contract::{Blob, encode};
 use bsp_host::Seams;
 use bsp_store::packages::proof::testing::sign;
-use bsp_store::packages::{CODE_FILE, COMPILED_FILE, SHIPPED_FOLDER};
+use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE, SHIPPED_FOLDER};
 use bsp_wasm::{Engine, Limits};
 use support::module::{page, showing};
 use support::{App, Place};

@@ -1224,6 +1224,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a group (`Group::of`) says those of its entries. |
 | `.pick_in_group(game: &str, key: &str, label: &str)` | Picks an entry from the menu of a group on the wall. |
 | `.use_tool(title: &str, filter: WallFilter, clips: impl IntoIterator<Item = ClipId>)` | Uses a button above the wall while it shows these clips, narrowed so. |
+| `.has_addon(addon: &str, version: &str)` | Another add-on works in the app from now on, in this version. |
+| `.loses_addon(addon: &str)` | The other add-on is off or uninstalled from now on. |
 | `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |
 | `.saves_clip(mut clip: Clip) -> ClipId` | The recorder saves a clip: it carries what the game says now, and the add-on hears of it. |
 | `.described(described: Described)` | The words of the clips' moments and sessions (`crate::clips::described`); a kind that is not among them reads as its moments do. |
@@ -1257,8 +1259,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.links_play(clip: ClipId, plays: Plays)` | What public links to the clip play, as `crate::storage::plays` says it. |
 | `.storage_does(state: StorageState)` | How the add-on's storage does, as `crate::storage::state` says it. |
 | `.storage() -> Option<Storage>` | Where the add-on's clips go; `None` while it is not set up. |
-| `.has_addon(addon: &str, version: &str)` | Another add-on works in the app from now on, in this version. |
-| `.loses_addon(addon: &str)` | The other add-on is off or uninstalled from now on. |
 | `.page(id: &str) -> Shown<'_, T>` | Opens a page by its id or its title. |
 | `.settings_page(title: &str) -> Shown<'_, T>` | Opens a page of the settings the add-on draws itself, by its title. |
 | `.player_panel(clip: ClipId) -> Shown<'_, T>` | Opens a clip in the player and looks at the panel beside it. |

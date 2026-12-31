@@ -10,7 +10,7 @@ use backspin_contract::op::{
     Answer, Fault, FaultKind, HttpRequest, Query, Question, Samples, Track, Words, origin_of,
 };
 use backspin_contract::package::{
-    Entered, Other, Permission, SettingValue, SettingValues, missing_for, reaches,
+    Entered, Fit, Other, Permission, SettingValue, SettingValues, Setup, missing_for, reaches,
 };
 use backspin_contract::place::{Wall, WallFilter};
 use backspin_contract::storage::{Plays, StorageState};
@@ -68,7 +68,7 @@ pub(super) struct Library {
     /// Who stands in its regions and in the areas it replaces.
     pub(super) guests: RefCell<BTreeMap<String, Vec<Guest>>>,
     /// The other add-ons `setup` names, and the versions of those that are there; `None` for one that
-    /// went (module `others`).
+    /// went.
     pub(super) others: RefCell<Vec<Other>>,
     pub(super) versions: RefCell<BTreeMap<String, Option<String>>>,
     /// What `setup` asks for.
@@ -80,6 +80,26 @@ pub(super) struct Library {
 }
 
 impl Library {
+    /// The add-on `id` is in the app, and what its `setup` needs with it.
+    pub(super) fn takes_in(&self, id: &str, setup: &Setup) {
+        self.world.addons.borrow_mut().insert(id.to_owned());
+        let mut versions = self.versions.borrow_mut();
+        for own in &setup.needs_addons {
+            versions.entry(own.addon.clone()).or_insert_with(|| Some(own.from.clone()));
+        }
+        self.others.replace(setup.others().cloned().collect());
+    }
+
+    /// Whether the add-on `id` works in the app, in a version this one was made for.
+    pub(super) fn has(&self, id: &str) -> bool {
+        let others = self.others.borrow();
+        let Some(other) = others.iter().find(|own: &&Other| own.addon == id) else { return false };
+        match self.versions.borrow().get(id) {
+            Some(version) => version.as_ref().is_some_and(|own| other.fits(own) == Fit::Yes),
+            None => self.world.addons.borrow().contains(id),
+        }
+    }
+
     /// The user, or a service they signed in to, has given a secret this value.
     pub(super) fn give_secret(&self, name: &str, value: Option<&str>) {
         let origin = value.and_then(|own| origin_of(own.trim()));

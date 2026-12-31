@@ -95,7 +95,7 @@ pub struct Rests {
 }
 
 /// What an add-on lacks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Lack {
     /// It is not on this PC, or cannot be used here.
     Missing(Other),
@@ -113,14 +113,9 @@ pub enum Lack {
         by: Vec<String>,
     },
     /// Something this version does not know yet.
+    #[default]
     #[serde(other)]
     Newer,
-}
-
-impl Default for Lack {
-    fn default() -> Self {
-        Self::Newer
-    }
 }
 
 impl Lack {
@@ -133,6 +128,15 @@ impl Lack {
             | Self::New(own, _)
             | Self::Circle(own) => Some(own),
             Self::Unprovided { .. } | Self::Newer => None,
+        }
+    }
+
+    /// The add-on that has to be switched on, where that is all it takes.
+    pub fn mended_by(&self) -> Option<&str> {
+        match self {
+            Self::Off(other) => Some(&other.addon),
+            Self::Unprovided { by, .. } => by.first().map(String::as_str),
+            _ => None,
         }
     }
 }

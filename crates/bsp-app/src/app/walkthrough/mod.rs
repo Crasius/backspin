@@ -63,6 +63,7 @@ mod moving_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
 mod organised;
+mod others_walkthrough;
 mod overlay_circle;
 mod overlay_walkthrough;
 mod pictures_walkthrough;

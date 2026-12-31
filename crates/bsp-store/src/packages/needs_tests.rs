@@ -49,28 +49,28 @@ fn an_add_on_rests_while_what_it_needs_is_off_gone_too_old_or_too_new() {
     };
     assert_eq!(said("1.2.0", &[]), None);
     assert_eq!(said("1.7.4", &[]), None);
-    let expected = "Rests: it needs LEAGUE, which is off";
+    let expected = "Rests: LEAGUE is off";
     assert_eq!(said("1.2.0", &["league"]).as_deref(), Some(expected));
-    let expected = "Rests: it needs LEAGUE 1.2. You have 1.1.9";
+    let expected = "Rests: LEAGUE 1.1.9 is too old, it needs 1.2";
     assert_eq!(said("1.1.9", &[]).as_deref(), Some(expected));
     assert_eq!(
         said("1.1.9", &["league"]).as_deref(),
         Some(expected),
         "a switch alone mends nothing"
     );
-    let expected = "Rests: it was made for LEAGUE 1.2. You have 2.0.0";
+    let expected = "Rests: LEAGUE 2.0.0 is too new, it was made for 1.2";
     assert_eq!(said("2.0.0", &[]).as_deref(), Some(expected));
-    let expected = "Rests: it needs LEAGUE 1.2. You have yesterday";
+    let expected = "Rests: LEAGUE yesterday is too old, it needs 1.2";
     assert_eq!(said("yesterday", &[]).as_deref(), Some(expected));
     let alone = [notes.clone()];
-    let expected = "Rests: it needs league, which is not installed";
+    let expected = "Rests: league is not installed";
     assert_eq!(line_of(&stands(&alone, &[]), "notes").as_deref(), Some(expected));
     assert_eq!(line_of(&stands(&alone, &["notes"]), "notes"), None, "who is off lacks nothing");
 
     let all = [notes, addon("league", "1.2.0", &[])];
     let mut broken = stands(&all, &[]);
     broken[1].is_usable = false;
-    let expected = "Rests: it needs league, which is not installed";
+    let expected = "Rests: league is not installed";
     assert_eq!(line_of(&broken, "notes").as_deref(), Some(expected));
 }
 
@@ -86,7 +86,7 @@ fn a_chain_rests_with_what_its_last_one_lacks() {
     let own = |id: &str, line: &str| (id.to_owned(), line.to_owned());
     let expected = [
         own("coach", "Rests: NOTES needs LEAGUE, which is off"),
-        own("notes", "Rests: it needs LEAGUE, which is off"),
+        own("notes", "Rests: LEAGUE is off"),
     ];
     assert_eq!(lines(&off), expected);
     let in_german = |id: &str| (id == "notes").then(|| "Notizen".to_owned());
@@ -140,7 +140,7 @@ fn whoever_provides_an_interface_will_do_and_only_ours_a_one_of_backspins() {
     let mut now = stands(&all, &["theirs", "tags", "waits"]);
     now[1].is_ours = false;
     let said = line_of(&now, "reader");
-    let expected = "Rests: it needs tags or another add-on for the same";
+    let expected = "Rests: tags is off";
     assert_eq!(said.as_deref(), Some(expected), "ours is named first");
     now[1].is_on = true;
     assert_eq!(line_of(&now, "reader"), None);

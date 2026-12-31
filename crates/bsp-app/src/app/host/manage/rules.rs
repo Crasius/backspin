@@ -5,7 +5,7 @@
 //! some, else with the reason of the permission: nothing an add-on may do is left out.
 
 use backspin_contract::link::AddonState;
-use backspin_contract::package::{Matter, Permission, is_this_pc};
+use backspin_contract::package::{Matter, Permission, Wish, is_this_pc};
 use bsp_i18n::t;
 
 /// One line.
@@ -15,6 +15,15 @@ pub struct Told {
     pub rule: String,
     /// The servers it connects to, under the rule of the network.
     pub servers: Vec<String>,
+    /// The add-on the line is about, by its id and its name, while it is off and "Switch on" stands
+    /// beside it (`super::others`).
+    pub switches_on: Option<(String, String)>,
+}
+
+impl Told {
+    pub(super) fn new(kind: String, rule: String) -> Self {
+        Self { kind, rule, servers: Vec::new(), switches_on: None }
+    }
 }
 
 /// The kinds, in the order the page lists them.
@@ -39,21 +48,14 @@ pub fn of(addon: &AddonState) -> Vec<Told> {
                 Matter::Network => addon.package.servers().map(str::to_owned).collect(),
                 _ => Vec::new(),
             };
-            lines.push(Told { kind: kind(about).to_owned(), rule, servers });
+            lines.push(Told { servers, ..Told::new(kind(about).to_owned(), rule) });
         }
     }
     let newer = setup.rules.iter().filter(|own| own.about == Matter::Newer);
-    lines.extend(newer.map(|own| Told {
-        kind: kind(own.about).to_owned(),
-        rule: own.rule.clone(),
-        servers: Vec::new(),
-    }));
+    lines.extend(newer.map(|own| Told::new(kind(own.about).to_owned(), own.rule.clone())));
     let others = setup.permissions.iter().filter(|wish| wish.permission.matter().is_none());
-    lines.extend(others.map(|wish| Told {
-        kind: permission(&wish.permission),
-        rule: sentence(&wish.reason),
-        servers: Vec::new(),
-    }));
+    let told = |wish: &Wish| Told::new(permission(&wish.permission), sentence(&wish.reason));
+    lines.extend(others.map(told));
     lines
 }
 
@@ -128,7 +130,7 @@ fn sentence(reason: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::package::{Rule, Wish};
+    use backspin_contract::package::Rule;
 
     use super::*;
 

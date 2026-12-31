@@ -23,7 +23,7 @@
   },
   "account": {
     "title": "Cuenta",
-    "invited": "Por ahora en prueba cerrada. Necesitas una invitación o un regalo.",
+    "start_hint": "Inicia sesión con tu correo y elige un plan en el navegador.",
     "start": "Empezar",
     "in_browser": "Termina en tu navegador. Esta página se actualiza sola.",
     "open_again": "Abrir de nuevo",

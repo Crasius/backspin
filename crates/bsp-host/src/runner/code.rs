@@ -161,7 +161,7 @@ impl Codes {
 pub(crate) enum Works {
     Module(Instance),
     /// In this process, which a test asks for.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     Native(crate::testing::Native),
 }
 
@@ -172,7 +172,7 @@ impl Works {
         answers: impl Fn(Question) -> Answer + Send + 'static,
     ) -> Result<Self, String> {
         let shared = &run.shared;
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(natives) = &shared.native {
             return Ok(Self::Native(natives(&run.package.id, Box::new(answers))));
         }
@@ -184,7 +184,7 @@ impl Works {
     pub(crate) fn handle(&mut self, message: &ToAddon) -> Result<Vec<FromAddon>, Trap> {
         match self {
             Self::Module(own) => own.handle(message),
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             Self::Native(own) => crate::testing::handle(own, message).map_err(Trap),
         }
     }
@@ -193,7 +193,7 @@ impl Works {
     pub(crate) fn memory(&self) -> usize {
         match self {
             Self::Module(own) => own.memory(),
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             Self::Native(_) => 0,
         }
     }

@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use backspin_contract::CONTRACT;
 use backspin_contract::package::{Opens, Setup, Wish};
+use bsp_signed::MOST_FILES;
+use bsp_signed::testing::{sign, signature};
 use bsp_store::packages::SHIPPED_FOLDER;
 use bsp_store::packages::arriving::is_unfinished;
-use bsp_store::packages::proof::MOST_FILES;
-use bsp_store::packages::proof::testing::{sign, signature};
 use serde_json::json;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -116,7 +116,7 @@ fn a_package_that_cannot_be_used_leaves_the_version_that_works() {
         let said = put_in(&from, &scratch.paths).unwrap_err();
         assert!(said.contains(why), "{said}");
         let there =
-            packages::read(&works.folder, Lies::WithUser(&Keys::of(&scratch.paths))).unwrap();
+            packages::read(&works.folder, Lies::WithUser(&proof::keys(&scratch.paths))).unwrap();
         assert_eq!((there.package.version.as_str(), &there.problem), ("1", &None));
         assert!(!is_unfinished(&scratch.paths));
     };

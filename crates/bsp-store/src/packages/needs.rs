@@ -8,11 +8,12 @@
 //! - **Why** it rests is what the last one in the chain lacks: that is what the user can do something
 //!   about.
 //! - **A circle** rests as a whole. Which of them came first is no reason to let that one work.
-//! - **What a switch or a new version would do** ([`along`], [`stopped_by`]) is the same look at
-//!   packages that stand the other way.
+//! - **What a switch or a new version would do** ([`along`], [`stopped_by`],
+//!   [`stopped_by_version`]) is the same look at packages that stand the other way.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use backspin_contract::link::NewVersion;
 use backspin_contract::package::{Fit, Lack, Other, Package, Rests};
 use bsp_i18n::t;
 
@@ -89,7 +90,23 @@ pub fn stopped_by<'a>(all: &[Stands<'a>], id: &str) -> Vec<&'a Package> {
     for own in then.iter_mut().filter(|own| own.id() == id) {
         own.is_on = false;
     }
-    let (now, then) = (Look::of(all), Look::of(&then));
+    stopped(all, &then, id)
+}
+
+/// Those that work now and rest once `new` is in the place of the version before it.
+pub fn stopped_by_version<'a>(all: &[Stands<'a>], new: &NewVersion) -> Vec<&'a Package> {
+    let Some(here) = all.iter().find(|own| own.id() == new.addon) else { return Vec::new() };
+    let mut package = here.package.clone();
+    package.version.clone_from(&new.version);
+    package.setup.needs_addons.clone_from(&new.needs);
+    let updated = Stands { package: &package, ..*here };
+    let then = all.iter().map(|own| if own.id() == new.addon { updated } else { *own });
+    stopped(all, &then.collect::<Vec<_>>(), &new.addon)
+}
+
+/// Those of `all` that work and no more `then`, but for `id` itself.
+fn stopped<'a>(all: &[Stands<'a>], then: &[Stands<'_>], id: &str) -> Vec<&'a Package> {
+    let (now, then) = (Look::of(all), Look::of(then));
     let stops = all.iter().filter(|own| now.works(own.id()) && !then.works(own.id()));
     stops.filter(|own| own.id() != id).map(|own| own.package).collect()
 }

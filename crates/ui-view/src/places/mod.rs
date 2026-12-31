@@ -46,6 +46,7 @@ mod choices;
 mod edge;
 mod open;
 mod shows;
+mod updates;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -54,7 +55,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost};
+use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost, Updates};
 use backspin_contract::message::ViewId;
 use backspin_contract::moving::{MovePage, MoveState};
 use backspin_contract::op::Fault;
@@ -70,6 +71,7 @@ pub use areas::{Pick, Taken};
 pub use choices::Answer;
 pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
 use open::{Key, Open};
+pub use updates::Wants;
 
 use crate::areas::Composition;
 use crate::looks;
@@ -118,6 +120,8 @@ pub struct Places {
     /// The clips of it that were asked for ([`Places::take_move_pages`]).
     move_pages: RefCell<Vec<MovePage>>,
     failed: RefCell<Vec<(String, String)>>,
+    updates: RefCell<Rc<Updates>>,
+    wants: RefCell<Vec<Wants>>,
     /// How often each add-on failed at something.
     failures: RefCell<HashMap<String, u64>>,
     /// What the user hid, by `<add-on>/<piece>`, as the host said last.
@@ -181,6 +185,8 @@ impl Places {
             moves: RefCell::default(),
             move_pages: RefCell::default(),
             failed: RefCell::default(),
+            updates: RefCell::default(),
+            wants: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
             regions: RefCell::default(),
@@ -242,8 +248,6 @@ impl Places {
             FromHost::Done(view) => return self.is_done(view),
             FromHost::Resting(_)
             | FromHost::Log { .. }
-            // It goes to whoever installs, which is `backspin dev` so far.
-            | FromHost::WantsMore { .. }
             // The recorder's own; the app has another pipe.
             | FromHost::Step { .. }
             | FromHost::Order { .. }
@@ -284,6 +288,11 @@ impl Places {
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
             FromHost::Moves(state) => *self.moves.borrow_mut() = Some(MoveSaid(state)),
             FromHost::MovePage(page) => self.move_pages.borrow_mut().push(page),
+            FromHost::Updates(updates) => *self.updates.borrow_mut() = Rc::new(updates),
+            FromHost::WantsMore { path, addon, name, version, sum, wishes, opens } => {
+                let wants = Wants { path, addon, name, version, sum, wishes, opens };
+                self.wants.borrow_mut().push(wants);
+            }
             FromHost::Failed { addon, text, .. } => {
                 if self.switched.borrow_mut().remove(&addon).is_some() {
                     self.gives_back_areas(&addon);
@@ -555,6 +564,8 @@ impl Places {
         self.waiting.borrow_mut().clear();
         self.cancelled.borrow_mut().clear();
         self.jobs.borrow_mut().clear();
+        self.updates.take();
+        self.wants.borrow_mut().clear();
         self.forgets_last(|_| true);
         self.is_host_gone.set(true);
     }

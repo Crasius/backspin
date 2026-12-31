@@ -2,7 +2,8 @@
 //! needs comes on with it after a question, one that others need says who rests without it, a row that
 //! rests has the way out beside it, and the details say who has to do with whom.
 
-use backspin_contract::link::{AddonState, ToHost};
+use backspin_contract::link::{AddonState, FromHost, Looks, NewVersion, Step, ToHost, Updates};
+use backspin_contract::package::{Permission, Wish};
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -54,6 +55,12 @@ fn switched(host: &FakeHost) -> Vec<(String, bool)> {
     switched.collect()
 }
 
+/// The host says that these are the versions there are.
+pub(super) fn says(stage: &mut Stage, host: &FakeHost, versions: Vec<NewVersion>) {
+    host.say(FromHost::Updates(Updates { looks: Looks::Done, versions }));
+    stage.settle();
+}
+
 #[test]
 fn whom_an_add_on_needs_comes_on_with_it_after_a_question() {
     let (mut stage, host) = started("others-on", addons(&["league", "notes"]));
@@ -94,7 +101,18 @@ fn a_chain_comes_on_as_a_whole_and_one_nobody_can_have_is_said() {
     let mut without = addons(&["notes"]);
     without.retain(|own| own.package.id != "league");
     let (mut stage, host) = started("others-missing", without);
+    // Nobody knows whether there is one, so the question leads there first and comes again. That a
+    // look failed before is no answer to it.
+    let looks = Looks::Failed("backspin-clips.com cannot be reached.".to_owned());
+    host.say(FromHost::Updates(Updates { looks, versions: Vec::new() }));
+    stage.settle();
     click(&mut stage, Role::Switch, NOTES);
+    assert!(shows(&stage, "That is not on this PC yet."));
+    let looks = stage.harness.query_all_by_role_and_label(Role::Button, "Look for updates");
+    looks.last().expect("the question's").click();
+    stage.settle();
+    assert_eq!(host.take_told().last(), Some(&ToHost::LookForUpdates));
+    says(&mut stage, &host, Vec::new());
     assert!(shows(&stage, "Match Notes needs League of Legends"));
     assert!(shows(&stage, "League of Legends is not installed."));
     assert!(!shows(&stage, "Cancel"), "there is nothing to ask");
@@ -104,6 +122,54 @@ fn a_chain_comes_on_as_a_whole_and_one_nobody_can_have_is_said() {
     stage.settle();
     assert!(!shows(&stage, "Match Notes needs League of Legends"));
     assert_eq!(switched(&host), [], "it stays off");
+}
+
+/// One click loads whom it needs, and the question comes again with what that one may do.
+#[test]
+fn whom_an_add_on_needs_is_loaded_before_both_come_on() {
+    let mut without = addons(&["notes"]);
+    let at = without.iter().position(|own| own.package.id == "league").unwrap();
+    let league = AddonState { is_on: false, ..without.remove(at) };
+    let (mut stage, host) = started("others-loaded", without.clone());
+    let version = |step: Step| NewVersion {
+        addon: "league".to_owned(),
+        name: LEAGUE.to_owned(),
+        version: "1.4.0".to_owned(),
+        bytes: 1_400_000,
+        step,
+        ..NewVersion::default()
+    };
+    says(&mut stage, &host, vec![version(Step::Offered)]);
+    click(&mut stage, Role::Switch, NOTES);
+    assert!(shows(&stage, "Backspin loads League of Legends 1.4.0 first"));
+    stage.audit("the question before one that is loaded first");
+    click(&mut stage, Role::Button, "Install");
+    assert_eq!(host.take_told().last(), Some(&ToHost::Update { addon: "league".to_owned() }));
+    says(&mut stage, &host, vec![version(Step::Loading(50))]);
+    assert!(!shows(&stage, "Switch on Match Notes?"));
+    // It was here before, so what it wants beyond that is asked first, and the switch waits on.
+    host.say(FromHost::WantsMore {
+        path: "league.bspaddon".to_owned(),
+        addon: "league".to_owned(),
+        name: LEAGUE.to_owned(),
+        version: "1.4.0".to_owned(),
+        sum: "5e0f".to_owned(),
+        wishes: vec![Wish {
+            permission: Permission::ChangeClips,
+            reason: "to name them".to_owned(),
+        }],
+        opens: Vec::new(),
+    });
+    says(&mut stage, &host, vec![version(Step::Offered)]);
+    assert!(shows(&stage, "Install League of Legends 1.4.0?"));
+    click(&mut stage, Role::Button, "Install");
+    without.push(league);
+    host.is_now(without);
+    says(&mut stage, &host, vec![version(Step::Done)]);
+    assert!(shows(&stage, "Switch on Match Notes?"));
+    click(&mut stage, Role::Button, "Switch on both");
+    let both = [("league".to_owned(), true), ("notes".to_owned(), true)];
+    assert_eq!(switched(&host), both);
 }
 
 #[test]

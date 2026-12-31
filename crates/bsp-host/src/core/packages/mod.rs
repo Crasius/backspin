@@ -1,4 +1,7 @@
-//! The packages on this PC as the core has them: found at the start, switched, installed, removed.
+//! The packages on this PC as the core has them: found at the start, switched, installed, removed;
+//! and the newer versions there are of them ([`updates`]).
+
+pub(super) mod updates;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
@@ -83,6 +86,7 @@ impl Core {
         self.addons.insert(id.clone(), own);
         self.bind_storage(&id);
         self.untold = Untold::Packages;
+        self.versions.changed(&id);
         for event in left {
             if matches!(&event, Letter::Event { topic, .. } if listens.contains(topic)) {
                 self.wake(&id, event);
@@ -295,6 +299,7 @@ impl Core {
     /// Installs the package at `path` (`crate::install`): what reads and copies it has a thread of its
     /// own, and [`Self::arrived`] the last word.
     pub(super) fn install(&mut self, client: ClientId, path: String, agreed: Option<Agreed>) {
+        self.installs(&path);
         let (paths, events) = (self.parts.paths.clone(), self.parts.events.clone());
         // The host's own work has a share as an add-on has one.
         self.lanes.quick.run("", move || {
@@ -311,15 +316,19 @@ impl Core {
     ) {
         let arrived = match result {
             Ok(arrived) => *arrived,
-            Err(why) => return self.says_not_installed(client, why),
+            Err(why) => return self.not_installed(client, &path, why),
         };
         let choice = self.choice_of(arrived.id());
         let own = self.addons.get(arrived.id()).filter(|own| own.found.problem.is_none());
         let before = Before { choice: &choice, package: own.map(|own| &*own.package) };
         match place(arrived, before, agreed, (&self.parts.paths, &self.parts.programs)) {
-            Ok(found) => self.takes(found, choice),
-            Err(Refused::Because(why)) => self.says_not_installed(client, why),
+            Ok(found) => {
+                self.takes(found, choice);
+                self.installed(&path);
+            }
+            Err(Refused::Because(why)) => self.not_installed(client, &path, why),
             Err(Refused::WantsMore { package, sum, more }) => {
+                self.asked_about(&path);
                 self.asks_for_more((client, path), &package, sum, more);
             }
         }
@@ -355,7 +364,7 @@ impl Core {
         self.send(client, &FromHost::WantsMore { path, addon, name, version, sum, wishes, opens });
     }
 
-    fn says_not_installed(&self, client: ClientId, text: String) {
+    pub(super) fn says_not_installed(&self, client: ClientId, text: String) {
         let (addon, what, detail) = (String::new(), "install".to_owned(), String::new());
         self.send(client, &FromHost::Failed { addon, what, text, detail });
     }
@@ -438,6 +447,7 @@ impl Core {
         self.removed.insert(id.to_owned(), folder);
         self.clear_away(id);
         self.untold = Untold::Packages;
+        self.versions.changed(id);
     }
 
     /// Deletes what a removed add-on leaves, once no thread of it reads there any more.

@@ -17,6 +17,7 @@
     "damaged": "Its description is damaged: download it again and install it",
     "folder": "Its folder has another name than `{name}`: rename the folder, or install the add-on again",
     "needs": "It needs Backspin {version}: update Backspin",
+    "needs_version": "Needs Backspin {version}",
     "newer": "It needs a newer Backspin: update Backspin",
     "older": "It was made for an older Backspin: look for a newer version of it",
     "too_large": "Its code is larger than 16 MB: look for a newer version of it",

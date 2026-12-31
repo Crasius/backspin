@@ -92,6 +92,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
     let mut app = App {
         preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
         pointer: PointerWatch::default(),
+        pick_package: parts.pick_package,
         host,
         pictures: host::pictures::Shelf::default(),
         addons: storages(ctx, parts.addons.dial, &clock),

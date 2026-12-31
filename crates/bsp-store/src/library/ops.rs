@@ -23,6 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use backspin_contract::package::is_device_name;
 use bsp_i18n::t;
 use bsp_model::clip::{Sidecar, clip_file_stem, file_name_chars, tags};
 use bsp_model::time::WallTime;
@@ -35,7 +36,6 @@ pub use rename::rename;
 use super::catalogue::{Catalogue, names};
 use super::lock::{self, ClipLock};
 use super::{ClipEntry, scan};
-use crate::paths::is_device_name;
 use crate::{AppPaths, at_path, atomic};
 
 /// Characters a title keeps in a file name; longer titles are cut (path length limits).

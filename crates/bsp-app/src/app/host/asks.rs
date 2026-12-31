@@ -38,8 +38,8 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
-use super::manage::uninstall;
 use super::manage::values::Whose;
+use super::manage::{uninstall, updates};
 use super::sheets::{self, Sheets};
 use super::{library_id, pages, save};
 use crate::app::nav::{Move, Page};
@@ -123,9 +123,15 @@ pub fn follow(app: &mut App, ctx: &Context) {
             uninstall::failed(app, now, (&name, &words));
             continue;
         }
-        let name = name_of(app, &addon);
-        let said =
-            if words.is_empty() { t!("ask.failed", name) } else { signed(app, &addon, &words) };
+        let said = if addon.is_empty() {
+            // The host's own word about a package that did not become an add-on.
+            updates::failed(app);
+            words
+        } else if words.is_empty() {
+            t!("ask.failed", name = name_of(app, &addon))
+        } else {
+            signed(app, &addon, &words)
+        };
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), said.clone()));
         app.toasts.error(now, said, ways);
     }

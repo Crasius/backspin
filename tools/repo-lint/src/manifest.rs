@@ -35,12 +35,14 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("bsp-sqlite", &[], &[]),
     (
         "bsp-store",
-        &["backspin-contract", "bsp-model", "bsp-integration", "bsp-sqlite"],
+        &["backspin-contract", "bsp-model", "bsp-integration", "bsp-signed", "bsp-sqlite"],
         &["bsp-testkit"],
     ),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-integration", &["backspin-contract", "bsp-model"], &[]),
+    // What we sign, and the check of it, for the programs and for the release tool on Linux.
+    ("bsp-signed", &["backspin-contract"], &[]),
     // What several add-ons put into one place, merged by their groups: for the app and the tray.
     ("bsp-groups", &["backspin-contract"], &[]),
     // The add-ons' side: the macros and the SDK. An add-on knows `backspin` and nothing else here,
@@ -175,6 +177,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-ipc",
             "bsp-model",
             "bsp-process",
+            "bsp-signed",
             "bsp-storage",
             "bsp-store",
             "bsp-studio",
@@ -299,8 +302,14 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.
-    ("bsp-setup", &["backspin-contract", "bsp-model", "bsp-store", "ui-theme", "ui-widgets"], &[]),
+    (
+        "bsp-setup",
+        &["backspin-contract", "bsp-model", "bsp-store", "ui-theme", "ui-widgets"],
+        &["bsp-signed"],
+    ),
     ("repo-lint", &[], &[]),
+    // Brings an add-on out alone, on the pipeline's Linux runner.
+    ("addon-release", &["backspin-contract", "bsp-signed"], &[]),
     ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games", "bsp-integration"], &[]),
     ("render-icon", &[], &[]),
     // The anti-cheat proof: the product's reads through bsp-capture, run against the

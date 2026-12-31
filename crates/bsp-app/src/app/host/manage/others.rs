@@ -2,8 +2,10 @@
 //! concerns others too, and what the Add-ons page says of them.
 //!
 //! - **On.** Who needs others that are off asks first: whom it needs and what for, and under that,
-//!   folded up, what each of those may do. A yes switches all of them on, whom it needs first. When
-//!   nobody can have one of them, there is nothing to ask: it says so, and the switch stays off.
+//!   folded up, what each of those may do. A yes switches all of them on, whom it needs first.
+//! - **One that is not here**, or too old, is loaded first ([`super::updates`]): the question says
+//!   how much that is, and comes again once it is here, with what that one may do. When nobody can
+//!   have it, there is nothing to ask: it says so, and the switch stays off.
 //! - **Off.** While others that work need it, the question says who rests then.
 //! - **Else** a switch is a switch, and so is "Switch it on" at a row that rests for one other alone:
 //!   its line says already what the question would.
@@ -12,24 +14,44 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use backspin_contract::link::{AddonState, Condition};
+use backspin_contract::link::{AddonState, Condition, Looks, Step, Updates};
 use backspin_contract::package::{Lack, Other, Rests};
 use bsp_i18n::t;
+use bsp_model::units::ByteSize;
 use bsp_store::packages::needs::{self, Stands};
 use egui::{Context, Id, Ui};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::dialog;
 use ui_widgets::layout::panel::{self, card};
 
+use super::list::Asked;
 use super::rules::{Told, sentence};
-use super::{details, list};
+use super::updates::ToHave;
+use super::{details, list, updates};
 use crate::app::App;
 
 /// The question, and whose details opened by themselves.
 #[derive(Default)]
 pub struct Switches {
     asking: Option<Asking>,
+    /// The question that comes again once what it waits for is here.
+    later: Option<Later>,
     opened: BTreeSet<String>,
+}
+
+struct Later {
+    /// The add-on to switch on then.
+    id: String,
+    waits: Waits,
+    /// Whether that began: a failure from before is no answer.
+    is_going: bool,
+}
+
+enum Waits {
+    /// For what there is.
+    Look,
+    /// For this add-on.
+    Install(String),
 }
 
 /// The question that stands.
@@ -38,6 +60,8 @@ struct Asking {
     lines: Vec<String>,
     /// What a yes switches, in this order.
     ids: Vec<String>,
+    /// What a yes does instead, before the question comes again.
+    before: Option<Later>,
     is_on: bool,
     /// What the yes is called; none where nothing can be done, and all there is to do is to close it.
     yes: Option<String>,
@@ -52,6 +76,11 @@ impl Switches {
     /// Whether the question stands over the page.
     pub fn is_asking(&self) -> bool {
         self.asking.is_some()
+    }
+
+    /// What the question waited for does not come: the host is gone, or the user does not want it.
+    pub fn forget(&mut self) {
+        self.later = None;
     }
 }
 
@@ -68,8 +97,8 @@ pub fn stands<'a>(addons: impl IntoIterator<Item = &'a AddonState>) -> Vec<Stand
 
 /// Switches the add-on `id`, after the question where it concerns others too (module doc).
 pub fn switch(app: &mut App, ctx: &Context, id: &str, is_on: bool) {
-    let addons = app.host.places.addons();
-    let asking = if is_on { asks_on(&addons, id) } else { asks_off(&addons, id) };
+    let (addons, updates) = (app.host.places.addons(), app.host.places.updates());
+    let asking = if is_on { asks_on(&addons, id, &updates) } else { asks_off(&addons, id) };
     match asking {
         // One that is on and rests for one other alone.
         Some(asking) if is_on && asking.ids.len() == 2 && is_there(&addons, id) => {
@@ -109,17 +138,21 @@ fn names(addons: &[AddonState]) -> impl Fn(&str) -> Option<String> {
 }
 
 /// The question before the add-on `id` comes on, when that takes others, or whom nobody can have.
-fn asks_on(addons: &[AddonState], id: &str) -> Option<Asking> {
+fn asks_on(addons: &[AddonState], id: &str, updates: &Updates) -> Option<Asking> {
     let own = addons.iter().find(|own| own.package.id == id)?;
     let (along, lacks) = needs::along(&stands(addons), id);
     if along.is_empty() && lacks.is_none() {
         return None;
     }
     let (name, called) = (&own.package.name, names(addons));
+    let lines: Vec<_> = along.iter().map(|rests| reason(id, rests, &called)).collect();
     if let Some(rests) = lacks {
-        return Some(cannot(own, &rests, &called));
+        let asking = match updates::to_have(&rests.lack, updates) {
+            Some(way) => loads_first(own, (lines, reason(id, &rests, &called)), &way),
+            None => cannot(own, &rests, &called),
+        };
+        return Some(asking);
     }
-    let lines = along.iter().map(|rests| reason(id, rests, &called)).collect();
     // Whom it needs comes first, and before that whom that one needs.
     let others = along.iter().rev().filter_map(|rests| rests.lack.mended_by());
     let ids: Vec<_> = others.chain([id]).map(str::to_owned).collect();
@@ -129,11 +162,30 @@ fn asks_on(addons: &[AddonState], id: &str) -> Option<Asking> {
     };
     let is_along = |own: &&AddonState| ids.contains(&own.package.id) && own.package.id != id;
     let along = addons.iter().filter(is_along).cloned().collect();
-    let (title, yes) = (t!("others.on", name), Some(yes));
-    Some(Asking { title, lines, ids, is_on: true, yes, along, open: None, is_new: true })
+    let (title, yes, before) = (t!("others.on", name), Some(yes), None);
+    Some(Asking { title, lines, ids, before, is_on: true, yes, along, open: None, is_new: true })
 }
 
-/// What stands there when no switch brings `own` on: it stays off.
+/// The question before `own` comes on, when one it needs has to come first and `way` is how: `lines`
+/// say why.
+fn loads_first(own: &AddonState, lines: (Vec<String>, String), way: &ToHave<'_>) -> Asking {
+    let (line, yes, waits) = match way {
+        ToHave::Look => (t!("others.is_not_there").to_owned(), t!("updates.look"), Waits::Look),
+        ToHave::Version(other) => {
+            let size = ByteSize::from_bytes(other.bytes).to_string();
+            let (name, version) = (other.name.as_str(), other.version.as_str());
+            let line = t!("others.is_loaded", other = name, version, size);
+            (line, t!("updates.install"), Waits::Install(other.addon.clone()))
+        }
+    };
+    let lines = lines.0.into_iter().chain([lines.1, line]).collect();
+    let before = Some(Later { id: own.package.id.clone(), waits, is_going: false });
+    let (title, yes) = (t!("others.on", name = &own.package.name), Some(yes.to_owned()));
+    let (ids, along) = (Vec::new(), Vec::new());
+    Asking { title, lines, ids, before, is_on: true, yes, along, open: None, is_new: true }
+}
+
+/// What stands there when nothing brings `own` on: it stays off.
 fn cannot(own: &AddonState, rests: &Rests, called: impl Fn(&str) -> Option<String>) -> Asking {
     let (id, name) = (own.package.id.as_str(), own.package.name.as_str());
     let title = match rests.lack.other() {
@@ -144,8 +196,8 @@ fn cannot(own: &AddonState, rests: &Rests, called: impl Fn(&str) -> Option<Strin
         None => t!("others.cannot", name),
     };
     let lines = vec![sentence(&needs::lack(id, rests, called))];
-    let (ids, along) = (Vec::new(), Vec::new());
-    Asking { title, lines, ids, is_on: true, yes: None, along, open: None, is_new: true }
+    let (ids, before, along) = (Vec::new(), None, Vec::new());
+    Asking { title, lines, ids, before, is_on: true, yes: None, along, open: None, is_new: true }
 }
 
 /// Whom one of them needs and what for.
@@ -173,6 +225,7 @@ fn asks_off(addons: &[AddonState], id: &str) -> Option<Asking> {
         title: t!("others.off", name = &own.package.name),
         lines: vec![t!("others.rest_until", count, names)],
         ids: vec![id.to_owned()],
+        before: None,
         is_on: false,
         yes: Some(t!("others.switch_off").to_owned()),
         along: Vec::new(),
@@ -189,19 +242,22 @@ fn stopped_by(addons: &[AddonState], id: &str) -> Option<(usize, String)> {
     (!names.is_empty()).then(|| (names.len(), names.join(", ")))
 }
 
-/// "Switch it on" at a row that rests, where that is all it lacks; whether it was clicked.
-pub(super) fn mends(ui: &mut Ui, rests: &Rests) -> bool {
+/// The way out at the row of the add-on `id` that rests: "Switch it on" where that is all it lacks, or
+/// the other version of the one it needs. What a click asks.
+pub(super) fn mends(ui: &mut Ui, (id, rests): (&str, &Rests), updates: &Updates) -> Option<Asked> {
     if rests.lack.mended_by().is_none() {
-        return false;
+        let (words, name, asked) = updates::mends(&rests.lack, updates)?;
+        return Button::secondary(words).named(&name).show(ui).clicked().then_some(asked);
     }
     let button = Button::secondary(t!("others.switch_it_on"));
-    match rests.lack.other() {
+    let is_clicked = match rests.lack.other() {
         Some(other) => {
             let name = t!("others.switch_on_named", name = other.name());
             button.named(&name).show(ui).clicked()
         }
         None => button.show(ui).clicked(),
-    }
+    };
+    is_clicked.then(|| Asked::Switch(id.to_owned(), true))
 }
 
 /// Who rests once the add-on `id` is uninstalled, for that question.
@@ -268,11 +324,49 @@ pub fn show(app: &mut App, ctx: &Context) {
     });
     let (is_yes, is_no) = modal.inner;
     if is_yes {
-        carry_out(app, ctx, (&asking.ids, asking.is_on));
+        match asking.before {
+            Some(before) => begin(app, before),
+            None => carry_out(app, ctx, (&asking.ids, asking.is_on)),
+        }
         ctx.request_repaint();
     } else if !is_no && !modal.should_close() {
         asking.is_new = false;
         app.host.switches.asking = Some(asking);
+    }
+}
+
+/// Has the host do what the question waits for.
+fn begin(app: &mut App, later: Later) {
+    match &later.waits {
+        Waits::Look => updates::look(app),
+        Waits::Install(addon) => updates::update(app, vec![addon.clone()]),
+    }
+    app.host.switches.later = Some(later);
+}
+
+/// Every pass: asks again once what the question waited for is here, and no more once it failed; why
+/// says the page. A version that waits for a yes itself is not over.
+pub fn follow(app: &mut App, ctx: &Context) {
+    let Some(later) = &mut app.host.switches.later else { return };
+    let updates = app.host.places.updates();
+    let (is_going, is_here) = match &later.waits {
+        Waits::Look => (updates.looks == Looks::Looking, updates.looks == Looks::Done),
+        Waits::Install(addon) => {
+            let own = updates.versions.iter().find(|own| own.addon == *addon);
+            let step = own.map(|own| &own.step);
+            let is_going = matches!(step, Some(Step::Loading(_) | Step::Installing));
+            later.is_going &= !app.host.arrivals.is_asking_of(addon);
+            (is_going, step == Some(&Step::Done))
+        }
+    };
+    if is_here {
+        let id = std::mem::take(&mut later.id);
+        app.host.switches.later = None;
+        switch(app, ctx, &id, true);
+    } else if later.is_going && !is_going {
+        app.host.switches.later = None;
+    } else {
+        later.is_going = is_going;
     }
 }
 

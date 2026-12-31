@@ -9,7 +9,9 @@
 # A merge request that sets a new version also builds the release programs, beside its checks.
 # A protected tag vX.Y.Z publishes those programs to Creative Downloads (cdl). It checks and builds
 # nothing again; when the merge request did not prove exactly the tagged files, it starts a second
-# pipeline for the tag that does all of it (ci/publish-release.sh).
+# pipeline for the tag that does all of it (ci/release-proof.sh).
+# A protected tag addon/<id>/vX.Y.Z packs that one add-on, signs it and publishes it for the update
+# in the app (ci/addon-build.sh, ci/addon-publish.sh).
 # Backspin runs on Windows x64 only and the pipeline on Linux amd64, so every
 # Windows step is a cross-build with cargo-xwin.
 
@@ -202,7 +204,7 @@ release-part:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         - CHANGELOG.md
-    - if: $CI_COMMIT_TAG && $PROVE == "all"
+    - if: $CI_COMMIT_TAG =~ /^v/ && $PROVE == "all"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
   parallel:
     matrix:
@@ -221,7 +223,7 @@ store-build:
   variables:
     PARTS: store
   rules:
-    - if: $CI_COMMIT_TAG && $PROVE != "all"
+    - if: $CI_COMMIT_TAG =~ /^v/ && $PROVE != "all"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api")
   artifacts:
     expire_in: 14 days
@@ -267,3 +269,50 @@ creative-downloads:
     - sh ci/publish-release.sh
   artifacts:
     paths: [publish.json, release-notes.md]
+
+# One add-on alone (docs/release.md, An add-on alone). What compiles never sees the key: this job packs
+# and has none, the next one signs and compiles nothing.
+addon-build:
+  extends: .release-build
+  stage: release
+  tags: [docker]
+  rules:
+    - &addon-tag
+      if: $CI_COMMIT_TAG =~ /^addon\/[a-z0-9-]+\/v\d+\.\d+\.\d+$/ && $CI_COMMIT_REF_PROTECTED == "true"
+  # In the pipeline of a pushed tag none of them runs.
+  needs:
+    - {job: lint, optional: true, artifacts: false}
+    - {job: notices, optional: true, artifacts: false}
+    - {job: clippy-tests, optional: true, artifacts: false}
+    - {job: clippy, optional: true, artifacts: false}
+    - {job: doc, optional: true, artifacts: false}
+    - {job: secret-scan, optional: true, artifacts: false}
+  # The merge request checked something else, and a pipeline that does all of it was started.
+  allow_failure: {exit_codes: [76]}
+  script:
+    - sh ci/check-image-origin.sh
+    - sh ci/addon-build.sh
+  artifacts:
+    expire_in: 14 days
+    paths: [dist-addon/]
+
+addon-publish:
+  stage: release
+  image: $XWIN_IMAGE
+  tags: [docker]
+  rules:
+    - *addon-tag
+  needs: [addon-build]
+  allow_failure: {exit_codes: [76]}
+  interruptible: false
+  # Two at once would each write a list without the other's add-on.
+  resource_group: addons
+  # The key is a variable of this environment alone, so no other job gets it.
+  environment: {name: addons, action: access}
+  variables:
+    GIT_DEPTH: "1"
+  script:
+    - sh ci/addon-publish.sh
+  artifacts:
+    expire_in: 14 days
+    paths: [dist-addon/public/]

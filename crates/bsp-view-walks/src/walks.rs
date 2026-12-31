@@ -200,6 +200,20 @@ pub fn a_part_of_a_drawing_is_pressed_by_a_key_wherever_the_pointer_is<S: Screen
     assert_eq!(walk.heard(), ["site a at [30.0, 30.0]"], "in its middle");
 }
 
+/// Regression: a straight line has no width, and neither the pointer nor the keyboard found it.
+pub fn a_straight_line_in_a_drawing_is_pressed_beside_it<S: Screen>() {
+    let mut app = board(Page::Map);
+    let mut walk = Walk::<S>::on(&mut app);
+    let (over, under) = (walk.find("over it"), walk.find("under it"));
+    let top = f32::midpoint(over.max.y, under.min.y) - 100.0;
+    let beside = |points: f32| Pos::new(over.min.x + 190.0 - points, top + 60.0);
+    walk.clicks(beside(30.0)).clicks(beside(5.0)).rests();
+    assert_eq!(walk.heard(), ["wall"]);
+    walk.points(Pos::new(630.0, 470.0));
+    walk.key("Tab").key("Tab").key("Tab").key("Enter");
+    assert_eq!(walk.heard(), ["wall"]);
+}
+
 pub fn a_link_among_words_is_pressed_alone<S: Screen>() {
     let mut app = board(Page::Words);
     let mut walk = Walk::<S>::on(&mut app);

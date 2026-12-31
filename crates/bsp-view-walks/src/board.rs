@@ -175,6 +175,12 @@ impl Board {
                             .named("Chest")
                             .on_click(Self::said.with("chest"))
                     })
+            })
+            .area("wall", |own| {
+                own.path(path([95.0, 10.0]).line([95.0, 50.0]))
+                    .edge(2.0, Tone::Accent)
+                    .named("Wall")
+                    .on_click(Self::said.with("wall"))
             }),
             text("under it"),
         ))

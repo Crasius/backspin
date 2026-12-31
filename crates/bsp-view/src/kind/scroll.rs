@@ -1,5 +1,6 @@
 //! Children below each other that scroll when they are higher than the room, beside the gutter of
-//! the bar; or beside each other, across.
+//! the bar; or beside each other, across. What is as wide as a share there has that share of what is
+//! seen: two of them make a room that is twice as long.
 
 use backspin_contract::view::{Axis, Kind, Look, Node};
 
@@ -9,7 +10,7 @@ use crate::id::Id;
 use crate::look::LEAST_BLOCK;
 use crate::plain::Parts;
 use crate::stage::{Scrolled, Stage};
-use crate::view::{View, gaps};
+use crate::view::{Long, View, gaps};
 
 pub(crate) struct Scroll;
 
@@ -18,16 +19,31 @@ fn is_across<'d, S: Stage<'d>>(view: &mut View<'d, S>, node: &'d Node) -> bool {
     how.is_some_and(|own| own.way == Axis::Across)
 }
 
+/// How wide a child of one that scrolls across is where `room` of it is seen.
+fn child_wide<'d, S: Stage<'d>>(
+    view: &mut View<'d, S>,
+    on: &S::Floor,
+    (node, id): (&'d Node, Id),
+    room: f32,
+) -> f32 {
+    let own = view.own(node);
+    match own.width {
+        Some(long @ Long::Share(_)) if room.is_finite() => own.clamped(long.of(room)),
+        _ => view.wide(on, node, id),
+    }
+}
+
 /// How wide the children of one that scrolls across are beside each other.
 fn whole<'d, S: Stage<'d>>(
     view: &mut View<'d, S>,
     on: &S::Floor,
     (node, id): (&'d Node, Id),
+    room: f32,
 ) -> f32 {
     let gap = view.own(node).gap[0];
     let all = view.children(node, id);
     let gaps = gaps(all.len(), gap);
-    all.into_iter().map(|(at, id)| view.wide(on, at, id)).sum::<f32>() + gaps
+    all.into_iter().map(|at| child_wide(view, on, at, room)).sum::<f32>() + gaps
 }
 
 impl Widget for Scroll {
@@ -42,7 +58,11 @@ impl Widget for Scroll {
         at: (&'d Node, Id),
         _: bool,
     ) -> f32 {
-        if is_across(view, at.0) { whole(view, on, at) } else { widest(view, on, at) }
+        if is_across(view, at.0) {
+            whole(view, on, at, f32::INFINITY)
+        } else {
+            widest(view, on, at)
+        }
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -68,7 +88,7 @@ impl Widget for Scroll {
         }
         let all = view.children(at.0, at.1).into_iter();
         let high = |(node, id): (&'d Node, Id)| {
-            let wide = view.wide(on, node, id);
+            let wide = child_wide(view, on, (node, id), width);
             view.high(on, node, id, wide)
         };
         all.map(high).fold(0.0, f32::max)
@@ -90,7 +110,7 @@ impl Widget for Scroll {
         let scroll = Scrolled { id, rect: room, how, stops: &stops };
         let long = |view: &mut View<'d, S>, on: &S::Floor, width: f32| {
             if how.way == Axis::Across {
-                return whole(view, on, (node, id)) + pad.across();
+                return whole(view, on, (node, id), rect.width()) + pad.across();
             }
             column::stacked(view, on, (node, id), (width - pad.across()).max(0.0)) + pad.down()
         };
@@ -106,7 +126,7 @@ impl Widget for Scroll {
             }
             let (mut left, mut stops) = (inner.min.x, Vec::new());
             for (child, id) in view.children(node, id) {
-                let width = view.wide(on, child, id);
+                let width = child_wide(view, on, (child, id), rect.width());
                 stops.push(left - inner.min.x);
                 let place =
                     Rect::sized(Pos::new(left, inner.min.y), Size::new(width, inner.height()));

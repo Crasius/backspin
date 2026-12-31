@@ -425,7 +425,8 @@ impl<D: Into<Dist>> From<D> for Pads {
 }
 
 impl Scrolls {
-    /// Its children stand beside each other and go sideways.
+    /// Its children stand beside each other and go sideways. One that is `.width(share(2.0))` is
+    /// twice as wide as what is seen of them.
     pub fn across() -> Self {
         Self { way: Axis::Across, ..Self::default() }
     }

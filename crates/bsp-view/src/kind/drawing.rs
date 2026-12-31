@@ -137,9 +137,10 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
     let trace = |corners| part.outline.as_ref().map(|own| outline::trace(own, &frame, corners));
     let traced = trace([0.0; 4]);
     let around = traced.as_ref().map_or(frame.rect, |own| own.around);
+    let found_in = traced.as_ref().map_or(frame.rect, Traced::found_in);
     let holds = |pos| traced.as_ref().is_some_and(|own| own.holds(pos));
-    let found = view.reached(on, at, (around, Some(frame)), holds);
-    let listed = view.list_part(on, (at, &part.key), around);
+    let found = view.reached(on, at, (found_in, Some(frame)), holds);
+    let listed = view.list_part(on, (at, &part.key), found_in);
     view.feel(on, at, Some(id), found.is_over());
     let (seen, rests) = view.paint_of(at);
     let shows = !seen.is_hidden || view.is(at, State::FocusWithin);
@@ -193,7 +194,7 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
         view.groups.pop();
     }
     if part.outline.is_some() {
-        touch(view, on, (at, id), part, (around, shows && found.is_over()));
+        touch(view, on, (at, id), part, (found_in, shows && found.is_over()));
     }
     view.list_part_as_drawn(listed, at);
     view.given = before;
@@ -224,7 +225,7 @@ fn touch<'d, S: Stage<'d>>(
     on: &mut S::Floor,
     (at, id): (usize, Id),
     part: &'d Part,
-    (around, is_over): (Rect, bool),
+    (found_in, is_over): (Rect, bool),
 ) {
     let look = &part.look;
     let answers = !part.on.is_empty()
@@ -243,7 +244,7 @@ fn touch<'d, S: Stage<'d>>(
         on: &part.on,
         hint: &look.hint,
         id,
-        rect: view.seen_at(around),
+        rect: view.seen_at(found_in),
         is_clickable: false,
         is_selected: look.is_selected,
         is_under: is_over,

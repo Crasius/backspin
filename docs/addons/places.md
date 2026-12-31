@@ -17,7 +17,7 @@ What can follow such a line, `.icon(..)`, `.key(..)`, `.game(..)`, `.needs_video
 | `app.page("id", "Title", Self::page).key("Ctrl+Shift+A")` | A page with an entry in the navigation, and a key that opens it | `fn page(&self) -> View` |
 | `app.command("New collection", Self::create).key("Ctrl+N")` | An entry in the command search, and a key | `fn create(&self)` |
 | `app.status(Self::status)` | A word or an icon in the head of the window | `fn status(&self) -> View` |
-| `app.first_start("Title", Self::step)` | A step when Backspin starts for the first time | `fn step(&self) -> View` |
+| `app.first_start("Title", Self::step)` | A page of its own when Backspin starts for the first time, after the app's own | `fn step(&self) -> View` |
 
 ## The wall of clips
 

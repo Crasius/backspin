@@ -15,7 +15,7 @@ use super::host::parts::AppParts;
 use super::host::saved::Notes;
 use super::nav::{Move, Page, Section};
 use super::notice::Alert;
-use super::{App, addons, frame, host, notice, quick, retention};
+use super::{App, addons, frame, host, notice, quick, retention, setup};
 
 /// What the frame, the page or the editor asked for this frame.
 #[derive(Default)]
@@ -45,8 +45,13 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
         .show(ui, |ui| {
             let mut out = PageOut::default();
             let body = ui.max_rect();
-            if app.host.first.is_open() {
-                host::first::show(app, ui, body);
+            if app.setup.is_some() {
+                out.settings = setup::show(app, ui, body);
+                // Opened again from the settings, it stands over work that goes on.
+                if app.ui_state.setup_seen {
+                    poll_library(app, ui.ctx(), &mut out);
+                    out.editor = app.stage.poll(ui, &mut app.toasts);
+                }
                 app.preview.end_frame();
                 return out;
             }

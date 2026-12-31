@@ -107,6 +107,7 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
         ui_settings::Action::OpenLink(address) => open_link(&mut app.toasts, ctx, address),
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.
         ui_settings::Action::OpenSupport => on_frame(app, ctx, Asked::OpenLink(SUPPORT_URL)),
+        ui_settings::Action::SetUp => super::setup::again(app),
         ui_settings::Action::Place(asked) => places::run(app, ctx, asked),
         ui_settings::Action::Look(at) => {
             app.host.looks.choose(at);

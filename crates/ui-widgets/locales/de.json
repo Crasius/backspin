@@ -70,5 +70,8 @@
     "copy_details": "Details kopieren",
     "dismiss": "Schließen",
     "failed": "„{label}“ hat nicht geklappt: {reason}."
+  },
+  "info": {
+    "about": "Was ist das: {name}"
   }
 }

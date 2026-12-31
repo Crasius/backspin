@@ -128,6 +128,20 @@ impl ActivityLog {
     }
 }
 
+/// A new page's activity log, which names a settings file that did not load as it is.
+pub(crate) fn opened(
+    clock: Arc<dyn Clock>,
+    utc_offset_minutes: i32,
+    note: Option<&LoadNote>,
+    paths: &AppPaths,
+) -> ActivityLog {
+    let mut activity = ActivityLog::new(clock, utc_offset_minutes);
+    if let Some(note) = note {
+        activity.push(Level::Warning, load_note(note, paths));
+    }
+    activity
+}
+
 /// Why the settings are not exactly the file's content, for the activity log.
 pub(crate) fn load_note(note: &LoadNote, paths: &AppPaths) -> Kept {
     let file = paths.settings_file().display().to_string();

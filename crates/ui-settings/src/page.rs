@@ -16,6 +16,7 @@ mod wire;
 
 pub use self::addons::{Added, AddonKey, GamePart, Looks};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
+use self::encoder::recommended;
 pub use self::kinds::{Action, Page, Section, Setup};
 use std::path::PathBuf;
 
@@ -132,6 +133,8 @@ pub struct SettingsPage {
     pub(crate) free: FreeSpaceReader,
     /// Whether the replay buffer's drive is an SSD, for its "Keep it in" row (`crate::drive`).
     pub(crate) ssd: SsdCheck,
+    /// The PC, for what the setup recommends (`encoder::recommended`).
+    pub(crate) advice: recommended::Advice,
     /// The build, the licences and the notices About shows (`crate::about`).
     pub(crate) about: crate::About,
     pub(crate) utc_offset_minutes: i32,
@@ -164,15 +167,18 @@ impl SettingsPage {
             about,
             free_space,
             buffer_drive,
+            machine,
             frames,
             backdrops,
         } = setup;
         let draft = load.settings;
         let paths = paths.with_storage(&draft.storage);
-        let mut activity = ActivityLog::new(Arc::clone(&clock), utc_offset_minutes);
-        if let Some(note) = &load.note {
-            activity.push(Level::Warning, crate::activity::load_note(note, &paths));
-        }
+        let activity = crate::activity::opened(
+            Arc::clone(&clock),
+            utc_offset_minutes,
+            load.note.as_ref(),
+            &paths,
+        );
         let detected_games = games_file::read(&paths);
         let texts = Texts::first(&draft, &paths, &detected_games);
         let mut messages = Messages::default();
@@ -206,6 +212,7 @@ impl SettingsPage {
             backdrop: Loader::new(frames, spawner.clone(), backdrops),
             free: FreeSpaceReader::new(free_space, spawner.clone()),
             ssd: SsdCheck::new(buffer_drive, spawner.clone()),
+            advice: recommended::Advice::new(machine),
             saver: Saver::new(spawner.clone()),
             revision: 0,
             last_field: None,
@@ -241,7 +248,7 @@ impl SettingsPage {
     ) -> Option<Action> {
         crate::ui::bind::overlay::follow(self, page, query, painter.places);
         input::ask_keyboards(self, page);
-        self.take_screen(ui.ctx());
+        encoder::screen::take(self, ui.ctx());
         self.poll(ui.ctx(), link);
         let now = ui.input(|input| input.time);
         if page == Page::Audio && query.trim().is_empty() {
@@ -260,20 +267,6 @@ impl SettingsPage {
     /// closed.
     pub fn left(&mut self, places: &Places) {
         crate::ui::areas::left(self, places);
-    }
-
-    /// Takes the size of the monitor the window is on, when egui knows it and it changed.
-    fn take_screen(&mut self, ctx: &Context) {
-        let viewport = ctx.input(|input| input.viewport().clone());
-        let (Some(points), Some(scale)) = (viewport.monitor_size, viewport.native_pixels_per_point)
-        else {
-            return;
-        };
-        let screen = FrameSize::new(pixels(points.x * scale), pixels(points.y * scale));
-        if screen != self.screen && screen.width > 0 && screen.height > 0 {
-            self.screen = screen;
-            self.refresh();
-        }
     }
 
     /// Asks the recorder to measure the chosen microphone when the last ask is
@@ -321,6 +314,7 @@ impl SettingsPage {
         self.free.take();
         self.view.export.folder.take();
         self.ssd.poll(&self.paths);
+        recommended::poll(self, ctx);
         if let Some(outcome) = self.saver.poll(ctx, (&self.paths, self.live.to_write()), link) {
             saved::tell(outcome, self.last_field, &mut self.messages, &mut self.activity);
         }
@@ -604,6 +598,7 @@ impl SettingsPage {
         self.revision += 1;
         self.last_field = Some(field);
         self.last_game = game;
+        self.advice.chose(field);
         self.messages.changed(field);
         if field == Field::ClipsFolder {
             self.paths = self.paths.clone().with_storage(&self.draft.storage);
@@ -689,10 +684,4 @@ impl SettingsPage {
         // The open game page's sheet follows the draft; a page that closed lets it go.
         self.sheet = self.view.game.as_ref().map(|game| self.sheet_of(game));
     }
-}
-
-/// A monitor's side in pixels from egui's points times its scale; a side below 0 is 0.
-#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a monitor's side")]
-fn pixels(side: f32) -> u32 {
-    side.round().max(0.0) as u32
 }

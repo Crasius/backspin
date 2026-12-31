@@ -57,7 +57,7 @@ pub const BUDGET_GB: [u64; 9] = [25, 50, 100, 200, 300, 500, 1000, 1500, 2000];
 /// "Delete old auto clips permanently": `None` never.
 pub const AGE_DAYS: [Option<u32>; 5] = [None, Some(7), Some(30), Some(90), Some(365)];
 /// The output sizes: the window's own, or scaled to a height.
-pub const RESOLUTIONS: [OutputResolution; 4] = limits::RESOLUTIONS;
+pub const RESOLUTIONS: [OutputResolution; 5] = limits::RESOLUTIONS;
 /// The frame rates the page offers (`normalized` keeps 30 to 240; a stored 165 selects none).
 pub const FRAME_RATES: [u32; 5] = [30, 60, 120, 144, 240];
 

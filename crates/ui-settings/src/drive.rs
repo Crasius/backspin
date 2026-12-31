@@ -1,8 +1,8 @@
-//! Whether the replay buffer may keep its blocks on the SSD, for the Replay buffer card's "Keep it
-//! in" row, which shows only then.
+//! The replay buffer's drive: whether the buffer may keep its blocks on the SSD, for the Replay buffer
+//! card's "Keep it in" row, which shows only then, and its kind and size for the setup.
 //!
 //! The shell passes the check ([`DriveCheck`], a fixed answer in tests). The app's is the
-//! recorder's own (`bsp_store::AppPaths::check_replay_buffer_drive`: the drive of
+//! recorder's own (`bsp_store::AppPaths::replay_buffer_disk`: the drive of
 //! the local folder seeks without a penalty and sits on no USB, SD or MMC bus), so the row shows
 //! exactly when the recorder would use the SSD. It opens the drive, which can wait on a sleeping
 //! one, so it runs once on a background worker from the page's first poll, long before Settings
@@ -13,11 +13,11 @@
 use std::io;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use bsp_store::AppPaths;
+use bsp_store::{AppPaths, Disk, DiskKind};
 use ui_base::runtime::Spawner;
 
-/// Asks whether the replay buffer's drive is an SSD (module doc); `Ok` when it is.
-pub type DriveCheck = fn(&AppPaths) -> io::Result<()>;
+/// Asks what the replay buffer's drive is (module doc).
+pub type DriveCheck = fn(&AppPaths) -> io::Result<Disk>;
 
 /// The check and its answer (module doc).
 pub(crate) struct SsdCheck {
@@ -28,8 +28,9 @@ pub(crate) struct SsdCheck {
 
 enum State {
     NotAsked,
-    Asking(Receiver<bool>),
-    Answered(bool),
+    Asking(Receiver<Option<Disk>>),
+    /// `None` when the drive did not say.
+    Answered(Option<Disk>),
 }
 
 impl SsdCheck {
@@ -46,14 +47,14 @@ impl SsdCheck {
                 let (check, paths) = (self.check, paths.clone());
                 self.spawner.spawn(move || {
                     // The page went away when nobody receives; nothing waits for the answer then.
-                    let _gone = send.send(check(&paths).is_ok());
+                    let _gone = send.send(check(&paths).ok());
                 });
                 self.state = State::Asking(answer);
             }
             State::Asking(answer) => match answer.try_recv() {
-                Ok(is_ssd) => self.state = State::Answered(is_ssd),
+                Ok(disk) => self.state = State::Answered(disk),
                 // A worker that ended without an answer (the app exits): no SSD.
-                Err(TryRecvError::Disconnected) => self.state = State::Answered(false),
+                Err(TryRecvError::Disconnected) => self.state = State::Answered(None),
                 Err(TryRecvError::Empty) => {}
             },
             State::Answered(_) => {}
@@ -62,7 +63,17 @@ impl SsdCheck {
 
     /// The drive is an SSD: the row shows.
     pub(crate) const fn is_ssd(&self) -> bool {
-        matches!(self.state, State::Answered(true))
+        matches!(self.disk(), Some(Disk { kind: Some(DiskKind::Ssd), .. }))
+    }
+
+    /// The drive's kind and size, once it answered.
+    pub(crate) const fn disk(&self) -> Option<Disk> {
+        if let State::Answered(disk) = self.state { disk } else { None }
+    }
+
+    /// The check is over.
+    pub(crate) const fn is_known(&self) -> bool {
+        matches!(self.state, State::Answered(_))
     }
 
     /// The check runs (the shots wait for it).
@@ -75,13 +86,14 @@ impl SsdCheck {
     /// after its job counts as ended (`ui_base::runtime::Background::wait_idle`), so a test that
     /// counts frames or asserts an idle one cannot have it running.
     #[cfg(test)]
-    pub(crate) fn answered(&mut self, is_ssd: bool) {
-        self.state = State::Answered(is_ssd);
+    pub(crate) fn answered(&mut self, disk: Option<Disk>) {
+        self.state = State::Answered(disk);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::units::ByteSize;
     use ui_base::runtime::Background;
 
     use super::*;
@@ -107,7 +119,8 @@ mod tests {
 
     #[test]
     fn the_check_runs_once_on_a_worker_and_the_next_poll_takes_its_answer() {
-        let mut ssd = asked(|_| Ok(()));
+        let mut ssd =
+            asked(|_| Ok(Disk { kind: Some(DiskKind::Ssd), size: ByteSize::from_gib(931) }));
         assert!(ssd.is_ssd() && !ssd.is_checking(), "an SSD: the row shows");
         ssd.poll(&paths());
         assert!(ssd.is_ssd() && !ssd.is_checking(), "the answer stays; nothing is asked again");

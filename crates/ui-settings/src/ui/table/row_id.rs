@@ -62,6 +62,8 @@ pub(crate) enum RowId {
     /// The way to "Move clips" on the storage add-ons' pages; only the search has it.
     Move,
     StartWithWindows,
+    /// General's way back to the first start's setup, which the shell frames.
+    SetUp,
     Language,
     Theme,
     /// The look an add-on brings; shown only while one can be picked.
@@ -199,6 +201,7 @@ impl RowId {
             | Self::Look
             | Self::OwnLicence
             | Self::ThirdParty
+            | Self::SetUp
             | Self::Translation(_)
             | Self::LogFiles
             | Self::SettingsFile

@@ -98,6 +98,8 @@ pub(crate) struct View {
     pub port: String,
     /// The clip folder's field while it shows (a picker that did not open).
     pub folder: Option<FolderEdit>,
+    /// Rows show their info mark (the setup, `bind::setup::explain`).
+    pub explains: bool,
     /// Where the folder picker's answer arrives while it stands open (Change).
     pub picking: Option<Receiver<PickedFolder>>,
     /// The value of the rate mode not in use, to switch back to it.
@@ -146,6 +148,7 @@ impl View {
             focused: None,
             port: settings.integrations.gsi_port.to_string(),
             folder: None,
+            explains: false,
             picking: None,
             bitrate,
             quality,
@@ -255,6 +258,16 @@ fn scrolling(
     if !is_part {
         ui_widgets::layout::page::area(&salt).show(&mut below, &mut area);
     }
+}
+
+/// A page of the first start's setup (`bind::setup`) at `ui`'s cursor.
+pub(crate) fn setup(ui: &mut Ui, page: &mut SettingsPage, which: bind::setup::SetupPage, now: f64) {
+    follow_focus(ui, &mut page.view);
+    bind::take_picked(page, now);
+    if which == bind::setup::SetupPage::Extras {
+        page.free.want(ui.ctx(), page.paths.clips_dir(), now);
+    }
+    bind::setup::show(ui, page, which, now);
 }
 
 /// The page head's row of `which` (module doc): the page's title, the search's, a game page's

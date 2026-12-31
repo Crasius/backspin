@@ -70,5 +70,8 @@
     "copy_details": "Copy details",
     "dismiss": "Dismiss",
     "failed": "{label} did not work: {reason}."
+  },
+  "info": {
+    "about": "What is this: {name}"
   }
 }

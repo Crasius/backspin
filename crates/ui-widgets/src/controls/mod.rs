@@ -8,6 +8,7 @@ pub mod chips;
 pub mod dropdown;
 pub mod field;
 pub mod filmstrip;
+pub mod info;
 pub mod key_face;
 pub mod keyboard;
 pub mod keys;

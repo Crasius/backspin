@@ -15,13 +15,11 @@
 //!   `sheets`: what it opens over the app, a dialog of its own or a stage.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
 //! - [`commands`]: the command search (Ctrl+K). [`keys`]: the add-ons' keys.
-//! - [`first`]: what add-ons ask at the first start.
 
 pub mod asks;
 pub mod commands;
 #[cfg(test)]
 pub mod fake;
-pub mod first;
 pub mod games;
 pub mod jobs;
 pub mod keys;
@@ -148,7 +146,6 @@ pub struct Host {
     /// [`HostParts::setup`].
     pub setup: Option<OpensSetup>,
     pub commands: commands::Commands,
-    pub first: first::First,
     pub drafts: ui_view::form::Drafts,
     /// The looks they bring, and the one the app wears.
     pub looks: Looks,
@@ -164,7 +161,7 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn new(parts: HostParts, ctx: &Context, is_first_start: bool) -> Self {
+    pub fn new(parts: HostParts, ctx: &Context) -> Self {
         // For a request at once egui draws two frames, and an answer needs one: `follow` asks for the next
         // where something has to settle.
         const ONE_FRAME: Duration = Duration::from_nanos(1);
@@ -184,7 +181,6 @@ impl Host {
             arrivals: arrivals::Arrivals::default(),
             setup: parts.setup,
             commands: commands::Commands::default(),
-            first: first::First::new(is_first_start),
             drafts: ui_view::form::Drafts::default(),
             looks: Looks::default(),
             brought: Brought::new(parts.programs),
@@ -326,7 +322,6 @@ pub fn follow(app: &mut App, ctx: &Context) {
     uninstall::follow(app, now);
     arrivals::follow(app, now);
     jobs::follow(app);
-    first::follow(app);
     // The page of an add-on that was switched off is gone.
     let home = match app.history.current() {
         Page::Own(slot) if pages::is_gone(&app.host, slot) => Page::Library,
@@ -342,7 +337,7 @@ fn rest(app: &App) {
     let places = &app.host.places;
     let is_asked = match app.history.current() {
         Page::Addons | Page::OneAddon(_) | Page::OwnSettings(_) => true,
-        _ => app.host.first.is_open(),
+        _ => app.setup.is_some(),
     };
     let is_needed = is_asked
         || !places.is_known()
@@ -366,7 +361,7 @@ pub fn dress(app: &mut App, ctx: &Context) {
 /// What stands over every page: an add-on's dialogs and questions, and the command search. The
 /// first start has none of them: they wait until it is through.
 pub fn show_over(app: &mut App, ctx: &Context) {
-    if !app.host.first.is_open() {
+    if app.setup.is_none() {
         asks::show(app, ctx);
         others::show(app, ctx);
         uninstall::show(app, ctx);
@@ -443,7 +438,7 @@ mod tests {
             *keeps.borrow_mut() = Some(Arc::clone(&wake));
             line(wake)
         });
-        let _host = Host::new(HostParts { line, ..parts }, &ctx, false);
+        let _host = Host::new(HostParts { line, ..parts }, &ctx);
         let is_drawn_again = || {
             let mut output = ctx.run_ui(RawInput::default(), |_| {});
             output.textures_delta.clear();

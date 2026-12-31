@@ -524,12 +524,6 @@
     "search": "Was möchtest du tun?",
     "none": "Nichts gefunden"
   },
-  "first": {
-    "back": "Zurück",
-    "on": "Weiter",
-    "done": "Fertig",
-    "skip": "Überspringen"
-  },
   "addon_keys": {
     "used_by": "{name} benutzt {key}.",
     "no": "{key} geht hier nicht. Nimm eine Taste der Tastatur."
@@ -574,5 +568,61 @@
     "not_ours": "Nicht von Backspin gemacht oder geprüft.",
     "may": "Nach dem Installieren ist es an und darf das hier:",
     "is_on": "Nach dem Installieren ist es an. Es verlangt keine Rechte."
+  },
+  "welcome": {
+    "title": "Erst spielen. Dann clippen.",
+    "how": "Backspin behält immer die letzten Momente deines Spiels. Passiert etwas Großartiges, drück diese Taste, und die letzten {length} werden zum Clip.",
+    "how_unset": "Backspin behält immer die letzten Momente deines Spiels. Passiert etwas Großartiges, speichert eine Taste sie als Clip.",
+    "card": "Kann deine Grafikkarte das aufnehmen?",
+    "testing": "Testet",
+    "works": "Funktioniert",
+    "missing": "Nicht auf dieser Karte",
+    "failed": "Fehlgeschlagen",
+    "not_tested": "Nicht getestet",
+    "av1": "Kleinste Dateien",
+    "hevc": "Gleich gut, kleiner",
+    "h264": "Läuft überall",
+    "start": "Weiter",
+    "skip": "Überspringen",
+    "clip": "Dein Clip: {length}",
+    "now": "Jetzt",
+    "av1_how": "Das beste Bild auf dem wenigsten Platz. Nur neuere Grafikkarten nehmen es auf, und ältere Geräte spielen es oft nicht ab.",
+    "hevc_how": "So gut wie H.264 auf weniger Platz. Nicht alles spielt es ab: manche älteren Handys, PCs und Webseiten können es nicht.",
+    "h264_how": "Läuft auf jedem Handy, PC und jeder Webseite. Seine Dateien sind bei gleicher Qualität größer."
+  },
+  "setup": {
+    "for_pc": "Dein PC",
+    "games": "Deine Spiele",
+    "games_words": "In diesen Spielen clippt Backspin Kills, Siege und andere große Momente von selbst.",
+    "take": "Empfohlenes nutzen",
+    "step": "{step} von {count}",
+    "next": "Weiter",
+    "back": "Zurück",
+    "done": "Fertig",
+    "skip": "Überspringen",
+    "extras": "Ton, Clips und App",
+    "extras_words": "Das kleine i neben einer Einstellung sagt in einfachen Worten, was sie macht. Du kannst alles später in den Einstellungen ändern.",
+    "tips": "Das kannst du machen",
+    "tips_words": "Drück das kleine i auf einer Karte und sieh, wie es geht."
+  },
+  "tips": {
+    "auto_clips": "Clips, die sich selbst machen",
+    "auto_clips_words": "Kills und Siege werden ohne Taste gespeichert.",
+    "auto_clips_how": "Spiel eines der Spiele mit automatischen Clips. Backspin bemerkt den guten Moment, wartet das Ende des Kampfes ab und speichert ihn. Jedes andere Spiel wird auch aufgenommen, mit der Taste.",
+    "discord": "Teil ihn auf Discord",
+    "discord_words": "Eine kleinere Kopie, die passt, mit einem Klick.",
+    "discord_how": "Öffne einen Clip, drück Exportieren und wähl Discord. Backspin macht eine Kopie von höchstens 20 MB und öffnet ihren Ordner. Dein Clip bleibt, wie er ist.",
+    "trim": "Schneid auf den guten Teil",
+    "trim_words": "Zieh an beiden Enden. Die Qualität bleibt gleich.",
+    "trim_how": "Öffne einen Clip und zieh an den Enden der Leiste unter dem Video. Die Markierungen darauf sind deine Kills, und die Enden rasten an ihnen ein.",
+    "keys": "Zeig deine Tasten und die Maus",
+    "keys_words": "So sehen andere, wie du es gemacht hast.",
+    "keys_how": "Öffne einen Clip und schalte rechts das Overlay ein. Du kannst es verschieben, anders aussehen lassen oder aus lassen. Es ist nie Teil deines Originals.",
+    "tags": "Finde jeden Clip wieder",
+    "tags_words": "Tags, Favoriten und Sammlungen.",
+    "tags_how": "Öffne einen Clip und gib ihm rechts einen Tag, etwa lustig. Tipp den Tag oben in die Suche der Bibliothek, dann siehst du alle.",
+    "quick": "Ändere die Qualität in Sekunden",
+    "quick_words": "Die üblichen Einstellungen sind einen Klick entfernt.",
+    "quick_how": "Drück oben in der Bibliothek den Knopf, der sagt, was Backspin gerade tut. Dort sind Qualität, Ton und die Länge des Replays."
   }
 }

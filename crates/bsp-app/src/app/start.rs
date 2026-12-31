@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use bsp_i18n::set_language;
 use bsp_model::time::Clock;
-use bsp_store::json_file::LoadNote;
 use bsp_store::library::films::shelf::Shelf;
+use bsp_store::packages::Missing;
 use raw_window_handle::HasWindowHandle;
 use ui_base::frame_stats::FrameStats;
 use ui_base::platform::{self, PlacedWindow};
@@ -14,7 +14,7 @@ use ui_base::runtime::Background;
 use ui_editor::strips::Stores;
 use ui_library::Sources;
 use ui_player::OneDecoder;
-use ui_settings::{Frames, Level, SettingsPage, Setup};
+use ui_settings::{Frames, Setup};
 use ui_theme::theme;
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::Zoom;
@@ -31,13 +31,13 @@ use super::retention::Retention;
 use super::stage::Stage;
 use super::ui_state::{StateFile, WindowWatch};
 use super::words::Words;
-use super::{App, Parts, addons, exports, host, quick, recodes, split, stage, ui_state};
+use super::{App, Parts, addons, exports, host, quick, recodes, setup, split, stage};
 
 /// The add-ons as the user left them, and who has which area of the app.
 fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
-    let mut host = Host::new(line, ctx, !state.setup_seen);
+    let mut host = Host::new(line, ctx);
     host.looks = Looks::new(state.look.clone());
     host.places.set_picks(state.areas.in_force.clone());
     host.places.set_tabs(state.tabs.clone());
@@ -92,10 +92,11 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         about: parts.about,
         free_space: parts.free_space,
         buffer_drive: parts.buffer_drive,
+        machine: parts.machine,
         frames: backdrop_frames(&sources.pictures),
         backdrops: ui_state.value.overlay_backdrops.clone(),
     };
-    let mut app = App {
+    let app = App {
         preview: PlayerPreview::new(ctx, Arc::clone(&clock), &paths),
         pointer: PointerWatch::default(),
         pick_package: parts.pick_package,
@@ -116,7 +117,8 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         sources,
         state_file: StateFile::new(paths.ui_state_file(), ui_state.value.clone()),
         paths,
-        settings: settings_page(setup, ui_state.note.as_ref()),
+        settings: setup::settings_page(setup, &ui_state),
+        setup: (!ui_state.value.setup_seen).then_some(setup::Step::Welcome(None)),
         history: History::new(Page::Library),
         section: Section::Recording,
         settings_query: String::new(),
@@ -139,8 +141,13 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         window_up: parts.window_up,
         card: None,
     };
-    app.addons_kept.missing = parts.addons.missing;
-    app.follow_storages(parts.addons.storages);
+    with_storages(app, parts.addons.missing, parts.addons.storages)
+}
+
+/// `app` with the storages there are, and the add-ons that are on and not installed any more.
+fn with_storages(mut app: App, missing: Vec<Missing>, storages: Vec<addons::Storage>) -> App {
+    app.addons_kept.missing = missing;
+    app.follow_storages(storages);
     app
 }
 
@@ -162,15 +169,6 @@ fn dress_window(
     }
     theme::look::wear(ctx, looks.worn());
     (is_caption, placed)
-}
-
-/// The settings page on `setup`, its activity log naming a UI state file that could not be read.
-fn settings_page(setup: Setup, note: Option<&LoadNote>) -> SettingsPage {
-    let mut page = SettingsPage::new(setup);
-    if let Some(note) = note {
-        page.log(Level::Warning, ui_state::state_note(note));
-    }
-    page
 }
 
 /// The storages reached with `dial`, waking the app when a link has news.

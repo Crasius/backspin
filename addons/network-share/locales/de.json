@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Netzwerkfreigabe (NAS)",
-    "description": "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf."
+    "description": "Legt Kopien deiner Clips auf dein NAS."
   },
   "page": {
     "title": "Netzwerk (NAS)"

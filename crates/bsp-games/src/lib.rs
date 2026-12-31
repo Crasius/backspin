@@ -10,6 +10,9 @@
 //! - **On and off.** A game whose add-on is off is still known by its name
 //!   ([`Game::by_name_only`]): it is recorded and clipped by hotkey, without auto clips. Its words
 //!   stay, so the clips it made still read right ([`name_words`]).
+//! - **Without its add-on** a game of ours is known by its name just so, from `LISTED`: the user may
+//!   leave each out of the setup. Its clips keep their folder and their name, and say the kinds of their
+//!   moments in English.
 //! - **New rules of a game count at once.** A package that says something else of its game, or
 //!   whose screen rules are others, is read anew and takes the place of the
 //!   version before. What goes on with the old one meanwhile is its user's business (the engine's
@@ -86,8 +89,29 @@ const ORDER: [&str; 17] = [
     "escape-from-tarkov",
 ];
 
-/// The games known by name only.
+/// The games known by name only, and by name while their add-on is not installed (crate doc).
 static LISTED: &[&Game] = &[
+    &Game::listed("cs2", "Counter-Strike 2", &["cs2.exe"], Some(730)),
+    &Game::listed(
+        "the-finals",
+        "THE FINALS",
+        &["Discovery-d.exe", "Discovery-e.exe"],
+        Some(2_073_850),
+    ),
+    &Game::listed("battlefield-6", "Battlefield 6", &["bf6.exe"], Some(2_807_960)),
+    &Game::listed("valorant", "VALORANT", &["VALORANT-Win64-Shipping.exe"], None),
+    &Game::listed(
+        "apex-legends",
+        "Apex Legends",
+        &["r5apex.exe", "r5apex_dx12.exe"],
+        Some(1_172_470),
+    ),
+    &Game::listed("overwatch", "Overwatch", &["Overwatch.exe"], Some(2_357_570)),
+    &Game::listed("league-of-legends", "League of Legends", &["League of Legends.exe"], None),
+    &Game::listed("deadlock", "Deadlock", &["deadlock.exe"], Some(1_422_450)),
+    &Game::listed("dota-2", "Dota 2", &["dota2.exe"], Some(570)),
+    &Game::listed("kovaaks", "KovaaK's", &["FPSAimTrainer-Win64-Shipping.exe"], Some(824_270)),
+    &Game::listed("aimlab", "Aimlabs", &["AimLab_tb.exe"], Some(714_010)),
     &Game::listed("fortnite", "Fortnite", &["FortniteClient-Win64-Shipping.exe"], None),
     &Game::listed("rocket-league", "Rocket League", &["RocketLeague.exe"], Some(252_950)),
     &Game::listed("pubg", "PUBG: Battlegrounds", &["TslGame.exe"], Some(578_080)),
@@ -698,6 +722,26 @@ mod tests {
     /// [`super::taken`] without a check of the rules.
     fn taken(shelf: Shelf, packages: &[Package<'_>]) -> (Shelf, Vec<Problem>) {
         super::taken(shelf, packages, None)
+    }
+
+    /// Regression: a game whose add-on was left out of the setup was a new one, by the name of its
+    /// program, and the clips it had were called by its id.
+    #[test]
+    fn a_game_of_ours_is_known_by_its_name_without_its_add_on() {
+        let shelf = || {
+            let games = LISTED.iter().map(|game| Known::listed(game)).collect();
+            Shelf { games: sorted(games), ..Shelf::default() }
+        };
+        assert_eq!(ids(&shelf()), ORDER);
+        for listed in LISTED {
+            let Some(whole) = crates::whole(&listed.game_id()) else { continue };
+            let named = |game: &Game| (game.name, game.executables, game.steam_app_id);
+            assert_eq!(named(listed), named(whole), "{}", listed.id);
+        }
+        let ours = crates::whole(&GameId::new("the-finals")).unwrap().to_json().unwrap();
+        let (with, _) = taken(shelf(), &[package(&ours, &crates::folder("the-finals"), true)]);
+        assert_eq!(ids(&with), ORDER, "each once");
+        assert!(with.games[1].now().hud.is_some());
     }
 
     /// A game is known by its name while its add-on is off or gone, with its integration while it

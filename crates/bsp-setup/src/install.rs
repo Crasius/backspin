@@ -47,7 +47,7 @@ pub fn run(
     // The entry, the shortcut and the next run read the folder back: always a full path.
     let dir = &std::path::absolute(&request.dir)?;
     plan::check_folder(dir).map_err(|refusal| io::Error::other(refusal.to_string()))?;
-    let installed = plan::installed_addons(dir)?;
+    let installed = plan::installed_addons(dir, contents)?;
     let plan = plan::plan(dir, contents, &installed, &request.addons)
         .map_err(|refusal| io::Error::other(refusal.to_string()))?;
     let old = plan::old_addons(dir)?;
@@ -60,6 +60,7 @@ pub fn run(
     let bytes = folder_bytes(dir)?;
     let version = env!("CARGO_PKG_VERSION");
     registry::write_entry(host.registry(), places, &registry::entry(dir, version, bytes))?;
+    registry::write_offered(host.registry(), places, contents.addons.keys())?;
     if let Some(link) = places.shortcut() {
         host.write_shortcut(&link, &dir.join(bsp_model::exe::APP))?;
     }
@@ -91,7 +92,7 @@ fn place(
     }
 }
 
-/// Unpacks the base with its add-ons and the placed ones into `staging`, and copies the setup
+/// Unpacks the base and the placed add-ons into `staging`, and copies the setup
 /// itself there (it never runs from the install folder, `crate::handover`).
 fn stage(
     payload: &Payload,
@@ -106,10 +107,7 @@ fn stage(
     let mut entries = payload.entries()?;
     while let Some(header) = entries.next_file()? {
         let place = Place::of(&header.path)?;
-        if let Place::Addon { id, .. } = &place
-            && !contents.always.contains(id)
-            && !plan.place.contains(id)
-        {
+        if matches!(&place, Place::Addon { id, .. } if !plan.place.contains(id)) {
             continue;
         }
         let target = staging.join(place.relative());
@@ -136,13 +134,12 @@ fn swap_in(
 ) -> io::Result<()> {
     let mut items: Vec<PathBuf> = contents.base.iter().map(PathBuf::from).collect();
     items.push(PathBuf::from(SETUP_EXE));
-    let addons = contents.always.iter().chain(&plan.place);
-    items.extend(addons.map(|id| Path::new(ADDONS_DIR).join(id)));
+    items.extend(plan.place.iter().map(|id| Path::new(ADDONS_DIR).join(id)));
     for item in &items {
         swap.retire(item)?;
         swap.bring_in(item)?;
     }
-    for folder in plan::left_over(contents, plan)?.iter().chain(old) {
+    for folder in plan::left_over(plan)?.iter().chain(old) {
         swap.retire(folder)?;
     }
     Ok(())

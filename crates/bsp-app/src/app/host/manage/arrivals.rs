@@ -1,6 +1,6 @@
-//! Add-ons from elsewhere, on the settings' Add-ons page (`super::list`): the button in its head that
-//! installs one from a file, and the question before a new one and before one that wants to do more than
-//! the version before.
+//! What comes and goes on the settings' Add-ons page (`super::list`): in its head "Add or remove",
+//! which opens the setup for ours, and the button that installs one from a file; and the question
+//! before a new one and before one that wants to do more than the version before.
 //!
 //! - **The user picks** the file of the add-on, or the `addon.json` in its folder; the host judges the
 //!   package, copies it and says what is wrong with one it does not take (`bsp_host`'s `install`).
@@ -54,21 +54,33 @@ impl Arrivals {
     }
 }
 
-/// The head of the Add-ons page: its title, and at the right end the button for a file. The room under
-/// it, and what the user asked.
-pub fn head(ui: &mut Ui, content: Rect) -> (Rect, Option<Asked>) {
+/// The head of the Add-ons page: its title, and at the right end the button for a file and, where a
+/// setup installed Backspin (`has_setup`), the one for ours. The room under it, and what the user asked.
+pub fn head(ui: &mut Ui, content: Rect, has_setup: bool) -> (Rect, Option<Asked>) {
     let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
     let asked = panel::page_head_in(ui, band, |ui| {
         let row = ui.available_rect_before_wrap();
         let place = UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center));
         let mut right = ui.new_child(place);
+        right.spacing_mut().item_spacing.x = tokens::HEAD_GAP;
+        let ours = Button::secondary(t!("arrivals.add_or_remove")).head();
+        let ours = has_setup && ours.show(&mut right).clicked();
         let file = Button::icon(icons::FOLDER_OPEN, t!("arrivals.from_file")).head();
-        let asked = file.show(&mut right).clicked().then_some(Asked::InstallFile);
+        let file = file.show(&mut right).clicked().then_some(Asked::InstallFile);
+        let asked = if ours { Some(Asked::AddOrRemove) } else { file };
         let room = row.with_max_x(right.min_rect().left() - tokens::HEAD_GAP);
         ui_widgets::within(ui, room, |ui| panel::head_title(ui, TITLE.get()));
         asked
     });
     (content.with_min_y(band.bottom()), asked)
+}
+
+/// Opens the setup over the app. It closes the app itself when the user applies something there.
+pub fn open_setup(app: &mut App, ctx: &Context) {
+    let Some(Err(error)) = app.host.setup.as_ref().map(|open| open()) else { return };
+    let words = t!("arrivals.no_setup", error = error.to_string());
+    let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), words.clone()));
+    app.toasts.error(ctx.input(|input| input.time), words, ways);
 }
 
 /// Lets the user pick an add-on in a file; one picker at a time.

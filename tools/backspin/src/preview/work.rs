@@ -89,7 +89,7 @@ impl Work {
                 of: Of::Addon(at),
                 manifest: code.manifest.clone(),
                 only: None,
-                folder: code.target.join("preview").join(&own.package.id),
+                folder: own.target.join("preview").join(&own.package.id),
             });
             if !watched.contains(&own.watched()) {
                 watched.push(own.watched());

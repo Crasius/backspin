@@ -56,8 +56,10 @@
     "apply": "Aplicar",
     "install": "Instalar",
     "uninstall": "Desinstalar",
-    "what": "Qué instalar",
-    "base": "El grabador y la app. Siempre se instalan."
+    "counting": "Buscando clips que solo están ahí…",
+    "some": "{on} de {all}",
+    "remove": "¿Dejar fuera {name}?",
+    "remove_yes": "Dejar fuera"
   },
   "uninstall": {
     "title": "¿Desinstalar Backspin?",

@@ -1,10 +1,10 @@
 //! What an add-on may do, a line each: the kind and the exact rule
 //! ([`backspin_contract::package::Rule`]).
 //!
-//! What it is permitted and says no rule for stands there too, in the app's words where a kind has
-//! some, else with the reason of the permission: nothing an add-on may do is left out. Neither is what
-//! Backspin itself opens for a game the add-on brings: its files, ports and servers stand in a line
-//! for each game.
+//! What it is permitted and says no rule for stands there too, with the reasons of the permissions and,
+//! for the network, the app's own words on where it leads: nothing an add-on may do is left out.
+//! Neither is what Backspin itself opens for a game the add-on brings: its files, ports and servers
+//! stand in a line for each game.
 
 use backspin_contract::package::{Matter, Opening, Opens, Package, Permission, Wish, is_this_pc};
 use bsp_i18n::t;
@@ -128,19 +128,29 @@ fn unsaid(package: &Package, about: Matter) -> Option<String> {
     if own.is_empty() {
         return None;
     }
-    if about != Matter::Network {
-        return Some(own.iter().map(|own| sentence(&own.reason)).collect::<Vec<_>>().join(" "));
+    let mut said: Vec<String> = Vec::new();
+    for reason in own.iter().map(|own| sentence(&own.reason)) {
+        if !reason.is_empty() && !said.contains(&reason) {
+            said.push(reason);
+        }
     }
+    if about == Matter::Network {
+        said.push(leads_to(&own).to_owned());
+    }
+    Some(said.join(" "))
+}
+
+/// Where the permissions `own` for the network lead, all of them together.
+fn leads_to(own: &[&Wish]) -> &'static str {
     let is_named = |own: &Permission| matches!(own, Permission::Internet(_));
     let is_here = |own: &Permission| matches!(own, Permission::Internet(host) if is_this_pc(host));
-    let rule = if own.iter().all(|own| is_here(&own.permission)) {
+    if own.iter().all(|own| is_here(&own.permission)) {
         t!("permission.this_pc")
     } else if own.iter().all(|own| is_named(&own.permission)) {
         t!("permission.servers")
     } else {
         t!("permission.configured")
-    };
-    Some(rule.to_owned())
+    }
 }
 
 /// What a permission without a kind lets an add-on do.
@@ -208,7 +218,7 @@ mod tests {
         own.setup.works_in_background = true;
         let line = |kind: &str, rule: &str| (kind.to_owned(), rule.to_owned());
         let said = [
-            line("Network", "Connects only to these servers."),
+            line("Network", "To keep them. Connects only to these servers."),
             line("Your clips", "To upload them."),
             line("Background", "Keeps working when the Backspin window is closed."),
             line("Notice what happens in the game", "To notice kills."),
@@ -224,11 +234,13 @@ mod tests {
     #[test]
     fn the_network_is_this_pc_a_place_of_the_users_or_servers() {
         let network = |own: Permission| lines(&addon(&[(own, "to work")]))[0].1.clone();
-        assert_eq!(network(internet("127.0.0.1")), "Connects only to programs on this PC.");
-        let configured = "Connects only to the place you set up in its settings.";
+        let here = "To work. Connects only to programs on this PC.";
+        assert_eq!(network(internet("127.0.0.1")), here);
+        let configured = "To work. Connects only to the place you set up in its settings.";
         assert_eq!(network(Permission::Storage), configured);
         assert_eq!(network(Permission::Entered("hook".to_owned())), configured);
-        assert_eq!(network(internet("example.com")), "Connects only to these servers.");
+        let servers = "To work. Connects only to these servers.";
+        assert_eq!(network(internet("example.com")), servers);
     }
 
     /// What Backspin opens for the add-on's game stands there as what the add-on itself may do does.

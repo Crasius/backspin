@@ -439,9 +439,9 @@ fn the_settings_search_finds_the_pages_and_the_keys_of_add_ons() {
     search(&mut stage, "highlight film");
     assert!(has(&stage, Role::Button, "Keys"), "the page with the key");
     assert!(!has(&stage, Role::Button, "Recording"));
-    search(&mut stage, "own storage");
+    search(&mut stage, "private");
     assert!(has(&stage, Role::Button, "Add-ons"), "the item over its pages");
-    click(&mut stage, Role::Button, "Your own storage");
+    click(&mut stage, Role::Button, "Private Cloud");
     let Page::OwnSettings(slot) = stage.page() else { panic!("its page in the settings") };
     assert_eq!(stage.harness.state().host.name_of(slot), ("cloud-s3", "settings"));
     assert!(stage.harness.state().settings_query.is_empty(), "the search is over");

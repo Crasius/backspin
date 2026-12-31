@@ -1,8 +1,9 @@
 //! End to end through the built program: a copy of `backspin-setup.exe` with a
 //! payload of small fixture files appended, as `ci/pack-setup.sh` appends the real one, installs
 //! headless into a temp folder with two add-ons, runs again keeping one, updates an install whose
-//! add-ons were programs of their own (before Backspin 2), then uninstalls from the installed copy,
-//! which hands over to a copy in the temp folder (`bsp_setup::handover`). Every step checks the
+//! add-ons were programs of their own (before Backspin 2) and one after an add-on was uninstalled,
+//! then uninstalls from the installed copy, which hands over to a copy in the temp folder
+//! (`bsp_setup::handover`). Every step checks the
 //! folder and the Uninstall entry under a registry root of the test's own
 //! (`BSP_SETUP_REGISTRY_ROOT`) and a Start menu folder of its own (`BSP_SETUP_START_MENU`), so the
 //! user's entries are never touched. Nothing it starts opens a window.
@@ -30,7 +31,7 @@ const BASE: &[(&str, &[u8])] = &[
     ("THIRD-PARTY-NOTICES.txt", b"notices"),
 ];
 
-/// The package `id`: one that keeps clips elsewhere, or one of Backspin's own.
+/// The package `id`: one that keeps clips elsewhere, or another one.
 fn manifest(id: &str, is_storage: bool) -> Vec<u8> {
     let place = Contribution::new("storage", Place::Storage, id);
     let contributions = if is_storage { vec![place] } else { Vec::new() };
@@ -127,6 +128,21 @@ fn assert_files(dir: &Path, present: &[&str], absent: &[&str]) {
     }
 }
 
+/// Nobody picked any add-on: a first install has all of them.
+#[test]
+fn a_first_install_without_a_choice_has_every_add_on() {
+    let pid = std::process::id();
+    let root = std::env::temp_dir().join(format!("bsp-setup-all-{pid}"));
+    let _fresh = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("download")).unwrap();
+    let world = World { root, registry_root: format!(r"Software\BackspinSetupTestAll-{pid}") };
+    let setup = setup_with_payload(&world.root.join("download"));
+    world.run(&setup, &["--install-dir", "install", "--quiet"]);
+    let all = ["alpha", "beta", "network-share", "cs2"];
+    let all = all.map(|id| format!(r"addons2\{id}\addon.json"));
+    assert_files(&world.root.join("install"), &all.each_ref().map(String::as_str), &[]);
+}
+
 #[test]
 fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_copy() {
     let pid = std::process::id();
@@ -146,8 +162,8 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     let share = r"addons2\network-share\pictures\icon.png";
     assert_files(&dir, &["Backspin.exe", "Backspin Recorder.exe", SETUP_EXE, alpha, beta], &[]);
     assert_files(&dir, &[r"addons2\alpha\addon.json"], &[".setup-new", ".setup-old"]);
-    // A game is Backspin's own; an add-on nobody asked for stays out.
-    assert_files(&dir, &["Backspin Host.exe", game], &[share]);
+    // `--addons` names exactly the ones that are there.
+    assert_files(&dir, &["Backspin Host.exe"], &[game, share]);
     assert_eq!(std::fs::read(dir.join("Backspin.exe")).unwrap(), b"the app");
     assert_eq!(world.entry("InstallLocation"), Some(dir_text));
     assert_eq!(world.entry("DisplayVersion").as_deref(), Some(env!("CARGO_PKG_VERSION")));
@@ -158,11 +174,16 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     // The downloaded setup again, without a folder: it finds the install by its entry.
     world.run(&setup, &["--addons", "alpha", "--quiet"]);
     assert_files(&dir, &["Backspin.exe", alpha], &[beta, r"addons2\beta"]);
-    assert_files(&dir, &[game], &[]);
+    // The next one leaves out what it could have had.
+    world.run(&setup, &["--quiet"]);
+    assert_files(&dir, &[alpha], &[beta, game, share]);
 
-    // An update of an install from before Backspin 2: its share stays installed, as the add-on that
-    // came after it; what was uninstalled there stays away, and the old folders go. An add-on of
-    // Backspin's own that this version lacks goes; a storage that this setup lacks stays.
+    // An update of an install from before 0.8.0, which no setup wrote anything down for: it brings the
+    // game, and of the storages the ones that were there. Its share from before Backspin 2 counts as
+    // the add-on that came after it; what was uninstalled there stays away, and the old folders go. An
+    // add-on that this version lacks goes; a storage that this setup lacks stays.
+    let registry = System::default();
+    registry.registry().delete_value(&world.uninstall_key(), "BackspinAddonsOffered").unwrap();
     for old in [r"addons\share\addon.json", r"addons\cloud-s3\addon.json.uninstalled"] {
         put(&dir.join(old), b"{}");
     }
@@ -172,6 +193,11 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     world.run(&setup, &["--quiet"]);
     let absent = ["addons", r"addons2\gone", r"addons2\s3-storage", r"addons2\beta"];
     assert_files(&dir, &[alpha, game, share, cloud], &absent);
+
+    // Uninstalled in the app, a game stays away with the next update.
+    bsp_store::packages::uninstall(&dir.join(r"addons2\cs2")).unwrap();
+    world.run(&setup, &["--quiet"]);
+    assert_files(&dir, &[alpha, share, cloud], &[game, r"addons2\cs2"]);
 
     let run_key = format!(r"{}\Microsoft\Windows\CurrentVersion\Run", world.registry_root);
     let autostart = format!("\"{}\" --autostart", dir.join("Backspin Recorder.exe").display());

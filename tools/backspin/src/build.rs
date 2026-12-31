@@ -64,7 +64,7 @@ pub(crate) fn modules(projects: &[&Project], speed: Speed) -> Result {
 pub(crate) fn module_of(own: &Project, speed: Speed) -> Result<Option<PathBuf>> {
     let Some(code) = &own.code else { return Ok(None) };
     let file = format!("{}.wasm", own.package.id.replace('-', "_"));
-    let file = code.target.join(TARGET).join(speed.folder()).join(file);
+    let file = own.target.join(TARGET).join(speed.folder()).join(file);
     if file.is_file() {
         return Ok(Some(file));
     }

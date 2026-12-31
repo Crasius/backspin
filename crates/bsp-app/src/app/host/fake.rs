@@ -106,6 +106,7 @@ impl FakeHost {
             kept: Box::new(kept::Nothing),
             starts,
             programs: None,
+            setup: None,
         }
     }
 
@@ -335,8 +336,7 @@ pub fn storage(id: &str, name: &str, is_on: bool) -> AddonState {
 pub fn private_cloud(is_on: bool) -> AddonState {
     let mut own = storage("s3-storage", "Private Cloud", is_on);
     let package = &mut own.package;
-    package.description =
-        "Uploads older clips to your own S3 storage and plays them from there.".to_owned();
+    package.description = "Keeps older clips in your S3 storage.".to_owned();
     package.version = "0.7.3".to_owned();
     package.author = "Backspin".to_owned();
     package.setup.rules = vec![
@@ -501,7 +501,7 @@ pub fn addons() -> Vec<AddonState> {
     let bucket = Setup {
         contributions: vec![
             Contribution::new("bucket", Place::Storage, "Your storage"),
-            Contribution::new("settings", Place::Settings, "Your own storage"),
+            Contribution::new("settings", Place::Settings, "Private Cloud"),
         ],
         permissions: vec![may(Permission::SendClips, "keep a copy of your clips there")],
         ..Setup::default()
@@ -528,8 +528,8 @@ pub fn addons() -> Vec<AddonState> {
         ),
         addon(
             "cloud-s3",
-            ("Your own storage", "cloud"),
-            "Keeps older clips in a storage you rent yourself.",
+            ("Private Cloud", "cloud"),
+            "Keeps older clips in your S3 storage.",
             bucket,
         ),
         game("league", "League of Legends", "Clips your kills and knows every match."),

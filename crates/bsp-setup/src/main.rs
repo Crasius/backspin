@@ -4,6 +4,7 @@
 //! in the temp folder and exits at once, with code 0 (`bsp_setup::handover`).
 #![windows_subsystem = "windows"]
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use bsp_setup::host::Host;
 use bsp_setup::install::{Progress, Request};
 use bsp_setup::layout::Places;
 use bsp_setup::platform::System;
-use bsp_setup::ui::{Loaded, Runner};
+use bsp_setup::ui::{Loaded, Runner, only_there};
 use bsp_setup::{handover, install, language, session, uninstall};
 use bsp_store::AppPaths;
 
@@ -51,7 +52,8 @@ fn main() -> ExitCode {
         .map_or(system, |paths| language::of_the_user(&paths.settings_file(), system));
     bsp_i18n::set_language(language);
     let runner = Arc::new(Live { exe, places, host: System::default(), args: args.clone() });
-    report(bsp_setup::ui::run(runner, args.is_uninstall).map(|()| String::new()))
+    let shown = bsp_setup::ui::run(runner, args.is_uninstall, !args.is_background);
+    report(shown.map(|()| String::new()))
 }
 
 /// Writes the outcome's line to stderr (seen only when a caller captures it) and gives its code.
@@ -82,10 +84,14 @@ struct Live {
 impl Runner for Live {
     fn load(&self) -> std::io::Result<Loaded> {
         let (_, contents) = session::read_payload(&self.exe)?;
-        let existing = session::existing(&self.host, &self.places)?;
+        let existing = session::existing(&contents, &self.host, &self.places)?;
         let fallback =
             bsp_store::default_install_dir().unwrap_or_else(|| PathBuf::from(r"C:\Backspin"));
         Ok(Loaded { contents, existing, default_dir: self.args.dir.clone().unwrap_or(fallback) })
+    }
+
+    fn only_there(&self) -> BTreeMap<String, u32> {
+        AppPaths::for_user().map(only_there).unwrap_or_default()
     }
 
     fn install(

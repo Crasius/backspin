@@ -18,5 +18,7 @@ pub const RECORDER: &str = "Backspin Recorder.exe";
 pub const HOST: &str = "Backspin Host.exe";
 /// Compiles an add-on's code for the host (`bsp-addon-compile`).
 pub const ADDON_COMPILER: &str = "Backspin Add-on Compiler.exe";
+/// The setup, whose copy stays beside the programs it installed; the portable folder has none.
+pub const SETUP: &str = "Backspin Setup.exe";
 /// What the file name of every program of ours but [`APP`] starts with.
 pub const PREFIX: &str = "Backspin ";

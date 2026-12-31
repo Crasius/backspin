@@ -13,7 +13,7 @@ use bsp_model::time::Clock;
 
 #[cfg(test)]
 use super::threadless;
-use super::{Live, LiveStart, Resume, capture, feeds, open_device, stages};
+use super::{Live, LiveStart, Resume, capture, feeds, open_device, sound, stages};
 use crate::devices::Asked;
 use crate::frame::encode;
 use crate::health::{self, REBUILD_TRIES, RebuildStep};
@@ -107,10 +107,10 @@ pub(super) fn follow(live: &mut Live, start: LiveStart<'_>) -> bool {
     }
 }
 
-/// One resume try (module doc, Resume): the audio tracks, then the video stages on the kept
-/// capture's device or a new one, on the run's codec and chroma where they are that adapter's. A
-/// try that fails stops what it started and parks the capture again, so the buffer stays parked as
-/// it was.
+/// One resume try (module doc, Resume): the audio tracks beside the video stages (`super::sound`),
+/// which run on the kept capture's device or a new one, on the run's codec and chroma where they
+/// are that adapter's. A try that fails stops what it started and parks the capture again, so the
+/// buffer stays parked as it was.
 fn resume_stages(
     live: &mut Live,
     start: LiveStart<'_>,
@@ -120,14 +120,14 @@ fn resume_stages(
         let resumed = threadless::resume_video(live, start);
         return ended(live, start, resumed, Vec::new());
     }
-    let failed = live.start_audio(start);
-    let resumed = encode::seam::rebuild_refused()
-        .map_or_else(|| resume_device(live, start), Err)
-        .and_then(|device| {
-            let recording = resumed_recording(live, device.luid(), start, || Card::ask(&device));
-            live.start_video(&device, start, recording)?;
-            Ok(device.luid())
-        });
+    let open = sound::tracks(live, start);
+    let (resumed, failed) = sound::beside(live, open, |live, sound| {
+        let device =
+            encode::seam::rebuild_refused().map_or_else(|| resume_device(live, start), Err)?;
+        let recording = resumed_recording(live, device.luid(), start, || Card::ask(&device));
+        live.start_video(&device, start, recording, Some(sound))?;
+        Ok(device.luid())
+    });
     ended(live, start, resumed, failed)
 }
 

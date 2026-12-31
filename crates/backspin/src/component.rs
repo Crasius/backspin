@@ -57,6 +57,7 @@
 
 mod inputs;
 
+use std::any::Any;
 use std::panic::Location;
 use std::rc::Rc;
 
@@ -112,16 +113,18 @@ pub fn some_view(view: impl IntoView) -> Option<View> {
     note = "write `#[component]` over `struct {Self}`"
 )]
 pub trait Made: Component + Sized {
-    /// What it remembers: every [`State`](crate::State) and [`Memo`](crate::Memo) of it, `()` without
-    /// one.
-    type States: 'static;
+    /// Whether it has a [`State`](crate::State) or a [`Memo`](crate::Memo).
+    const REMEMBERS: bool;
     fn place(&self) -> &Place;
     fn place_mut(&mut self) -> &mut Place;
-    fn states(&self) -> Self::States;
+    /// Every state and memo of it. Their types are put away: one of them can be private where the
+    /// component is not, and nobody but itself has to know them.
+    fn states(&self) -> Rc<dyn Any>;
     /// The same to put away for the next one of its kind, which works out anew what its memos hold.
-    fn states_to_put_away(&self) -> Self::States;
-    /// Goes on with what another one of its kind remembers.
-    fn go_on_with(&mut self, states: &Self::States);
+    fn states_to_put_away(&self) -> Rc<dyn Any>;
+    /// Goes on with what another one of its kind remembers. What is of another kind makes it begin
+    /// anew.
+    fn go_on_with(&mut self, states: &dyn Any);
     /// Its states and memos begin as if it had just been made of its inputs.
     fn begin_anew(&mut self);
     /// It is gone, so its memos hold nothing any more.

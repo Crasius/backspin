@@ -84,9 +84,10 @@ impl Video {
         self
     }
 
-    /// Only these tracks of the sound.
+    /// Only these tracks of the sound; none of them is a video without sound. All tracks stay when
+    /// this is not said.
     pub fn tracks(mut self, tracks: &[Track]) -> Self {
-        self.compose.tracks = tracks.to_vec();
+        self.compose.tracks = Some(tracks.to_vec());
         self
     }
 

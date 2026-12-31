@@ -110,7 +110,7 @@ pub use platform::texture::surface_size;
 pub use platform::{
     Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DecoderShape, Decoders, DeviceRemoval,
     Fence, GPU_CLASS, GpuClass, GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray,
-    PictureFormat, PictureLayout, PictureLease, Sheet, SpareDecoder, Still, Topology,
+    PictureFormat, PictureLayout, PictureLease, Sheet, SpareDecoder, Still, Topology, Turn,
     card_of_display, gpu_class, list_adapters, software_device,
 };
 pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};

@@ -108,7 +108,8 @@ fn a_held_buffer_keeps_its_picture_while_the_frames_go_on() {
     println!("stats {stats:?}\ncounters {:?}..{:?}", counters.first(), counters.last());
     assert!(counters.len() * 100 >= frames.len() * 95, "counters unreadable in too many frames");
     assert!(frames.iter().all(|(first, later)| first == later), "the picture stays: {frames:?}");
-    assert!(counters.windows(2).all(|pair| pair[0] < pair[1]), "each frame shows a newer counter");
+    let odd: Vec<_> = counters.windows(2).filter(|pair| pair[0] >= pair[1]).collect();
+    assert!(odd.is_empty(), "each frame shows a newer counter: {odd:?}");
     assert_eq!(stats.failures, 0);
 }
 

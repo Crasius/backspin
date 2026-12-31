@@ -88,15 +88,15 @@ fn each_parts_sound_lies_under_its_frames_and_what_a_clip_lacks_is_silent() {
     assert_eq!(at, 105, "the parts end before the frame they name");
     let rate = FrameRate::fps(FPS);
     let half = TimeSpan::from_millis(500);
-    let read = |kept: &[AudioTrackKind]| {
+    let read = |kept: Option<&[AudioTrackKind]>| {
         sound::read((&pieces, &places, at), (kept, half, rate), &Control::new()).unwrap()
     };
-    let tracks = read(&[]);
+    let tracks = read(None);
     let kinds = |tracks: &[Mixed]| -> Vec<_> {
         tracks.iter().map(|track| track.spec.as_audio().unwrap().kind).collect()
     };
     assert_eq!(kinds(&tracks), [a, b]);
-    assert_eq!(kinds(&read(&[b])), [b], "only what was asked for");
+    assert_eq!(kinds(&read(Some(&[b]))), [b], "only what was asked for");
 
     let own = heard_in(&both);
     assert!(loudest(&own) > 0.05, "the fixture's tone");
@@ -122,6 +122,25 @@ fn each_parts_sound_lies_under_its_frames_and_what_a_clip_lacks_is_silent() {
 }
 
 #[test]
+fn a_clip_with_only_a_microphone_gives_a_silent_video_when_the_microphone_is_left_out() {
+    let dir = TempDir::new("compose-silent");
+    let clip = dir.join("voice.mp4");
+    test_support::write_clip(&clip, &[AudioTrackKind::Microphone], None);
+    let job = part(&clip, 0, 30);
+    let clip = open(&job).unwrap().unwrap();
+    let pick = Pick::every(clip.frames());
+    let places = [Place { first: 0, frames: pick.frames() }];
+    let pieces = [Piece { job: &job, clip, pick }];
+    let count_kept = |kept: Option<&[AudioTrackKind]>| {
+        let asked = (kept, TimeSpan::ZERO, FrameRate::fps(FPS));
+        sound::read((&pieces, &places, 30), asked, &Control::new()).unwrap().len()
+    };
+    assert_eq!(count_kept(None), 1, "nobody left anything out");
+    assert_eq!(count_kept(Some(&[])), 0, "what is left of the clip's tracks");
+    assert_eq!(count_kept(Some(&[AudioTrackKind::Game])), 0, "a track the clip has not");
+}
+
+#[test]
 fn a_part_outside_its_clip_is_none_and_no_part_makes_no_file() {
     let dir = TempDir::new("compose-outside");
     let clip = dir.join("clip.mp4");
@@ -134,7 +153,7 @@ fn a_part_outside_its_clip_is_none_and_no_part_makes_no_file() {
         destination: dir.join("made.mp4"),
         parts: vec![part(&clip, 90, 120)],
         cover: None,
-        tracks: Vec::new(),
+        tracks: None,
         fade_out: TimeSpan::ZERO,
     };
     let watch = (&still() as &dyn Clock, &Control::new());
@@ -184,7 +203,7 @@ fn parts_of_clips_of_every_codec_become_one_video_behind_its_cover() {
             part(&av1, 0, 20),
         ],
         cover: Some(ComposeCover { picture: cover, length: TimeSpan::from_secs(1) }),
-        tracks: Vec::new(),
+        tracks: None,
         fade_out: TimeSpan::from_millis(500),
     };
     let mut steps = Vec::new();
@@ -207,6 +226,19 @@ fn parts_of_clips_of_every_codec_become_one_video_behind_its_cover() {
     let new = brightness(&job.destination, 35);
     assert!((own - new).abs() < 6.0, "the part's frame at its place: {own} and {new}");
     assert!(brightness(&job.destination, 149) < brightness(&av1, 19) * 0.6, "it goes dark");
+
+    // Without any of its tracks it is a video without sound.
+    let silent = ComposeJob {
+        destination: dir.join("silent.mp4"),
+        parts: vec![part(&av1, 0, 20)],
+        cover: None,
+        tracks: Some(Vec::new()),
+        fade_out: TimeSpan::ZERO,
+    };
+    let made = run(&silent, None, (&clock, &Control::new()), &mut |_| {}).unwrap();
+    assert_eq!((made.duration, made.tracks), (frames(20), Vec::new()));
+    assert_eq!(Mp4File::open(&silent.destination).unwrap().tracks().len(), 1, "the picture");
+    std::fs::remove_file(&silent.destination).unwrap();
 
     // Cancelled on its way, it leaves nothing behind.
     let control = Control::new();

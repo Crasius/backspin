@@ -52,6 +52,8 @@ pub(crate) trait Session {
 impl Session for CaptureSession {
     fn park(&mut self) {
         CaptureSession::park(self);
+        #[cfg(test)]
+        super::probe::rests(self.target(), &self.stats());
     }
 
     fn resume<F>(&mut self, sink: F) -> Result<(), String>
@@ -78,6 +80,8 @@ impl Session for CaptureSession {
     }
 
     fn stop(self) {
+        #[cfg(test)]
+        super::probe::rests(self.target(), &self.stats());
         match CaptureSession::stop(self) {
             Ok(stats) if stats.pools > 0 => {
                 tracing::error!("the capture ended with frames out, which keep their pool open");

@@ -33,6 +33,7 @@
 mod hold;
 #[cfg(test)]
 mod measure_tests;
+mod turn;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -65,6 +66,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::{HRESULT, Interface};
 
 pub use hold::Hold;
+pub use turn::Turn;
 
 use super::adapter_type::is_display_only;
 use super::byte_size_of;

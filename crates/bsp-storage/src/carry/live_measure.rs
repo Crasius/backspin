@@ -44,13 +44,12 @@ use bsp_model::units::ByteSize;
 use bsp_store::library::clip_move::order::{Goes, Order, Stand};
 use bsp_store::library::{CopyPatch, patch_copy, read_listed};
 
+use super::live_keys_tests::keys;
 use super::rig::{Bucket, addon, library_of, new_clip, sidecar, tools_of};
 use super::{Carrier, Shown};
 
 #[path = "../../../bsp-cloud/tests/live/budget.rs"]
 mod budget;
-#[path = "../../../bsp-cloud/tests/live/keys.rs"]
-mod keys;
 
 const ENDPOINT: &str = "BSP_B2_LIVE_ENDPOINT";
 const BUCKET: &str = "BSP_B2_LIVE_BUCKET";
@@ -401,24 +400,4 @@ fn live_a_copy_that_is_lost_before_the_delete_is_made_again() {
         println!("  seen, sent again, and X's copy went after it");
         let _left_behind = fs::remove_dir_all(&dir);
     }
-}
-
-/// The stored key is the add-on's; before there were add-ons it was the target's.
-#[test]
-fn the_stored_key_is_the_add_ons_and_else_the_one_before_it() {
-    use bsp_cloud::KeyStore;
-    use bsp_cloud::secret::Secret;
-    use bsp_store::packages::file_name;
-
-    let store = KeyStore::in_memory();
-    let none = keys::stored(&store).err();
-    assert_eq!(none, Some(keys::KeyFileError::NotStored));
-    let pair = S3Keys::new("old id".to_owned(), "old key".to_owned()).unwrap();
-    store.before().store(&TargetId::new("main").unwrap(), &pair).unwrap();
-    let id = |store: &KeyStore| keys::stored(store).ok().unwrap().access_key_id().to_owned();
-    assert_eq!(id(&store), "old id");
-    for (name, half) in [("key_id", " new id "), ("key", "new key")] {
-        store.store_secret(&file_name(name), &Secret::new(half.to_owned())).unwrap();
-    }
-    assert_eq!(id(&store), "new id");
 }

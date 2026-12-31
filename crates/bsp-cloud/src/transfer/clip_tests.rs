@@ -349,7 +349,7 @@ fn a_file_that_went_between_two_tries_goes_again() {
         checksum: false,
     };
     bench.with(&way(&store), |transfer| transfer.upload_clip(&upload)).unwrap_err();
-    let noted = Journal::load(&journal).unwrap().beside;
+    let noted = Journal::load(&journal).unwrap().objects;
     let picture = noted.keys().next().expect("the picture is noted").clone();
     assert_eq!((noted.len(), picture.as_str()), (1, PICTURE));
     let is_picture = |asked: &Asked| asked.method == "PUT" && asked.object.ends_with(PICTURE);

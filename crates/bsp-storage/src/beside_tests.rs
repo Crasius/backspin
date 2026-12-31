@@ -11,6 +11,7 @@ use bsp_cloud::target::fake::{Call, FakeTarget, marked};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::verify::{Crc64Nvme, Md5};
 use bsp_cloud::wait::Timing;
+use bsp_media::test_support::TempDir;
 use bsp_model::time::{ManualClock, Timestamp};
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
@@ -23,13 +24,14 @@ const VIDEO: &str = "old folder/Test/clip.mp4";
 
 /// A clip whose video is only at the place, in a folder of its own, and the place in memory.
 struct Shelf {
-    dir: PathBuf,
     library: Arc<Catalogue>,
     entry: ClipEntry,
     place: FakeTarget,
     clock: ManualClock,
     addon: AddonId,
     target: TargetId,
+    /// The last to go: the library has files open in it.
+    dir: TempDir,
 }
 
 impl Shelf {
@@ -38,9 +40,9 @@ impl Shelf {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         bsp_model::scratch::declare();
         let of_run = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let dir = std::env::temp_dir().join(format!("bsp-kit-{name}-{}-{}", of_run.0, of_run.1));
-        let library =
-            Catalogue::of(&AppPaths::new(dir.join("config"), dir.join("local"), dir.clone()));
+        let dir = TempDir::new(&format!("shelf-{name}-{}", of_run.1));
+        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.path().to_owned());
+        let library = Catalogue::of(&paths);
         let video = dir.join("Test").join("clip.mp4");
         fs::create_dir_all(dir.join("Test")).unwrap();
         fs::write(&video, b"video").unwrap();
@@ -81,7 +83,7 @@ impl Shelf {
         if !beside.is_empty() {
             place.go_by_id();
         }
-        Self { dir, library, entry, place, clock, addon, target }
+        Self { library, entry, place, clock, addon, target, dir }
     }
 
     /// Its video has a name that was given once.
@@ -162,13 +164,6 @@ impl Shelf {
             stays_in_use,
         };
         send(&sender, &self.entry.video_path)
-    }
-}
-
-impl Drop for Shelf {
-    fn drop(&mut self) {
-        // What stays lies in the temp folder.
-        let _left_behind = fs::remove_dir_all(&self.dir);
     }
 }
 

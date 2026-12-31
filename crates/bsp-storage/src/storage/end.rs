@@ -136,6 +136,10 @@ impl End for PlaceEnd {
         }
     }
 
+    fn place_current(&self) {
+        self.site.facts.threads.place_current();
+    }
+
     fn claim(&self, clip: ClipId, stop: &StopSignal) -> Option<Claim> {
         self.site.facts.claims.take(clip, stop)
     }

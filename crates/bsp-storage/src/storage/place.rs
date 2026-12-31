@@ -17,7 +17,7 @@ use bsp_cloud::settings::{Addressing, CloudPlayback, S3Provider, S3Target as S3S
 use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::s3::{self, S3Target};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
-use bsp_cloud::target::{Probe, Problem, Proof, Target, TargetError};
+use bsp_cloud::target::{Probe, Problem, Proof, Recorded, RemoteStat, Target, TargetError};
 use bsp_cloud::verify::{bare_etag, md5_kind};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, Text, text};
@@ -44,11 +44,24 @@ pub(super) enum Reach {
 }
 
 impl Reach {
-    /// Whether an object with `etag` can be held against its bytes: by that, or by the checksum the
-    /// place keeps.
+    /// Whether an object with `etag` may be one that can be held against its bytes: by that, or by the
+    /// checksum the place keeps. [`Self::looks_at`] tells.
     pub(super) fn proves(&self, etag: &str) -> bool {
         md5_kind(&bare_etag(etag))
             || matches!(self, Self::Bucket(bucket) if bucket.keeps_checksums())
+    }
+
+    /// What the place says of the object `own`, which was listed, at this moment, and whether that can be held
+    /// against its bytes; `None` when it is gone or another one is in its place.
+    pub(super) fn looks_at(
+        &self,
+        own: &Recorded,
+    ) -> Result<Option<(RemoteStat, bool)>, TargetError> {
+        if let Self::Bucket(bucket) = self {
+            return Ok(bucket.looks_at(&own.object)?.filter(|(now, _)| own.is(now)));
+        }
+        let is_there = self.target().hold(own)?.is_some();
+        Ok(is_there.then(|| (own.stat.clone(), true)))
     }
 
     pub(super) fn target(&self) -> &dyn Target {

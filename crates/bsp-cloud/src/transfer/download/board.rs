@@ -290,16 +290,16 @@ impl<'p> Worker<'_, 'p> {
         self.work(asks).unwrap_or_default()
     }
 
-    /// `bytes` more of its piece came; `false` when that is not its any more.
-    pub(super) fn came(&self, bytes: u64) -> bool {
+    /// `bytes` more of its piece came, over the line unless they were `here`; `false` when the piece is not
+    /// its any more.
+    pub(super) fn came(&self, bytes: u64, here: bool) -> bool {
+        if !here {
+            self.board.progress.went(bytes);
+        }
         let mut state = self.board.state();
         let is_over = state.failure.is_some();
         let own = state.works.get_mut(self.number).filter(|own| !is_over && !own.run.is_over());
-        let Some(own) = own else {
-            drop(state);
-            self.board.progress.went(bytes);
-            return false;
-        };
+        let Some(own) = own else { return false };
         if own.first.is_none() && own.asked.is_some() {
             own.first = Some(self.board.clock.now());
         }
@@ -311,7 +311,7 @@ impl<'p> Worker<'_, 'p> {
             self.board.moved.notify_all();
         }
         drop(state);
-        self.board.progress.add(bytes);
+        self.board.progress.came(bytes);
         true
     }
 

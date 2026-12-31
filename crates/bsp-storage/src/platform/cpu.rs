@@ -49,6 +49,12 @@ impl NetworkThreads {
         });
     }
 
+    /// The game state the calling thread was placed for last.
+    #[cfg(test)]
+    pub fn placed_for() -> Option<bool> {
+        PLACED_FOR.get()
+    }
+
     /// [`Self::place_current`]; `select` takes the CPU sets the thread gets, none for anywhere.
     fn place(&self, select: impl FnOnce(&[u32])) {
         let game = self.game.load(Ordering::Relaxed);

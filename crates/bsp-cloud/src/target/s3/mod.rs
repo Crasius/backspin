@@ -88,7 +88,7 @@ use crate::http::Lines;
 use crate::limit::Limits;
 use crate::secret::S3Keys;
 use crate::target::word::Word;
-use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
+use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64, md5_kind};
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
@@ -295,8 +295,28 @@ impl S3Target {
         }
     }
 
+    /// What lies under `object` now, and whether that can be held against its bytes: the checksum the bucket
+    /// keeps of it, or an `ETag` that is a sum of them.
+    pub fn looks_at(&self, object: &str) -> Result<Option<(RemoteStat, bool)>, TargetError> {
+        match self.asks(object, self.keeps_checksums()) {
+            Ok((stat, is_sealed)) => {
+                let is_sum = !is_sealed && md5_kind(&bare_etag(&stat.etag));
+                let proves = stat.crc64nvme.is_some() || is_sum;
+                Ok(Some((stat, proves)))
+            }
+            Err(error) if error.is(Problem::Missing) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// `HeadObject`, asking for the stored checksum when `with_checksum`.
     fn head(&self, object: &str, with_checksum: bool) -> Result<RemoteStat, TargetError> {
+        self.asks(object, with_checksum).map(|(stat, _)| stat)
+    }
+
+    /// The same with whether the object is under a KMS key: then its `ETag` has the form of a sum and is none
+    /// \[docs: <https://docs.aws.amazon.com/AmazonS3/latest/API/API_Object.html>\].
+    fn asks(&self, object: &str, with_checksum: bool) -> Result<(RemoteStat, bool), TargetError> {
         const WHAT: Text = text!("call.ask");
         let headers: &[(&str, &str)] =
             if with_checksum { &[("x-amz-checksum-mode", "ENABLED")] } else { &[] };
@@ -309,7 +329,9 @@ impl S3Target {
         };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
         let version = version_in(&answer);
-        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version })
+        let key = answer.header("x-amz-server-side-encryption");
+        let is_sealed = key.is_some_and(|own| own.starts_with("aws:kms"));
+        Ok((RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version }, is_sealed))
     }
 
     /// `GetObject` of a range into `into`.

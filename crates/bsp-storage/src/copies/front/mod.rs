@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bsp_cloud::source::StreamSetup;
+use bsp_cloud::transfer::Lanes;
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::{FromStorage, Outcome, Progress, StreamState, ToStorage};
 use bsp_ipc::{ClientId, FromClient, PipeSender, StoragePipe};
@@ -83,6 +84,13 @@ impl Facts {
     pub(crate) fn set_no_game(&self, no_game: bool) {
         self.no_game.store(no_game, Ordering::Release);
         self.threads.set_game(!no_game);
+    }
+
+    /// `cap` lanes for clips. The threads on them run below normal priority, and while a game runs on the
+    /// recorder's processors (PL-07).
+    pub(crate) fn lanes(self: &Arc<Self>, cap: usize) -> Lanes {
+        let facts = Arc::clone(self);
+        Lanes::new(cap).entering(move || facts.threads.place_current())
     }
 
     /// The video of `clip` as the last library read found it; for a clip only on its copy,

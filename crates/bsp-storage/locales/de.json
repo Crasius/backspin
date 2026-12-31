@@ -112,6 +112,9 @@
   },
   "stays": {
     "not_proven": "der Download ließ sich nicht mit ihr abgleichen",
+    "stopped": "der Download wurde gestoppt",
+    "no_input": "seine Eingabedaten ließen sich nicht zurückholen ({error})",
+    "no_picture": "sein Vorschaubild ließ sich nicht zurückholen ({error})",
     "no_delete": "dort lässt sich nichts löschen",
     "not_marked": "der Clip ließ sich nicht als zurückgeholt markieren ({error})",
     "refused": "bei {place} ließ sie sich nicht löschen ({error})"

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bsp_cloud::CloudCopy;
 use bsp_cloud::transfer::{
-    Bringing, Downloaded, HELD, Stored, Transfer, TransferError, holds_video,
+    Bringing, Downloaded, HELD, Holding, Stored, Transfer, TransferError, holds_video,
 };
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::clip::Sidecar;
@@ -79,6 +79,13 @@ impl Way {
         }
     }
 
+    /// The memory a video is copied or compared through, once there is some.
+    fn memory(&self) -> Result<Holding<'static>, Unable> {
+        let held = HELD.take(&self.stop, MEMORY).ok_or(Unable::Stopped)?;
+        self.lanes.entered();
+        Ok(held)
+    }
+
     /// The video of `clip` comes to the file `to`. What a crash or a stop leaves of it is gone on with.
     fn download(
         &self,
@@ -88,8 +95,9 @@ impl Way {
     ) -> Result<Downloaded, Unable> {
         let map = self.from.map(clip);
         let pace = self.pace();
-        let transfer =
-            Transfer::new(stored.at, &pace, &seat.progress).sharing(Arc::clone(&self.lanes), false);
+        let transfer = Transfer::new(stored.at, &pace, &seat.progress)
+            .sharing(Arc::clone(&self.lanes), false)
+            .asking_freely();
         let bringing = Bringing { copy: stored.copy, dest: to, map: Some(&map), held: None };
         let told = |done, all| seat.progress.begin(done, all);
         let came = transfer.download(bringing, &told).map_err(|error| match error {
@@ -142,7 +150,7 @@ impl Way {
                 return Ok(());
             }
             let size = entry.size.as_bytes();
-            let _held = HELD.take(&self.stop, MEMORY).ok_or(Unable::Stopped)?;
+            let _held = self.memory()?;
             let told = |gone| {
                 seat.progress.begin(gone, size);
                 is_on(gone)
@@ -158,7 +166,7 @@ impl Way {
             if let Some(x) = x {
                 return Ok(holds_video(x, temp, &self.stop).map_err(Unable::from)?);
             }
-            let _held = HELD.take(&self.stop, MEMORY).ok_or(Unable::Stopped)?;
+            let _held = self.memory()?;
             Ok(is_same_video(&entry.video_path, temp, &is_on)?)
         };
         let own = (entry, &sidecar, folder.own.as_str());

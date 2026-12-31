@@ -34,6 +34,9 @@ pub enum Ways {
     Md5,
     /// The same with an `ETag` that says nothing (keys of the user's own on the server).
     Opaque,
+    /// It keeps the checksum too, and seals every object with a key of its own service: an `ETag` has the
+    /// form of a sum and is none (Amazon S3 with KMS).
+    Keys,
 }
 
 /// A request as the store got it.
@@ -377,11 +380,20 @@ impl Store {
     fn whole(&self, bytes: Vec<u8>) -> Object {
         let etag = match self.0.ways {
             Ways::Opaque => format!("\"opaque-{}\"", bytes.len()),
-            _ => format!("\"{}\"", Md5::of(&bytes)),
+            _ => format!("\"{}\"", self.sealed(Md5::of(&bytes).to_string())),
         };
-        let crc = matches!(self.0.ways, Ways::Crc | Ways::CrcOfParts);
+        let crc = matches!(self.0.ways, Ways::Crc | Ways::CrcOfParts | Ways::Keys);
         let crc = crc.then(|| Crc64Nvme::of(&bytes));
         Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None }
+    }
+
+    /// What it says for the sum `bare`.
+    fn sealed(&self, bare: String) -> String {
+        if self.0.ways != Ways::Keys {
+            return bare;
+        }
+        let count = bare.split_once('-').map_or_else(String::new, |(_, count)| format!("-{count}"));
+        format!("{}{count}", Md5::of(bare.as_bytes()))
     }
 
     fn take(&self, stream: TcpStream, connection: usize) {
@@ -597,7 +609,7 @@ impl Store {
         let md5 = Md5::of(&asked.body);
         let etag = match self.0.ways {
             Ways::Opaque => format!("\"part-{number}\""),
-            _ => format!("\"{md5}\""),
+            _ => format!("\"{}\"", self.sealed(md5.to_string())),
         };
         let mut inside = self.inside();
         let Some(upload) = inside.uploads.get_mut(id) else {
@@ -632,10 +644,10 @@ impl Store {
         let bytes = bytes.concat();
         let etag = match self.0.ways {
             Ways::Opaque => format!("\"opaque-{}\"", bytes.len()),
-            _ => format!("\"{}\"", expected_etag(&sums, false)),
+            _ => format!("\"{}\"", self.sealed(expected_etag(&sums, false))),
         };
         let has_crc = match self.0.ways {
-            Ways::Crc => true,
+            Ways::Crc | Ways::Keys => true,
             Ways::CrcOfParts => upload.asks_for_crc,
             Ways::Md5 | Ways::Opaque => false,
         };
@@ -663,7 +675,7 @@ impl Store {
         for (number, (md5, part)) in &upload.parts {
             let etag = match self.0.ways {
                 Ways::Opaque => format!("part-{number}"),
-                _ => md5.to_string(),
+                _ => self.sealed(md5.to_string()),
             };
             write!(
                 body,
@@ -728,6 +740,9 @@ impl Store {
         let mut reply = Reply::new("200 OK").header("etag", etag).of_version(version);
         if let Some(crc) = crc.filter(|_| asked.header("x-amz-checksum-mode").is_some()) {
             reply = reply.header(CRC, crc64_to_base64(crc));
+        }
+        if self.0.ways == Ways::Keys {
+            reply = reply.header("x-amz-server-side-encryption", "aws:kms");
         }
         if asked.method == "HEAD" {
             return reply.header("content-length", bytes.len().to_string());

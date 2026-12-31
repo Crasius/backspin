@@ -12,7 +12,9 @@
 //! # Threads
 //! A clip has a thread for each run that is on its way, which holds the lane, and one more that waits for the
 //! next lane as long as there are runs nobody fetches. So of a hundred clips that come at once there are as
-//! many threads and buffers as there are lanes, and one thread more for each clip.
+//! many threads and buffers as there are lanes, and one thread more for each clip. One without a checksum has
+//! threads for its sums besides (Proof): four at most when it comes by itself, one in a move of many
+//! ([`Transfer::asks_freely`]).
 //!
 //! # The file on the way
 //! It lies beside the target path (`partial`) and takes its place only once it is whole and proven,
@@ -30,8 +32,9 @@
 //! - **Any other** by its size and its `ETag`, which follows from the MD5s of the parts it went up in
 //!   ([`PartPlan::of_object`]). They are made from the file, eight parts at once, on threads that
 //!   follow the pieces (`bsp-download-sums`). The runs of a clip that has as many as there are lanes all
-//!   end with it, and what they brought is summed only then. So on an SSD four such groups are read
-//!   side by side; a hard disk's head would go to and fro between them.
+//!   end with it, and what they brought is summed only then. So of one that comes by itself to an SSD four
+//!   such groups are read side by side; a hard disk's head would go to and fro between them, and of many
+//!   clips the others are summed up meanwhile.
 //!
 //! A copy that is not verified has an `ETag` of another kind; its download is checked by size
 //! only and reported as [`Downloaded::proven`] `false`.
@@ -164,12 +167,15 @@ impl Downloading<'_, '_> {
             let failed = &|error| board.fail(error);
             // It counts before the sums ask whether anybody still fetches.
             self.one_more(scope, board, bringing);
-            let at_once = if partial.is_on_ssd() { SUMMING } else { 1 };
+            let at_once = if partial.is_on_ssd() && !self.asks_freely { SUMMING } else { 1 };
             let shares = if copy.crc64nvme.is_none() { shared(parts, at_once) } else { Vec::new() };
             for numbers in shares {
                 let sums = move || {
-                    self.lanes.entered();
-                    if let Err(error) = sum_up(board, (parts, &numbers), md5s) {
+                    let is_over = || {
+                        self.lanes.entered();
+                        board.failed() || self.pace.wait.stopped()
+                    };
+                    if let Err(error) = sum_up(board, (parts, &numbers), md5s, &is_over) {
                         board.fail(error);
                     }
                 };
@@ -178,6 +184,10 @@ impl Downloading<'_, '_> {
             board.watch(&|done| told(done.min(total), total));
         });
         board.ended()?;
+        // Then not every part was summed up.
+        if self.pace.wait.stopped() {
+            return Err(TransferError::Stopped);
+        }
         let md5s = md5s.into_inner().unwrap_or_else(PoisonError::into_inner);
         let md5s: Vec<Md5> = md5s.into_values().collect();
         let is_proven = proves(copy, partial, (&md5s, parts))?;
@@ -191,7 +201,10 @@ impl Downloading<'_, '_> {
 
     /// Reads what `partial` has and forgets the pieces that are not what came; how many.
     fn look_again(&self, partial: &Partial) -> Result<usize, TransferError> {
-        let is_over = || self.pace.wait.stopped();
+        let is_over = || {
+            self.lanes.entered();
+            self.pace.wait.stopped()
+        };
         let lost = partial.look_again(&is_over)?;
         // Then not every one was read.
         if is_over() { Err(TransferError::Stopped) } else { Ok(lost) }
@@ -206,7 +219,6 @@ impl Downloading<'_, '_> {
     ) {
         let Some(worker) = board.joins() else { return };
         let fetches = move || {
-            self.lanes.entered();
             let Some(lane) = self.lanes.take(self.pace.wait, self.first) else {
                 return board.fail(TransferError::Stopped);
             };
@@ -294,16 +306,15 @@ fn shared(parts: PartPlan, threads: usize) -> Vec<Vec<u32>> {
 }
 
 /// Makes the MD5s of the parts `numbers` of a cut, each once its bytes are in the file, and puts them into
-/// `md5s` by their numbers.
+/// `md5s` by their numbers; not all of them when it `is_over` before.
 fn sum_up(
     board: &Board<'_>,
     (parts, numbers): (PartPlan, &[u32]),
     md5s: &Mutex<BTreeMap<u32, Md5>>,
+    is_over: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), TransferError> {
     let source = board.source()?;
-    let is_over = || board.failed();
-    let summing =
-        Summing { source: &source, plan: parts, is_md5: true, is_crc: false, is_over: &is_over };
+    let summing = Summing { source: &source, plan: parts, is_md5: true, is_crc: false, is_over };
     summing.run(
         numbers,
         &|group| {
@@ -351,13 +362,16 @@ struct Writing<'a, 'b, 'p> {
     /// The end of what was asked for.
     until: u64,
     cut: Arc<Cut>,
+    /// What comes now was on this PC already.
+    is_here: bool,
     failed: Option<io::Error>,
 }
 
 impl<'a, 'b, 'p> Writing<'a, 'b, 'p> {
     fn new(worker: &'a Worker<'b, 'p>, pages: &'a mut Pages, piece: ByteRange) -> Self {
         let (at, until, cut) = (piece.start, piece.start, Arc::default());
-        Self { worker, pages, piece, crc: Crc64Nvme::new(), at, held: 0, until, cut, failed: None }
+        let (crc, is_here) = (Crc64Nvme::new(), false);
+        Self { worker, pages, piece, crc, at, held: 0, until, cut, is_here, failed: None }
     }
 
     /// Fetches what is left of the run, which another connection may shorten meanwhile. What is `held` is
@@ -390,7 +404,9 @@ impl<'a, 'b, 'p> Writing<'a, 'b, 'p> {
         while let Some(mut rest) = self.worker.rest() {
             self.until = rest.start + rest.len;
             if let Some(held) = held {
+                self.is_here = true;
                 let given = held.give(rest, self);
+                self.is_here = false;
                 if self.failed.is_some() {
                     return Err(TargetError::stopped(text!("call.read")));
                 }
@@ -455,7 +471,7 @@ impl Sink for Writing<'_, '_, '_> {
     fn came(&mut self, count: usize) -> io::Result<()> {
         let bytes = u64::try_from(count).unwrap_or(0);
         // Another connection brings the piece, from its start on.
-        if !self.worker.came(bytes) {
+        if !self.worker.came(bytes, self.is_here) {
             return Err(stopped_error());
         }
         let there = self.pages.first(self.held + count);

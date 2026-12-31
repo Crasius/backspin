@@ -33,7 +33,7 @@ pub(super) struct Summing<'a> {
     pub(super) plan: PartPlan,
     pub(super) is_md5: bool,
     pub(super) is_crc: bool,
-    /// Whether nobody wants the sums any more; asked before every read.
+    /// Whether nobody wants the sums any more; asked before every read, on the thread that reads.
     pub(super) is_over: &'a (dyn Fn() -> bool + Sync),
 }
 

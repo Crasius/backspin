@@ -8,10 +8,12 @@
 //!   were. Only after a download proven against the copy is the clip marked as brought back
 //!   (`Sidecar::brought_back`: retention and the automatic upload leave it alone) and are its files
 //!   at the place deleted, and only while the video is still here once the mark is written: before it
-//!   the limits of this PC may take the video of a clip that a copy stands for. Where one of these cannot be done (the copy is not checked, nothing may
+//!   the limits of this PC may take the video of a clip that a copy stands for. Where one of these cannot
+//!   be done (the copy is not checked, a file that lies beside the video there did not come, nothing may
 //!   be deleted there, the mark was not written), the video stays here, the copy and its entry stay,
 //!   and the job ends as done in part, which the app shows as a warning that says why. The entry
-//!   says "Move back" where the copy will go and "Bring back" where it stays.
+//!   says "Move back" where the copy will go and "Bring back" where it stays. The user may stop it at any
+//!   moment before the copy goes: what is on its way ends, and the copy stays.
 //! - **Remove from this PC**, only with a checked copy the place still holds as it was copied
 //!   (`bsp_cloud::transfer::release_copy`). The video alone goes, the sidecar and the picture stay.
 //! - **Delete at the place**: the clip's public links end first, and nothing is deleted while one may
@@ -22,7 +24,8 @@
 //!   that the copy stands for nothing ([`delete_there`]). This program may end at any moment, and
 //!   nobody may take the video on the word of a copy that is not there any more.
 //! - **Fetch for a trim** or a move to another place: the same download with what is missing beside
-//!   the video, so the cut and the next place get all of it. The copy stays.
+//!   the video, so the cut and the next place get all of it. The copy stays, and the upload of the cut
+//!   replaces it: where a file beside the video does not come, the video does not either.
 //! - **Both** take from the cache what playing the clip has brought already and fetch only the rest.
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
 //!   app, before it deletes another copy of the clip.
@@ -39,12 +42,14 @@
 //! own entries** (`super::super::hands`) stand between it and those of the copy; what the add-on made
 //! on a copy keeps the copy there when the clip comes back, and ends with the copy.
 
+use std::sync::Arc;
+
 use bsp_cloud::CloudCopy;
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::source::HeldParts;
 use bsp_cloud::target::{ErrorClass, Target, there};
 use bsp_cloud::transfer::{Bringing, TransferError, release_copy};
-use bsp_cloud::wait::StopSignal;
+use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_ipc::storage::message::action::{
     Action, BRING_BACK, DELETE_REMOTE, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
@@ -215,31 +220,51 @@ fn download(
     Ok(proven)
 }
 
+/// Runs `work` on `line`, whose calls the `stop` ends meanwhile; why it was `not_done`, or that it was stopped.
+fn until_stopped<T>(
+    (line, stop): (&Arc<dyn Target>, &StopSignal),
+    not_done: impl FnOnce(Kept) -> Kept,
+    work: impl FnOnce(&dyn Target) -> Result<T, Kept>,
+) -> Result<T, Kept> {
+    // A stop that comes later ends nothing: what follows on this line may be the delete.
+    let open = Arc::new(Arc::clone(line));
+    let hung = Arc::downgrade(&open);
+    stop.on_stop(move || {
+        if let Some(line) = hung.upgrade() {
+            line.hang_up();
+        }
+    });
+    let done = work(line.as_ref());
+    drop(open);
+    done.map_err(|why| if stop.stopped() { STOPPED.into() } else { not_done(why) })
+}
+
 /// Brings the video of `entry` back from `copy` on `line` and then moves the clip back (module
 /// doc, Bring back); `told` hears the bytes done of the copy's size.
 fn bring_back(
     site: &Site,
     (entry, copy): (&ClipEntry, &CloudCopy),
-    line: &dyn Target,
+    line: &Arc<dyn Target>,
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
-    // First: once the video is here its copy goes, with all that lies beside it.
-    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
-    let proven = match download(site, (entry, copy), line, (stop, told)) {
-        Ok(proven) => proven,
-        Err(TransferError::Stopped) => return Err(STOPPED.into()),
-        Err(error) => return Err(kept!("clip.not_brought_back", error = error.words())),
-    };
-    settle(site, (entry, copy), line, proven)
+    let not_brought = |error| kept!("clip.not_brought_back", error);
+    let came = until_stopped((line, stop), not_brought, |line| {
+        // First: once the video is here its copy goes, with all that lies beside it.
+        let lacks = bring(line, copy, entry)?;
+        let came = download(site, (entry, copy), line, (stop, told));
+        Ok((came.map_err(|error| error.words())?, lacks))
+    })?;
+    settle(site, (entry, copy), line.as_ref(), came, stop)
 }
 
 /// The end of a Bring back whose video is in its place: marks the clip of `entry` and deletes `copy`
-/// when the download was `proven` (module doc, Bring back).
+/// when the download was `proven`, nothing beside it `lacks` and nobody stopped it (module doc, Bring back).
 fn settle(
     site: &Site,
     (entry, copy): (&ClipEntry, &CloudCopy),
     line: &dyn Target,
-    proven: bool,
+    (proven, lacks): (bool, Option<Kept>),
+    stop: &StopSignal,
 ) -> Ran {
     let words = site.place.words();
     let changed = Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
@@ -257,12 +282,16 @@ fn settle(
     }
     let came_to = if !proven {
         Err(kept!("stays.not_proven"))
+    } else if let Some(why) = lacks {
+        Err(why)
     } else if !site.place.may_delete() {
         Err(words.stays_no_delete().into())
     } else if let Some(why) = site.place.keeps(entry) {
         Err(why.into())
     } else if let Err(error) = marked {
         Err(kept!("stays.not_marked", error = error.to_string()))
+    } else if stop.stopped() {
+        Err(kept!("stays.stopped"))
     } else {
         delete_there(site, (entry, copy), line).map_err(|why| words.stays_refused(why))
     };
@@ -365,17 +394,19 @@ pub(in crate::copies) fn run(
     let line = site.place.reach(&copy)?;
     let changed = || Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
     match on_copy {
-        OnCopy::BringBack => bring_back(site, (&entry, &copy), line.as_ref(), (stop, told)),
+        OnCopy::BringBack => bring_back(site, (&entry, &copy), &line, (stop, told)),
         OnCopy::Fetch => {
             let here = kept!("clip.is_here");
             if entry.video_path.exists() {
                 return Ok((Outcome::Nothing, Some(here), None));
             }
             let not_fetched = |error| kept!("clip.not_fetched", error);
-            bring(line.as_ref(), &copy, &entry).map_err(not_fetched)?;
-            download(site, (&entry, &copy), line.as_ref(), (stop, told)).map_err(|error| {
-                let is_stop = matches!(error, TransferError::Stopped);
-                if is_stop { STOPPED.into() } else { not_fetched(error.words()) }
+            until_stopped((&line, stop), not_fetched, |line| {
+                if let Some(why) = bring(line, &copy, &entry)? {
+                    return Err(why);
+                }
+                let came = download(site, (&entry, &copy), line, (stop, told));
+                came.map_err(|error| error.words())
             })?;
             Ok((Outcome::Changed, Some(here), changed()))
         }

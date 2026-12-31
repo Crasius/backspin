@@ -29,12 +29,12 @@
 //! [`CLIPS_AT_ONCE`] is our own: a clip below the part size is one request, so eight of them
 //! at once are eight connections, which carry 8 x 121 Mbit/s at the rate one connection had
 //! in a measurement against a real bucket; larger clips fill the lanes with their parts whatever their
-//! number. How many lanes there are follows the line (`super::count`), but on a network share: from
-//! sixteen on, until a clip went faster than those need.
+//! number. How many lanes there are follows the line (`super::count`), but on a network share, which keeps
+//! sixteen: a row that was empty begins with what the clips before it showed the line to carry.
 //!
 //! # Stopping
-//! [`Row::stop`] tells the jobs it names to stop, hangs up their connections and wakes the lanes,
-//! so a part that waits for one looks at its stop. `Target::hang_up` closes every connection of
+//! [`Row::stop`] tells the jobs it names to stop, hangs up their connections and wakes whoever waits
+//! for a lane or for memory, so it looks at its stop. `Target::hang_up` closes every connection of
 //! its object, so one that a job which goes on uses too is not hung up: the stopped upload's parts
 //! then end with their next read of the file's bytes. That decides how a storage makes its targets:
 //! the uploads by hand need another object than the automatic ones, because a game closes the
@@ -46,13 +46,13 @@ use std::thread::JoinHandle;
 use bsp_cloud::measure::Steps;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::Target;
-use bsp_cloud::transfer::{CONNECTIONS, Lanes, PART_SIZE, Transfer};
+use bsp_cloud::transfer::{HELD, Lanes, PART_SIZE, Transfer};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use super::count::{Count, lanes, mean_part};
+use super::count::{Count, Learned, mean_part};
 
 /// Clips in flight at once, and asked clips in flight at once (module doc, Side by side).
 pub const CLIPS_AT_ONCE: usize = 8;
@@ -204,7 +204,9 @@ pub struct Row {
     places: Places,
     jobs: Vec<Running>,
     lanes: Arc<Lanes>,
+    /// For the jobs until the row is empty; then the next ones begin with what is learned.
     count: Count,
+    learned: Learned,
     /// The id of the next job.
     next: u64,
     /// Bytes handed to the target by the jobs that ended.
@@ -212,9 +214,11 @@ pub struct Row {
 }
 
 impl Row {
-    pub fn new(places: Places) -> Self {
-        let (lanes, count) = (Arc::new(lanes(CONNECTIONS)), Count::of_clips(CONNECTIONS));
-        Self { places, jobs: Vec::new(), lanes, count, next: 0, sent_before: 0 }
+    /// A row whose clips go on `lanes`, sixteen at first (module doc, Side by side).
+    pub fn new(places: Places, lanes: Lanes) -> Self {
+        let (lanes, learned) = (Arc::new(lanes), Learned::default());
+        let count = learned.count();
+        Self { places, jobs: Vec::new(), lanes, count, learned, next: 0, sent_before: 0 }
     }
 
     /// Has as many lanes from now on as the line carries (module doc, Side by side); told each round.
@@ -323,17 +327,23 @@ impl Row {
             }
         }
         self.lanes.wake();
+        HELD.wake();
     }
 
-    /// The outcome of `job` came: its thread is over. `None` for a job the row does not have.
-    pub fn ended(&mut self, job: u64, now: Timestamp) -> Option<Ended> {
+    /// The outcome of `job` came, and whether a clip `is_there` now: its thread is over. `None` for a job the
+    /// row does not have.
+    pub fn ended(&mut self, job: u64, now: Timestamp, is_there: bool) -> Option<Ended> {
         let at = self.jobs.iter().position(|running| running.seat.job == job)?;
         let running = self.jobs.remove(at);
         let sent = running.progress().sent();
         self.sent_before += sent;
         let took = now.since(running.since);
-        if running.clip().is_some() {
-            self.count.went(sent, took, PART_SIZE);
+        if is_there && self.places == Places::Several {
+            self.learned.went(&self.count, (sent, took), PART_SIZE);
+        }
+        if self.jobs.is_empty() {
+            self.count = self.learned.count();
+            self.lanes.set_cap(self.count.now());
         }
         if running.thread.join().is_err() {
             tracing::error!("The thread of an upload panicked.");
@@ -354,7 +364,13 @@ impl Row {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Sender, channel};
+
+    use bsp_cloud::wait::Wait;
+
     use super::*;
+    use crate::copies::front::Facts;
+    use crate::threads::NetworkThreads;
 
     const NOW: Timestamp = Timestamp::from_hns(1);
 
@@ -381,7 +397,7 @@ mod tests {
     #[test]
     fn eight_clips_go_at_once_and_an_asked_one_beside_them() {
         let target: Arc<dyn Target> = target();
-        let mut row = Row::new(Places::Several);
+        let mut row = Row::new(Places::Several, Lanes::default());
         for clip in 0..8 {
             assert!(row.has_place(false), "clip {clip}");
             start(&mut row, clip, false, &target);
@@ -390,32 +406,89 @@ mod tests {
         start(&mut row, 9, true, &target);
         assert!(row.flies(ClipId::from_u128(9)) && row.has_place(true));
 
-        let mut one = Row::new(Places::One);
+        let mut one = Row::new(Places::One, Lanes::default());
         assert!(one.has_place(false));
         start(&mut one, 1, false, &target);
         assert!(!one.has_place(false) && !one.has_place(true));
     }
 
-    /// A clip that went fast gets the next one more lanes. Lanes that are all taken while the line carries next
-    /// to nothing get fewer; those of a place that takes one job at a time stay.
+    /// A clip that went fast gets the next one more lanes. Regression: so did one that was stopped, by what it
+    /// had put into the buffers of its connections. Those of a place that takes one job at a time stay.
     #[test]
-    fn the_lanes_of_a_row_follow_the_line() {
+    fn a_row_begins_with_what_a_clip_showed_that_is_there() {
         let target: Arc<dyn Target> = target();
-        for (places, before, after) in [(Places::Several, 48, 36), (Places::One, 16, 16)] {
-            let mut row = Row::new(places);
-            assert_eq!(row.lanes.cap(), 16);
+        for (places, is_there, next) in
+            [(Places::Several, true, 48), (Places::Several, false, 16), (Places::One, true, 16)]
+        {
+            let mut row = Row::new(places, Lanes::default());
             let job = start(&mut row, 1, false, &target);
             row.jobs[0].progress().add(400_000_000);
-            row.ended(job, NOW + TimeSpan::from_secs(2)).unwrap();
-            row.follow_the_line(NOW);
-            let seat = row.seat(Timing::Speed(1), false);
-            let taken: Vec<_> =
-                (0..before).filter_map(|_| seat.lanes.take(&*seat.stop, false)).collect();
-            assert_eq!((seat.lanes.cap(), taken.len()), (before, before));
-            for second in 0..3 {
-                row.follow_the_line(NOW + TimeSpan::from_secs(second));
-            }
-            assert_eq!(seat.lanes.cap(), after);
+            row.ended(job, NOW + TimeSpan::from_secs(2), is_there).unwrap();
+            assert_eq!(row.lanes.cap(), next, "{places:?}, there: {is_there}");
+        }
+    }
+
+    /// Lanes that are all taken get more while the line carries that much. Regression: they stayed so when
+    /// the row was empty again.
+    #[test]
+    fn the_lanes_of_a_row_follow_the_line_until_it_is_empty() {
+        let target: Arc<dyn Target> = target();
+        let mut row = Row::new(Places::Several, Lanes::default());
+        let job = start(&mut row, 1, false, &target);
+        let lanes = Arc::clone(&row.lanes);
+        let taken: Vec<_> = (0..16).filter_map(|_| lanes.take(&StopSignal::new(), false)).collect();
+        for second in 0..3 {
+            row.follow_the_line(NOW + TimeSpan::from_secs(second));
+            row.jobs[0].progress().add(400_000_000);
+        }
+        assert_eq!((lanes.cap(), taken.len()), (24, 16));
+        row.ended(job, NOW + TimeSpan::from_secs(3), false).unwrap();
+        assert_eq!(lanes.cap(), 16);
+    }
+
+    /// A stop that tells when somebody who waits looked at it.
+    struct Looks(Arc<StopSignal>, Sender<()>);
+
+    impl Wait for Looks {
+        fn wait(&self, from: Timestamp, span: TimeSpan) -> bool {
+            self.0.wait(from, span)
+        }
+
+        fn stopped(&self) -> bool {
+            let is_stopped = self.0.stopped();
+            // Nobody listens any more after the first time.
+            self.1.send(()).ok();
+            is_stopped
+        }
+    }
+
+    /// Regression: a stopped upload whose file beside the video waited for memory was woken only once another
+    /// upload gave some back.
+    #[test]
+    fn a_stop_wakes_what_waits_for_memory() {
+        let mut row = Row::new(Places::Several, Lanes::default());
+        let seat = row.seat(Timing::Speed(1), false);
+        let (stop, all) = (Arc::clone(&seat.stop), HELD.take(&*seat.stop, u64::MAX).unwrap());
+        let target: Arc<dyn Target> = target();
+        put(&mut row, seat, What::Clip(ClipId::from_u128(1), ByteSize::from_bytes(1)), &target);
+        let (looks, looked) = channel();
+        let waits = std::thread::spawn(move || HELD.take(&Looks(stop, looks), 1).is_none());
+        looked.recv().unwrap();
+        row.stop(Which::All);
+        assert!(waits.join().unwrap(), "stopped, though nothing came free");
+        drop(all);
+    }
+
+    /// Regression: beside a game the threads of an upload the user asked for ran on every processor, also the
+    /// game's. They look again whenever they waited for a lane.
+    #[test]
+    fn an_upload_beside_a_game_keeps_to_the_recorders_processors() {
+        let facts = Arc::<Facts>::default();
+        let seat = Row::new(Places::Several, facts.lanes(1)).seat(Timing::Speed(1), true);
+        for is_game in [true, false] {
+            facts.set_no_game(!is_game);
+            assert!(seat.lanes.take(&*seat.stop, true).is_some());
+            assert_eq!(NetworkThreads::placed_for(), Some(is_game));
         }
     }
 
@@ -424,7 +497,7 @@ mod tests {
     #[test]
     fn the_files_beside_a_video_take_no_place_of_a_clip() {
         let target: Arc<dyn Target> = target();
-        let mut row = Row::new(Places::Several);
+        let mut row = Row::new(Places::Several, Lanes::default());
         for clip in 0..7 {
             start(&mut row, clip, false, &target);
         }
@@ -438,7 +511,7 @@ mod tests {
         row.stop(Which::Beside);
         assert_eq!(row.jobs().iter().filter(|job| job.is_stopping()).count(), 2, "no clip");
 
-        let mut one = Row::new(Places::One);
+        let mut one = Row::new(Places::One, Lanes::default());
         assert!(one.has_place_beside());
         start(&mut one, 1, false, &target);
         assert!(!one.has_place_beside());
@@ -450,14 +523,14 @@ mod tests {
         let (shared, own) = (target(), target());
         let (automatic, by_hand): (Arc<dyn Target>, Arc<dyn Target>) =
             (Arc::clone(&shared) as _, Arc::clone(&own) as _);
-        let mut row = Row::new(Places::Several);
+        let mut row = Row::new(Places::Several, Lanes::default());
         let first = start(&mut row, 1, false, &automatic);
         start(&mut row, 2, false, &automatic);
         start(&mut row, 3, false, &automatic);
         start(&mut row, 4, true, &by_hand);
         row.stop(Which::Clip(ClipId::from_u128(1)));
         assert_eq!((shared.hang_ups(), own.hang_ups()), (0, 0), "its neighbours go on");
-        assert!(row.ended(first, NOW).is_some() && row.ended(first, NOW).is_none());
+        assert!(row.ended(first, NOW, true).is_some() && row.ended(first, NOW, true).is_none());
         row.stop(Which::Automatic);
         assert_eq!((shared.hang_ups(), own.hang_ups()), (1, 0));
         row.stop(Which::All);

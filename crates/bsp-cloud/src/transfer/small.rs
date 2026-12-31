@@ -35,7 +35,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::{NotProven, of_today, while_it_stays};
 
-use super::memory::{HELD, Holding};
+use super::memory::Holding;
 use super::summing::Sum;
 use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
@@ -164,7 +164,7 @@ impl Small<'_, '_> {
         let plan = PartPlan::cut(ByteSize::from_bytes(len), self.part_size.as_bytes());
         self.parts(&plan, place, checksum, |number| {
             let len = plan.part(number).map_or(0, |part| part.len);
-            let held = HELD.take(self.pace.wait, len).ok_or(TransferError::Stopped)?;
+            let held = self.room(len).ok_or(TransferError::Stopped)?;
             Ok(Part { _held: Some(held), ..read_part(file, &plan, number, checksum)? })
         })
     }

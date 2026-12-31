@@ -23,7 +23,9 @@
 //! - **Bringing them back** ([`bring`]) fills in what is missing here and leaves every file that is
 //!   here. A file the storage does not have is no failure, and a removed input track stays out, also
 //!   while it still lies there. A key that may not list a bucket is refused what is not there: that is one
-//!   the storage does not have, unless the copy records that it was sent.
+//!   the storage does not have, unless the copy records that it was sent. One that lies there and does not
+//!   come, because it does not read or this PC cannot write it, is told: the copy has the only one, so it
+//!   must not go.
 //! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
 //! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
 //!   not go right after the upload and goes by itself at all (`crate::deletes`). When the place lacks the new
@@ -38,7 +40,7 @@ use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, holds_removed_input, ma
 use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target, TargetError, read_whole, there};
 use bsp_cloud::transfer::{BesideUpload, Transfer, TransferError};
 use bsp_cloud::{CloudCopy, TargetId};
-use bsp_i18n::{Kept, text};
+use bsp_i18n::{Kept, kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
@@ -384,19 +386,19 @@ fn delete_or_say(line: &dyn Target, own: &Recorded) {
 }
 
 /// Brings the picture and the input track of the clip of `entry` back from `copy`, as far as they are missing
-/// here (module doc). `Err` is a line or a place that does not answer, where the video would not come either,
-/// or a file that was sent and is refused: it would go with the copy. One that the place cannot give fails
-/// nothing.
-pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(), Kept> {
+/// here; why the copy has to stay, when one of them did not come (module doc). `Err` is a line or a place that
+/// does not answer, where the video would not come either, or a file that was sent and is refused.
+pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<Option<Kept>, Kept> {
     let input = (!entry.sidecar.input_removed).then_some(INPUT);
     let was_sent = |extension: &str| copy.stored(extension).is_some();
+    let mut lacks = None;
     for extension in [Some(PICTURE), input].into_iter().flatten() {
         let path = entry.video_path.with_extension(extension);
         let object =
             copy.sibling(extension).filter(|_| !path.exists() && !copy.has_none(extension));
         let Some(object) = object else { continue };
-        let bytes = match read_whole(line, &object, LARGEST) {
-            Ok(Some(bytes)) => bytes,
+        let read = match read_whole(line, &object, LARGEST) {
+            Ok(Some(bytes)) => Ok(bytes),
             Ok(None) => continue,
             Err(error)
                 if error.class() == ErrorClass::Later
@@ -404,14 +406,25 @@ pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(
             {
                 return Err(error.what);
             }
-            Err(error) => {
+            Err(error) if error.class() == ErrorClass::Refused => {
                 tracing::warn!("The {extension} of a clip is not brought back: {error}");
                 continue;
             }
+            Err(error) => Err(error.what),
         };
-        put_or_say(entry, extension, &bytes);
+        let write = |bytes: Vec<u8>| {
+            put(entry, extension, &bytes).map_err(|error| Kept::from(error.to_string()))
+        };
+        if let Err(error) = read.and_then(write) {
+            tracing::warn!("The {extension} of a clip is not brought back: {}", error.source());
+            lacks.get_or_insert(if extension == INPUT {
+                kept!("stays.no_input", error)
+            } else {
+                kept!("stays.no_picture", error)
+            });
+        }
     }
-    Ok(())
+    Ok(lacks)
 }
 
 /// Writes the file with `extension` that was missing beside the video of `entry`; an input track only

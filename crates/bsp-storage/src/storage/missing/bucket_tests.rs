@@ -145,6 +145,11 @@ pub(super) fn sidecar(id: u128, title: &str) -> Vec<u8> {
 
 /// The bucket at `endpoint`, whose clips go to the folder `prefix`.
 pub(super) fn target_of(endpoint: &str, prefix: &str) -> Arc<S3Target> {
+    target_that(endpoint, prefix, false)
+}
+
+/// The same, which `keeps` a checksum of every object by its connection test, or does not.
+pub(super) fn target_that(endpoint: &str, prefix: &str, keeps: bool) -> Arc<S3Target> {
     let place = Place {
         endpoint: endpoint.to_owned(),
         bucket: "bucket".to_owned(),
@@ -152,7 +157,7 @@ pub(super) fn target_of(endpoint: &str, prefix: &str) -> Arc<S3Target> {
         ..Place::default()
     };
     let keys = S3Keys::new("test-access".to_owned(), "test-secret-0001".to_owned()).unwrap();
-    Arc::new(S3Target::new(&place, &keys, false).unwrap())
+    Arc::new(S3Target::new(&place, &keys, keeps).unwrap())
 }
 
 pub(super) fn main_target() -> TargetId {

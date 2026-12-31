@@ -5,19 +5,24 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::names::is_once;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::s3::store::{Act, Reply, Store, Ways};
 use bsp_cloud::target::{RemoteRef, Target as _};
+use bsp_cloud::transfer::{Bringing, Transfer};
 use bsp_cloud::verify::Md5;
 use bsp_model::scratch::{self, Folder};
+use bsp_model::time::{ManualClock, Timestamp};
 use bsp_store::AppPaths;
 use bsp_store::library::input::remove_input;
 use bsp_store::library::{
     CopyPatch, cut_video, patch_copy, read_entry, read_listed, rename, update_sidecar,
 };
 
-use super::bucket_tests::{added, look_at, main_target, restored, sidecar, target_of, uploader};
+use super::bucket_tests::{
+    added, look_at, main_target, restored, sidecar, target_of, target_that, uploader,
+};
 use super::*;
 use crate::deletes::{Deleted, delete_copy};
 
@@ -581,4 +586,40 @@ fn a_batch_ends_with_its_clips_or_with_the_length_of_their_sidecars() {
         let batches = std::iter::from_fn(|| next_batch(&mut left)).map(<[_]>::len);
         assert_eq!(batches.collect::<Vec<_>>(), wanted);
     }
+}
+
+/// Regression: a clip that Amazon S3 keeps under a KMS key joined the library as a proven copy without the
+/// checksum that proves it. Its `ETag` has the form of a sum and is none, so a Bring back refused the only
+/// video as a wrong one. The checksum comes along. A clip without one is not taken for proven: it stays in
+/// the bucket, and the user hears of it.
+#[test]
+fn a_clip_under_a_key_comes_back_by_its_checksum() {
+    let store = Store::start(Ways::Keys);
+    let mut pc = Pc::new("keys", &store);
+    pc.target = target_that(&store.endpoint(), "my", true);
+    for (number, name) in [(60, "Ace"), (61, "Old")] {
+        store.put(&format!("my/test/{name}.mp4"), WHOLE.to_vec());
+        store.put(&format!("my/test/{name}.json"), sidecar(own_id(number), name));
+    }
+    store.meets(|asked| {
+        if asked.object.ends_with("Old.mp4") {
+            // It went there without a checksum.
+            asked.headers.remove("x-amz-checksum-mode");
+        }
+        Act::Serve
+    });
+    let steps = restored(&pc.paths, &pc.target);
+
+    let video = video_of(&pc);
+    let copy = copy_at(&video);
+    let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
+    let (stop, progress) = (StopSignal::new(), Progress::new());
+    let pace = Pace::new(&clock, &stop);
+    let bringing = Bringing { copy: &copy, dest: &video, map: None, held: None };
+    let transfer = Transfer::new(pc.target.as_ref(), &pace, &progress);
+    let came = transfer.download(bringing, &|_, _| {}).unwrap();
+    assert!(copy.verified && came.proven && fs::read(&video).unwrap() == WHOLE);
+
+    let told = Looked { added: 1, missing: 1, unproven: 1, why: None };
+    assert!(matches!(steps.last(), Some(Step::Ended(looked)) if *looked == told), "{steps:?}");
 }

@@ -267,7 +267,8 @@ impl<M: Send + 'static> Moves<M> {
 
     /// The job `job` ended, against `target`; whether it was a clip's.
     pub(super) fn done(&mut self, job: u64, outcome: Outcome, target: &TargetId) -> bool {
-        let Some(ended) = self.row.ended(job, self.clock.now()) else {
+        let is_there = matches!(outcome, Outcome::Clip { result: Ok(_), .. });
+        let Some(ended) = self.row.ended(job, self.clock.now(), is_there) else {
             return false;
         };
         let wall = self.clock.wall_now();

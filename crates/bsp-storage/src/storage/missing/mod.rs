@@ -8,10 +8,11 @@
 //! - **What is missing** is a clip whose video no sidecar here names and whose id no clip here has.
 //!   Only its sidecar tells the id, so the sidecars of unknown videos are read once and remembered
 //!   ([`Known`]).
-//! - **What does not come** is a clip whose video the place cannot prove ([`Reach::proves`]): a clip
+//! - **What does not come** is a clip whose video the place cannot prove ([`Reach::looks_at`]): a clip
 //!   that is only at a place is as good as its copy there. It is counted and told
 //!   ([`Looked::unproven`]), and stays where it is. Nor does one whose video went while its sidecar was
-//!   read: the place is asked for each video once more right before its clip joins the library.
+//!   read: the place is asked for each video once more right before its clip joins the library, and the
+//!   checksum it has of the video goes into the copy.
 //! - **An entry that is only at the place and whose video is gone there**, because another PC sent the
 //!   clip again, gives way to the newer copy of the same clip ([`Batch::makes_way`]).
 //! - **What came so is nobody's to delete by himself** (`bsp_cloud::Objects::stays`): the PC that sent it
@@ -282,10 +283,10 @@ impl Look {
         in_lanes(&unlisted, forget).into_iter().flatten().collect()
     }
 
-    /// The copy of `clip`, which the place can prove, as the library records it. Its sidecar went up
-    /// after the place had taken the whole video, so what lies there stands for it. When the file
-    /// was last written nobody noted; a video that is brought back gets the clip's time.
-    fn copy(&self, clip: &Lying, sidecar: &Sidecar) -> CloudCopy {
+    /// The copy of `clip`, which the place can prove, by `crc64nvme` where it keeps one, as the library
+    /// records it. Its sidecar went up after the place had taken the whole video, so what lies there stands
+    /// for it. When the file was last written nobody noted; a video that is brought back gets the clip's time.
+    fn copy(&self, clip: &Lying, sidecar: &Sidecar, crc64nvme: Option<u64>) -> CloudCopy {
         let is_signed = matches!(self.reach, Reach::Signed(_));
         // In a bucket a track is the clip's by its name alone. One that lies there though the clip has
         // none any more may be anybody's, and what is recorded here is deleted with the clip.
@@ -318,7 +319,7 @@ impl Look {
             size: ByteSize::from_bytes(clip.video.bytes),
             file_modified: sidecar.created,
             etag: bare_etag(&clip.video.etag),
-            crc64nvme: None,
+            crc64nvme,
             uploaded: clip.video.at.unwrap_or(self.now),
             verified: true,
             left: Vec::new(),
@@ -358,6 +359,8 @@ enum Put {
     Settled,
     /// Its video is gone, or the look was stopped: the next one reads it anew.
     Stays,
+    /// The place cannot prove its video.
+    Unproven,
 }
 
 /// What came of the clips of a batch.
@@ -433,6 +436,11 @@ impl Batch<'_> {
                     settled += 1;
                     continue;
                 }
+                Ok(Put::Unproven) => {
+                    unproven += 1;
+                    self.here.remove(&sidecar.id);
+                    continue;
+                }
                 Ok(Put::Stays) => {}
                 Err(why) => {
                     failed.get_or_insert(why);
@@ -459,15 +467,19 @@ impl Batch<'_> {
             return Ok(Put::Stays);
         };
         let (picture, input) = (files.read(picture)?, files.read(input)?);
-        let there = look.reach.target().hold(&clip.video.recorded());
-        if there.map_err(|error| error.what)?.is_none() {
+        let there = look.reach.looks_at(&clip.video.recorded());
+        let Some((now, is_proven)) = there.map_err(|error| error.what)? else {
             return Ok(Put::Stays);
+        };
+        if !is_proven {
+            return Ok(Put::Unproven);
         }
         if !self.makes_way(sidecar.id)? {
             return Ok(Put::Settled);
         }
         let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
-        let copy = look.copy(clip, sidecar).into_copy_of(look.addon.clone(), &look.label);
+        let copy = look.copy(clip, sidecar, now.crc64nvme);
+        let copy = copy.into_copy_of(look.addon.clone(), &look.label);
         let name = bare(&clip.video.name);
         add_remote(&look.library, json, (stem_of(&name), beside), &copy)
             .map(|entry| Put::Added(entry.id))

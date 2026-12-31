@@ -1,19 +1,21 @@
 //! Bringing a video back from the target in memory.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread::ThreadId;
 
 use bsp_media::ByteSource as _;
+use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock as _, TimeSpan};
 use bsp_model::units::Bitrate;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{ClipUpload, PART_SIZE, TRIES, TransferError, file_stamp};
+use super::super::{ClipUpload, Lanes, PART_SIZE, TRIES, TransferError, file_stamp};
 use super::*;
-use crate::source::Cache;
 use crate::source::test_target::{env, open};
+use crate::source::{Cache, StreamSetup};
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
     ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
@@ -148,6 +150,45 @@ fn the_threads_that_sum_a_clip_take_its_parts_by_turns() {
     let mut all = shared(cut(77), 4).concat();
     all.sort_unstable();
     assert!(all.into_iter().eq(1..=77));
+}
+
+/// Regression: each clip of a move had four threads for its sums, where the move counts on one. And a thread
+/// was told where it may run when it began: the sums, which wait for the pieces, and a call that waits for its
+/// next try went on beside a game that had started meanwhile.
+#[test]
+fn the_threads_of_a_download_are_as_many_as_told_and_look_where_they_may_run() {
+    let looks = Arc::new(Mutex::new(Vec::new()));
+    let looked = Arc::clone(&looks);
+    let mut bench = Bench::new("threads-look");
+    bench.lanes = Arc::new(Lanes::new(1).entering(move || {
+        let own = std::thread::current();
+        looked.lock().unwrap().push((own.name().unwrap_or_default().to_owned(), own.id()));
+    }));
+    let target = FakeTarget::new();
+    // Its parts are summed up in three groups, and as on an SSD where the bench lies on one: whole pages.
+    let part = 16 << 10;
+    let copy = sent_in_parts_of(&bench, &target, &bytes((20 * 16) << 10), part);
+    target.fail_next(Call::Read, 2, &TargetError::new(Problem::Unreachable, "test"));
+    let dest = &bench.path(BACK);
+    let came = bench.with(&target, |own| {
+        let bringing = Bringing { copy: &copy, dest, map: None, held: None };
+        let (part_size, lanes) = (ByteSize::from_bytes(part), Arc::clone(&own.lanes));
+        let transfer = Transfer { asks_freely: true, part_size, lanes, ..*own };
+        transfer.download(bringing, &|_, _| {})
+    });
+    assert!(came.unwrap().proven);
+    // How often each of the threads of this name looked.
+    let of = |wanted: &str| {
+        let mut threads = HashMap::<ThreadId, usize>::new();
+        for (_, id) in looks.lock().unwrap().iter().filter(|(name, _)| name == wanted) {
+            *threads.entry(*id).or_default() += 1;
+        }
+        threads.into_values().collect::<Vec<_>>()
+    };
+    let sums = of("bsp-download-sums");
+    assert!(sums.len() == 1 && sums[0] > 3, "before each group: {sums:?}");
+    let parts = of("bsp-download-part");
+    assert!(parts.iter().any(|looks| *looks > 3), "before each try: {parts:?}");
 }
 
 /// The threads end in any order, and the sums of the parts are held against the copy in theirs.
@@ -588,6 +629,31 @@ fn a_file_that_does_not_hold_what_came_is_not_put_in_place() {
     assert_eq!(beside(&dest), [""; 0], "no file stays");
 }
 
+/// Regression: what this PC had of a clip from playing it counted as if the line had carried it, so a slow line
+/// was given more connections.
+#[test]
+fn what_is_here_already_does_not_count_as_brought_over_the_line() {
+    let bench = Bench::new("held-here");
+    let fake = Arc::new(FakeTarget::new());
+    let copy = bench.upload_to(&*fake, &bench.file(VIDEO, 3500));
+    let (cache, target) =
+        (Cache::open(bench.path("cache"), ByteSize::from_gib(1)), Arc::clone(&fake));
+    let mut plays = env(None);
+    plays.setup = StreamSetup::default();
+    let target: Arc<dyn Target> = target;
+    let (played, stream) = open(&target, &cache, (7, &copy), Bitrate::from_mbps(50), &plays);
+    assert!(played.read_at(0, &mut [0; 3500]).unwrap() > 0);
+    drop((played, stream));
+
+    let held = HeldParts::of(&cache, ClipId::from_u128(7), &copy);
+    let sent = bench.progress.sent();
+    let bringing =
+        Bringing { copy: &copy, dest: &bench.path(BACK), map: None, held: held.as_ref() };
+    let came = bench.with(&*fake, |own| own.download(bringing, &|_, _| {}));
+    assert!(held.is_some() && came.unwrap().proven);
+    assert_eq!((bench.progress.bytes().0, bench.progress.sent() - sent), (3500, 0));
+}
+
 /// What came of one object is never used for another, and is not kept for ever.
 #[test]
 fn what_came_goes_when_the_object_is_another_or_the_map_is_old() {
@@ -719,15 +785,26 @@ fn a_failed_read_is_tried_again_and_a_missing_object_is_not() {
     assert_eq!(bench.wait.waits().len(), 2, "no retry for an object that is not there");
 }
 
+/// Regression: a stop once the last byte had come was not heard, and the file took its place. Until then what
+/// came is still summed up and held against the copy.
 #[test]
 fn a_download_that_is_stopped_leaves_no_file() {
-    let bench = Bench::new("stopped-download");
-    let target = FakeTarget::new();
-    let video = bench.file(VIDEO, 3500);
-    let copy = bench.upload_to(&target, &video);
-    let back = bench.path(BACK);
-    bench.wait.stop();
-    let stopped = download(&bench, &target, &copy);
-    assert!(matches!(stopped, Err(TransferError::Stopped)), "{stopped:?}");
-    assert!(beside(&back).is_empty(), "no temp file stays");
+    for has_checksum in [false, true] {
+        for after in [0, 3500] {
+            let bench = Bench::new("stopped-download");
+            let target = FakeTarget::new();
+            let mut copy = bench.upload_to(&target, &bench.file(VIDEO, 3500));
+            copy.crc64nvme = has_checksum.then(|| Crc64Nvme::of(&bytes(3500)));
+            let dest = &bench.path(BACK);
+            let told = |done, _| {
+                if done == after {
+                    bench.wait.stop();
+                }
+            };
+            let bringing = Bringing { copy: &copy, dest, map: None, held: None };
+            let stopped = bench.with(&target, |own| own.download(bringing, &told));
+            assert!(matches!(stopped, Err(TransferError::Stopped)), "after {after}: {stopped:?}");
+            assert!(beside(dest).is_empty(), "no temp file stays");
+        }
+    }
 }

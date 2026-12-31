@@ -43,6 +43,7 @@ use super::room::Room;
 use super::way::{Folder, Seat, To, Together, Unable, Way, other_place};
 use super::word::{EVERY, Words};
 use super::{Shown, Tools};
+use crate::uploads::count::FIRST;
 
 /// Parts for each connection that wait at least (our own).
 const AHEAD: u64 = 2;
@@ -81,7 +82,6 @@ struct Now {
 /// The crew of the move (module doc).
 pub(super) struct Crew {
     tools: Tools,
-    lanes: Arc<Lanes>,
     part_size: ByteSize,
     file: PathBuf,
     now: Mutex<Now>,
@@ -92,10 +92,10 @@ pub(super) struct Crew {
 }
 
 impl Crew {
-    pub(super) fn new(tools: Tools, lanes: Arc<Lanes>, part_size: ByteSize) -> Self {
+    pub(super) fn new(tools: Tools, part_size: ByteSize) -> Self {
         let file = tools.library.paths().clip_move_file();
         let (now, wake, next) = (Mutex::default(), Condvar::new(), AtomicI64::new(i64::MIN));
-        Self { tools, lanes, part_size, file, now, wake, next }
+        Self { tools, part_size, file, now, wake, next }
     }
 
     pub(super) fn board(&self) -> &Board {
@@ -408,13 +408,15 @@ impl Crew {
     fn way(&self, (from, to): (Arc<dyn End>, To), pins: Pins, delete: bool) -> Arc<Way> {
         let Tools { library, clock, timing, free_space, .. } = &self.tools;
         let reserve = if matches!(to, To::ThisPc) { RESERVE } else { 0 };
+        let place = Arc::clone(&from);
+        let lanes = Lanes::new(FIRST).entering(move || place.place_current());
         Arc::new(Way {
             clock: Arc::clone(clock),
             from,
             to,
             pins,
             delete,
-            lanes: Arc::clone(&self.lanes),
+            lanes: Arc::new(lanes),
             part_size: self.part_size,
             room: Room::new(*free_space, reserve),
             stop: StopSignal::on(timing.clone()),
@@ -450,7 +452,7 @@ impl Crew {
             moving.tally.note(clock, (there, moving.done));
             let sent = moving.open.values().map(|seat| seat.progress.sent()).sum::<u64>();
             let carried = (moving.sent + sent, moving.part(self.part_size.as_bytes()));
-            moving.count.follow(&self.lanes, clock, carried);
+            moving.count.follow(&way.lanes, clock, carried);
             let goes = moving.wish == Wish::Goes && !is_gone;
             if goes {
                 while let Some((at, seat)) = self.admits(moving, way) {
@@ -510,7 +512,7 @@ impl Crew {
 
     /// The next clip, when one more keeps the lines busy (module doc, How many).
     fn admits(self: &Arc<Self>, moving: &mut Moving, way: &Way) -> Option<(usize, Arc<Seat>)> {
-        let lanes = u64::try_from(self.lanes.cap()).unwrap_or(u64::MAX);
+        let lanes = u64::try_from(way.lanes.cap()).unwrap_or(u64::MAX);
         let is_enough = moving.under_way().1 >= AHEAD * self.part_size.as_bytes() * lanes;
         if moving.open.len() >= way.at_once() || is_enough || moving.is_tired() {
             return None;
@@ -544,9 +546,7 @@ impl Crew {
                 let mut last = LastWord { crew, at, went: None };
                 // Not Windows' background mode: beside another program that writes, it holds back the
                 // few small files of a clip for half a second each.
-                if let Err(error) = crate::threads::lower_thread_priority() {
-                    tracing::debug!("A clip's thread keeps normal priority: {error}");
-                }
+                way.lanes.entered();
                 last.say(way.go(clip, &seat));
             });
         started.map(drop)

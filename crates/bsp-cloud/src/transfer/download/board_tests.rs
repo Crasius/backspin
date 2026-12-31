@@ -30,9 +30,9 @@ fn on_a_file(name: &str, pieces: u64, work: impl FnOnce(&Bench, &Partial)) {
 fn brings(bench: &Bench, worker: &Worker<'_, '_>) {
     worker.asks();
     while worker.piece().is_some() {
-        assert!(worker.came(1));
+        assert!(worker.came(1, false));
         bench.clock.advance(TimeSpan::from_secs(1));
-        assert!(worker.came(LEN - 1));
+        assert!(worker.came(LEN - 1, false));
         worker.records(0);
     }
 }
@@ -49,7 +49,7 @@ fn a_piece_that_is_taken_in_its_middle_counts_once_and_ends_its_call() {
         assert!(quick.takes_next());
         let (tell, ended) = mpsc::channel();
         slow.asks().holds(move || tell.send(()).unwrap());
-        assert!(slow.came(400));
+        assert!(slow.came(400, false));
         bench.clock.advance(TimeSpan::from_secs(20));
         brings(bench, &quick);
 
@@ -63,7 +63,7 @@ fn a_piece_that_is_taken_in_its_middle_counts_once_and_ends_its_call() {
         ended.try_recv().unwrap();
         assert_eq!(bench.progress.bytes().0, 3 * LEN);
         // The rest of it was on its way.
-        assert_eq!((slow.came(600), slow.records(0), slow.rest()), (false, None, None));
+        assert_eq!((slow.came(600, false), slow.records(0), slow.rest()), (false, None, None));
         assert_eq!(partial.missing(), [1]);
         brings(bench, &quick);
         assert!(!quick.helps(), "nothing is left");
@@ -88,7 +88,7 @@ fn a_connection_writes_nothing_of_a_piece_another_one_has() {
         assert!(quick.takes_next());
         let (tell, ended) = mpsc::channel();
         slow.asks().holds(move || tell.send(()).unwrap());
-        assert!(slow.came(400));
+        assert!(slow.came(400, false));
         bench.clock.advance(TimeSpan::from_secs(20));
         brings(bench, &quick);
         let of = |byte| {
@@ -162,10 +162,10 @@ fn a_failure_ends_every_call() {
         assert!(own.takes_next());
         let (tell, ended) = mpsc::channel();
         own.asks().holds(move || tell.send(()).unwrap());
-        assert!(own.came(400));
+        assert!(own.came(400, false));
         board.fail(TransferError::Stopped);
         ended.try_recv().unwrap();
-        assert!(!own.came(100));
+        assert!(!own.came(100, false));
         assert_eq!(bench.progress.bytes().0, 400);
     });
 }

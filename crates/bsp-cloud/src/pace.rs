@@ -60,9 +60,9 @@ impl Progress {
         (if total == 0 { done } else { done.min(total) }, total)
     }
 
-    /// Bytes handed to the target since this progress was made. It only rises: a piece that
-    /// failed and is sent again counts twice, as it crossed the line twice. The quiet-line rule
-    /// takes the difference between two samples as the uploader's own traffic
+    /// Bytes handed to the target since this progress was made, and those a download brought over the line. It
+    /// only rises: a piece that failed and is sent again counts twice, as it crossed the line twice. The
+    /// quiet-line rule takes the difference between two samples as the uploader's own traffic
     /// (`crate::gate::QuietLine::observe`).
     pub fn sent(&self) -> u64 {
         self.sent.load(Ordering::Relaxed)

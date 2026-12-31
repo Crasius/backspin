@@ -1084,6 +1084,35 @@ mod tests {
         assert_eq!(title(&places.show(&added, frame(900)).unwrap()), "Frame 900");
     }
 
+    /// A stretch of a layer's frames is large, and the page counts few frames while a clip plays.
+    #[test]
+    fn a_stretch_nobody_asks_for_closes_long_before_other_views_do() {
+        let (host, places, added, page) = page();
+        let stretch = About::Frames {
+            clip: ClipId(1),
+            from: Span(0),
+            step_us: 16_666,
+            count: 30,
+            surface: 0,
+            drawn: Blob::default(),
+        };
+        assert_eq!(places.show(&added, stretch), None);
+        host.said.borrow_mut().clear();
+        let closed = |frames: u64| {
+            (0..frames).for_each(|_| _ = places.begin_frame());
+            let said = host.said.take().into_iter();
+            let hidden = said.filter_map(|said| match said {
+                ToHost::Hide(view) => Some(view),
+                _ => None,
+            });
+            hidden.collect::<Vec<_>>()
+        };
+        assert_eq!(closed(KEEP_STRETCHES), [], "the next pass may want it again");
+        let [stretch] = closed(1)[..] else { panic!("it is closed") };
+        assert_ne!(stretch, page);
+        assert_eq!(closed(KEEP_FRAMES), [page]);
+    }
+
     /// The host says how one add-on stands: its package stays, the others stay as they are, and a
     /// switch of another one that the host has not heard of yet neither turns back nor counts.
     #[test]

@@ -6,12 +6,13 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::drawing::{Color, Shape as Drawn};
+use backspin_contract::drawing::{Color, Face, Shape as Drawn};
 use backspin_contract::place::Content;
 use bsp_model::clip::InputOverlay;
 use bsp_model::units::FrameRate;
-use egui::epaint::ClippedShape;
-use egui::{RawInput, pos2};
+use egui::emath::TSTransform;
+use egui::epaint::{ClippedShape, Primitive};
+use egui::{Color32, RawInput, pos2};
 use ui_view::NoPictures;
 
 use super::*;
@@ -109,6 +110,19 @@ fn dot(at: f32) -> Drawing {
     Drawing::new(10.0, 10.0).circle([at, 5.0], 2.0, ink)
 }
 
+fn word(text: &str, color: Color) -> Drawn {
+    Drawn::Word {
+        center: [5.0; 2],
+        text: text.to_owned(),
+        size: 4.0,
+        most: 9.0,
+        color,
+        face: Face::App,
+        is_bold: false,
+        is_number: false,
+    }
+}
+
 fn come(first: u64, own: &[&Drawing]) -> Come {
     (first, Arc::new(Content::Frames(own.iter().map(|own| (*own).clone()).collect())))
 }
@@ -165,26 +179,47 @@ fn what_has_not_come_leaves_the_last_drawing_and_has_the_page_drawn_once() {
     assert_eq!(shapes(frame(2)), first, "it came");
 }
 
+/// A percent on a cap that nobody has read yet.
+#[test]
+fn the_words_of_every_drawing_to_come_are_laid_out_and_have_their_colour() {
+    let ctx = Context::default();
+    let word = |text, color| Drawing::new(10.0, 10.0).shape(word(text, color));
+    let (red, blue) = (Color::Rgba(255, 0, 0, 255), Color::Rgba(0, 0, 255, 255));
+    let mut roll = Roll::default();
+    let all = [&word("60%", red), &word("61%", red), &word("61%", blue)];
+    roll.take(vec![come(0, &all)], &moment(0, Runs::Forward));
+    pass(&ctx, |painter| {
+        assert!(roll.stand(painter, (AT, moment(0, Runs::Forward)), None));
+    });
+    let shapes = roll.part(&ctx);
+    for (number, (text, color)) in
+        (0..).zip([("60%", Color32::RED), ("61%", Color32::RED), ("61%", Color32::BLUE)])
+    {
+        let [(_, Shape::Text(own))] = &shapes(begins(&[number])[0])[..] else {
+            panic!("the word alone of {number}");
+        };
+        assert_eq!(own.galley.text(), text);
+        let clip_rect = Rect::EVERYTHING;
+        let transform_after_tessellation = TSTransform::IDENTITY;
+        let shape = Shape::Text(own.clone());
+        let jobs = ctx
+            .tessellate(vec![ClippedShape { clip_rect, shape, transform_after_tessellation }], 1.0);
+        let Primitive::Mesh(mesh) = &jobs[0].primitive else { panic!("letters") };
+        assert!(mesh.vertices.iter().all(|own| own.color == color), "{number}: {color:?}");
+    }
+}
+
 #[test]
 fn a_layer_with_something_only_a_page_can_paint_needs_one_for_each_picture() {
-    let word = |cut: bool| {
+    let words = |cut: bool| {
         let words = Drawing::new(10.0, 10.0).text([5.0; 2], "7", 4.0, Color::INK);
-        let one = Drawn::Word {
-            center: [5.0; 2],
-            text: "7".to_owned(),
-            size: 4.0,
-            most: 9.0,
-            color: Color::INK,
-            face: backspin_contract::drawing::Face::App,
-            is_bold: false,
-            is_number: false,
-        };
+        let one = word("7", Color::INK);
         let shapes = vec![one.clone()];
         let part = Drawn::Cut { at: [0.0; 2], size: [5.0, 9.0], shapes };
         (words, Drawing::new(10.0, 10.0).shape(if cut { part } else { one }))
     };
     let ctx = Context::default();
-    for (own, needs) in [(word(false).1, false), (word(true).1, false), (word(false).0, true)] {
+    for (own, needs) in [(words(false).1, false), (words(true).1, false), (words(false).0, true)] {
         let mut roll = Roll::default();
         roll.take(vec![come(0, &[&dot(1.0), &own])], &moment(0, Runs::Forward));
         assert_eq!(roll.needs_page, needs, "{own:?}");

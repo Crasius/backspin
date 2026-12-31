@@ -248,6 +248,33 @@ pub(crate) mod tests {
         }
     }
 
+    /// As a galley of many colours is laid out: the shape says its colour.
+    #[test]
+    fn letters_without_a_colour_fade_like_the_rest_of_a_part() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            let mut painter = ui.ctx().layer_painter(LayerId::background());
+            let font = egui::FontId::proportional(20.0);
+            let word = painter.layout_no_wrap("By itself".to_owned(), font, Color32::PLACEHOLDER);
+            painter.set_opacity(0.5);
+            crate::live::paint(&painter, square(0.0, 64.0), move || {
+                vec![egui::Shape::galley(pos2(0.0, 0.0), Arc::clone(&word), Color32::BLUE)]
+            });
+        });
+        // No renderer takes the letters here.
+        out.textures_delta.clear();
+        let calls = out.shapes.iter().filter_map(|own| match &own.shape {
+            egui::Shape::Callback(call) => call.callback.downcast_ref::<Live>(),
+            _ => None,
+        });
+        let jobs: Vec<_> = calls.flat_map(|live| live.drawn(square(0.0, 64.0), 1.0)).collect();
+        let [ClippedPrimitive { primitive: Primitive::Mesh(letters), .. }] = &jobs[..] else {
+            panic!("a word alone");
+        };
+        let half = Color32::BLUE.gamma_multiply(0.5);
+        assert!(letters.vertices.iter().all(|own| own.color == half), "{:?}", letters.vertices[0]);
+    }
+
     /// The matrix and the range of the clip, on every edge of the colours.
     #[test]
     fn a_film_within_is_drawn_in_the_colours_of_its_clip() {

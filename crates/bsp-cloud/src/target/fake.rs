@@ -365,8 +365,12 @@ impl FakeTarget {
     }
 
     fn failing(&self, call: Call) -> Result<(), TargetError> {
-        let at = self.state().between.iter().position(|(kind, _)| *kind == call);
-        let between = at.map(|at| self.state().between.remove(at));
+        // Found and taken under one lock: the parts of an upload come side by side.
+        let between = {
+            let mut state = self.state();
+            let at = state.between.iter().position(|(kind, _)| *kind == call);
+            at.map(|at| state.between.remove(at))
+        };
         if let Some((_, does)) = between {
             does(self);
         }
@@ -664,3 +668,7 @@ impl Target for FakeTarget {
         self.state().hang_ups += 1;
     }
 }
+
+#[cfg(test)]
+#[path = "fake_tests.rs"]
+mod tests;

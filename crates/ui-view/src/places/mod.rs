@@ -56,7 +56,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, AddonState, FromHost, JobState, ShownWall, ToHost, Updates};
+use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost, Updates};
 use backspin_contract::message::ViewId;
 use backspin_contract::moving::{MovePage, MoveState};
 use backspin_contract::op::Fault;
@@ -209,7 +209,8 @@ impl Places {
     }
 
     /// Starts a frame: takes what the host sent and hides what nobody asked for any more. Says
-    /// whether something changed that is on the screen.
+    /// whether something changed that is on the screen, which takes another frame to settle. A stretch of a
+    /// layer's frames does not: it is drawn ahead, and stands at its place without any layout.
     pub fn begin_frame(&self) -> bool {
         let frame = self.frame.get() + 1;
         self.frame.set(frame);
@@ -227,8 +228,7 @@ impl Places {
             }
         }
         self.close_all(|_, open| {
-            let is_stretch = matches!(open.about, About::Frames { count: 2.., .. });
-            open.asked_in + if is_stretch { KEEP_STRETCHES } else { KEEP_FRAMES } < frame
+            open.asked_in + if open.is_stretch() { KEEP_STRETCHES } else { KEEP_FRAMES } < frame
         });
         self.begin_areas();
         changed
@@ -675,6 +675,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use backspin_contract::clip::Span;
+    use backspin_contract::drawing::Drawing;
     use backspin_contract::link::{About, Cause, Condition};
     use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
@@ -1086,7 +1087,7 @@ mod tests {
 
     /// A stretch of a layer's frames is large, and the page counts few frames while a clip plays.
     #[test]
-    fn a_stretch_nobody_asks_for_closes_long_before_other_views_do() {
+    fn a_stretch_that_came_needs_no_other_frame_and_closes_long_before_other_views_do() {
         let (host, places, added, page) = page();
         let stretch = About::Frames {
             clip: ClipId(1),
@@ -1096,8 +1097,15 @@ mod tests {
             surface: 0,
             drawn: Blob::default(),
         };
-        assert_eq!(places.show(&added, stretch), None);
-        host.said.borrow_mut().clear();
+        assert_eq!(places.show(&added, stretch.clone()), None);
+        let asked = host.said.take().into_iter().find_map(|said| match said {
+            ToHost::Show { view, about, .. } if about == stretch => Some(view),
+            _ => None,
+        });
+        let frames = Content::Frames(vec![Drawing::new(1.0, 1.0); 30]);
+        host.shows(asked.expect("it is asked for"), 1, encode(&frames));
+        assert!(!places.begin_frame(), "the frame that takes it draws it");
+        assert_eq!(places.show(&added, stretch).as_deref(), Some(&frames));
         let closed = |frames: u64| {
             (0..frames).for_each(|_| _ = places.begin_frame());
             let said = host.said.take().into_iter();
@@ -1108,8 +1116,7 @@ mod tests {
             hidden.collect::<Vec<_>>()
         };
         assert_eq!(closed(KEEP_STRETCHES), [], "the next pass may want it again");
-        let [stretch] = closed(1)[..] else { panic!("it is closed") };
-        assert_ne!(stretch, page);
+        assert_eq!(closed(1), [asked.expect("as above")]);
         assert_eq!(closed(KEEP_FRAMES), [page]);
     }
 

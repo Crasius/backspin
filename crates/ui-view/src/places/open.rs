@@ -49,6 +49,11 @@ impl Open {
         self.is_asked_again = false;
     }
 
+    /// Whether it is a stretch of a layer's frames, drawn ahead of the clip.
+    pub(super) const fn is_stretch(&self) -> bool {
+        matches!(self.about, About::Frames { count: 2.., .. })
+    }
+
     /// Whether the add-on has said in this run what it shows. It still has while the whole of it is
     /// on its way once more.
     pub(super) fn has_answered(&self) -> bool {

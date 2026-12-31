@@ -119,7 +119,7 @@ impl Places {
         };
         open.size = size_of(&content);
         open.content = Some(Arc::new(content));
-        true
+        !open.is_stretch()
     }
 
     /// The add-ons that stopped or are gone from their run: what they said is that run's, and the

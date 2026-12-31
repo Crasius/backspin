@@ -41,12 +41,19 @@ impl Places {
     /// Carries out what the user picked: exactly that, or nothing where it is gone, and then they
     /// are told.
     pub fn choose(&self, choice: &Choice) {
+        self.choose_with(choice, Value::None);
+    }
+
+    /// The same for a pick that brings `value` to the add-on.
+    pub fn choose_with(&self, choice: &Choice, value: Value) {
         self.picked.set(None);
         let Choice { whose, entry } = choice;
         let is_there = match entry {
             None => self.named(whose).map(|added| self.run(&added, whose.about.clone())).is_some(),
             // An answer is of one start of one package: it says all but what the user hid.
-            Some((answer, action)) => !self.is_hidden(whose) && self.act_on(*answer, *action),
+            Some((answer, action)) => {
+                !self.is_hidden(whose) && self.act_on(*answer, *action, value)
+            }
         };
         if !is_there {
             self.says_gone(&whose.addon);
@@ -60,14 +67,13 @@ impl Places {
     }
 
     /// Has the add-on do `action` as it stood in `answer`; whether it still knows that one.
-    fn act_on(&self, answer: Answer, action: u32) -> bool {
+    fn act_on(&self, answer: Answer, action: u32, value: Value) -> bool {
         let Answer { view, revision } = answer;
         let keys = self.keys.borrow();
         let mut open = self.open.borrow_mut();
         let own = keys.get(&view).and_then(|key| open.get_mut(key));
         let Some(own) = own.filter(|own| own.knows(revision)) else { return false };
         own.has_acted = true;
-        let value = Value::None;
         self.link.send(ToHost::Act { view, revision, action, value, cause: Cause::User });
         true
     }

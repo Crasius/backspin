@@ -28,7 +28,7 @@ use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, PoisonError};
 
-use backspin_contract::clip::Clip;
+use backspin_contract::clip::{Clip, Span};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
 use backspin_contract::place::{Content, Stands, Subject};
@@ -130,6 +130,8 @@ pub(crate) struct Runtime {
     polling: Cell<Option<u64>>,
     /// What runs right now, by the name of the contribution or the sheet it belongs to.
     at_work: RefCell<String>,
+    /// The time in a clip that came with what is handled right now.
+    time: Cell<Option<Span>>,
     /// The task behind a line of the activity list, which the user can stop there.
     watched: RefCell<BTreeMap<Ticket, u64>>,
     awake: Arc<Awake>,
@@ -307,6 +309,19 @@ pub(crate) fn working_at<R>(name: &str, work: impl FnOnce() -> R) -> R {
     let result = work();
     with(|own| own.at_work.replace(before));
     result
+}
+
+/// Runs `work` for something that brought `time` with it.
+pub(crate) fn with_time<R>(time: Option<Span>, work: impl FnOnce() -> R) -> R {
+    let before = with(|own| own.time.replace(time));
+    let result = work();
+    with(|own| own.time.set(before));
+    result
+}
+
+/// The time that came with what is handled right now, as the user saw it.
+pub(crate) fn time_sent() -> Option<Span> {
+    with(|own| own.time.get())
 }
 
 /// What is at work right now, by the name of its contribution or its sheet.

@@ -3,11 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Amount, Arranged, Effect, Icon, Letters, MenuEntry, Picture, SheetParts, TextStyle, Tone,
-    Weight,
+    Arranged, Icon, MenuEntry, Picture, PlayerPart, Run, SheetParts, TextStyle, Tone, Weight,
 };
 use crate::clip::ClipId;
-use crate::drawing::{Color, Drawing};
+use crate::drawing::Drawing;
 use crate::is_default;
 
 /// One entry of a select, tabs or segments.
@@ -392,7 +391,16 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         in_one_line: bool,
     },
-    Player(ClipId),
+    /// A clip's player, or a part of it. Without a name, as in a picture of a view, it is the clip's
+    /// picture, and a click on it opens the clip.
+    Player {
+        clip: ClipId,
+        /// Which [`super::LiveValue::Player`] it is.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        key: String,
+        #[serde(default, skip_serializing_if = "is_default")]
+        part: PlayerPart,
+    },
     /// A place for others ([`crate::place::Place::Region`]): one this add-on opens, whose children
     /// stand there while nobody replaces them; or, in what stands around or instead of an area, one
     /// that lies in that area, where the app says itself what it is about.
@@ -462,75 +470,6 @@ impl Kind {
     /// Words in one look.
     pub fn text(text: impl Into<String>, style: TextStyle) -> Self {
         Self::Text { text: text.into(), style, runs: Vec::new() }
-    }
-}
-
-/// A piece of a [`Kind::Text`] with a look of its own.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Run {
-    /// `{}` in it stands for what [`Run::says`] comes to.
-    pub text: String,
-    /// Before the words, as high as they are.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub icon: Option<Icon>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ink: Option<Color>,
-    /// Behind the words: a marked place.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fill: Option<Color>,
-    #[serde(skip_serializing_if = "is_default")]
-    pub letters: Letters,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line: Option<WordLine>,
-    #[serde(skip_serializing_if = "is_default")]
-    pub hint: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub says: Option<Says>,
-    /// It is a link, and this is what the add-on hears of a click on it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<u32>,
-    /// What a click on it does in the app before that; with either of them it is a link.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub does: Vec<Effect>,
-}
-
-impl Run {
-    pub const fn is_link(&self) -> bool {
-        self.action.is_some() || !self.does.is_empty()
-    }
-}
-
-/// A line at words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WordLine {
-    Under,
-    Through,
-}
-
-/// A number in words that follows a value in the app. Its room is that of the widest it can be, so
-/// nothing around it moves while it runs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Says {
-    pub number: Amount,
-    pub form: Form,
-}
-
-/// How a number is said.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Form {
-    /// With so many digits behind the point.
-    Number(u8),
-    /// Seconds as `1:05`.
-    Time,
-    /// The one of these at this place, the first at 0.
-    OneOf(Vec<String>),
-}
-
-impl Default for Form {
-    fn default() -> Self {
-        Self::Number(0)
     }
 }
 

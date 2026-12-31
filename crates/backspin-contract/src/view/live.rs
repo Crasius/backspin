@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Around, Paint};
+use super::{Around, Paint, Played};
 use crate::is_default;
 
 /// A value that lives in the app under its name in the view, for as long as the view is open.
@@ -57,6 +57,8 @@ pub enum LiveValue {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         stops: Vec<f32>,
     },
+    /// A clip's player: its second. The add-on hears of it what [`Played`] says.
+    Player(Box<Played>),
 }
 
 impl Default for LiveValue {

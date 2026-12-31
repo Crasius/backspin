@@ -634,6 +634,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 let kept = Arc::clone(&self.alive.kept);
                 self.stage.keep(on, own, Some(kept));
             }
+            self.steers();
+            self.finds_players();
         } else if !is_new {
             self.stage.keep::<Arc<Mutex<Kept>>>(on, own, None);
         }

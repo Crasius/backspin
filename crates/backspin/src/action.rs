@@ -16,7 +16,7 @@ use std::panic::Location;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::view::{self, Effect, HandAt, Spot, Value};
 
 use crate::error::{Error, Result};
@@ -58,6 +58,7 @@ pub mod way {
     pub struct BareWith;
     pub struct InTheApp;
     pub struct Both<M>(std::marker::PhantomData<M>);
+    pub struct WithTime<M>(std::marker::PhantomData<M>);
     pub struct Picks;
     pub struct Sends;
     pub struct Receives;
@@ -354,8 +355,9 @@ impl Handler {
 
     /// Runs it as a part of the contribution or the sheet `name`.
     pub(crate) fn run(&self, name: &str, value: Value) {
+        let time = time_in(&value);
         run::owned(self.owners.clone(), || {
-            let task = run::working_at(name, || (self.act)(value));
+            let task = run::with_time(time, || run::working_at(name, || (self.act)(value)));
             run::spawn(name, task);
         });
     }
@@ -386,7 +388,43 @@ macro_rules! from_value {
     )*};
 }
 
-from_value!(bool: Bool, String: Text, f64: Number, Vec<ClipId>: Clips, HandAt: Hand);
+from_value!(String: Text, f64: Number, Vec<ClipId>: Clips);
+
+/// A pointer that came or left. A time in the place of it ([`Effect::Says`]) says that it came.
+impl FromValue for bool {
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Bool(own) => Some(own),
+            Value::Number(_) => Some(true),
+            _ => None,
+        }
+    }
+}
+
+/// A hand. Whoever has a time in the place of it ([`Effect::Says`]) does not ask where it was.
+impl FromValue for HandAt {
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Hand(own) => Some(own),
+            Value::Number(_) => Some(Self::default()),
+            _ => None,
+        }
+    }
+}
+
+/// A time in a clip, which the app says in seconds.
+impl FromValue for Span {
+    fn from_value(value: Value) -> Option<Self> {
+        time_in(&value)
+    }
+}
+
+fn time_in(value: &Value) -> Option<Span> {
+    let Value::Number(seconds) = value else { return None };
+    #[expect(clippy::cast_possible_truncation, reason = "a clip is far shorter than that")]
+    let millis = (seconds * 1000.0).round() as i64;
+    Some(Span(millis))
+}
 
 impl FromValue for () {
     fn from_value(_: Value) -> Option<Self> {
@@ -490,6 +528,20 @@ where
         Value::Bool(said) if said == wanted => start(&work, ()),
         _ => None,
     })
+}
+
+/// [`erase`] for one of several things that come as one event, told apart by `is_it`.
+#[track_caller]
+pub(crate) fn erase_where<T, A, M>(
+    is_it: fn(&Value) -> bool,
+    action: impl Hears<T, A, M>,
+) -> Handler
+where
+    T: 'static,
+    A: FromValue,
+{
+    let handler = erase(action);
+    Handler::new(move |value| if is_it(&value) { handler.start(value) } else { None })
 }
 
 /// Runs `work` on its struct, of those whose handler this is.

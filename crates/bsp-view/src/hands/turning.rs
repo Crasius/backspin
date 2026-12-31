@@ -72,6 +72,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 if let Some(told) = told {
                     self.tell(told);
                 }
+                self.steers();
             } else {
                 self.changed(on, id, (&theirs, to));
                 self.alive.note(at, |own| own.turned = Some(to));

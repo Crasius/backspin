@@ -2,11 +2,13 @@
 //! what they are beside others; how large and how drawn the painter says.
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::view::{Kind, Look, Node, Picture};
+use backspin_contract::view::{Kind, Look, Node, Picture, PlayerPart};
 
 use super::{Gives, Here, Nature, Stands, Widget, least_of_widest, widest};
 use crate::id::Id;
-use crate::look::{APP_PART, LEAST_BLOCK, LEAST_FIELD, LEAST_TABS, SURFACE};
+use crate::look::{
+    APP_PART, LEAST_BLOCK, LEAST_FIELD, LEAST_TABS, PLAY_BUTTON, PLAYER_BAR, PLAYER_STRIP, SURFACE,
+};
 use crate::plain::Parts;
 use crate::stage::Stage;
 use crate::view::View;
@@ -325,12 +327,27 @@ impl Widget for Clips<'_> {
     }
 }
 
-/// The player with a clip.
-pub(crate) struct Player(pub ClipId);
+/// A clip's player or a part of it.
+pub(crate) struct Player {
+    pub clip: ClipId,
+    pub part: PlayerPart,
+    /// The view steers it; else it is the clip's picture.
+    pub is_steered: bool,
+}
+
+impl Player {
+    fn picture_high(width: f32) -> f32 {
+        (width * 9.0 / 16.0).floor()
+    }
+}
 
 impl Widget for Player {
     fn nature(&self, _: &Node) -> Nature {
-        Nature { gives: Gives::Way, ..Nature::BLOCK }
+        let gives = match self.part {
+            PlayerPart::Whole | PlayerPart::Picture => Gives::Way,
+            PlayerPart::Strip | PlayerPart::Controls | PlayerPart::PlayButton => Gives::WithParts,
+        };
+        Nature { gives, ..Nature::BLOCK }
     }
 
     fn wide<'d, S: Stage<'d>>(
@@ -340,7 +357,7 @@ impl Widget for Player {
         _: (&'d Node, Id),
         _: bool,
     ) -> f32 {
-        APP_PART
+        if self.part == PlayerPart::PlayButton { PLAY_BUTTON } else { APP_PART }
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -359,7 +376,13 @@ impl Widget for Player {
         _: (&'d Node, Id),
         width: f32,
     ) -> f32 {
-        (width * 9.0 / 16.0).floor()
+        match self.part {
+            PlayerPart::Whole if self.is_steered => Self::picture_high(width) + PLAYER_BAR,
+            PlayerPart::Whole | PlayerPart::Picture => Self::picture_high(width),
+            PlayerPart::Strip => PLAYER_STRIP,
+            PlayerPart::Controls => PLAYER_BAR,
+            PlayerPart::PlayButton => PLAY_BUTTON,
+        }
     }
 
     fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
@@ -367,7 +390,13 @@ impl Widget for Player {
     }
 
     fn plain(&self, _: &mut Look, _: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
-        Some((Kind::Picture(Picture::Clip(self.0)), Vec::new()))
+        match self.part {
+            PlayerPart::Whole | PlayerPart::Picture => {
+                Some((Kind::Picture(Picture::Clip(self.clip)), Vec::new()))
+            }
+            // Controls are left out of a picture.
+            PlayerPart::Strip | PlayerPart::Controls | PlayerPart::PlayButton => None,
+        }
     }
 }
 

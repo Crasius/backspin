@@ -15,7 +15,7 @@ use syn::{
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 56] = [
+const TYPES: [(&str, &str, &[&str]); 57] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
@@ -49,6 +49,7 @@ const TYPES: [(&str, &str, &[&str]); 56] = [
     ("A number in the app: `value(name, now, within)`", "Number", &[]),
     ("Two numbers in the app: `place(name, now, within)`", "Position", &[]),
     ("Time that runs in the app: `clock(name, length)`", "Clock", &[]),
+    ("A clip that plays: `player(clip)`", "Player", &[]),
     ("The pointer over a group: `pointer(name)`", "Pointer", &[]),
     ("What each of them can be asked, and `over.x()` too", "Read", &[]),
     ("A part with inputs, outputs and a state: `#[component]`", "Component", &[]),

@@ -661,9 +661,3 @@ pub fn clips(clips: impl IntoIterator<Item = ClipId>) -> View {
 pub fn shown_count() -> View {
     View::of(Kind::ShownCount)
 }
-
-/// The app's player with a clip.
-#[track_caller]
-pub fn player(clip: ClipId) -> View {
-    View::of(Kind::Player(clip))
-}

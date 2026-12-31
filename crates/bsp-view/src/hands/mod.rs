@@ -8,6 +8,7 @@
 //! - [`above`]: what opens over a node.
 //! - [`drops`]: what is carried over the app, and what a node makes of it. [`landing`]: who gets it.
 //!   [`ahead`]: how a view looks while it is on its way.
+//! - [`players`]: clips that play, and who shows them.
 
 pub(crate) mod above;
 pub(crate) mod acts;
@@ -16,6 +17,7 @@ pub(crate) mod drops;
 pub(crate) mod gestures;
 mod keyboard;
 pub(crate) mod landing;
+mod players;
 mod turning;
 pub(crate) mod turns;
 pub(crate) mod under;

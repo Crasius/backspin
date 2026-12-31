@@ -8,8 +8,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Shape;
 use backspin_contract::link::Cause;
 use backspin_contract::view::{
-    Cursor, Icon, Keys, Letters as Set, Look, Node, Picture, Reaction, Scrolls, Shows, TextStyle,
-    Tone, Value, WordLine,
+    Cursor, Icon, Keys, Letters as Set, Look, Node, Picture, Played, PlayerNow, Reaction, Scrolls,
+    Shows, Steer, TextStyle, Tone, Value, WordLine,
 };
 
 use crate::alive::World;
@@ -262,6 +262,16 @@ pub trait Stage<'d>: Sized {
 
     /// Whether the user selected this clip.
     fn is_picked(&self, clip: ClipId) -> bool;
+
+    /// How the player called `key`, of which the view says `own`, is in this frame. What
+    /// [`Stage::steers`] had it do is so from then on. A painter without players keeps this answer: the
+    /// time that goes by plays them, and their pictures stand.
+    fn player(&mut self, _key: &str, _own: &Played) -> Option<PlayerNow> {
+        None
+    }
+
+    /// Has that player do something.
+    fn steers(&mut self, _key: &str, _own: &Played, _to: Steer) {}
 
     /// How many clips the wall shows, in the app's words.
     fn shown_count(&self) -> String;

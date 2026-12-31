@@ -6,8 +6,8 @@ use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
-    Arranged, BoardPart, Figure, Icon, Kind, MenuEntry, On, Phrase, PickRow, Picture, TextStyle,
-    Value, Weight,
+    Arranged, BoardPart, Figure, Icon, Kind, MenuEntry, On, Phrase, PickRow, Picture, PlayerPart,
+    TextStyle, Value, Weight,
 };
 use painter::{PAGE, Tiny, frame, on, text, with};
 
@@ -127,8 +127,10 @@ fn after(own: &Kind) -> Option<Kind> {
         },
         Kind::Picker { .. } => Kind::list(5, 24.0, 0),
         Kind::List { .. } => Kind::Clips { clips: vec![ClipId(1)], in_one_line: true },
-        Kind::Clips { .. } => Kind::Player(ClipId(1)),
-        Kind::Player(_) => Kind::Region { name: "region".into(), subject: Blob::default() },
+        Kind::Clips { .. } => {
+            Kind::Player { clip: ClipId(1), key: String::new(), part: PlayerPart::Whole }
+        }
+        Kind::Player { .. } => Kind::Region { name: "region".into(), subject: Blob::default() },
         Kind::Region { .. } => Kind::Original,
         Kind::Original => Kind::Added,
         Kind::Added => Kind::Arranged(Arranged::default()),

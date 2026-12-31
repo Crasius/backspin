@@ -41,15 +41,19 @@ use crate::state::{Bind, Changeable, State};
 pub(crate) struct Draft {
     pub live: Live,
     pub handler: Option<Handler>,
+    /// What a [`Player`](super::Player) tells besides. Each of the two is there once, however often a
+    /// view asks for the player.
+    pub on_reach: Option<Handler>,
 }
 
 /// A value by its name; the same one for the same name.
 type Own = Rc<RefCell<Draft>>;
 
-fn declare(name: impl ToString, start: LiveValue) -> Own {
+pub(super) fn declare(name: impl ToString, start: LiveValue) -> Own {
     run::live(&name.to_string(), |key| Draft {
         live: Live { key, value: start, ..Live::default() },
         handler: None,
+        on_reach: None,
     })
 }
 

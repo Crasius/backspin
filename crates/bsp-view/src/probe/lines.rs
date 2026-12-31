@@ -151,6 +151,7 @@ fn words(own: &Cond) -> String {
             };
             own
         }
+        Cond::Plays(key) => format!("{key} plays"),
         Cond::Wide { from, below } => between(["wide", "narrow"], *from, *below),
         Cond::High { from, below } => between(["high", "low"], *from, *below),
         Cond::Within(name, own) => format!("within({name:?}, {})", words(own)),

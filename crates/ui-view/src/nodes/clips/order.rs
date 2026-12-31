@@ -64,7 +64,7 @@ fn gather<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, (node, id): (&'d Node, Id), own: 
             own.comes(clip);
         }
         match &node.kind {
-            Kind::Player(clip) => own.comes(*clip),
+            Kind::Player { clip, key, .. } if key.is_empty() => own.comes(*clip),
             Kind::Clips { clips, .. } => {
                 let shown = d.stage.shown_of(id).unwrap_or(usize::MAX);
                 there(&d.stage, clips).iter().take(shown).for_each(|(clip, _)| own.comes(*clip));

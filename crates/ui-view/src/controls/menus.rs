@@ -36,17 +36,17 @@ enum Then {
 /// What the user picked in the menus of the view happens, once the view is drawn.
 pub(crate) fn picked(d: &mut Drawer<'_, '_>) {
     for Picked { does, then } in std::mem::take(&mut d.stage.picked) {
-        d.does(&does);
+        let value = d.does(&does).unwrap_or(Value::None);
         match then {
             Then::Nothing => {}
             Then::Runs(choice, under) => {
                 let places = d.stage.painter.places;
-                places.choose(&choice);
+                places.choose_with(&choice, value);
                 if let Some((rect, id)) = under {
                     places.picked_at(rect, Some(id));
                 }
             }
-            Then::Acts(action) => d.stage.send(action, Value::None, Cause::User),
+            Then::Acts(action) => d.stage.send(action, value, Cause::User),
         }
     }
 }

@@ -6,11 +6,12 @@
 
 pub mod budget;
 
+use crate::clip::Span;
 use crate::drawing::{Drawing, Outline, Part, Shape, Step};
 use crate::place::Content;
 use crate::view::{
     Amount, Behaviour, BoardPart, Column, Cond, Dist, Fill, Follows, Gesture, Hand, Kind, Length,
-    Live, LiveValue, Look, MenuEntry, Node, Paint, Room, Run, When,
+    Live, LiveValue, Look, MenuEntry, Node, Paint, Played, Room, Run, When,
 };
 
 /// The most nodes of a view, with its menus' entries, its choices and the shapes it draws. A long
@@ -81,9 +82,11 @@ impl std::fmt::Display for Refused {
                 write!(
                     f,
                     "in {name}, a number is none (0.0 / 0.0), a size is negative, a range ends \
-                     before it starts, a key has no such name, or conditions lie more than {} in \
-                     each other",
-                    Cond::DEEPEST
+                     before it starts, a key has no such name, conditions lie more than {} in \
+                     each other, there are more than {} players, or one tells of more than {} times",
+                    Cond::DEEPEST,
+                    Played::PLAYERS,
+                    Played::REACHES
                 )
             }
         }
@@ -175,6 +178,7 @@ fn look(own: &Look, level: usize, size: &mut Size) -> Result<(), Refused> {
         && own.appears.as_deref().is_none_or(|own| paint(&own.from, size))
         && own.hands.iter().all(|own| hand(own, size))
         && own.lives.iter().all(|own| live(own, size))
+        && own.lives.iter().filter(|own| is_player(own)).count() <= Played::PLAYERS
         && own.does.as_deref().is_none_or(is_behaviour);
     if !is_sound {
         return Err(Refused::BROKEN);
@@ -250,7 +254,7 @@ fn when(own: &When, size: &mut Size) -> bool {
 fn cond(own: &Cond, size: &mut Size) -> bool {
     size.nodes += 1;
     match own {
-        Cond::Is(_) => true,
+        Cond::Is(_) | Cond::Plays(_) => true,
         Cond::Live { from, to, .. } => !from.is_nan() && !to.is_nan(),
         Cond::Wide { from, below } | Cond::High { from, below } => {
             !from.is_nan() && !below.is_nan()
@@ -277,7 +281,16 @@ fn live(own: &Live, size: &mut Size) -> bool {
             size.points += stops.len();
             stops.iter().all(|own| own.is_finite()) && stops.is_sorted()
         }
+        LiveValue::Player(own) => {
+            size.points += own.reaches.len();
+            let is_part = own.repeats.is_none_or(|[from, to]| Span(0) <= from && from < to);
+            is_part && own.at >= Span(0) && own.reaches.len() <= Played::REACHES
+        }
     }
+}
+
+const fn is_player(own: &Live) -> bool {
+    matches!(own.value, LiveValue::Player(_))
 }
 
 fn is_behaviour(own: &Behaviour) -> bool {
@@ -366,7 +379,11 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             size.nodes += clips.len();
             true
         }
-        Kind::Player(_) | Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
+        Kind::Player { .. }
+        | Kind::Region { .. }
+        | Kind::Original
+        | Kind::Added
+        | Kind::Guest(_) => {
             size.nodes += PART;
             true
         }

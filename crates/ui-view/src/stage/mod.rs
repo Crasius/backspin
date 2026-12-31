@@ -209,7 +209,9 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Clips { clips: all, in_one_line } => {
                 clips::draw(&mut view.stage, ui, (all, *in_one_line), (id, own));
             }
-            Kind::Player(clip) => clips::large(&mut view.stage, ui, *clip, (id, own)),
+            Kind::Player { clip, .. } => {
+                clips::large(&mut view.stage, ui, *clip, (id, own));
+            }
             Kind::Surface => cards::draw(view, ui, (node, id), own),
             Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
                 region::draw(view, ui, (node, id), own);

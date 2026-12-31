@@ -17,6 +17,8 @@ mod kind;
 mod lay;
 mod live;
 mod lives;
+mod player;
+mod run;
 mod sheet;
 mod style;
 pub(crate) mod when;
@@ -35,12 +37,11 @@ pub use hands::{
     Above, Behaviour, Button, Effect, Gesture, Hand, HandAt, Held, Keys, Need, Phase, Place, Point,
     Range, Side, Turn, Walk, answering,
 };
-pub use kind::{
-    BoardPart, Choice, Count, Create, Figure, Form, Kind, Phrase, PickRow, Run, Says, Sizing,
-    WordLine,
-};
+pub use kind::{BoardPart, Choice, Count, Create, Figure, Kind, Phrase, PickRow, Sizing};
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use lives::{Heard, Lives, Ticked, eased};
+pub use player::{Played, PlayerNow, PlayerPart, Steer};
+pub use run::{Form, Run, Says, WordLine};
 pub use sheet::{SheetParts, SheetWidth};
 pub use style::{
     Axis, Column, Corners, Cursor, Dist, Edge, Length, Letters, Pads, Paint, Room, Scrolls, Shade,
@@ -558,7 +559,7 @@ impl Node {
             | Kind::Shelf { .. }
             | Kind::List { .. }
             | Kind::Clips { .. }
-            | Kind::Player(_)
+            | Kind::Player { .. }
             | Kind::Region { .. }
             | Kind::Original
             | Kind::Added

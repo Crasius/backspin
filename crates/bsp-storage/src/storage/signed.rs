@@ -44,7 +44,9 @@ use backspin_contract::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
 };
 use backspin_contract::{Blob, decode, encode};
-use bsp_cloud::http::{Calls, Line, Lines, Ranged, fetch_range, read_into, read_range, read_text};
+use bsp_cloud::http::{
+    Calls, Line, Lines, Ranged, fetch_range, is_of, read_into, read_range, read_text, unproven,
+};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
@@ -294,8 +296,15 @@ impl SignedTarget {
     /// The `size` bytes of the small file at `address`.
     pub(super) fn fetch(&self, address: &ReadAddress, size: u64) -> Result<Vec<u8>, TargetError> {
         const WHAT: Text = text!("storage.call.read");
-        let answer = self.store(WHAT, Request::get(&address.url), (SendBody::none(), None));
-        let (answer, _line) = answer.map_err(|(_status, error)| error)?;
+        let sent = self.store(WHAT, Request::get(&address.url), (SendBody::none(), None));
+        let (answer, _line) = sent.map_err(|(_status, error)| error)?;
+        // `bsp_cloud::http`, An answer proves itself.
+        if !address.etag.is_empty() {
+            is_of(WHAT, answer.headers(), &address.etag)?;
+        }
+        if answer.body().content_length() != Some(size) {
+            return Err(unproven(WHAT));
+        }
         let mut bytes = vec![0; usize::try_from(size).unwrap_or(0)];
         let read = read_into(WHAT, answer.into_body(), &mut bytes)?;
         bytes.truncate(read);
@@ -480,13 +489,17 @@ impl Target for SignedTarget {
             }
             error
         })?;
-        let _nothing = read_text(answer.body_mut());
+        // Empty, unless it names a failure under a status of 200.
+        let _unread = read_text(answer.body_mut());
         let etag = answer.headers().get("etag").and_then(|value| value.to_str().ok());
+        let Some(etag) = etag.filter(|own| !bare_etag(own).is_empty()) else {
+            return Err(TargetError::of_call(Problem::Busy, WHAT, text!("storage.store.no_etag")));
+        };
         Ok(PieceDone {
             number: piece.number,
             len: piece.len,
             md5: piece.md5,
-            etag: etag.unwrap_or_default().to_owned(),
+            etag: etag.to_owned(),
             crc64nvme: None,
             version: None,
         })
@@ -581,7 +594,7 @@ impl Target for SignedTarget {
                 let (head, body) = answer.into_parts();
                 let into = into.get_mut(..usize::try_from(len).unwrap_or(usize::MAX));
                 let into = into.unwrap_or_default();
-                read_range(READ, (head.status, &head.headers), body, (range.start, into))
+                read_range(READ, (head.status, &head.headers), body, ((remote, range.start), into))
             });
         self.told_of(read)
     }
@@ -597,7 +610,7 @@ impl Target for SignedTarget {
         }
         let fetched = self.range_of(remote, range, into.cut()).and_then(|(answer, _line)| {
             let (head, body) = answer.into_parts();
-            fetch_range(READ, (head.status, &head.headers), body, (range, into))
+            fetch_range(READ, (head.status, &head.headers), body, ((remote, range), into))
         });
         self.told_of(fetched)
     }
@@ -609,7 +622,7 @@ impl Target for SignedTarget {
     ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
         let opened = self.range_of(remote, range, None).and_then(|(answer, line)| {
             let (head, body) = answer.into_parts();
-            let bytes = Ranged::new(READ, (head.status, &head.headers), (body, range))?;
+            let bytes = Ranged::new(READ, (head.status, &head.headers), body, (remote, range))?;
             Ok(Opened { bytes, _line: line })
         });
         self.told_of(opened).map(|own| Box::new(own) as Box<dyn Read + Send>)

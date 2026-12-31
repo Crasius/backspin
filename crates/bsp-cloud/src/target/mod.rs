@@ -442,6 +442,8 @@ pub struct RemoteRef {
     pub etag: Option<String>,
     /// The version it was stored as, where the target said one.
     pub version: Option<String>,
+    /// How long it is, where that is known; an answer that holds the whole object is held against it.
+    pub size: Option<ByteSize>,
 }
 
 impl RemoteRef {
@@ -450,15 +452,17 @@ impl RemoteRef {
         Self::of(&copy.video())
     }
 
-    /// An object as it was recorded.
+    /// An object as it was recorded; a label's file has only its name.
     pub fn of(own: &Recorded) -> Self {
-        let RemoteStat { etag, version, .. } = own.stat.clone();
-        Self { object: own.object.clone(), etag: Some(etag).filter(|own| !own.is_empty()), version }
+        let RemoteStat { size, etag, version, .. } = own.stat.clone();
+        let etag = Some(etag).filter(|own| !own.is_empty());
+        let size = Some(size).filter(|own| own.as_bytes() > 0);
+        Self { object: own.object.clone(), etag, version, size }
     }
 
     /// An object by its name alone, whatever it holds now.
     pub fn named(object: String) -> Self {
-        Self { object, etag: None, version: None }
+        Self { object, etag: None, version: None, size: None }
     }
 }
 
@@ -642,9 +646,8 @@ impl TargetError {
 /// What `target` holds under the name `object` now, if anything.
 pub fn there(target: &dyn Target, object: &str) -> Result<Option<RemoteStat>, TargetError> {
     match target.stat(&RemoteRef::named(object.to_owned())) {
-        Ok(stat) => Ok(Some(stat)),
         Err(error) if error.is(Problem::Missing) => Ok(None),
-        Err(error) => Err(error),
+        found => found.map(Some),
     }
 }
 
@@ -682,7 +685,7 @@ pub fn read_named(
         tracing::warn!("The object {object} is {size} bytes; not read.");
         return Ok(None);
     }
-    let remote = RemoteRef { etag: Some(stat.etag.clone()), ..RemoteRef::named(object.to_owned()) };
+    let remote = RemoteRef::of(&Recorded { object: object.to_owned(), stat: stat.clone() });
     let mut bytes = vec![0_u8; usize::try_from(size).unwrap_or(0)];
     let mut got = 0_usize;
     while got < bytes.len() {

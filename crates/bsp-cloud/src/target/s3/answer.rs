@@ -7,6 +7,14 @@
 //! use the same names as far as their pages say\]. An unknown code falls to its
 //! status, so a service with codes of its own is still sorted.
 //!
+//! `InvalidPart` refuses to finish an upload: a part is not there, or its `ETag` is another one. The resume
+//! has seen the parts that were sent before, and the target answered the others, so it may pass: a part that
+//! went twice (`crate::transfer::upload`) may arrive a second time while the upload is finished, when the
+//! line that was hung up had all of its bytes. The last one that arrives counts \[docs: Amazon S3,
+//! `UploadPart`; Backblaze B2, `b2_upload_part`\], and both are the same. No page we know says what a
+//! service answers in between. An upload that stays so starts over (`crate::transfer::upload`, A stuck
+//! upload).
+//!
 //! [`describe`] makes the error's text from our own words for the problem, the status, the code,
 //! reduced to letters and digits, and the service's own message ([`said`]): the code alone does not
 //! tell a wrong key from a cap that was reached, since a service answers both with `AccessDenied`
@@ -34,6 +42,7 @@ use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError, Unfinis
 /// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
 pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
     let by_code = code.and_then(|code| match code {
+        // The last: a part the target does not hold yet as it answered it, see the module doc.
         "SlowDown"
         | "ServiceUnavailable"
         | "InternalError"
@@ -41,7 +50,8 @@ pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
         | "OperationAborted"
         | "Throttling"
         | "TooManyRequests"
-        | "RequestTimeTooSkewed" => Some(Problem::Busy),
+        | "RequestTimeTooSkewed"
+        | "InvalidPart" => Some(Problem::Busy),
         "BadDigest"
         | "IncompleteBody"
         | "XAmzContentSHA256Mismatch"

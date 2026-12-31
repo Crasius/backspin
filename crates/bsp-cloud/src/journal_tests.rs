@@ -202,9 +202,9 @@ fn a_journal_is_the_receipt_for_the_copy_it_made_of_the_video_it_read() {
     let read = video("x.mp4", "1");
     let mut own = Journal { like: Some(read.clone()), ..journal() };
     let object = |version: &str| RemoteRef {
-        object: own.object.clone(),
         etag: Some("\"2\"".to_owned()),
         version: Some(version.to_owned()),
+        ..RemoteRef::named(own.object.clone())
     };
     let copy = |object: &str, version: &str| CloudCopy {
         target: target(),

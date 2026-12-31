@@ -1,14 +1,23 @@
 //! The sums of a file's parts, read from the disk ([`Summing`]): up to [`AT_ONCE`] parts are read and
 //! summed together (`crate::sums`).
+//!
+//! What they are read into is taken from [`READ`] for each group anew, so many files that go or come at once
+//! hold no more of it together, and one that waits for its next parts holds none.
 
 use bsp_i18n::text;
 
 use super::file::Source;
+use super::memory::Memory;
 use super::{PartPlan, TransferError};
 use crate::pages::Pages;
 use crate::sums::{AT_ONCE, Md5s};
 use crate::target::ByteRange;
 use crate::verify::{Crc64Nvme, Md5};
+use crate::wait::StopSignal;
+
+/// The memory files are read into for their sums, of this process (module doc; our own): two groups from a
+/// hard disk, or 32 from an SSD.
+static READ: Memory = Memory::of(64 << 20);
 
 /// The sums of a part, those that are asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,9 +46,15 @@ impl Summing<'_> {
         may_go: &dyn Fn(&[u32]) -> bool,
         each: &mut dyn FnMut(u32, Sum),
     ) -> Result<(), TransferError> {
-        let mut pages: [Pages; AT_ONCE] = Default::default();
+        // Whoever holds some of it only reads, so nobody has to end this wait.
+        let nobody = StopSignal::new();
         for group in numbers.chunks(AT_ONCE) {
-            if !may_go(group) || !self.group(group, &mut pages, each)? {
+            if !may_go(group) {
+                return Ok(());
+            }
+            let room = u64::try_from(group.len() * self.source.block()).unwrap_or(u64::MAX);
+            let _held = READ.take(&nobody, room);
+            if !self.group(group, each)? {
                 return Ok(());
             }
         }
@@ -47,12 +62,8 @@ impl Summing<'_> {
     }
 
     /// Whether the group came to its end.
-    fn group(
-        self,
-        group: &[u32],
-        pages: &mut [Pages; AT_ONCE],
-        each: &mut dyn FnMut(u32, Sum),
-    ) -> Result<bool, TransferError> {
+    fn group(self, group: &[u32], each: &mut dyn FnMut(u32, Sum)) -> Result<bool, TransferError> {
+        let mut pages: [Pages; AT_ONCE] = Default::default();
         let mut bodies = [const { None }; AT_ONCE];
         let mut longest = 0;
         for (own, number) in bodies.iter_mut().zip(group) {
@@ -74,7 +85,7 @@ impl Summing<'_> {
                 }
             }
             let mut bytes = [&[][..]; AT_ONCE];
-            for ((own, pages), read) in bytes.iter_mut().zip(&*pages).zip(read) {
+            for ((own, pages), read) in bytes.iter_mut().zip(&pages).zip(read) {
                 *own = pages.first(read);
             }
             if self.is_md5 {

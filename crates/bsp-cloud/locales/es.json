@@ -30,7 +30,8 @@
     "no_request": "no se pudo crear la solicitud",
     "request_failed": "la solicitud falló",
     "answer_broke_off": "la respuesta se interrumpió",
-    "other_range": "la respuesta no contiene los bytes solicitados"
+    "other_range": "la respuesta no contiene los bytes solicitados",
+    "unproven": "el almacenamiento envió algo distinto del archivo"
   },
   "line": {
     "timed_out": "tiempo de espera agotado",

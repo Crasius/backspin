@@ -26,8 +26,8 @@
 //! # Rounds without progress
 //! A target may refuse the parts of one upload for good while it answers its other calls
 //! (`crate::transfer::upload`, A stuck upload). The journal counts the rounds in a row that
-//! reached the parts and landed none ([`Journal::stalled`]); a landed part sets it back to
-//! zero. A journal of an earlier build has no count and starts at zero.
+//! reached the parts and landed none, or had them all and could not finish ([`Journal::stalled`]); a
+//! landed part sets it back to zero. A journal of an earlier build has no count and starts at zero.
 //!
 //! # Whose the object is
 //! Under a name that was given once an object that is whole is this upload's, whether its last answer came

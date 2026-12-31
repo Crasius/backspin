@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Private Cloud",
-    "description": "Sube los clips más antiguos a tu propio almacenamiento S3 y los reproduce desde ahí."
+    "description": "Guarda los clips más antiguos en tu almacenamiento S3."
   },
   "page": {
     "title": "Private Cloud"

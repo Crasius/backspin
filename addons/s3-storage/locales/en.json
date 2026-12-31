@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Private Cloud",
-    "description": "Uploads older clips to your own S3 storage and plays them from there."
+    "description": "Keeps older clips in your S3 storage."
   },
   "page": {
     "title": "Private Cloud"

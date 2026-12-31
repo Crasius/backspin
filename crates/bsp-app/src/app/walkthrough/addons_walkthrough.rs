@@ -90,7 +90,7 @@ fn add_ons_stand_under_what_they_are_for_and_games_beside_the_others() {
     let library = ["Discord", "Highlights", "Matches"];
     let left = group(&stage, "Games", &games);
     let right = [
-        group(&stage, "Storage", &["Your own storage"]),
+        group(&stage, "Storage", &["Private Cloud"]),
         group(&stage, "Library", &library),
         group(&stage, "More", &["Aim trainers"]),
     ]
@@ -122,7 +122,7 @@ fn the_add_ons_page_lists_every_package_and_its_switch_starts_one() {
     switch(&mut stage);
     let on = ToHost::Switch { addon: ID.to_owned(), is_on: true };
     assert!(host.take_told().contains(&on), "the switch goes to the host");
-    assert!(shows(&stage, "Uploads older clips to your own S3 storage"), "what it is for");
+    assert!(shows(&stage, "Keeps older clips in your S3 storage."), "what it is for");
     let item = stage.harness.query_by_role_and_label(Role::Button, PAGE);
     assert!(item.is_some(), "its page in the sidebar");
     // Everything it may do, with its own rules.
@@ -140,7 +140,7 @@ fn a_storage_that_is_on_and_not_set_up_says_so() {
     let host = FakeHost::new(vec![AddonState { storage: None, ..private_cloud(true) }]);
     let stage = started("addons-unset", &host);
     assert!(shows(&stage, "Nothing set up yet."));
-    assert!(!shows(&stage, "Uploads older clips to your own S3 storage"));
+    assert!(!shows(&stage, "Keeps older clips in your S3 storage."));
 }
 
 /// Backspin Cloud, which connects to servers of its own.

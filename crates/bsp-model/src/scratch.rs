@@ -5,7 +5,8 @@
 //! A [`Folder`] goes with the last who needs it, whatever order a test's values go in: Windows removes no
 //! folder while a database in it is open, and a writer thread makes a removed one anew. So whoever works
 //! in the folder on their own holds it in a test build ([`Folder::around`]): the library's catalogue, which
-//! most of a test's values have, and the disk tier of the UI's pictures.
+//! most of a test's values have, and the disk tier of the UI's pictures. Where they do so on threads
+//! nobody waits for, the test does ([`Folder::gone`]), or its process ends before them.
 //!
 //! # The word
 //! The writers that flush a file to the disk before they call it written (`bsp_store::atomic`
@@ -21,11 +22,13 @@
 //! reaches no other. A test that races two writers against each other never gives it: the flush
 //! is part of the timing it proves (rule `testing`, OS-bound tests).
 
+use std::convert::Infallible;
 use std::fs;
 use std::io::ErrorKind;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 static DECLARED: AtomicBool = AtomicBool::new(false);
@@ -49,7 +52,15 @@ static FOLDERS: Mutex<Vec<(PathBuf, Weak<Place>)>> = Mutex::new(Vec::new());
 pub struct Folder(Arc<Place>);
 
 #[derive(Debug)]
-struct Place(PathBuf);
+struct Place {
+    path: PathBuf,
+    /// Those who wait for its end hear it by these going, which is after the folder.
+    waiting: Mutex<Vec<Sender<Infallible>>>,
+}
+
+/// Waits when it is dropped until the folder is removed ([`Folder::gone`]).
+#[derive(Debug)]
+pub struct Gone(PathBuf, Mutex<Receiver<Infallible>>);
 
 impl Folder {
     /// An empty one that no other test has; `name` says whose it is.
@@ -60,7 +71,7 @@ impl Folder {
         // A killed test whose process had the same id left it.
         let _absent = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("the temp folder takes a test's folder");
-        let place = Arc::new(Place(path.clone()));
+        let place = Arc::new(Place { path: path.clone(), waiting: Mutex::default() });
         let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
         folders.retain(|(_, place)| place.strong_count() > 0);
         folders.push((path, Arc::downgrade(&place)));
@@ -73,25 +84,45 @@ impl Folder {
         let (_, place) = folders.iter().find(|(path, _)| file.starts_with(path))?;
         place.upgrade().map(Self)
     }
+
+    /// For the test whose work ends on threads of its own: it keeps this behind every value that has the
+    /// folder, so that all of them let go first.
+    pub fn gone(&self) -> Gone {
+        let (alive, gone) = channel();
+        self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner).push(alive);
+        Gone(self.0.path.clone(), Mutex::new(gone))
+    }
 }
 
 impl Deref for Folder {
     type Target = Path;
 
     fn deref(&self) -> &Path {
-        &self.0.0
+        &self.0.path
     }
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let gone = fs::remove_dir_all(&self.0);
+        let gone = fs::remove_dir_all(&self.path);
         // A test that fails says that, and not what it left; some remove their folder themselves.
         if std::thread::panicking() || gone.as_ref().is_err_and(|e| e.kind() == ErrorKind::NotFound)
         {
             return;
         }
         gone.expect("the test ended everything that has a file of its folder open");
+    }
+}
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        // A test that fails may have a thread that never ends.
+        if std::thread::panicking() {
+            return;
+        }
+        let _nobody = self.1.get_mut().unwrap_or_else(PoisonError::into_inner).recv();
+        // The thread that was the last says so to nobody.
+        assert!(!self.0.exists(), "a file of the test's folder is still open");
     }
 }
 
@@ -113,5 +144,23 @@ mod tests {
         drop(held);
         assert!(!path.exists());
         assert!(Folder::around(&file).is_none());
+    }
+
+    /// Regression: a stream's threads cleared their cache while the test removed its folder.
+    #[test]
+    fn a_test_waits_for_the_threads_that_still_have_its_folder() {
+        let folder = Folder::new("bsp-model-scratch-gone");
+        let (path, gone, held) = (folder.to_path_buf(), folder.gone(), folder.clone());
+        let (ends, may_end) = channel::<()>();
+        let thread = std::thread::spawn(move || {
+            may_end.recv().unwrap();
+            drop(held);
+        });
+        drop(folder);
+        assert!(path.exists(), "the thread has it");
+        ends.send(()).unwrap();
+        drop(gone);
+        assert!(!path.exists());
+        thread.join().unwrap();
     }
 }

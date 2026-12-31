@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
-use bsp_model::scratch::Folder;
+use bsp_model::scratch::{Folder, Gone};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
@@ -29,6 +29,8 @@ pub(crate) struct Bench {
     pub wait: ClockWait,
     pub progress: Progress,
     pub lanes: Arc<Lanes>,
+    /// A clip that is played from its copy is fetched by threads of its own.
+    _gone: Gone,
 }
 
 impl Bench {
@@ -59,6 +61,7 @@ impl Bench {
         // The bench's folder is a test's own: no flush to the disk.
         bsp_model::scratch::declare();
         let dir = Folder::new(&format!("bsp-cloud-{name}"));
+        let gone = dir.gone();
         // 2026-11-12, so a journal's age is a real span.
         let clock =
             ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
@@ -68,6 +71,7 @@ impl Bench {
             clock,
             progress: Progress::new(),
             lanes: Arc::new(Lanes::new(1)),
+            _gone: gone,
         }
     }
 

@@ -37,13 +37,13 @@ use crate::wait::StepClock;
 const FAST: Bitrate = Bitrate::from_mbps(4000);
 
 struct Rig {
-    dir: TestDir,
     /// The local file the object was made from.
     bytes: Vec<u8>,
     copy: crate::CloudCopy,
     slow: Arc<Slow<FakeTarget>>,
     target: Arc<dyn Target>,
     cache: Arc<Cache>,
+    dir: TestDir,
 }
 
 impl Rig {
@@ -64,7 +64,7 @@ impl Rig {
         let slow = Arc::new(Slow::new(fake));
         let target: Arc<dyn Target> = Arc::clone(&slow) as Arc<dyn Target>;
         let cache = Cache::open(dir.join("cache"), ByteSize::from_gib(1));
-        Self { dir, bytes, copy, slow, target, cache }
+        Self { bytes, copy, slow, target, cache, dir }
     }
 
     /// The clip as a stream alone: the test is its reader.

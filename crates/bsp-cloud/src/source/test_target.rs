@@ -9,7 +9,7 @@ use crate::{CloudCopy, Objects, TargetId};
 use bsp_media::test_support::{AAC_FRAME, PRIMING, fixture};
 use bsp_media::{ClipTrack, ClipWriter, Mp4File, Sample};
 use bsp_model::ids::ClipId;
-use bsp_model::scratch::Folder;
+use bsp_model::scratch::{Folder, Gone};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
@@ -200,16 +200,22 @@ impl<T: Target> Target for Slow<T> {
     }
 }
 
-/// A folder of a test's own that goes with it.
-pub struct TestDir(Folder);
+/// A folder of a test's own that goes with it, once the threads that fetch are done with it: the last of
+/// the test's values.
+pub struct TestDir {
+    folder: Folder,
+    _gone: Gone,
+}
 
 impl TestDir {
     pub fn new(name: &str) -> Self {
-        Self(Folder::new(&format!("bsp-cloud-stream-{name}")))
+        let folder = Folder::new(&format!("bsp-cloud-stream-{name}"));
+        let gone = folder.gone();
+        Self { folder, _gone: gone }
     }
 
     pub fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
+        self.folder.join(name)
     }
 }
 

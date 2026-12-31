@@ -22,7 +22,7 @@ use crate::http::{
     Calls, Line, Lines, Ranged, fetch_range, read_range, read_text, retry_after, transport_error,
 };
 use crate::secret::S3Keys;
-use crate::target::{ByteRange, Cut, Problem, Sink, TargetError};
+use crate::target::{ByteRange, Cut, Problem, RemoteRef, Sink, TargetError};
 
 /// What a request sends after its head.
 pub(super) enum Payload<'a> {
@@ -64,31 +64,36 @@ impl Answer {
         })
     }
 
-    /// Fills `into` with the object's bytes from `start` on; how many came.
-    pub fn read_range(self, what: Text, start: u64, into: &mut [u8]) -> Result<usize, TargetError> {
+    /// Fills `into` with the bytes of `asked` from that place on; how many came.
+    pub fn read_range(
+        self,
+        what: Text,
+        asked: (&RemoteRef, u64),
+        into: &mut [u8],
+    ) -> Result<usize, TargetError> {
         let Self { status, headers, body, line } = self;
-        let read = read_range(what, (status, &headers), body, (start, into));
+        let read = read_range(what, (status, &headers), body, (asked, into));
         drop(line);
         read
     }
 
-    /// Hands the object's bytes of `range` to `into` as they come.
+    /// Hands the bytes of the `asked` range to `into` as they come.
     pub fn fetch_range(
         self,
         what: Text,
-        range: ByteRange,
+        asked: (&RemoteRef, ByteRange),
         into: &mut dyn Sink,
     ) -> Result<u64, TargetError> {
         let Self { status, headers, body, line } = self;
-        let fetched = fetch_range(what, (status, &headers), body, (range, into));
+        let fetched = fetch_range(what, (status, &headers), body, (asked, into));
         drop(line);
         fetched
     }
 
-    /// The object's bytes of `range`, read as they are wanted.
-    pub fn opened(self, what: Text, range: ByteRange) -> Result<Opened, TargetError> {
+    /// The bytes of the `asked` range, read as they are wanted.
+    pub fn opened(self, what: Text, asked: (&RemoteRef, ByteRange)) -> Result<Opened, TargetError> {
         let Self { status, headers, body, line } = self;
-        let bytes = Ranged::new(what, (status, &headers), (body, range))?;
+        let bytes = Ranged::new(what, (status, &headers), body, asked)?;
         Ok(Opened { bytes, _line: line })
     }
 }

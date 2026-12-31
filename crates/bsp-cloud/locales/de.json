@@ -30,7 +30,8 @@
     "no_request": "die Anfrage ließ sich nicht erstellen",
     "request_failed": "die Anfrage ist fehlgeschlagen",
     "answer_broke_off": "die Antwort brach ab",
-    "other_range": "die Antwort enthält nicht die angefragten Bytes"
+    "other_range": "die Antwort enthält nicht die angefragten Bytes",
+    "unproven": "der Speicher hat etwas anderes als die Datei geschickt"
   },
   "line": {
     "timed_out": "Zeitüberschreitung",

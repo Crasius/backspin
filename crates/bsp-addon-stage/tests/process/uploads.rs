@@ -1,6 +1,7 @@
 //! Uploads and streams: what goes up and how it is resumed, the game gate, the hosts, and that no
 //! secret leaves the program.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -180,7 +181,11 @@ fn net_an_upload_resumes_and_one_that_ran_out_starts_over() {
     let video = rig.clip(1, 2 * PART + 1000);
     crash(&rig);
     let first: Vec<String> = rig.service.now().uploads.keys().cloned().collect();
-    assert_eq!((first.len(), rig.service.calls("PUT /store/part/")), (1, 3));
+    // One that stands still may go over a second connection too.
+    let sent = rig.service.now().calls.clone();
+    let sent: BTreeSet<_> =
+        sent.iter().filter(|call| call.starts_with("PUT /store/part/")).collect();
+    assert_eq!((first.len(), sent.len()), (1, 3));
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(5);

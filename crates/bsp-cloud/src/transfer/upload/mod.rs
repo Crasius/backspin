@@ -74,11 +74,11 @@
 //! never ends, so a resume does not always go on:
 //! - A journal without a part starts over with a new upload, the old one aborted: nothing of it
 //!   is lost, and the target places the new one anew.
-//! - A journal holds the rounds in a row that reached the parts and landed none
-//!   (`crate::journal`, Rounds without progress). One that holds parts starts over after
-//!   `MAX_STALLED` such rounds: with `TRIES` and `SETTLE` a round and its wait take about 13
-//!   minutes, so an upload that took parts and then stuck is given up after about 40 minutes,
-//!   its parts sent again (our own).
+//! - A journal holds the rounds in a row that reached the parts and landed none, also those that had
+//!   every part before and could not finish (`crate::journal`, Rounds without progress). One that
+//!   holds parts starts over after `MAX_STALLED` such rounds: with `TRIES` and `SETTLE` a round and
+//!   its wait take about 13 minutes, so an upload that took parts and then stuck is given up after
+//!   about 40 minutes, its parts sent again (our own).
 //!
 //! The rule looks at this upload alone, not at the uploads beside it: when every place holds a
 //! stuck upload, nothing else lands to compare with. A round counts only once the target answered
@@ -88,8 +88,9 @@
 //! What the parts' threads share is the book: the finished parts, the journal and the first
 //! failure, under one lock. A part is recorded and the journal written while the lock is held,
 //! so two parts that finish together write the journal one after the other, each whole
-//! (`bsp_store::atomic`). After a failure no further part starts; those on their way finish or
-//! fail, and the first failure is the upload's.
+//! (`bsp_store::atomic`). After a failure no further part starts and none is tried again; those on their
+//! way go on to their end, for the resume, unless the upload is given up: then they end at once. The
+//! first failure is the upload's.
 //!
 //! The whole object's CRC64NVME follows from the parts' own, in their order
 //! (`crate::verify::crc64_of_parts`), so no part has to wait for the one before it.
@@ -216,21 +217,17 @@ impl Uploading<'_, '_> {
         self.progress.begin(run.parts.iter().map(|part| part.len).sum(), stamp.size.as_bytes());
         let held = run.parts.len();
         let sent = self.send_parts(upload, &file, stamp, &mut run);
-        if let Err(error) = &sent
-            && ran_out_of_tries(error)
-            && run.parts.len() == held
-        {
-            note_stalled(upload, &mut run);
-        }
         // Also of an upload that was finished before: the program may have ended before this look.
         let sent = sent.and_then(|()| self.like.map_or(Ok(()), |copy| holds(copy, &run.parts)));
         let finished = sent.and_then(|()| {
-            before.map_or_else(|| self.finish(upload, stamp, &run, &mut backoff), Ok)
+            before.map_or_else(|| self.finish(upload, stamp, &mut run, &mut backoff), Ok)
         });
-        if let Err(error) = &finished
-            && gives_up(error)
-        {
-            self.give_up(upload, &run, &mut backoff);
+        if let Err(error) = &finished {
+            if gives_up(error) {
+                self.give_up(upload, &run, &mut backoff);
+            } else if ran_out_of_tries(error) && run.parts.len() == held {
+                note_stalled(upload, &mut run);
+            }
         }
         finished
     }
@@ -303,7 +300,7 @@ impl Uploading<'_, '_> {
         &self,
         upload: &FileUpload<'_>,
         stamp: FileStamp,
-        run: &Run,
+        run: &mut Run,
         backoff: &mut Backoff,
     ) -> Result<Uploaded, TransferError> {
         // A session the target began without checksums is proven by size and ETag alone.
@@ -316,7 +313,7 @@ impl Uploading<'_, '_> {
         let remote = match finished {
             Ok(remote) => {
                 if !is_once {
-                    note_made(upload, &run.journal, &remote);
+                    note_made(upload, &mut run.journal, &remote);
                 }
                 remote
             }
@@ -385,8 +382,8 @@ impl Uploading<'_, '_> {
     }
 }
 
-/// A round that reached the parts landed none (module doc, A stuck upload): the journal
-/// counts it for the next resume.
+/// A round that reached the parts landed none, or had them all and could not finish (module doc, A stuck
+/// upload): the journal counts it for the next resume.
 fn note_stalled(upload: &FileUpload<'_>, run: &mut Run) {
     if run.session.upload_id.is_none() {
         return;
@@ -394,7 +391,7 @@ fn note_stalled(upload: &FileUpload<'_>, run: &mut Run) {
     let journal = &mut run.journal;
     journal.stalled = journal.stalled.saturating_add(1);
     tracing::warn!(
-        "The upload of clip {} landed no part this round ({} in a row, upload {}).",
+        "The upload of clip {} got no further this round ({} in a row, upload {}).",
         upload.clip,
         journal.stalled,
         journal.upload_id.as_deref().unwrap_or("-")
@@ -406,8 +403,7 @@ fn note_stalled(upload: &FileUpload<'_>, run: &mut Run) {
 
 /// Notes which file `remote` is, which a share just made of the upload of `journal` (`crate::journal`,
 /// Whose the object is).
-fn note_made(upload: &FileUpload<'_>, journal: &Journal, remote: &RemoteRef) {
-    let mut journal = journal.clone();
+fn note_made(upload: &FileUpload<'_>, journal: &mut Journal, remote: &RemoteRef) {
     journal.made(remote);
     if let Err(error) = journal.save(upload.journal) {
         // Only a next try would miss it.

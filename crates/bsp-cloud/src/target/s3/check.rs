@@ -50,8 +50,7 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
         Err(error) => return Err(error),
     };
 
-    let remote =
-        RemoteRef { etag: Some(own.stat.etag.clone()), ..RemoteRef::named(object.clone()) };
+    let remote = RemoteRef::of(&own);
     let mut read = [0_u8; PROBE_BYTES.len()];
     let got = target.get(&remote, PROBE_RANGE, &mut read)?;
     let from = usize::try_from(PROBE_RANGE.start).unwrap_or(usize::MAX);

@@ -1,4 +1,4 @@
-use backspin::contract::op::Op;
+use backspin::contract::op::{HttpRequest, Op};
 use backspin::contract::place::{Place, Subject};
 use backspin::contract::storage::{Plays, StorageOp, Target};
 use backspin::test::{TestApp, clip};
@@ -244,6 +244,80 @@ fn a_clips_link_ends_before_its_copy_whatever_it_plays() {
     let calls = asked(&app).len();
     app.other(Signs.unshare(clip, "its copy".into())).unwrap();
     assert_eq!(asked(&app).len(), calls, "a clip without a link asks nothing");
+}
+
+/// Signed in with a clip that is shared by the link [`made`] with the number 1.
+fn with_a_link() -> (TestApp<Cloud>, ClipId) {
+    let mut app = signed_in();
+    let clip = app.clip(clip("cs2"));
+    app.links_play(clip, plays("Ace"));
+    app.answer_http(200, made(1));
+    looks(&mut app, &list(1, &format!("video-{}", clip.0)));
+    app.pick_entry("Balanced", [clip]);
+    (app, clip)
+}
+
+/// Holds up the calls of the service that ask `method` for `path`.
+fn holds_up(app: &mut TestApp<Cloud>, method: &'static str, path: &'static str) {
+    let is_it = move |own: &HttpRequest| own.method == method && own.url.ends_with(path);
+    app.holds_up(move |op| matches!(op, Op::Http(own) if is_it(own)));
+}
+
+/// Regression ("Copy link" after "Stop sharing"): the service's list of links was asked for before the
+/// link ended and came after it, and the clip was shared again until the next list.
+#[test]
+fn a_list_from_before_a_link_ended_does_not_bring_it_back() {
+    let (mut app, clip) = with_a_link();
+    holds_up(&mut app, "GET", "/shares");
+    app.answer_http(200, ACCOUNT);
+    // The next round.
+    app.passes(mins(15));
+    app.answer_http(204, "");
+    app.pick_entry("Stop sharing", [clip]);
+    assert_eq!(app.entries([clip]), ["Share link"]);
+
+    app.answer_http(200, list(1, &format!("video-{}", clip.0)));
+    app.goes_on();
+    assert_eq!(app.storage().unwrap().keeps, Vec::<String>::new(), "no link plays the file");
+    assert_eq!(app.entries([clip]), ["Share link"]);
+}
+
+/// The same with the answer to a rename, which "Copy link" tells the service first.
+#[test]
+fn an_answer_from_before_a_link_ended_does_not_bring_it_back() {
+    let (mut app, clip) = with_a_link();
+    holds_up(&mut app, "POST", "/shares");
+    app.links_play(clip, plays("Another"));
+    app.pick_entry("Copy link", [clip]);
+    app.answer_http(204, "");
+    looks(&mut app, NO_LINKS);
+    app.pick_entry("Stop sharing", [clip]);
+
+    let before = copied(&app).len();
+    app.answer_http(200, made(1));
+    app.goes_on();
+    assert_eq!(app.entries([clip]), ["Share link"]);
+    assert_eq!(app.failed(), ["This clip has no link."]);
+    assert_eq!(copied(&app).len(), before, "nobody gets an address that plays nothing");
+}
+
+/// Regression: a read of the account that was on its way brought back what the sign-out took, the
+/// user's address among it.
+#[test]
+fn an_answer_from_before_the_sign_out_brings_nothing_back() {
+    let mut app = signed_in();
+    holds_up(&mut app, "GET", "/storage");
+    app.answer_http(200, ACCOUNT);
+    app.answer_http(200, NO_LINKS);
+    app.passes(mins(15));
+    // The service hears of the sign-out after it.
+    app.holds_up(|op| matches!(op, Op::SignOut { .. }));
+    app.place(&Place::Settings, Subject::None).click("Sign out");
+
+    app.answer_http(200, ROOM);
+    app.goes_on();
+    let known = app.saved::<Known>("Known").expect("it is kept");
+    assert_eq!((known.account, known.seen), (name_of("ada@example.com"), None));
 }
 
 /// A link the service refuses leaves nothing behind, and the app hears that its files can go.

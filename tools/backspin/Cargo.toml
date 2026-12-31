@@ -29,6 +29,7 @@ bsp-wasm = { workspace = true, features = ["compile"] }
 serde_json.workspace = true
 # The file a package goes to others in.
 zip.workspace = true
+flate2.workspace = true
 
 # `dev`, `preview` and `shot` (src/main.rs).
 [target.'cfg(windows)'.dependencies]

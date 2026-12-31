@@ -167,7 +167,7 @@ fn the_threads_of_a_download_are_as_many_as_told_and_look_where_they_may_run() {
     let target = FakeTarget::new();
     // Its parts are summed up in three groups, and as on an SSD where the bench lies on one: whole pages.
     let part = 16 << 10;
-    let copy = sent_in_parts_of(&bench, &target, &bytes(20 * 16 << 10), part);
+    let copy = sent_in_parts_of(&bench, &target, &bytes((20 * 16) << 10), part);
     target.fail_next(Call::Read, 2, &TargetError::new(Problem::Unreachable, "test"));
     let dest = &bench.path(BACK);
     let came = bench.with(&target, |own| {

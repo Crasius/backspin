@@ -228,7 +228,8 @@ mod tests {
         let bench = Bench::new("body-once");
         let source = Source::beside(&bench.file("clip.mp4", len), false).unwrap();
         let mut body = source.body((0, u64::try_from(len).unwrap()), false);
-        assert!(all_of(&mut body, &mut vec![0; source.block()]) == bytes(len));
+        let given = all_of(&mut body, &mut vec![0; source.block()]);
+        assert!(given == bytes(len), "all of it");
         assert!(body.held.first(1).is_empty(), "nothing is held besides");
     }
 

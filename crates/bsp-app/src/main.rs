@@ -104,8 +104,12 @@ use bsp_store::logging::{self, APP_LOG};
 use tracing::{info, warn};
 use ui_shell::{Ahead, Problem};
 
+use crate::second_start::Handed;
+
 /// What the user reads when neither the graphics card nor Windows' software renderer draws the window.
 const NO_WINDOW: Text = text!("no_window");
+/// What the user reads when Backspin runs already and does not come forward.
+const NO_ANSWER: Text = text!("no_answer");
 
 fn main() -> ExitCode {
     // A shot start holds no marker: it runs beside the user's app and never hands over to it.
@@ -114,10 +118,17 @@ fn main() -> ExitCode {
     }
     // A second start brings the running window forward and exits. When the marker cannot be made
     // at all, the app runs: a second window is better than none.
-    let instance = SingleInstance::acquire(APP);
+    let mut instance = SingleInstance::acquire(APP);
     if matches!(instance, Ok(None)) {
-        second_start::hand_over(std::env::args_os().skip(1));
-        return ExitCode::SUCCESS;
+        match second_start::hand_over(std::env::args_os().skip(1)) {
+            Handed::Over => return ExitCode::SUCCESS,
+            Handed::NoWindow => instance = SingleInstance::acquire(APP),
+            Handed::Silent => {}
+        }
+        if matches!(instance, Ok(None)) {
+            platform::say(&app::window_title(), NO_ANSWER.get());
+            return ExitCode::FAILURE;
+        }
     }
     // The driver takes longest of all before the first frame, so it begins first.
     let ahead = Ahead::begin();

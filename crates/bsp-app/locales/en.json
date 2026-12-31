@@ -451,6 +451,7 @@
   },
   "copy_message": "Copy message",
   "its_copy": "its copy",
+  "no_answer": "Backspin is running already but does not answer. Wait a moment. If nothing happens, end Backspin in Task Manager and open it again.",
   "no_window": "Backspin cannot draw its window. Update the graphics driver or restart Windows, then open Backspin again.",
   "closes_later": "Backspin closes once the editor has saved.",
   "layout": {

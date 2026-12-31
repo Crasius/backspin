@@ -451,6 +451,7 @@
   },
   "copy_message": "Copiar mensaje",
   "its_copy": "su copia",
+  "no_answer": "Backspin ya está abierto, pero no responde. Espera un momento. Si no pasa nada, finaliza Backspin en el Administrador de tareas y vuelve a abrirlo.",
   "no_window": "Backspin no puede dibujar su ventana. Actualiza el controlador de la tarjeta gráfica o reinicia Windows y vuelve a abrir Backspin.",
   "closes_later": "Backspin se cierra cuando el editor haya guardado.",
   "layout": {

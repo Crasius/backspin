@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing;
+use backspin_contract::link::Cause;
 use backspin_contract::view::{Cursor, Keys, Kind, Node, Shows, Value};
 use bsp_i18n::t;
 use bsp_view::{
@@ -554,17 +555,12 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         bsp_i18n::decimal(own, usize::from(digits))
     }
 
-    fn send(&mut self, action: u32, value: Value, by_itself: bool) {
+    fn send(&mut self, action: u32, value: Value, cause: Cause) {
         // It is about the clip before.
         if self.is_resting() {
             return;
         }
-        let places = self.painter.places;
-        if by_itself {
-            places.goes_on(self.added, self.about, action, value);
-        } else {
-            places.act(self.added, self.about, action, value);
-        }
+        self.painter.places.act_by(cause, (self.added, self.about), action, value);
     }
 
     fn keep_typed(&mut self, ui: &Ui, secrets: &[String]) {

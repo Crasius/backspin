@@ -6,8 +6,8 @@
 //!   from clip to clip, starts it once.
 //! - **What the user did in it keeps it** while a window is open ([`Core::runs_on`]): half typed
 //!   words are in its `State`, which goes with it, and the user comes back an hour later. Only what
-//!   they did counts, not what the add-on changed by itself, or a clock on a page would keep it all
-//!   day.
+//!   they did counts. What the add-on changed by itself does not, or a clock on a page would keep it
+//!   all day, and neither does coming to a page, or whoever loads a list then would never rest.
 //! - **It ends as a whole**: its open operations are cancelled, its jobs leave the list, its
 //!   questions to the user close. When a view of it is open it starts again at once, since the
 //!   view is a need; three ends by itself within [`FAULTS_IN`] pause it until the user switches it

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::layer::{Drawn, Layer, Placed};
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, Cause, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
@@ -250,7 +250,7 @@ fn round_trips(app: &App, name: &str) {
             revision,
             action: 0,
             value: Value::None,
-            by_itself: false,
+            cause: Cause::User,
         });
         revision = app.shown(1).0;
         took.push(began.elapsed());

@@ -16,7 +16,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use backspin::test::Bare;
 use backspin_cloud::Cloud;
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, Cause, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{Changed, FromAddon, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Op, Question, Target};
 use backspin_contract::package::{Permission, Wish};
@@ -662,7 +662,7 @@ impl Running<'_> {
             Some((now.revision, action?))
         });
         let view = ViewId(PAGE);
-        self.app.sends(&ToHost::Act { view, revision, action, value, by_itself: false });
+        self.app.sends(&ToHost::Act { view, revision, action, value, cause: Cause::User });
         self.arrives();
     }
 
@@ -792,7 +792,7 @@ impl Running<'_> {
         let revision = self.board.now().menus.iter().find(|own| own.0 == view).expect(OWN).1;
         let action = action.expect("the entry does something");
         let (view, value) = (ViewId(view), Value::None);
-        self.app.sends(&ToHost::Act { view, revision, action, value, by_itself: false });
+        self.app.sends(&ToHost::Act { view, revision, action, value, cause: Cause::User });
     }
 
     /// The app read files of clip 1 anew, and the add-on has heard so.

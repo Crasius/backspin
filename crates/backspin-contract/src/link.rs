@@ -36,6 +36,19 @@ pub const WANTS_MORE: u32 = 2;
 /// Whoever speaks so far knows [`FromHost::Moves`] and [`ToHost::Move`].
 pub const MOVES: u32 = 3;
 
+/// Who caused a [`ToHost::Act`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cause {
+    /// The user did it. A click stands behind what the add-on does then.
+    User,
+    /// The user came to the view ([`On::Arrive`](crate::view::On::Arrive)). What they opened may open
+    /// something else as a click may, but they did nothing in it yet.
+    Arrival,
+    /// The page by itself: the pointer came over something, a drag goes on. The user decided nothing,
+    /// and no click stands behind what the add-on does then.
+    Page,
+}
+
 /// The interface a game's add-on provides for [`ToHost::Heard`]: its method [`GAME_ASK`] takes an
 /// encoded `bsp_integration::GameAsk` and gives an encoded `GameAnswer`, at once. The host calls it
 /// at the add-on that is on and whose package brings the game, before everything else that waits for it.
@@ -156,9 +169,7 @@ pub enum ToHost {
         revision: u64,
         action: u32,
         value: Value,
-        /// The user decided nothing by it: the pointer came over something, a drag goes on. No
-        /// click stands behind what the add-on does then.
-        by_itself: bool,
+        cause: Cause,
     },
     /// The user picked something that runs. Where it is gone by now, or another one, nothing runs
     /// and whoever sent this hears so.

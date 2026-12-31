@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use backspin_contract::decode;
-use backspin_contract::link::{About, AddonState, Condition, ShownWall, ToHost};
+use backspin_contract::link::{About, AddonState, Cause, Condition, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::place::{Content, Does, Place, Stands};
 use backspin_contract::view::Value;
@@ -279,21 +279,28 @@ impl Places {
 
     /// The user did something in a view that [`Places::show`] gave.
     pub fn act(&self, added: &Added, about: &About, action: u32, value: Value) {
-        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        self.picked.set(None);
-        self.act_key(&key, action, value, false);
+        self.act_by(Cause::User, (added, about), action, value);
     }
 
-    /// [`Self::act`] for what the user decides nothing by: where their pointer is, the middle of a
-    /// drag. What was picked before still counts.
-    pub fn goes_on(&self, added: &Added, about: &About, action: u32, value: Value) {
+    /// [`Self::act`] for whoever caused it. What the page does by itself leaves what the user picked
+    /// before.
+    pub fn act_by(
+        &self,
+        cause: Cause,
+        (added, about): (&Added, &About),
+        action: u32,
+        value: Value,
+    ) {
         let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        self.act_key(&key, action, value, true);
+        if cause != Cause::Page {
+            self.picked.set(None);
+        }
+        self.act_key(&key, action, value, cause);
     }
 
     pub fn act_in_sheet(&self, addon: &str, id: &str, action: u32, value: Value) {
         self.picked.set(None);
-        self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value, false);
+        self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value, Cause::User);
     }
 
     /// Whether the add-on hears what the user does in a view now: it has answered in this run.
@@ -302,14 +309,14 @@ impl Places {
         self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
     }
 
-    fn act_key(&self, key: &Key, action: u32, value: Value, by_itself: bool) {
+    fn act_key(&self, key: &Key, action: u32, value: Value, cause: Cause) {
         let mut open = self.open.borrow_mut();
         let Some(open) = open.get_mut(key) else { return };
         // What was kept from an earlier run has no actions until the add-on has answered.
         if open.revision > 0 {
             open.has_acted = true;
             let (view, revision) = (open.view, open.revision);
-            self.link.send(ToHost::Act { view, revision, action, value, by_itself });
+            self.link.send(ToHost::Act { view, revision, action, value, cause });
         }
     }
 

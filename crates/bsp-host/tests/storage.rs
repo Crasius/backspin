@@ -16,7 +16,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, UNIX_EPOCH};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, FromHost, ToHost, Who, Whose};
+use backspin_contract::link::{About, Cause, FromHost, ToHost, Who, Whose};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
 use backspin_contract::moving::{MoveAsk, MoveStand, MoveTo, MoveWay};
 use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
@@ -885,7 +885,7 @@ impl Page {
             revision: self.revision,
             action,
             value,
-            by_itself: false,
+            cause: Cause::User,
         });
     }
 }

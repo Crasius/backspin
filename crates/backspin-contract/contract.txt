@@ -319,6 +319,10 @@ Placed
 Blob is written by hand
 
 == link
+Cause
+  | User
+  | Arrival
+  | Page
 About
   | None
   | Whether (Box<Self>)
@@ -355,7 +359,7 @@ ToHost
   | Hello who: Who contract: u32 speaks?: u32
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
-  | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
+  | Act view: ViewId revision: u64 action: u32 value: Value cause: Cause
   | Run (Whose)
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob

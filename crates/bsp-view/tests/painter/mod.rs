@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Color as Hue;
+use backspin_contract::link::Cause;
 use backspin_contract::view::{
     Button, Cursor, Keys, Kind, Node, On, Reaction, Shows, TextStyle, Value,
 };
@@ -377,7 +378,7 @@ impl<'d> Stage<'d> for Tiny {
         format!("{own:.*}", usize::from(digits))
     }
 
-    fn send(&mut self, action: u32, value: Value, _: bool) {
+    fn send(&mut self, action: u32, value: Value, _: Cause) {
         self.sent.push((action, value));
     }
 

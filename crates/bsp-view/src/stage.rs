@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Shape;
+use backspin_contract::link::Cause;
 use backspin_contract::view::{
     Cursor, Icon, Keys, Letters as Set, Look, Node, Picture, Reaction, Scrolls, Shows, TextStyle,
     Tone, Value, WordLine,
@@ -242,10 +243,8 @@ pub trait Stage<'d>: Sized {
     /// A number in the user's language, with so many digits behind the point.
     fn number(&self, own: f64, digits: u8) -> String;
 
-    /// Sends the add-on its own number of what the user did, with what goes with it. One that is
-    /// `by_itself` came of where the pointer is or of the middle of a drag: the user has decided
-    /// nothing yet, so nothing opens in answer to it.
-    fn send(&mut self, action: u32, value: Value, by_itself: bool);
+    /// Sends the add-on its own number of what happened, with what goes with it and who caused it.
+    fn send(&mut self, action: u32, value: Value, cause: Cause);
 
     /// Has the app keep what is typed into its own fields for `secrets`, all of them or, while one is
     /// empty, none, and empties the fields. The core never sees it.

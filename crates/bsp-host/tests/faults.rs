@@ -7,7 +7,7 @@ mod support;
 
 use std::time::Duration;
 
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, Cause, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, Level, ViewId};
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
@@ -27,7 +27,7 @@ fn started(place: &Place, limits: Limits, size: usize, act: &str) -> (Host, App)
 
 fn click(app: &App, revision: u64) {
     let (view, value) = (ViewId(1), Value::None);
-    app.send(ToHost::Act { view, revision, action: 0, value, by_itself: false });
+    app.send(ToHost::Act { view, revision, action: 0, value, cause: Cause::User });
 }
 
 /// The words of its end, after a click on what `revision` shows.

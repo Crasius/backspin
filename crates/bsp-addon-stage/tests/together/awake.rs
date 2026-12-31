@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
-use backspin::contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who};
+use backspin::contract::link::{About, Cause, Condition, FromHost, SPEAKS, ToHost, Who};
 use backspin::contract::message::ViewId;
 use backspin::contract::place::Content;
 use backspin::contract::view::{Kind, Node, On, Value};
@@ -105,7 +105,7 @@ impl App {
     fn types(&self, view: u64, words: &str, (revision, page): &(u64, Node)) {
         let (view, revision) = (ViewId(view), *revision);
         let (action, value) = (page.action(On::Change).unwrap(), Value::Text(words.to_owned()));
-        self.says(&ToHost::Act { view, revision, action, value, by_itself: false });
+        self.says(&ToHost::Act { view, revision, action, value, cause: Cause::User });
         assert_eq!(typed(&self.answer(view)), Some(words));
     }
 

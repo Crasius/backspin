@@ -28,6 +28,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
+use backspin_contract::link::Cause;
 use backspin_contract::view::{Align, Around, Axis, Kind, Letters, Node, On, Room, Value};
 
 use crate::alive::Alive;
@@ -592,7 +593,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// Sends the action the node has for `on`; whether it has one.
     pub fn act(&mut self, node: &Node, on: On, value: Value) -> bool {
         let Some(action) = node.action(on) else { return false };
-        self.stage.send(action, value, false);
+        let cause = if on == On::Arrive { Cause::Arrival } else { Cause::User };
+        self.stage.send(action, value, cause);
         true
     }
 

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing;
+use backspin_contract::link::Cause;
 use backspin_contract::view::{
     Align, Axis, Cursor, Icon, Keys, Kind, Node, Picture, Shows, TextStyle, Tone, Value, WordLine,
 };
@@ -560,7 +561,7 @@ impl<'d> Stage<'d> for Drawer<'_> {
         format!("{own:.*}", usize::from(digits))
     }
 
-    fn send(&mut self, _: u32, _: Value, _: bool) {}
+    fn send(&mut self, _: u32, _: Value, _: Cause) {}
 
     fn keep_typed(&mut self, (): &(), _: &[String]) {}
 

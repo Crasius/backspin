@@ -267,7 +267,7 @@ fn net_an_error_under_a_good_status_is_no_file_and_no_part() {
             ("read", target.read(&remote, range, &mut read).map(drop)),
             ("fetch", Target::fetch(&target, &remote, range, &mut fetched).map(drop)),
             ("open", target.open(&remote, range).map(drop)),
-            ("a small file", target.fetch(&address, 1000).map(|own| assert_eq!(own, bytes))),
+            ("a small file", target.fetch(&address, &remote).map(|own| assert_eq!(own, bytes))),
             ("a part", target.send(&session, piece).map(drop)),
         ];
         for (name, came_to) in calls {
@@ -280,6 +280,10 @@ fn net_an_error_under_a_good_status_is_no_file_and_no_part() {
         }
         assert_eq!(read == bytes, !is_ill);
     }
+    // Regression: nobody asked whether a small file is the one the list named.
+    let other = RemoteRef { etag: Some("another".to_owned()), ..remote };
+    let replaced = target.fetch(&address, &other).expect_err("it is another file");
+    assert_eq!(replaced.problem, Problem::Replaced);
 }
 
 /// A part whose address ran out goes up with a new one at the next try, whichever status the store

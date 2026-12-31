@@ -88,7 +88,7 @@ use crate::http::Lines;
 use crate::limit::Limits;
 use crate::secret::S3Keys;
 use crate::target::word::Word;
-use crate::verify::{Md5, crc64_from_base64, crc64_to_base64};
+use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
@@ -259,11 +259,15 @@ impl S3Target {
             let action = self.bucket.put_object(credentials, object);
             self.call(text!("call.object"), action, &headers, payload)?
         };
-        let Some(etag) = answer.header("etag").map(str::to_owned) else {
-            // It may answer 200 and name a failure in the body.
+        let etag = answer.header("etag").filter(|own| !bare_etag(own).is_empty());
+        let Some(etag) = etag.map(str::to_owned) else {
+            // It may answer 200 and name a failure in the body. Whoever answered without either, a proxy as it
+            // may be, did not say that the bytes arrived.
             const WHAT: Text = text!("call.part");
             let error = answer::error_in(WHAT, 200, &answer.text(WHAT)?);
-            return Err(error.unwrap_or_else(|| odd(WHAT, text!("odd.no_etag"))));
+            let nobody =
+                || TargetError { problem: Problem::Busy, ..odd(WHAT, text!("odd.no_etag")) };
+            return Err(error.unwrap_or_else(nobody));
         };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
         Ok(Put { etag, crc64nvme, version: version_in(&answer) })

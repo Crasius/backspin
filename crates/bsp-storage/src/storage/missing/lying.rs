@@ -199,7 +199,7 @@ impl<'a> Files<'a> {
         let read = match self.reach {
             Reach::Signed(service) if file.bytes <= SMALL => {
                 let Some(address) = self.addresses.get(&file.object) else { return Ok(None) };
-                service.fetch(address, file.bytes).map(Some)
+                service.fetch(address, &remote(file)).map(Some)
             }
             _ if file.bytes <= SMALL => self.small(file),
             _ => read_whole(self.reach.target(), &file.object, LARGEST),
@@ -218,14 +218,18 @@ impl<'a> Files<'a> {
     }
 
     fn small(&self, file: &File) -> Result<Option<Vec<u8>>, TargetError> {
-        let etag = (!file.etag.is_empty()).then(|| file.etag.clone());
-        let size = Some(ByteSize::from_bytes(file.bytes));
-        let remote = RemoteRef { etag, size, ..RemoteRef::named(file.object.clone()) };
         let mut bytes = vec![0; usize::try_from(file.bytes).unwrap_or_default()];
         let range = ByteRange { start: 0, len: file.bytes };
-        let read = self.reach.target().read(&remote, range, &mut bytes)?;
+        let read = self.reach.target().read(&remote(file), range, &mut bytes)?;
         Ok((read == bytes.len()).then_some(bytes))
     }
+}
+
+/// `file` as the list named it: another one under its name is not taken for it.
+fn remote(file: &File) -> RemoteRef {
+    let etag = (!file.etag.is_empty()).then(|| file.etag.clone());
+    let size = Some(ByteSize::from_bytes(file.bytes));
+    RemoteRef { etag, size, ..RemoteRef::named(file.object.clone()) }
 }
 
 #[cfg(test)]
@@ -239,6 +243,16 @@ mod tests {
     fn whole(mut clips: Vec<Lying>) -> Vec<Lying> {
         clips.retain(|clip| clip.beside.contains_key(SIDECAR));
         clips
+    }
+
+    /// Regression: a small file of a service was read without the `ETag` its list named.
+    #[test]
+    fn a_file_is_read_as_the_list_named_it() {
+        let named = File { etag: "e".to_owned(), bytes: 5, ..file("6", "Game/a.json") };
+        let size = Some(ByteSize::from_bytes(5));
+        let wanted = RemoteRef { etag: Some("e".to_owned()), size, ..RemoteRef::named("6".into()) };
+        assert_eq!(remote(&named), wanted);
+        assert_eq!(remote(&File { etag: String::new(), ..named }).etag, None);
     }
 
     /// Of two uploads of one name each has what followed it; a video without a sidecar and a

@@ -163,7 +163,13 @@ fn the_playhead_goes_along_with_a_film_only_where_that_draws_each_of_its_steps()
     for (name, (fps, pictures), start, comes_every, is_enough) in cases {
         let Rig { clock, mut core, .. } = Rig::new();
         let every = TimeSpan::from_secs(60);
-        core.watch(Some(Marks { every, at: vec![], head: ms(40), over: vec![], turns: vec![] }));
+        core.watch(Some(Marks {
+            every,
+            at: vec![],
+            head: Some(ms(40)),
+            over: vec![],
+            turns: vec![],
+        }));
         core.set_rate(Rate::Forward2);
         bring(&mut core, 0, Role::Play);
         core.look();
@@ -222,7 +228,7 @@ fn the_playhead_goes_along_with_a_layer_that_changes_with_the_pictures() {
 
 /// The marks of a page that draws for nothing but what lies over the picture.
 fn over_the_picture(head: TimeSpan, over: Vec<TimeSpan>, turns: Vec<TimeSpan>) -> Marks {
-    Marks { every: ms(60_000), at: vec![], head, over, turns }
+    Marks { every: ms(60_000), at: vec![], head: Some(head), over, turns }
 }
 
 /// Regression: each picture that came due while the desktop took none had the playhead wait anew, so it stood.

@@ -9,7 +9,7 @@ use backspin_contract::place::{Content, Does, Place, Stands};
 use backspin_contract::view::Value;
 
 use super::open::{Key, Open, is_of, kept_name, subject};
-use super::{Added, Places, Standing};
+use super::{Added, Places, Run, Standing};
 use crate::limits::{self, Size};
 
 #[expect(clippy::multiple_inherent_impl, reason = "what is shown is a topic of its own")]
@@ -49,8 +49,7 @@ impl Places {
     }
 
     pub(super) fn show_again(&self) {
-        for (key, open) in self.open.borrow_mut().iter_mut() {
-            open.begins_anew();
+        for (key, open) in self.open.borrow().iter() {
             self.ask_for(key, open);
         }
     }
@@ -122,9 +121,18 @@ impl Places {
         !open.is_stretch()
     }
 
-    /// The add-ons that stopped or are gone from their run: what they said is that run's, and the
+    /// The host is gone, and every run with it: what the add-ons said is of those.
+    pub(super) fn end_all_runs(&self) {
+        self.runs.borrow_mut().clear();
+        self.open.borrow_mut().values_mut().for_each(Open::begins_anew);
+    }
+
+    /// The add-ons that stopped, are off or are gone from their run: what they said is that run's, and the
     /// next one is heard once it has answered itself.
     pub(super) fn end_runs(&self, addons: &[AddonState]) {
+        let is_running = |own: &AddonState| own.is_on && !is_stopped(&own.condition);
+        let runs = |id: &str| addons.iter().any(|own| own.package.id == id && is_running(own));
+        self.runs.borrow_mut().retain(|id, _| runs(id));
         let has_ended = |id: &str| {
             let own = addons.iter().find(|own| own.package.id == id);
             own.is_some_and(|own| is_stopped(&own.condition))
@@ -309,10 +317,19 @@ impl Places {
         self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
     }
 
-    /// Whether what a view shows is from the add-on as it runs now, and not from before it ended.
-    pub fn is_of_now(&self, added: &Added, about: &About) -> bool {
+    /// The run of the add-on that what a view shows is from; none where it is from before that, or the add-on
+    /// does not run now. Whoever has a view do something asks this first.
+    pub fn run_of(&self, added: &Added, about: &About) -> Option<Run> {
         let key = (added.addon.clone(), added.contribution.id.clone(), subject(about));
-        self.open.borrow().get(&key).is_some_and(|open| open.has_answered() && !open.is_old)
+        let open = self.open.borrow();
+        open.get(&key).filter(|open| open.has_answered() && !open.is_old)?;
+        let next = || Run(self.last_run.replace(self.last_run.get() + 1));
+        Some(*self.runs.borrow_mut().entry(key.0).or_insert_with(next))
+    }
+
+    /// Whether `run` goes on: the add-on has not stopped since, and the host is there.
+    pub fn is_running(&self, run: Run) -> bool {
+        self.runs.borrow().values().any(|own| *own == run)
     }
 
     fn act_key(&self, key: &Key, action: u32, value: Value, cause: Cause) {

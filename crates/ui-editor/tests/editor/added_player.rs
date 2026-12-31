@@ -5,8 +5,8 @@ use backspin_contract::clip::{ClipId, secs};
 use backspin_contract::link::ToHost;
 use backspin_contract::place::{Content, Place};
 use backspin_contract::view::{
-    Button, Effect, Gesture, Hand, Icon, Kind, Live, LiveValue, Node, Played, PlayerPart,
-    TextStyle, Value, Weight,
+    Behaviour, Button, Effect, Gesture, Hand, Icon, Kind, Live, LiveValue, Node, Played,
+    PlayerPart, TextStyle, Value, Walk, Weight,
 };
 use bsp_media::test_support::TempDir;
 use bsp_model::time::TimeSpan;
@@ -183,6 +183,80 @@ fn a_key_and_a_tool_of_the_details_do_all_that_a_click_does() {
     rig.harness.get_by_role_and_label(Role::Button, "Note").click();
     rig.harness.run_steps(2);
     assert_eq!((heard(&host), plays(&rig)), (true, false), "the button");
+}
+
+/// Regression: a key of a part that did nothing, in a group that cannot be used or of an add-on that had
+/// stopped, was gone for the viewer too.
+#[test]
+fn a_part_that_does_nothing_leaves_its_key_to_the_viewer() {
+    let mut stands = button("Stand", CLICK, vec![play(false)], None);
+    stands.look.key = "Space".to_owned();
+    let details = |clip| {
+        let mut group = column(vec![stands.clone()]);
+        group.look.disabled_because = Some("Nothing plays".to_owned());
+        with_player(clip, vec![group])
+    };
+    let (mut rig, host, _dir) = opened("added-player-shut", &Place::PlayerDetails, &details);
+    let presses = |rig: &mut Rig| {
+        rig.press(Key::Space);
+        rig.harness.run_steps(2);
+        plays(rig)
+    };
+    assert!(presses(&mut rig), "the group cannot be used");
+    let clip = ClipId(rig.shell().editor().clip().expect("the sample clip").id.as_u128());
+    let open = |clip| with_player(clip, vec![stands.clone()]);
+    host.now_shows("coach", Content::View(open(clip)));
+    rig.harness.run_steps(3);
+    assert!(!presses(&mut rig), "it is the part's now, which has the clip stand");
+    assert!(!presses(&mut rig), "each time");
+    host.stops();
+    rig.harness.run_steps(3);
+    assert!(presses(&mut rig), "the add-on does not run");
+}
+
+/// Regression: a list that is walked up and down kept Left and Right from the viewer, and one that is walked
+/// across Up and Down.
+#[test]
+fn a_list_keeps_only_the_arrows_it_is_walked_with() {
+    let list = |way, label| {
+        let mut list = column(vec![button(label, CLICK, Vec::new(), Some(4))]);
+        list.look.does = Some(Box::new(Behaviour::Walk { way }));
+        list
+    };
+    let all = |_| vec![list(Walk::Across, "Across"), list(Walk::Down, "Down")];
+    let (mut rig, _host, _dir) = beside("added-player-walk", &all);
+    let volume = |rig: &Rig| rig.shell().editor().playback().volume;
+    let on = |rig: &mut Rig, label: &str, key| {
+        rig.harness.get_by_role_and_label(Role::Button, label).focus();
+        rig.harness.run_steps(2);
+        rig.press(key);
+        rig.harness.run_steps(2);
+    };
+    let before = volume(&rig);
+    on(&mut rig, "Down", Key::ArrowDown);
+    assert!((volume(&rig) - before).abs() < f32::EPSILON, "the list's");
+    on(&mut rig, "Across", Key::ArrowDown);
+    assert!(volume(&rig) < before, "the viewer's");
+    on(&mut rig, "Across", Key::ArrowRight);
+    assert!(!opens_another(&rig), "the list's");
+    on(&mut rig, "Down", Key::ArrowRight);
+    assert!(opens_another(&rig), "the viewer's");
+}
+
+/// Regression: the frame that did not show the row of pictures any more still kept its arrows, and the press
+/// was lost.
+#[test]
+fn a_key_of_what_is_gone_is_the_viewers() {
+    let (mut rig, host, _dir) =
+        beside("added-player-gone", &|clip| vec![part(clip, PlayerPart::Strip)]);
+    let rows = rig.harness.get_all_by_role_and_label(Role::Slider, "Position in the clip");
+    let own = rows.max_by(|one, other| one.rect().left().total_cmp(&other.rect().left()));
+    own.expect("the row of pictures in the view").focus();
+    rig.harness.run_steps(2);
+    host.now_shows("coach", Content::View(added::text("Nothing to see", TextStyle::Body)));
+    rig.press(Key::ArrowRight);
+    rig.harness.run_steps(2);
+    assert!(opens_another(&rig));
 }
 
 /// Regression: two orders of one click were compared with how the clip stood before the first of them.

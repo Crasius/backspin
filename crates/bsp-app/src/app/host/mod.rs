@@ -295,6 +295,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     if std::mem::replace(&mut app.host.was_up, is_up) && !is_up {
         app.host.places.forget_host();
     }
+    app.players.end_runs(&app.host.places);
     if app.host.places.take_host_gone() {
         app.host.asks.forget();
         app.host.uninstalls.forget();

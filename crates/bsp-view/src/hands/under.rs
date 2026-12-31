@@ -260,9 +260,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         has_keyboard |= own.is_clickable;
         own.is_stop = has_keyboard && self.can_be_used(at) && self.stops(at, own.id);
         own.takes_wheel = self.alive.kept().wheel == Some(entry.id);
-        own.takes_arrows = self.walk_of(at).is_some()
-            || turned(look).is_some()
-            || (!look.group.is_empty() && self.has_stops_over(&look.group));
+        own.arrows = self.arrows_of(at);
         own
     }
 

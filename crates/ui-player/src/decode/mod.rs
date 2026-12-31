@@ -104,9 +104,9 @@ pub(crate) enum Command {
     /// Paused, or playing backwards: show sample `target`; `exact` also decodes its stepping
     /// neighbours.
     Show { generation: u64, target: usize, exact: bool },
-    /// Play the video from sample `from`, as fast as the UI takes it; at normal play the sound
-    /// too.
-    Play { generation: u64, from: usize, sound: Option<SoundFrom> },
+    /// Play the video from sample `from`, as fast as the UI takes it, or none for a player that rests; at
+    /// normal play the sound too.
+    Play { generation: u64, from: Option<usize>, sound: Option<SoundFrom> },
     /// Stop decoding ahead.
     Pause,
     /// Let go of the decoder and its graphics device until the next show or play.

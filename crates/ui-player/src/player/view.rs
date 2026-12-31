@@ -27,7 +27,7 @@ use crate::render::fit;
 
 /// [`Player::show`].
 pub(super) fn show(player: &mut Player, ui: &mut Ui, rect: Rect, corners: CornerRadius) {
-    if lock(&player.core).is_resting() && player.has_turn() {
+    if lock(&player.core).is_resting() && player.has_place() {
         player.command(rest::show_up);
     }
     let place = player.clip().map(|clip| fit(rect, clip.width, clip.height));

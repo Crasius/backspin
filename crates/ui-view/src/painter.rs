@@ -32,7 +32,7 @@ use crate::limits;
 use crate::nodes::clips::order;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
-use crate::places::{Added, Places};
+use crate::places::{Added, Places, Run};
 use crate::players::{Players, Whose};
 use crate::sheet::cards::Cards;
 use crate::stage::{area, eid, hands, lifted, scrolling};
@@ -338,7 +338,8 @@ impl Painter<'_> {
 
     /// Does what a click does on each node of a view that is there in a place that is `width` wide and of
     /// which `is_pressed` says that its key was: also what a click on it does here, at this time. The
-    /// scope is that of [`Self::each_seen`].
+    /// scope is that of [`Self::each_seen`]. It is asked of nothing that cannot be used, nor of a view whose
+    /// add-on does not run ([`Places::run_of`]).
     pub fn press(
         &mut self,
         (ui, at): (&Ui, egui::Id),
@@ -482,7 +483,7 @@ pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
     if ui_theme::keys::is_typing(ui.ctx())
         && hands::focused(ui).is_some_and(|(own, _)| d.stage.room.intersects(own))
     {
-        keeps::keep(ui.ctx(), egui::Key::Escape, |_| true);
+        keeps::keep_typed(ui.ctx(), egui::Key::Escape);
     }
     d.stage.keeps_players();
     if d.stage.has_clips {
@@ -595,8 +596,18 @@ impl<'d, 'a> Hand<'d, 'a> {
     /// Whose the player called `key` is: that of all parts of what the add-on shows here, whichever of them
     /// this view is.
     pub fn whose<'k>(&self, key: &'k str, own: &'k Played) -> Whose<'k> {
-        let is_live = !self.is_resting && self.painter.places.is_of_now(self.added, self.about);
-        Whose { view: self.whole(), key, own, is_live }
+        Whose { view: self.whole(), key, own, run: self.run() }
+    }
+
+    /// The run of the add-on that this view is of now; none for one the user cannot do anything with.
+    pub fn run(&self) -> Option<Run> {
+        self.painter.places.run_of(self.added, self.about).filter(|_| !self.is_resting)
+    }
+
+    /// The players, for what the user has them do: only while the add-on whose view it is runs.
+    pub fn players_of_now(&mut self) -> Option<&mut (dyn Players + 'a)> {
+        self.run()?;
+        self.painter.players.as_deref_mut()
     }
 
     fn whole(&self) -> egui::Id {

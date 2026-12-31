@@ -370,6 +370,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.clicked_with(on, node, keys)
     }
 
+    /// Whether a hand can do something with `node`: neither it nor anything around it says why not.
+    pub fn is_usable(&self, node: &Node) -> bool {
+        self.alive.find(node).is_none_or(|at| self.can_be_used(at))
+    }
+
     /// The same with these keys held: a shortcut that stands for the click holds its own.
     pub fn clicked_with(&mut self, on: &S::Floor, node: &Node, keys: Keys) -> bool {
         self.keeps_and_shows(on, node);

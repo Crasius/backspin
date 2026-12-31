@@ -42,7 +42,7 @@ impl Timed for Queued {
 /// The share of a player that has a decoder for itself.
 fn alone() -> Share {
     let share = OneDecoder::default().share();
-    share.takes(|| Arc::new(|| {}));
+    share.takes();
     share
 }
 

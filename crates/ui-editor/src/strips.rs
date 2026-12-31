@@ -25,7 +25,9 @@
 //! - **Jobs.** One job per strip on the app's background workers (below normal priority): the open
 //!   clip first, then its neighbours (US-02), so the visible strip never waits behind one off
 //!   screen. A job reads the cold tier, else decodes and writes it there. The strip never gates the
-//!   first frame: the cells show the field's ground until they arrive.
+//!   first frame: the cells show the field's ground until they arrive. Whose strip is not kept any more
+//!   ([`Strips::keep_only`]) hands nothing over, also where the same one is asked for again by
+//!   then, so a page that changes before its jobs are done holds the pixels of one page.
 //! - **Memory (UM-04).** The decoded pixels move into the textures; nothing else keeps them.
 //! - **The ambient fill.** Each cell is also shrunk to the full-screen player's ambient picture
 //!   (`crate::logic::ambient`) as it arrives, so that fill never decodes and changes only when
@@ -36,7 +38,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use bsp_media::RgbaImage;
 use bsp_model::ids::ClipId;
@@ -60,7 +62,14 @@ const COLD_PREFIX: &str = "strip/v1";
 pub type StripMaker = Arc<dyn Fn(usize, u32) -> Result<Vec<RgbaImage>, String> + Send + Sync>;
 
 /// What a strip job made, or why there is none; [`Strips::arrived`] takes it.
-pub type Made = (StripKey, Result<StripImage, String>);
+pub struct Made {
+    key: StripKey,
+    strip: Result<StripImage, String>,
+    ask: Weak<Ask>,
+}
+
+/// One time a strip was asked for: it is there for as long as that is wanted.
+struct Ask;
 
 /// Where a strip job reads and writes besides the clip's video.
 #[derive(Clone, Default)]
@@ -254,7 +263,7 @@ pub struct Strips {
     memory: TextureMemory<StripKey>,
     held: HashMap<StripKey, Strip>,
     /// Those a job works on, and those it could not make; both with whether the video was on this PC then.
-    loading: HashMap<StripKey, bool>,
+    loading: HashMap<StripKey, (Arc<Ask>, bool)>,
     failed: HashMap<StripKey, bool>,
 }
 
@@ -271,8 +280,9 @@ impl Default for Strips {
 
 impl Strips {
     /// Starts the job for `key` of the clip whose video is, or was, at `video`, unless it is
-    /// held, loading or failed; `deliver` gets what it made, on the job's thread. `here` says whether
-    /// the video is on this PC: of a clip only on a copy the path is never opened.
+    /// held, loading or failed; `deliver` gets what it made, on the job's thread, while that is still
+    /// wanted. `here` says whether the video is on this PC: of a clip only on a copy the path is never
+    /// opened.
     pub fn want(
         &mut self,
         key: StripKey,
@@ -283,11 +293,22 @@ impl Strips {
         if self.knows(&key, here) {
             return;
         }
-        self.loading.insert(key, here);
+        let ask = self.asks(key, here);
         let (stores, path) = (stores.clone(), video.to_path_buf());
         spawner.spawn(move || {
-            deliver((key, load(key, here.then_some(path.as_path()), &stores, maker.as_ref())));
+            let strip = load(key, here.then_some(path.as_path()), &stores, maker.as_ref());
+            // On the disk it is found the next time.
+            if ask.strong_count() > 0 {
+                deliver(Made { key, strip, ask });
+            }
         });
+    }
+
+    fn asks(&mut self, key: StripKey, here: bool) -> Weak<Ask> {
+        let ask = Arc::new(Ask);
+        let wanted = Arc::downgrade(&ask);
+        self.loading.insert(key, (ask, here));
+        wanted
     }
 
     /// Whether nothing is to be made for `key`: its strip is held or loading, or it failed and its video is
@@ -298,16 +319,15 @@ impl Strips {
             || self.failed.get(key) == Some(&here)
     }
 
-    /// Takes a finished job's strip and uploads it.
-    pub fn arrived(
-        &mut self,
-        ctx: &Context,
-        key: StripKey,
-        result: Result<StripImage, String>,
-        (pass, now): (u64, f64),
-    ) {
-        let Some(was_here) = self.loading.remove(&key) else { return };
-        let image = match result {
+    /// Takes a finished job's strip and uploads it, unless it was asked for another time since.
+    pub fn arrived(&mut self, ctx: &Context, made: Made, (pass, now): (u64, f64)) {
+        let Made { key, strip, ask } = made;
+        let Some(ask) = ask.upgrade() else { return };
+        if self.loading.get(&key).is_none_or(|(own, _)| !Arc::ptr_eq(own, &ask)) {
+            return;
+        }
+        let Some((_, was_here)) = self.loading.remove(&key) else { return };
+        let image = match strip {
             Ok(image) => image,
             Err(reason) => {
                 tracing::info!(%reason, "editor: no timeline strip");
@@ -363,6 +383,7 @@ impl Strips {
             self.memory.remove(&key);
             self.held.remove(&key);
         }
+        self.loading.retain(|key, _| keys.contains(key));
         self.failed.retain(|key, _| keys.contains(key));
         for key in self.memory.sweep(pass, now) {
             self.held.remove(&key);
@@ -500,14 +521,37 @@ mod tests {
         let key =
             StripKey { id: ClipId::from_u128(4), bytes: 9, modified: 0, cells: 2, height: 99 };
         let mut strips = Strips::default();
-        strips.loading.insert(key, false);
-        strips.arrived(&ctx, key, Err("nothing to make it from".to_owned()), (0, 0.0));
+        let made = Err("nothing to make it from".to_owned());
+        let made = Made { key, strip: made, ask: strips.asks(key, false) };
+        strips.arrived(&ctx, made, (0, 0.0));
         assert!(strips.knows(&key, false));
         assert!(!strips.knows(&key, true), "its video is here now");
         strips.keep_only(&[key], (1, 0.0));
         assert!(strips.knows(&key, false));
         strips.keep_only(&[], (2, 0.0));
         assert!(!strips.knows(&key, false), "nobody shows it any more");
+    }
+
+    /// Regression: a page that changed before its strips were there held those of both pages, 40 MiB and more.
+    #[test]
+    fn a_strip_nobody_shows_any_more_is_not_taken_over() {
+        let ctx = Context::default();
+        let key = StripKey { id: ClipId::from_u128(5), bytes: 9, modified: 0, cells: 2, height: 2 };
+        let mut strips = Strips::default();
+        let made = |ask| {
+            let strip = Ok(StripImage::join(&[cell(1), cell(2)]).expect("joins"));
+            Made { key, strip, ask }
+        };
+        let first = strips.asks(key, true);
+        strips.keep_only(&[], (1, 0.0));
+        assert_eq!(first.strong_count(), 0, "its job hands nothing over");
+        strips.arrived(&ctx, made(first.clone()), (2, 0.0));
+        assert_eq!(strips.held(), 0);
+        let second = strips.asks(key, true);
+        strips.arrived(&ctx, made(first), (3, 0.0));
+        assert!(strips.is_loading(&key), "the late one is not the one that was asked for since");
+        strips.arrived(&ctx, made(second), (4, 0.0));
+        assert_eq!((strips.held(), strips.is_loading(&key)), (1, false));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The player's clock across rates, with a stand-in for the output: no decode thread and no
 //! device. The callback's readings are published by hand, as `audio::mixer` does after a buffer.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use bsp_model::units::FrameRate;
 use super::core::{Core, REST};
 use super::rest::Rest;
 use super::turn::turn;
-use super::{Env, Marks, inbox, rest, view};
+use super::{Env, Marks, Player, inbox, lock, rest, view};
 use crate::audio::gain;
 use crate::audio::shared::{Device, Shared};
 use crate::clock::{AudioReading, span_to_duration};
@@ -21,8 +22,9 @@ use crate::decode::{Command, DecodeThread, Delivered, Opened, Role, Sound};
 use crate::rate::{Rate, Speed};
 use crate::render::{Colour, Picture};
 use crate::seek::{Timing, VideoIndex};
-use crate::share::OneDecoder;
-use crate::state::{ClipInfo, Listening, PlayerState, TrackInfo};
+use crate::share::{OneDecoder, Share};
+use crate::state::{ClipInfo, FailReason, Listening, PlayerState, TrackInfo};
+use crate::surface::Nowhere;
 
 const OUTPUT_RATE: u32 = 48_000;
 
@@ -30,16 +32,20 @@ fn ms(millis: i64) -> TimeSpan {
     TimeSpan::from_millis(millis)
 }
 
-/// A paused player on a 3 s clip at 30 fps, its sound playing through `audio`, on `clock`.
-pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
-    let env = Env {
+fn env(clock: &Arc<ManualClock>, decoder: &OneDecoder) -> Env {
+    Env {
         clock: Arc::clone(clock) as Arc<dyn Clock>,
         sound: Sound::Off,
         wake: Arc::new(|| {}),
         redraw: Arc::new(|| {}),
-        decoder: OneDecoder::default(),
-    };
-    let mut player = Core::new(env, None);
+        decoder: decoder.clone(),
+    }
+}
+
+/// A paused player on a 3 s clip at 30 fps, its sound playing through `audio`, on `clock`.
+pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
+    let mut player = Core::new(env(clock, &OneDecoder::default()), None);
+    player.share.takes();
     let samples: Vec<SampleInfo> = (0..90_u32)
         .map(|i| SampleInfo {
             offset: 0,
@@ -507,7 +513,7 @@ fn a_play_comes_to_its_marks_when_no_picture_does() {
     let (decode, _commands) = DecodeThread::detached();
     player.decode = Some(decode);
     let (at, over, turns) = (vec![ms(1_010)], vec![], vec![]);
-    player.watch(Some(Marks { every: ms(100), at, head: ms(40), over, turns }));
+    player.watch(Some(Marks { every: ms(100), at, head: Some(ms(40)), over, turns }));
     player.set_rate(Rate::Forward2);
     deliver_play(&mut player, None, 0);
     let next = |player: &mut Core| turn(player).next.unwrap();
@@ -533,6 +539,7 @@ fn a_page_that_asks_for_other_marks_hears_nothing_new_before_the_next_one() {
     player.decode = Some(decode);
     let around = |from, to| {
         let (every, head) = (ms(60_000), ms(60_000));
+        let head = Some(head);
         Some(Marks { every, at: vec![ms(from), ms(to)], head, over: vec![], turns: vec![] })
     };
     player.watch(around(0, 501));
@@ -552,8 +559,15 @@ fn a_page_that_asks_for_other_marks_hears_nothing_new_before_the_next_one() {
     assert!(turn(&mut player).is_news);
 }
 
+/// Another player with the same decoder takes the place.
+pub(super) fn another_takes_the_place(player: &Core) -> Share {
+    let another = player.env.decoder.share();
+    another.takes();
+    another
+}
+
 /// Another player takes the decoder: the clip stands at its last picture, which stays, asks for nothing, and
-/// goes on from there when it has its turn again.
+/// goes on from there when it has the place again.
 #[test]
 fn a_parked_clip_keeps_its_picture_and_goes_on_from_it() {
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
@@ -568,18 +582,118 @@ fn a_parked_clip_keeps_its_picture_and_goes_on_from_it() {
     show(&mut player);
     assert_eq!(player.shown().map(|shown| shown.index), Some(1));
 
-    rest::park(&mut player);
-    assert_eq!((player.state(), turn(&mut player).rest), (PlayerState::Ready, Rest::Parked));
+    another_takes_the_place(&player);
+    assert_eq!((turn(&mut player).rest, player.state()), (Rest::Parked, PlayerState::Ready));
     assert!(matches!(commands.try_iter().last(), Some(Command::Rest)));
     assert_eq!(player.shown().map(|shown| shown.index), Some(1));
     assert!(player.is_at_rest(), "that is where it stands");
     // What moves it meanwhile asks for no picture.
     player.seek(ms(1_000));
     assert_eq!(shows(&commands), []);
-    rest::come_back(&mut player);
+    player.share.takes();
+    rest::show_up(&mut player);
     assert_eq!(shows(&commands), [(30, true)]);
 
-    rest::park(&mut player);
+    another_takes_the_place(&player);
+    turn(&mut player);
     rest::rest(&mut player);
     assert_eq!((player.shown(), turn(&mut player).rest), (None, Rest::Gone), "its card went too");
+}
+
+/// One that has the place back before it looked goes on as if nothing had been.
+#[test]
+fn a_clip_that_has_the_place_back_at_once_plays_on() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let (decode, commands) = DecodeThread::detached();
+    player.decode = Some(decode);
+    player.set_rate(Rate::Forward2);
+    deliver_play(&mut player, None, 0);
+    another_takes_the_place(&player);
+    player.share.takes();
+    assert_eq!((turn(&mut player).rest, player.state()), (Rest::No, PlayerState::Playing));
+    assert!(!commands.try_iter().any(|own| matches!(own, Command::Rest)));
+}
+
+/// Regression: a play that began without a device had the decode thread make a decoder all the same, and waited
+/// for a picture that nobody took. The player that got the place next waited for that decoder for good.
+#[test]
+fn a_play_without_a_device_runs_without_pictures_and_makes_no_decoder() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let (decode, commands) = DecodeThread::detached();
+    player.decode = Some(decode);
+    rest::rest(&mut player);
+    player.set_rate(Rate::Forward2);
+    assert!(!player.waits_for_picture());
+    clock.advance(ms(100));
+    assert_eq!(player.position(), ms(200));
+    player.seek(ms(1_000));
+    clock.advance(ms(100));
+    assert_eq!(player.position(), ms(1_200));
+    let wants_pictures = |own: &Command| matches!(own, Command::Play { from: Some(_), .. });
+    assert!(!commands.try_iter().any(|own| wants_pictures(&own)));
+
+    // Another player takes the place: what played stands.
+    another_takes_the_place(&player);
+    assert_eq!((turn(&mut player).rest, player.state()), (Rest::Gone, PlayerState::Ready));
+    assert!(matches!(commands.try_iter().last(), Some(Command::Rest)));
+
+    // Shown again it goes on with its pictures.
+    player.share.takes();
+    rest::show_up(&mut player);
+    player.set_rate(Rate::Forward2);
+    assert!(commands.try_iter().any(|own| wants_pictures(&own)));
+}
+
+/// Regression: a clip that had failed kept the place, so the next one opened without a picture.
+#[test]
+fn a_clip_that_fails_gives_the_place_back() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let another = player.env.decoder.share();
+    assert!(!another.takes_if_free());
+    rest::fail(&mut player, FailReason::Locked);
+    assert!(another.takes_if_free());
+}
+
+/// Regression: without a playhead on the page the player slept until the next picture, whatever the page had to
+/// show before that.
+#[test]
+fn a_page_without_a_playhead_is_drawn_at_its_time_between_two_pictures() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let (decode, _commands) = DecodeThread::detached();
+    (player.decode, player.audio) = (Some(decode), None);
+    player.set_rate(Rate::Forward1);
+    let marks = |at| {
+        let (every, over, turns) = (TimeSpan::from_secs(3_600), vec![], vec![]);
+        Some(Marks { every, at: vec![at], head: None, over, turns })
+    };
+    player.watch(marks(ms(2_900)));
+    deliver_play(&mut player, None, 0);
+    deliver_play(&mut player, None, 60);
+    clock.advance(ms(900));
+    let next = |player: &mut Core| turn(player).next.unwrap();
+    assert_eq!(next(&mut player), Duration::from_millis(1_100), "the picture at two seconds");
+    assert!(player.watch(marks(ms(1_000))), "whoever sleeps until then hears of an earlier time");
+    assert!(!player.watch(marks(ms(1_000))), "once");
+    assert_eq!(next(&mut player), Duration::from_millis(100));
+    assert!(!player.watch(marks(ms(1_500))), "a later one is seen when it wakes");
+}
+
+/// Regression: whoever took the place waited for the thread that was moving the player before on.
+#[test]
+fn taking_the_place_waits_for_no_other_player() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let decoder = OneDecoder::default();
+    let [mut left, mut right] =
+        [(); 2].map(|()| Player::with_surface(env(&clock, &decoder), Box::new(Nowhere)));
+    left.open(Path::new("no such clip.mp4"));
+    let first = left.take_over();
+    let is_moved_on = Arc::clone(&left.core);
+    let is_moved_on = lock(&is_moved_on);
+    right.take_over();
+    drop(is_moved_on);
+    assert!(!left.holds(first));
 }

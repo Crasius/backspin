@@ -69,9 +69,26 @@ pub(crate) fn draw<'d>(
     };
     let Some(name) = view.stage.painter.parts.title_of(clip) else { return };
     let whose = view.stage.whose(key, &own);
+    let is_running = whose.run.is_some();
     let players = view.stage.painter.players.as_deref();
     let why = players.and_then(|players| players.fault(whose));
     let seen = Seen { clip, name, key, own, now, why, id: eid(id) };
+    ui_widgets::within(ui, rect, |ui| {
+        if !is_running {
+            // It looks as before and takes nothing.
+            ui.visuals_mut().disabled_alpha = 1.0;
+            ui.disable();
+        }
+        draw_part(view, ui, seen, (part, rect));
+    });
+}
+
+fn draw_part(
+    view: &mut Drawer<'_, '_>,
+    ui: &mut Ui,
+    seen: Seen<'_>,
+    (part, rect): (PlayerPart, Rect),
+) {
     match part {
         PlayerPart::Whole => {
             let bar = rect.with_min_y(rect.bottom() - core::PLAYER_BAR);
@@ -90,7 +107,7 @@ pub(crate) fn draw<'d>(
                 ui_widgets::within(ui, rect, |ui| play_button(ui, &seen, seen.why.as_deref()))
                     .clicked();
             if is_clicked {
-                view.steer(key, Steer::PlayOrPause);
+                view.steer(seen.key, Steer::PlayOrPause);
             }
         }
         // One this version does not know.
@@ -285,7 +302,7 @@ fn controls(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect)
     if let Some(to) = to {
         view.steer(seen.key, to);
     }
-    if let (Some(level), Some(players)) = (heard, view.stage.painter.players.as_deref_mut()) {
+    if let (Some(level), Some(players)) = (heard, view.stage.players_of_now()) {
         players.set_level(level);
         ui.ctx().request_repaint();
     }
@@ -366,7 +383,7 @@ fn strip(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect) {
 
 /// Where the arrows go while the row of pictures has the keyboard.
 fn by_keys(ui: &Ui, response: &Response, seen: &Seen<'_>) -> Option<Steer> {
-    if !response.has_focus() {
+    if !response.has_focus() || !response.enabled() {
         return None;
     }
     let arrows = EventFilter { horizontal_arrows: true, ..EventFilter::default() };

@@ -36,17 +36,17 @@ const TELLS: u32 = 7;
 const MATCHES: &str = "matches/matches";
 
 /// What a view says of the player `key` with clip `id`, which lasts three seconds.
-fn played(key: &str, id: u128, own: Played) -> Live {
+pub(super) fn played(key: &str, id: u128, own: Played) -> Live {
     let own = Played { clip: ClipId(id), length: secs(3), ..own };
     let value = LiveValue::Player(Box::new(own));
     Live { key: key.to_owned(), value, ease: None, action: Some(TELLS) }
 }
 
-fn part(key: &str, id: u128, part: PlayerPart) -> Node {
+pub(super) fn part(key: &str, id: u128, part: PlayerPart) -> Node {
     Node::from(Kind::Player { clip: ClipId(id), key: key.to_owned(), part })
 }
 
-fn page(kind: Kind, children: Vec<Node>, lives: Vec<Live>) -> Node {
+pub(super) fn page(kind: Kind, children: Vec<Node>, lives: Vec<Live>) -> Node {
     let mut page = Node { children, ..Node::from(kind) };
     page.look.lives = lives;
     page
@@ -71,37 +71,41 @@ fn started(name: &str, piece: &str, view: Node) -> (Stage, FakeHost, Arc<ManualC
 }
 
 /// The app on the page of an add-on that shows `page`.
-fn shown(name: &str, page: Node) -> (Stage, FakeHost, Arc<ManualClock>) {
+pub(super) fn shown(name: &str, page: Node) -> (Stage, FakeHost, Arc<ManualClock>) {
     let mut started = started(name, MATCHES, page);
     click(&mut started.0, Role::Tab, "Match history");
     started
 }
 
 /// Clip 1 in the clip viewer, and beside it a view with parts of a player of clip `id`.
-fn beside_the_viewer(name: &str, id: u128) -> Stage {
+pub(super) fn beside_the_viewer(name: &str, id: u128) -> Stage {
     let parts = [PlayerPart::Strip, PlayerPart::Controls].map(|own| part("own", id, own));
     let lives = vec![played("own", id, Played::default())];
-    let panel = page(Kind::Column, parts.to_vec(), lives);
+    with_panel(name, page(Kind::Column, parts.to_vec(), lives))
+}
+
+/// Clip 1 in the clip viewer, and beside it `panel`.
+pub(super) fn with_panel(name: &str, panel: Node) -> Stage {
     let (mut stage, ..) = started(name, "matches/panel", panel);
     open_viewer(&mut stage, 1);
     click(&mut stage, Role::Tab, "Match");
     stage
 }
 
-fn viewers_film(app: &App) -> &Player {
+pub(super) fn viewers_film(app: &App) -> &Player {
     app.stage.editor().player()
 }
 
-fn film(app: &App) -> &Player {
+pub(super) fn film(app: &App) -> &Player {
     app.players.player()
 }
 
-fn open(stage: &Stage) -> Option<ids::ClipId> {
+pub(super) fn open(stage: &Stage) -> Option<ids::ClipId> {
     stage.harness.state().players.clip()
 }
 
 /// Whether a picture is on the screen and the clock runs on it.
-fn runs(app: &App) -> bool {
+pub(super) fn runs(app: &App) -> bool {
     let film = film(app);
     film.state() == PlayerState::Playing && !film.waits_for_picture() && film.shown().is_some()
 }
@@ -115,14 +119,14 @@ fn play_on(stage: &mut Stage, clock: &ManualClock, steps: usize) {
     }
 }
 
-fn two_beside_each_other() -> Node {
+pub(super) fn two_beside_each_other() -> Node {
     let lives = vec![played("left", 1, Played::default()), played("right", 2, Played::default())];
     let players = vec![part("left", 1, PlayerPart::Whole), part("right", 2, PlayerPart::Whole)];
     page(Kind::Row, players, lives)
 }
 
 /// Presses the play button that stands at `index` from the left.
-fn play(stage: &mut Stage, index: usize) {
+pub(super) fn play(stage: &mut Stage, index: usize) {
     let buttons = stage.harness.get_all_by_role_and_label(Role::Button, "Play");
     let mut buttons: Vec<_> = buttons.collect();
     buttons.sort_by(|left, right| left.rect().left().total_cmp(&right.rect().left()));
@@ -277,12 +281,12 @@ fn another_clip_that_plays_beside_the_open_one_pauses_that() {
     assert_eq!(viewers_film(stage.harness.state()).state(), PlayerState::Ready);
 }
 
-fn clip(id: u128) -> ids::ClipId {
+pub(super) fn clip(id: u128) -> ids::ClipId {
     ids::ClipId::from_u128(id)
 }
 
 /// A button that has the players do this; the add-on hears `action`.
-fn button(label: &str, does: Vec<Effect>, action: Option<u32>) -> Node {
+pub(super) fn button(label: &str, does: Vec<Effect>, action: Option<u32>) -> Node {
     let (label, weight) = (label.to_owned(), Weight::Normal);
     let mut button = Node::from(Kind::Button { label, icon: None, weight, is_busy: false });
     let what = Gesture::Click(Button::Left);
@@ -290,12 +294,12 @@ fn button(label: &str, does: Vec<Effect>, action: Option<u32>) -> Node {
     button
 }
 
-fn plays(key: &str) -> Effect {
+pub(super) fn plays(key: &str) -> Effect {
     Effect::Play(key.to_owned(), true)
 }
 
 /// These parts of one player of clip 1.
-fn only(parts: Vec<Node>, own: Played) -> Node {
+pub(super) fn only(parts: Vec<Node>, own: Played) -> Node {
     page(Kind::Column, parts, vec![played("only", 1, own)])
 }
 

@@ -6,7 +6,7 @@
 //! screen reader their part.
 
 use backspin_contract::view::{Button, Cursor, Keys};
-use bsp_view::{Event, Is, Pos, Reach};
+use bsp_view::{Arrows, Event, Is, Pos, Reach};
 use egui::accesskit::{Action, Role, Toggled};
 use egui::{
     Context, CursorIcon, EventFilter, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Rect,
@@ -90,9 +90,13 @@ pub(crate) fn pointer(ui: &Ui) -> Option<Pos> {
     own.filter(|_| ui.is_enabled()).map(at)
 }
 
-/// Whether nothing of another layer lies over this one there.
+/// Whether nothing of another layer lies over this one there. A layer that is laid over another one and is no
+/// area of its own, as the clip viewer over the library, has the name of that one with egui.
 pub(crate) fn is_free(ui: &Ui, at: Pos) -> bool {
-    ui.ctx().layer_id_at(egui::pos2(at.x, at.y)) == Some(ui.layer_id())
+    let own = ui.layer_id();
+    let below = ui.memory(|memory| memory.areas().parent_layer(own));
+    let top = ui.ctx().layer_id_at(egui::pos2(at.x, at.y));
+    top.is_some_and(|top| top == own || Some(top) == below)
 }
 
 /// Takes the press of `key` when `takes` says yes to what is held with it. While the user types,
@@ -168,6 +172,21 @@ pub(crate) fn is_asked(ui: &Ui, id: Id) -> bool {
     ui.is_enabled() && ui.input(|input| input.has_accesskit_action_request(id, Action::Click))
 }
 
+/// While what `response` is of has the keyboard these arrows are its own. The other ones do not lead away from
+/// it either, and are the page's.
+pub(crate) fn keep_arrows(ui: &Ui, response: &Response, own: Arrows) {
+    if !response.has_focus() || own == Arrows::default() {
+        return;
+    }
+    let arrows = |across, down| EventFilter {
+        horizontal_arrows: across,
+        vertical_arrows: down,
+        ..EventFilter::default()
+    };
+    ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, arrows(true, true)));
+    keeps::keep_all(ui.ctx(), arrows(own.across, own.down));
+}
+
 /// Puts what `reach` says into egui as the widget `id`.
 pub(crate) fn touch(ui: &Ui, reach: &Reach<'_>, id: Id) -> Response {
     let is_pressed = reach.is_clickable || !reach.look.menu.is_empty();
@@ -185,14 +204,7 @@ pub(crate) fn touch(ui: &Ui, reach: &Reach<'_>, id: Id) -> Response {
     } else {
         ui.interact(place, id, sense & Sense::FOCUSABLE)
     };
-    if response.has_focus() && reach.takes_arrows {
-        let all = EventFilter {
-            horizontal_arrows: true,
-            vertical_arrows: true,
-            ..EventFilter::default()
-        };
-        keeps::focused(ui, id, all);
-    }
+    keep_arrows(ui, &response, reach.arrows);
     if reach.takes_wheel {
         ui.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);
     }

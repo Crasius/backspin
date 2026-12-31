@@ -25,7 +25,8 @@ pub(super) fn open(editor: &mut Editor, clip: OpenClip, copy: Option<RemoteClip>
     let now = editor.env.clock.wall_now();
     let mut session =
         Session::new((entry, title, place), [previous, next], now, editor.env.utc_offset_minutes);
-    session.course = if plays { Course::PlayWhenReady } else { Course::Plays };
+    session.course =
+        if plays { Course::PlayWhenReady(editor.player.take_over()) } else { Course::Plays };
     if let Some(draft) = editor.drafts.get(&session.entry.id) {
         session.restore(*draft);
     }

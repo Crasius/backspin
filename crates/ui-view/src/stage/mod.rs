@@ -612,7 +612,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
 
     fn steers(&mut self, key: &str, own: &Played, to: Steer) {
         let whose = self.whose(key, own);
-        if let Some(players) = self.painter.players.as_mut().filter(|_| whose.is_live) {
+        if let Some(players) = self.players_of_now() {
             players.steer(whose, to);
         }
     }

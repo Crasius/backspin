@@ -11,7 +11,7 @@ use crate::geometry::Rect;
 use crate::id::Id;
 use crate::look::{self, LEAST_WORDS};
 use crate::plain::Parts;
-use crate::stage::{Color, Is, Measured, Paint, Piece, Reach, Role, Said, Stage, Words};
+use crate::stage::{Arrows, Color, Is, Measured, Paint, Piece, Reach, Role, Said, Stage, Words};
 use crate::view::View;
 
 /// Each stands in a line of words as wide as it is.
@@ -235,7 +235,7 @@ fn links<'d, S: Stage<'d>>(
             // One that goes on in the next line is one link for the keyboard.
             is_stop: run.is_link() && before != Some(*at),
             takes_wheel: false,
-            takes_arrows: false,
+            arrows: Arrows::default(),
             is: Is::Link,
             name: Cow::Borrowed(&run.text),
         };

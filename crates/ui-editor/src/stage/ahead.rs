@@ -31,7 +31,7 @@ pub(super) fn strip(editor: &mut Editor) {
 /// then.
 fn strip_to(done: &Sender<Done>) -> impl FnOnce(Made) + Send + use<> {
     let done = done.clone();
-    move |(key, result)| drop(done.send(Done::Strip { key, result }))
+    move |made| drop(done.send(Done::Strip(made)))
 }
 
 /// The strips of the open clip's neighbours, and the first frames of those on this PC.

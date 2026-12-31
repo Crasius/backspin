@@ -23,7 +23,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::beside::Followers;
 use super::frames::Frames;
-use super::rest::Rest;
+use super::rest::{self, Rest};
 use super::turn::{Glance, Marks, News, Word};
 use super::{Env, beside, transport, turn};
 use crate::audio::gain;
@@ -87,7 +87,7 @@ pub(super) struct Core {
     pub(super) clip_number: u64,
     /// Whether the decoder and the pictures are there (`super::rest`).
     pub(super) rest: Rest,
-    /// Whose turn it is with the decoder.
+    /// The place for its decoder.
     pub(super) share: Share,
     /// How often the device was lost since a picture showed.
     pub(super) losses: u32,
@@ -138,9 +138,12 @@ impl Core {
     }
 
     /// Opens `clip` in place of the current one ([`ClipSource`]). The decode thread does every read, so
-    /// a source that waits for its bytes holds nobody else; `wake` hears when it has a result.
+    /// a source that waits for its bytes holds nobody else; `wake` hears when it has a result. While another
+    /// player has the place for a decoder it opens without a picture.
     pub(super) fn open(&mut self, clip: ClipSource, wake: Wake) {
         self.close();
+        self.share = self.share.for_clip(Arc::clone(&wake));
+        self.share.takes_if_free();
         let env = &self.env;
         let gpu = (self.gpu.clone(), self.share.clone());
         let spawned = DecodeThread::spawn(clip, env.sound, gpu, Arc::clone(&env.clock), wake);
@@ -148,10 +151,11 @@ impl Core {
             Ok(decode) => {
                 self.decode = Some(decode);
                 self.state = PlayerState::Loading;
+                rest::follow(self);
             }
             Err(error) => {
                 tracing::warn!(%error, "player: no decode thread");
-                self.state = PlayerState::Failed(FailReason::Decoder);
+                rest::fail(self, FailReason::Decoder);
             }
         }
     }
@@ -393,13 +397,22 @@ impl Core {
 
     /// A frame of the interface begins: it hears again of what changes from now on.
     pub(super) fn look(&mut self) {
+        rest::follow(self);
         let over = self.shown().map(|shown| shown.at);
         self.news.look((Glance::of(self), self.position()), turn::head(self), over);
     }
 
-    /// Has the interface hear of these `marks` while playing, or of every picture.
-    pub(super) fn watch(&mut self, marks: Option<Marks>) {
+    /// Has the interface hear of these `marks` while playing, or of every picture. Whether that is sooner than
+    /// whoever moves the player on knows of.
+    pub(super) fn watch(&mut self, marks: Option<Marks>) -> bool {
+        if self.news.marks == marks {
+            return false;
+        }
+        let before = turn::next_turn(self);
         self.news.watch(marks);
+        let next = turn::next_turn(self);
+        next.is_some_and(|next| before.is_none_or(|before| next < before))
+            || self.news.is_new(Glance::of(self))
     }
 
     /// Has a forward play end at `at`, as at the clip's end; none lets it play to that.

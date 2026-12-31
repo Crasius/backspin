@@ -249,12 +249,17 @@ impl Lives {
         Some(own.seen(now, self.is_still)[0])
     }
 
-    /// The same for a hand that presses nothing ([`super::Gesture::is_press`]): it stops a player and
-    /// starts none.
+    /// The same for a hand that presses nothing ([`super::Gesture::is_press`]): it stops a player and starts
+    /// none, and takes one to a time only in passing ([`Steer::Pass`]). It steps through no pictures: how far
+    /// that goes is known only of an open clip.
     pub fn does_in_passing(&mut self, effect: &Effect, now: f64) -> Option<Heard> {
         let is_player = |key: &str| self.players().any(|(own, _)| own == key);
         match effect {
-            Effect::Play(key, true) if is_player(key) => None,
+            Effect::Play(key, true) | Effect::Step(key, _) if is_player(key) => None,
+            Effect::Set(key, to) if is_player(key) => {
+                self.steer(key, Steer::Pass(*to), now);
+                None
+            }
             Effect::Flip(key) if is_player(key) => {
                 self.does(&Effect::Play(key.clone(), false), now)
             }
@@ -617,6 +622,17 @@ mod tests {
         assert!(!plays(&lives));
         let told = lives.does_in_passing(&Effect::Flip("open".into()), 1.0);
         assert_eq!(told, Some((1, Value::Bool(true))), "what plays nothing goes on as before");
+    }
+
+    /// Regression: a time under a pointer that rested opened a clip and took the player from another one.
+    #[test]
+    fn a_pointer_in_passing_takes_a_player_to_a_time_only_in_passing() {
+        let mut lives = Lives::default();
+        lives.follow(&[player("left", 1)], 0.0);
+        lives.stands("left", PlayerNow::default());
+        lives.does_in_passing(&Effect::Set("left".into(), 4.0), 1.0);
+        lives.does_in_passing(&Effect::Step("left".into(), 1), 1.0);
+        assert_eq!(lives.orders(), [("left".to_owned(), Steer::Pass(4.0))]);
     }
 
     /// Regression: of two players a click began, the one the view named last played, whichever the click

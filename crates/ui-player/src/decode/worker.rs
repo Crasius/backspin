@@ -192,10 +192,12 @@ impl Worker {
                 }
                 Ok(Command::Play { generation, from, sound }) => {
                     progress.restart();
-                    self.video.play(generation, from);
-                    // Named before the sound's, so a clip of two files fetches both at once
-                    // (`bsp_media::ByteSource::will_read`).
-                    self.file.will_read(self.video.track(), self.video.next_sample());
+                    if let Some(from) = from {
+                        self.video.play(generation, from);
+                        // Named before the sound's, so a clip of two files fetches both at once
+                        // (`bsp_media::ByteSource::will_read`).
+                        self.file.will_read(self.video.track(), self.video.next_sample());
+                    }
                     if let (Some(part), Some(sound)) = (&mut self.sound, sound) {
                         part.play(&self.file, sound.at, sound.epoch);
                     }

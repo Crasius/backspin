@@ -117,7 +117,7 @@ pub use rate::{Rate, Speed};
 #[cfg(feature = "test-support")]
 pub use render::Samples;
 pub use render::{Colour, Picture, SLIVER, contain, fit};
-pub use share::OneDecoder;
+pub use share::{OneDecoder, Turn};
 pub use state::{
     AudioTrack, ByteTimes, ClipInfo, FailReason, Listening, PlayerState, Shown, TrackInfo,
 };

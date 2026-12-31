@@ -59,8 +59,8 @@ pub use paint::surface::{Along, Filled, Form, Frame, Group, Rgba, Surface};
 pub use plain::plain;
 pub use probe::{Drawn, Forced, Line, Probe, applies};
 pub use stage::{
-    Color, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled, Slide, Stage,
-    Touch, Words,
+    Arrows, Color, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled, Slide,
+    Stage, Touch, Words,
 };
 pub use view::{
     Lane, View, child_id, children, gap, id_of, is_control, root_id, sheet_parts, takes_click,

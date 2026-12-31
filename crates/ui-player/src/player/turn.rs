@@ -64,8 +64,8 @@ pub struct Marks {
     pub every: TimeSpan,
     /// or one of these, in order.
     pub at: Vec<TimeSpan>,
-    /// What follows the playhead: whenever it passes another multiple of this.
-    pub head: TimeSpan,
+    /// What follows the playhead: whenever it passes another multiple of this. None while nothing does.
+    pub head: Option<TimeSpan>,
     /// What lies over the picture: with the first picture from one of these on, in order.
     pub over: Vec<TimeSpan>,
     /// Those of them with which the page draws: something comes there or goes.
@@ -84,9 +84,16 @@ impl Marks {
             let step = step.as_hns().max(1);
             TimeSpan::from_hns((at.as_hns() / step + 1).saturating_mul(step))
         };
-        let own = self.at.get(self.at.partition_point(|mark| *mark <= at));
-        let next = multiple(self.every).min(multiple(self.head));
-        own.map_or(next, |own| next.min(*own))
+        let own = self.at.get(self.at.partition_point(|mark| *mark <= at)).copied();
+        let all = own.into_iter().chain(self.head.map(multiple));
+        all.fold(multiple(self.every), TimeSpan::min)
+    }
+
+    /// When the player is moved on after `at`, where its next picture comes at `picture`: one that comes within
+    /// a step of the playhead brings the mark along. Without a playhead the page waits for no picture.
+    fn due(&self, at: TimeSpan, picture: TimeSpan) -> TimeSpan {
+        let next = self.next(at);
+        if picture > next + self.head.unwrap_or(TimeSpan::ZERO) { next } else { picture }
     }
 }
 
@@ -166,9 +173,14 @@ impl News {
         (self.head, self.film) = (head.or(self.head), next);
     }
 
+    /// Whether `now` is new to it, and it was not told of anything yet.
+    pub(super) fn is_new(&self, now: Glance) -> bool {
+        !self.is_told && now != self.seen
+    }
+
     /// Whether it has to be told of `now`.
     pub(super) fn tell(&mut self, now: Glance) -> bool {
-        let is_news = !self.is_told && now != self.seen;
+        let is_news = self.is_new(now);
         self.is_told |= is_news;
         is_news
     }
@@ -192,7 +204,8 @@ impl Glance {
 
 /// Where the playhead of a clip that plays stands, in steps.
 pub(super) fn head(core: &Core) -> Option<i64> {
-    marks(core).map(|marks| steps(core.position(), marks.head))
+    let step = marks(core)?.head?;
+    Some(steps(core.position(), step))
 }
 
 /// The marks of a clip that plays.
@@ -232,11 +245,11 @@ fn next_over(core: &Core) -> Option<TimeSpan> {
 /// Whether the playhead is drawn before it moves a step further anyway: with a film's next picture, or with a
 /// layer that changes with the clip's (module doc).
 fn goes_along(core: &Core) -> bool {
-    let Some(marks) = marks(core) else { return false };
+    let Some(step) = marks(core).and_then(|marks| marks.head) else { return false };
     let at = core.position();
     core.news.film.into_iter().chain(next_over(core)).any(|next| {
         let latest = next + LATE;
-        at < latest && steps(at, marks.head) == steps(latest, marks.head)
+        at < latest && steps(at, step) == steps(latest, step)
     })
 }
 
@@ -247,6 +260,7 @@ fn steps(at: TimeSpan, step: TimeSpan) -> i64 {
 
 /// Takes what the decode thread sent and moves the clock on.
 pub(super) fn turn(core: &mut Core) -> Turn {
+    rest::follow(core);
     if let Some(decode) = &core.decode {
         // From here on a played frame rings, until one waits in the queue again (below): none is
         // sent between the last look into the channel and the sleep that follows this turn.
@@ -296,7 +310,7 @@ fn rest_scrub(core: &mut Core) {
 }
 
 /// How long nothing changes by itself; none for as long as nobody asks.
-fn next_turn(core: &Core) -> Option<Duration> {
+pub(super) fn next_turn(core: &Core) -> Option<Duration> {
     let left = |at| span_to_duration(at - core.env.clock.now()).max(MIN_INTERVAL);
     core.tries_at.map(left).into_iter().chain(next_change(core)).min()
 }
@@ -320,9 +334,8 @@ fn next_change(core: &Core) -> Option<Duration> {
     let upcoming = core.frames.upcoming().unwrap_or(end).min(end);
     let due = match marks(core) {
         _ if core.is_unseen => end,
-        // A picture that comes within a step of the playhead brings the mark along.
-        Some(marks) if upcoming > marks.next(position) + marks.head => marks.next(position),
-        _ => upcoming,
+        Some(marks) => marks.due(position, upcoming),
+        None => upcoming,
     };
     Some(repaint_after(Some(due), position, pace, Duration::MAX))
 }

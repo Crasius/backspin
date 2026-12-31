@@ -17,6 +17,7 @@ use backspin_contract::clip;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
 use bsp_model::ids::ClipId;
+use bsp_model::time::TimeSpan;
 use ui_view::{Added, Painter, Places};
 
 use super::Mode;
@@ -80,6 +81,10 @@ pub(super) struct Adds {
     pub panel: Option<Name>,
     /// The parts of the clip's details.
     pub details: super::viewer::Parts,
+    /// A view goes with the time of the page's player ([`super::steered`]).
+    pub is_followed: bool,
+    /// Where the user holds that player's playhead in a view.
+    pub held_at: Option<TimeSpan>,
 }
 
 /// Where add-ons add something beside or under an open clip.

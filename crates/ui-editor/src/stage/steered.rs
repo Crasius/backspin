@@ -1,0 +1,161 @@
+//! The page's own player for the views of add-ons on it ([`Steered`]).
+//!
+//! In a view on the page, the player of the open clip is this page's: there is no second one of it. It goes
+//! where the views take it as it goes with the page's own controls, through the same intents
+//! ([`super::act`]), once the page is drawn. Until then the views have what the frame began with, and what
+//! they had it do.
+//!
+//! - **What a view says at its making** (a start, a part, the tracks) is not for this player: the clip, its
+//!   kept part and its sound are the user's here.
+//! - **Its picture** stands on the page already. A view that shows it once more has the clip's still.
+//! - **The players of other clips** are those of whoever draws the page.
+
+use backspin_contract::clip;
+use backspin_contract::view::{PlayerNow, Steer};
+use bsp_model::time::TimeSpan;
+use egui::{CornerRadius, Id, Rect, Ui};
+use ui_player::{Listening, PlayerState, Speed};
+use ui_view::{Film, Level, Players, Strip, Whose};
+
+use super::act::Intent;
+use super::{Editor, Tick};
+use crate::logic::keys::Command;
+use crate::strips::StripKey;
+
+/// The players of the views on the page in one frame (module doc).
+pub(super) struct Steered<'a> {
+    clip: Option<clip::ClipId>,
+    now: PlayerNow,
+    level: Level,
+    strip: Strip,
+    orders: Vec<Steer>,
+    heard: Option<Level>,
+    /// A view goes with its time.
+    is_followed: bool,
+    others: Option<&'a mut dyn Players>,
+}
+
+impl<'a> Steered<'a> {
+    pub(super) fn of(editor: &mut Editor, tick: Tick, others: Option<&'a mut dyn Players>) -> Self {
+        let Listening { volume, muted } = editor.player.listening();
+        let session = editor.session.as_ref();
+        let key = session.map(|session| StripKey::of(&session.entry, editor.strip_height));
+        let strip = key.and_then(|key| editor.strips.drawn(&key, (tick.pass, tick.now)));
+        let strip = strip.map(|own| Strip { cells: own.cells.clone(), aspect: own.aspect });
+        let player = &editor.player;
+        let now = PlayerNow {
+            at: player.position().as_secs_f64(),
+            is_playing: player.state() == PlayerState::Playing,
+            is_at_rest: player.is_at_rest(),
+            jumps: player.jumps(),
+            speed: player.speed().times(),
+        };
+        Self {
+            clip: session.map(|session| clip::ClipId(session.entry.id.as_u128())),
+            now,
+            level: Level { volume, is_muted: muted },
+            strip: strip.unwrap_or_default(),
+            orders: Vec::new(),
+            heard: None,
+            is_followed: false,
+            others,
+        }
+    }
+
+    fn is_own(&self, clip: clip::ClipId) -> bool {
+        self.clip == Some(clip)
+    }
+
+    /// The page is drawn: what the views had its player do becomes its intents.
+    pub(super) fn done(self, editor: &mut Editor) {
+        let mut held_at = None;
+        for order in self.orders {
+            let intent = match order {
+                Steer::PlayOrPause => Intent::Command(Command::TogglePlay),
+                Steer::Play(is_on) => {
+                    if is_on == (editor.player.state() == PlayerState::Playing) {
+                        continue;
+                    }
+                    Intent::Command(Command::TogglePlay)
+                }
+                Steer::GoTo(at) => Intent::Seek(TimeSpan::from_secs_f64(at)),
+                Steer::Drag(at) => {
+                    held_at = Some(TimeSpan::from_secs_f64(at));
+                    continue;
+                }
+                Steer::Step(pictures) => Intent::Command(Command::Step(pictures.into())),
+                Steer::Speed(speed) => Intent::Speed(Speed::of(speed)),
+                Steer::Bring(_) => continue,
+            };
+            editor.intents.push(intent);
+        }
+        // A hand that rests lets the exact picture come.
+        if let Some(at) = held_at.filter(|_| held_at != editor.adds.held_at) {
+            editor.intents.push(Intent::Scrub(at));
+        }
+        editor.adds.held_at = held_at;
+        editor.adds.is_followed = self.is_followed;
+        if let Some(Level { volume, is_muted }) = self.heard {
+            editor.intents.push(Intent::Listen(Listening { volume, muted: is_muted }));
+        }
+    }
+}
+
+impl Players for Steered<'_> {
+    fn now(&mut self, whose: Whose<'_>) -> PlayerNow {
+        if self.is_own(whose.own.clip) {
+            self.is_followed = true;
+            return self.now;
+        }
+        let at = whose.own.at.secs();
+        let stands = PlayerNow { at, ..PlayerNow::default() };
+        self.others.as_mut().map_or(stands, |players| players.now(whose))
+    }
+
+    fn steer(&mut self, whose: Whose<'_>, to: Steer) {
+        if !self.is_own(whose.own.clip) {
+            if let Some(players) = &mut self.others {
+                players.steer(whose, to);
+            }
+            return;
+        }
+        match to {
+            Steer::PlayOrPause => self.now.is_playing = !self.now.is_playing,
+            Steer::Play(is_on) => self.now.is_playing = is_on,
+            Steer::Speed(speed) => self.now.speed = speed,
+            Steer::GoTo(at) | Steer::Drag(at) => {
+                (self.now.at, self.now.is_at_rest) = (at, false);
+                self.now.jumps = self.now.jumps.wrapping_add(1);
+            }
+            Steer::Step(_) => self.now.is_at_rest = false,
+            Steer::Bring(_) => return,
+        }
+        self.orders.push(to);
+    }
+
+    fn film(&mut self, ui: &mut Ui, whose: Whose<'_>, rect: Rect, corners: CornerRadius) -> Film {
+        let others = self.others.as_mut().filter(|_| self.clip != Some(whose.own.clip));
+        others.map_or(Film::Still(None), |players| players.film(ui, whose, rect, corners))
+    }
+
+    fn strip(&mut self, clip: clip::ClipId) -> Strip {
+        if self.is_own(clip) {
+            return self.strip.clone();
+        }
+        self.others.as_mut().map(|players| players.strip(clip)).unwrap_or_default()
+    }
+
+    fn level(&self) -> Level {
+        self.heard.unwrap_or(self.level)
+    }
+
+    fn set_level(&mut self, level: Level) {
+        self.heard = Some(level);
+    }
+
+    fn drawn(&mut self, view: Id) {
+        if let Some(players) = &mut self.others {
+            players.drawn(view);
+        }
+    }
+}

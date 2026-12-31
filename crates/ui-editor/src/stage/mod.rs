@@ -40,7 +40,7 @@
 //!   the input overlay. [`remote`]: a clip played from its copy. [`on_copy`]: Trim's saves of such
 //!   a clip, which the app makes. [`presets`]: the Export list of both pages and full screen.
 //!   [`adds`]: what add-ons add to the clip, with [`lanes`] under the filmstrip and [`details`]
-//!   under its preview.
+//!   under its preview. [`steered`]: the page's player in their views.
 
 mod act;
 mod adds;
@@ -68,6 +68,7 @@ mod receive;
 mod remote;
 mod session;
 mod shell;
+mod steered;
 mod strip;
 mod trim;
 mod video;
@@ -112,6 +113,7 @@ use receive::Saving;
 pub use remote::{Buffered, Fare, Opened, Opener, RemoteClip, RemoteStream, open_on_thread};
 use session::{Course, Session};
 pub use shell::{EditorAction, EditorEnv, Neighbour, OpenClip};
+use steered::Steered;
 pub use viewer::CopyLine;
 
 /// One frame of the stage.
@@ -424,6 +426,9 @@ impl Editor {
             act::bounds(self, tick.now);
             self.settle_aside(&here);
             let at_host = painter.as_ref().map(|painter| painter.places);
+            let others = painter.as_mut().and_then(|painter| painter.players.take());
+            let mut steered = Steered::of(self, tick, others);
+            let mut painter = painter.as_mut().map(|own| own.borrowed().with_players(&mut steered));
             // What add-ons have in the page is laid out and takes its keys first, then their parts of
             // the details, then the app its own.
             let laid = self.lay_out(ui, (&places, lanes), tick, (&here, painter.as_mut()));
@@ -435,6 +440,7 @@ impl Editor {
             self.on_stage(tick, (&here, painter), |stage| {
                 frame::draw(ui, stage, (&mut places, lanes), &laid);
             });
+            steered.done(self);
             if let Some(session) = self.session.as_mut().filter(|_| !places.strip.is_positive()) {
                 act::drag_back(session, &mut self.player, self.mode);
             }

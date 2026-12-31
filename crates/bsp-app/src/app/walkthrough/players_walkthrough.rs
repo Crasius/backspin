@@ -10,7 +10,7 @@ use bsp_model::ids;
 use bsp_model::settings::Theme;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use egui::accesskit::Role;
-use egui::Key;
+use egui::{Key, PointerButton};
 use egui_kittest::kittest::Queryable;
 use ui_library::Action;
 use ui_player::{Player, PlayerState};
@@ -20,7 +20,7 @@ use ui_theme::theme::activate;
 use super::addon_stage_walkthrough::opens;
 use super::clips::NOW_MS;
 use super::host_walkthrough::{click, words};
-use super::viewer_walkthrough::viewer_shown;
+use super::viewer_walkthrough::{open_viewer, viewer_shown};
 use super::{Clip, Stage, World};
 use crate::app::App;
 use crate::app::actions::run_library_actions;
@@ -70,6 +70,21 @@ fn shown(name: &str, page: Node) -> (Stage, FakeHost, Arc<ManualClock>) {
     let mut started = started(name, "matches/matches", page);
     click(&mut started.0, Role::Tab, "Match history");
     started
+}
+
+/// Clip 1 in the clip viewer, and beside it a view with parts of a player of clip `id`.
+fn beside_the_viewer(name: &str, id: u128) -> Stage {
+    let parts = [PlayerPart::Strip, PlayerPart::Controls].map(|own| part("own", id, own));
+    let lives = vec![played("own", id, Played::default())];
+    let panel = page(Kind::Column, parts.to_vec(), lives);
+    let (mut stage, ..) = started(name, "matches/panel", panel);
+    open_viewer(&mut stage, 1);
+    click(&mut stage, Role::Tab, "Match");
+    stage
+}
+
+fn viewers_film(app: &App) -> &Player {
+    app.stage.editor().player()
 }
 
 fn film(app: &App) -> &Player {
@@ -224,6 +239,37 @@ fn how_loud_is_the_same_as_in_the_clip_viewer() {
     click(&mut stage, Role::Button, "Mute");
     assert!(stage.harness.state().stage.editor().playback().muted);
     assert!(stage.harness.query_by_role_and_label(Role::Button, "Unmute").is_some());
+}
+
+#[test]
+fn beside_the_open_clip_a_view_steers_the_viewers_own_player() {
+    let mut stage = beside_the_viewer("players-viewer", 1);
+    // The viewer has a row of its own to the left.
+    let rows = stage.harness.get_all_by_role_and_label(Role::Slider, "Position in the clip");
+    let rows = rows.map(|row| row.rect().center());
+    let row = rows.max_by(|one, other| one.x.total_cmp(&other.x)).expect("the view's");
+    stage.click_at(row, PointerButton::Primary);
+    stage.settle();
+    let at = viewers_film(stage.harness.state()).position();
+    let middle = TimeSpan::from_millis(1400)..=TimeSpan::from_millis(1600);
+    assert!(middle.contains(&at), "{at:?}");
+    play(&mut stage, 0);
+    stage.until("the viewer to play", |app| viewers_film(app).state() == PlayerState::Playing);
+    assert_eq!(open(&stage), None, "there is no second player of the clip");
+    for name in ["Pause", "Pause (Space)"] {
+        assert!(stage.harness.query_by_role_and_label(Role::Button, name).is_some(), "{name}");
+    }
+}
+
+#[test]
+fn another_clip_that_plays_beside_the_open_one_pauses_that() {
+    let mut stage = beside_the_viewer("players-beside", 2);
+    stage.harness.key_press(Key::Space);
+    stage.until("the viewer to play", |app| viewers_film(app).state() == PlayerState::Playing);
+    play(&mut stage, 0);
+    stage.until("the other clip to play", runs);
+    assert_eq!(open(&stage), Some(ids::ClipId::from_u128(2)));
+    assert_eq!(viewers_film(stage.harness.state()).state(), PlayerState::Ready);
 }
 
 /// The players in a view, dark and light (`BSP_SHOTS`).

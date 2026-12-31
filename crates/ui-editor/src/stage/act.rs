@@ -67,6 +67,8 @@ pub(super) enum Intent {
     PlayNext,
     /// A click on the strip, the frame there; or on a moment, the frame of its landing.
     Seek(TimeSpan),
+    /// A drag through the clip in a view of an add-on ([`super::steered`]).
+    Scrub(TimeSpan),
     /// A press on the strip took `Grab` at the time under the pointer, so far from it, while the
     /// strip stood there across the window.
     Grab(Grab, TimeSpan, f32, Rangef),
@@ -504,6 +506,7 @@ fn points(editor: &mut Editor, intent: &Intent) {
     let grid = session.grid;
     match intent {
         Intent::Seek(at) => editor.player.seek(playing.within(grid.snap(*at))),
+        Intent::Scrub(at) => editor.player.scrub(playing.within(grid.snap(*at))),
         Intent::Grab(grab, at, offset, across) => {
             if *grab != Grab::Scrub && editor.mode == Mode::Viewer {
                 editor.player.pause();

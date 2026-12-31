@@ -7,6 +7,7 @@
 //!   screen, beside a clip of another aspect, when the ambient fill takes the next cell of the strip.
 //! - **A layer over the video** (an add-on's, `super::overlay`) goes with the picture: the page is drawn
 //!   with every one.
+//! - **A view of an add-on** that goes with the player's time (`super::steered`) does too.
 //! - **A clip read from far away** is looked after ten times a second (`super::remote`): the play has to
 //!   stop before its bytes run out.
 
@@ -59,7 +60,8 @@ impl Playhead {
 
 /// Tells the player when the page wants to draw.
 pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
-    let marks = editor.session.as_ref().filter(|_| !overlay::stands_over(editor)).map(|session| {
+    let is_followed = editor.adds.is_followed || overlay::stands_over(editor);
+    let marks = editor.session.as_ref().filter(|_| !is_followed).map(|session| {
         let is_full = editor.fullscreen.is_on;
         // Full screen has the line at its foot when the strip is hidden.
         let line = if is_full { places.picture } else { places.strip };

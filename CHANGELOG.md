@@ -8,9 +8,16 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Exports and re-encodes are about twice as fast.** On a PC with an RTX 5090, 24 seconds in 1440p for YouTube are ready in 6 seconds, and with your keys and mouse in the picture in 9. In 0.7.3 it took 11 and 22. With several clips in a row, the next one starts right away.
 - **A big library feels like a small one.** With 20,000 clips the wall scrolls as smoothly as with 100, and Backspin comes to rest much sooner after its start.
 - **Big clips use your whole line** when they upload or download. Your speed limit in the settings still counts.
-- **Moving clips to another storage takes a fraction of the time.** Many clips go at once and use your whole line, straight from one storage to the other without filling your drive. The page shows the clips on their way, how fast it goes and how long it still takes, and the move goes on when you close Backspin.
+- **Moving clips to another storage takes a fraction of the time.** Many clips go at once and use your whole line, straight from one storage to the other without filling your drive. The page shows the clips on their way, how fast it goes and how long it still takes, and the move goes on when you close Backspin. "Move clips…" is on the page of every storage now, and it also takes your clips to this PC or into a folder.
+- **Your clips come back on a new PC.** Sign in to Backspin Cloud, and the clips it keeps are in your library again. For your own S3 storage, click "Add to library" on its page.
+- **Your storage keeps all of a clip.** Its title, tags, picture, mouse movements and key presses go along, also when you change them later. "Remove input data" removes them there too.
+- **See how far your uploads are.** The page of every storage shows how many clips wait, how far the uploads are and how long they still take.
+- **Backspin Cloud uploads by your rules.** Several clips go at once. You set a speed limit, the upload hours and whether it uploads on a metered connection, and "Test speed" measures your line.
+- **Delete clips together with their copies.** The question before a delete names each storage that has a copy, and you choose there whether the copies go too. This works for one clip and for many.
 - **An upload no longer replaces another clip.** On your own S3 storage every new clip gets a short code in its file name, for example `Ace (x3f9a0c41d27be865).mp4`. Backspin itself does not show it. On a network share a taken name gets a number: `Ace (2).mp4`.
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
+- **Backspin in Spanish.** The whole app, the setup and the add-ons speak Spanish too. Pick it in Settings, General. The translation comes from the community, and Settings, About names who made it.
+- **Backspin tests the codecs of your graphics card.** When one of them fails with your driver, Backspin records in the next one that works and tells you. "Test codecs" in the Codec list tests them again, for example after a driver update.
 - **Lay your own pictures over your clips,** such as a logo. Add a PNG or JPEG in the Overlay section beside a clip, drag it where you want it, and choose its size, its corners and when it shows. It stands in one list with the mouse and the keys, and "Save with overlay" puts it into the new video. Set it once for a game or for all games, in the clip with "Use for…" or in the settings. An upload does not take your pictures along yet.
 - **Counter-Strike 2 clips your clutches.** You are the last one alive in your team and win the round with a kill or a defuse: that round becomes a clip, from the moment you were alone to its end, called for example "Clutch 1v3". Like multi-kills, it is on as soon as you have installed the game's events in Settings, Games.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
@@ -25,6 +32,7 @@ What changed for players in each release of Backspin. The newest release is on t
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
 - When Backspin or your PC stops just after a clip was written, the clip is in your library after the next start.
 - A clip whose name starts with a dot no longer disappears from your library.
+- A clip you brought back to this PC stays on it.
 - Backspin closes right away, also when a storage does not answer.
 - When you cut a clip that an older version uploaded, the storage keeps the uncut one too. It goes when you delete the clip there.
 - Do several PCs keep their clips in the same storage? Update Backspin on all of them. On a network share 0.7.3 can still delete or replace the wrong clip, and in your own S3 storage one that was uploaded before the update. It also cannot bring back clips that 0.8.0 put on a network share.

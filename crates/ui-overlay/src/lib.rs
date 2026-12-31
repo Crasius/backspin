@@ -239,14 +239,7 @@ impl<B> Editing<B> {
         let canvas = &mut self.canvas;
         canvas.stage = canvas::Stage::Pieces(part);
         canvas.visit();
-        let fit = canvas.fit.unwrap_or(egui::Rect::ZERO);
-        let to = match (canvas.fit, canvas.room, canvas.at_fit.get(&part)) {
-            (Some(fit), Some(room), Some(&(board, unit))) => {
-                view::View::framing(fit, room, (board, unit * canvas::STEP_MARGIN), unit)
-            }
-            _ => view::View::FIT,
-        };
-        canvas.camera.go(to, None, fit, 0.0);
+        canvas.wants_framing = true;
     }
 
     /// Goes back to Layout at Fit; what changed stays.

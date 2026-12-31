@@ -55,7 +55,7 @@ const CHIP_PAD: f32 = 10.0;
 const MAP: Vec2 = vec2(160.0, 90.0);
 /// The room kept around the pieces when stepping in: one unit at Fit, and the room the zoom
 /// chip takes above them (ours).
-pub(crate) const STEP_MARGIN: f32 = 1.0;
+const STEP_MARGIN: f32 = 1.0;
 const ROOM_INSET: f32 = tokens::SPACE_XL;
 const ROOM_TOP: f32 = 52.0;
 /// The words of the zoom chip at Fit.
@@ -96,8 +96,8 @@ pub struct Canvas {
     /// The visible picture on the last frame, inside its insets: where stepping in frames
     /// the pieces.
     pub(crate) room: Option<Rect>,
-    /// The box of each layer of pieces on the picture at Fit on the last frame, and its unit there.
-    pub(crate) at_fit: HashMap<Part, (Rect, f32)>,
+    /// The stage of pieces is new: the view goes to them once they are there.
+    pub(crate) wants_framing: bool,
     zoom_text: Memo<u32>,
     /// The selected part's name tag, per part (`crate::part`).
     pub(crate) tags: HashMap<Part, Memo<u32>>,
@@ -124,6 +124,13 @@ impl Canvas {
     /// One more step in or out.
     pub(crate) fn visit(&mut self) {
         self.visits = self.visits.wrapping_add(1);
+    }
+
+    /// Goes to the pieces in `at_fit`, their box on the picture at `fit`, with a move.
+    fn frame_pieces(&mut self, fit: Rect, at_fit: Rect, unit: f32) {
+        let room = self.room.unwrap_or(fit);
+        let to = View::framing(fit, room, (at_fit, unit * STEP_MARGIN), unit);
+        self.camera.go(to, None, fit, 0.0);
     }
 
     /// Goes back to Fit with a move.
@@ -215,7 +222,7 @@ pub fn show<T: Target>(
     }
     zoom_and_pan(ui, ctx.edit, frame, (view, &ground_response));
     match ctx.edit.canvas.stage {
-        Stage::Layout | Stage::Background => picture_level(ui, ctx, frame, picture),
+        Stage::Layout | Stage::Background => picture_level(ui, ctx, picture),
         Stage::Pieces(part) => pieces_level(ui, ctx, part, (frame, picture), &ground_response),
     }
     if !matches!(ground, Ground::Video) {
@@ -262,7 +269,7 @@ fn zoom_and_pan<B>(
 }
 
 /// The parts at Layout (module doc, Stages).
-fn picture_level<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, frame: Frame, picture: Rect) {
+fn picture_level<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, picture: Rect) {
     if ctx.edit.selected.is_some() {
         safe_area(ui, picture);
     }
@@ -279,19 +286,6 @@ fn picture_level<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, frame: Frame, pic
         if steps_in && layers.get(part).is_some_and(|layer| layer.pieces().is_some()) {
             ctx.edit.step_in(part);
         }
-    }
-    // Where the pieces stand at Fit, for the next step in.
-    ctx.edit.canvas.at_fit.clear();
-    for layer in layers.of_pieces() {
-        let drawn = ctx.edit.drawn(layer.part);
-        let Some(rect) = drawn.rect else { continue };
-        let view = View::of_picture(frame.fit, picture);
-        let share = |at: Pos2| view.to_picture(frame.fit, at);
-        let (min, max) = (share(rect.min), share(rect.max));
-        let on_fit = |share: Vec2| frame.fit.min + share * frame.fit.size();
-        let boxed = Rect::from_min_max(on_fit(min), on_fit(max));
-        let units = f32::from(drawn.layout.height.max(1)) / f32::from(UNIT);
-        ctx.edit.canvas.at_fit.insert(layer.part, (boxed, boxed.height() / units));
     }
 }
 
@@ -339,6 +333,12 @@ fn pieces_level<T: Target>(
     let rect = rules::part_rect(place, extent, picture);
     if !drawn::paint_shown(ui, ctx, layer, (rect, picture)) {
         return;
+    }
+    if std::mem::take(&mut ctx.edit.canvas.wants_framing) {
+        let units = f32::from(ctx.edit.drawn(part).layout.height.max(1)) / f32::from(UNIT);
+        let at_fit = rules::part_rect(place, extent, frame.fit);
+        ctx.edit.canvas.frame_pieces(frame.fit, at_fit, at_fit.height() / units);
+        ui.ctx().request_repaint();
     }
     // A click beside the pieces lets the picked one go; it never leaves the stage.
     if ground.clicked() {

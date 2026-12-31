@@ -707,6 +707,19 @@ fn the_tabs_switch_the_stage_and_escape_goes_to_layout() {
     assert!(!is_open(&harness), "at Layout and Fit Escape leaves");
 }
 
+/// Regression: the keys that lie over no clip are not on the picture at Layout, and their stage then showed
+/// them as small as a clip does.
+#[test]
+fn the_keys_come_large_also_when_no_clip_shows_them() {
+    let scratch = Scratch::new("overlay-keys-off");
+    let mut harness = harness(&scratch, Settings::default(), AREA);
+    harness.run_settled();
+    open_editor(&mut harness);
+    assert!(harness.query_by_label(KEYBOARD).is_none(), "they are off");
+    step_in(&mut harness);
+    assert!(zoom(&harness) > 1.5, "the keys large: {}", zoom(&harness));
+}
+
 /// Inside the keys a click on the picture beside them lets the picked key go and stays in the keys.
 #[test]
 fn a_click_beside_the_keys_stays_in_the_keys() {

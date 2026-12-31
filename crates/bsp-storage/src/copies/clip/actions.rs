@@ -9,11 +9,11 @@
 //!   (`Sidecar::brought_back`: retention and the automatic upload leave it alone) and are its files
 //!   at the place deleted, and only while the video is still here once the mark is written: before it
 //!   the limits of this PC may take the video of a clip that a copy stands for. Where one of these cannot
-//!   be done (the copy is not checked, a file that lies beside the video there did not come, nothing may
-//!   be deleted there, the mark was not written), the video stays here, the copy and its entry stay,
-//!   and the job ends as done in part, which the app shows as a warning that says why. The entry
-//!   says "Move back" where the copy will go and "Bring back" where it stays. The user may stop it at any
-//!   moment before the copy goes: what is on its way ends, and the copy stays.
+//!   be done (the copy is not checked, a file that lies beside the video there did not come or was found
+//!   there since, nothing may be deleted there, the mark was not written), the video stays here, the copy
+//!   and its entry stay, and the job ends as done in part, which the app shows as a warning that says why.
+//!   The entry says "Move back" where the copy will go and "Bring back" where it stays. The user may stop it
+//!   at any moment before the copy goes: what is on its way ends, and the copy stays.
 //! - **Remove from this PC**, only with a checked copy the place still holds as it was copied
 //!   (`bsp_cloud::transfer::release_copy`). The video alone goes, the sidecar and the picture stay.
 //! - **Delete at the place**: the clip's public links end first, and nothing is deleted while one may
@@ -141,8 +141,15 @@ fn back_label(copy: &CloudCopy, may_go: bool) -> &'static str {
     if copy.verified && may_go { t!("clip.move_back") } else { t!("clip.bring_back") }
 }
 
+/// Whether `now` names a file beside the video that `copy` did not.
+fn has_more(now: &CloudCopy, copy: &CloudCopy) -> bool {
+    let mut named = now.beside.keys().chain(now.objects.beside.keys());
+    named.any(|extension| copy.stored(extension).is_none())
+}
+
 /// Deletes `copy` of the clip of `entry` on `line` (`crate::deletes`), as its sidecar names it now: a
-/// picture that was sent since goes with it, and the copy of another video stays. While the video is
+/// newer picture goes with it, and the copy of another video stays. So does one with a file more than
+/// `copy` had, which a look at the place found since: it may be the only one. While the video is
 /// here the entry says first, under the clip's lock, that it stands for nothing (module doc); it
 /// stands again when the place says that nothing of the copy was deleted. Without an answer the copy may be
 /// gone, so nobody trusts it any more. Why not, for the sentence of the caller.
@@ -153,7 +160,8 @@ fn delete_there(
 ) -> Result<Deleted, Kept> {
     let addon = site.place.addon();
     let changed = || Kept::from(text!("deletes.changed"));
-    let (stands, copy) = own_copy(entry, &addon, copy).ok().flatten().ok_or_else(changed)?;
+    let now = own_copy(entry, &addon, copy).ok().flatten();
+    let (stands, copy) = now.filter(|(_, now)| !has_more(now, copy)).ok_or_else(changed)?;
     let renew = |was: ClipCopy, now: ClipCopy| {
         let renewed = CopyPatch::Renew { was, now };
         patch_copy(&site.library, &entry.sidecar_path, entry.id, &renewed)
@@ -280,20 +288,24 @@ fn settle(
         }
         return Err(kept!("clip.not_brought_back", error = text!("clip.gone_again")));
     }
-    let came_to = if !proven {
-        Err(kept!("stays.not_proven"))
-    } else if let Some(why) = lacks {
-        Err(why)
+    let stays = if !proven {
+        Some(kept!("stays.not_proven"))
+    } else if lacks.is_some() {
+        lacks
     } else if !site.place.may_delete() {
-        Err(words.stays_no_delete().into())
+        Some(words.stays_no_delete().into())
     } else if let Some(why) = site.place.keeps(entry) {
-        Err(why.into())
-    } else if let Err(error) = marked {
-        Err(kept!("stays.not_marked", error = error.to_string()))
-    } else if stop.stopped() {
-        Err(kept!("stays.stopped"))
+        Some(why.into())
     } else {
-        delete_there(site, (entry, copy), line).map_err(|why| words.stays_refused(why))
+    // Said whatever else there is to say: without the mark this PC may take the video again.
+    let not_marked = marked.err().map(|error| kept!("stays.not_marked", error = error.to_string()));
+    let stays = match (stays, not_marked) {
+        (Some(why), Some(also)) => Some(kept!("stays.both", why, also)),
+        (why, also) => why.or(also),
+    };
+    let goes = || delete_there(site, (entry, copy), line).map_err(|why| words.stays_refused(why));
+    let came_to = stays.map_or_else(goes, Err);
+        stop.stopped().then(|| kept!("stays.stopped"))
     };
     let came_to = match came_to {
         Ok(came_to) => came_to,

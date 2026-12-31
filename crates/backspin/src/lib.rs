@@ -169,6 +169,25 @@ pub fn spawn(work: impl Future<Output = Result> + 'static) -> Task {
 }
 
 /// Work that [`spawn`] started. It goes on when this is dropped.
+///
+/// What a button of a dialog starts, and another button or the end of the dialog stops:
+///
+/// ```ignore
+/// #[derive(Default)]
+/// struct SendDialog {
+///     sending: State<Task>,
+/// }
+///
+/// impl SendDialog {
+///     fn send(&self) {
+///         self.sending.set(spawn(upload(self.clip.clone())).while_shown());
+///     }
+///
+///     fn stop(&self) {
+///         self.sending.get().stop();
+///     }
+/// }
+/// ```
 #[derive(Clone, Debug, Default)]
 pub struct Task(Option<u64>);
 
@@ -178,6 +197,16 @@ impl Task {
         if let Some(id) = self.0 {
             run::cancel(id);
         }
+    }
+
+    /// The same work, which ends by itself as soon as the dialog or the component whose handler
+    /// started it is not shown any more.
+    #[expect(clippy::return_self_not_must_use, reason = "it ends then whoever keeps this")]
+    pub fn while_shown(self) -> Self {
+        if self.0.is_some_and(|id| !run::ends_with_owner(id)) {
+            warn("`while_shown` was called outside of a component: the work goes on");
+        }
+        self
     }
 }
 
@@ -227,7 +256,7 @@ pub mod prelude {
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::{Sheet, Width};
-    pub use crate::time::{Day, TimeExt};
+    pub use crate::time::{Day, TimeExt, Weekday};
     pub use crate::view::{
         Alive, Area, Busy, CanDrop, Checked, Click, Clock, Condition, Dark, Disabled, DoubleClick,
         Drag, Dragged, DropOver, DropRefused, Empty, Flag, Focus, FocusSeen, FocusWithin, GameRuns,

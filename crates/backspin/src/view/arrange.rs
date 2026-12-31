@@ -30,6 +30,7 @@ use backspin_contract::view::{Arrange, Arranged, Guest, Icon, Kind, On};
 use super::alive::Alive as _;
 use super::controls::following;
 use super::{Children, IntoView, View};
+use crate::action;
 use crate::contract::group;
 use crate::group::Group;
 use crate::region::{Region, is_ours};
@@ -92,7 +93,7 @@ impl HoldsOthers for Others {}
 
 impl<K: HoldsOthers> View<K> {
     /// How those who stand here stand to each other: a way of [`Arrange`], or a method of the
-    /// add-on (module doc).
+    /// struct whose view this is (module doc).
     #[must_use]
     pub fn arrange<M>(mut self, how: impl Arranges<M> + 'static) -> Self {
         if self.may("arrange") {
@@ -255,7 +256,7 @@ fn key_of<'s>(step: &'s group::Step, addon: &str) -> Cow<'s, str> {
     if step.is_own { format!("{addon}/{}", step.key).into() } else { step.key.as_str().into() }
 }
 
-/// What [`View::arrange`] takes: a way of [`Arrange`], or a method of the add-on,
+/// What [`View::arrange`] takes: a way of [`Arrange`], or a method of the struct whose view this is,
 /// `fn two_columns(&self, parts: &Parts) -> View`.
 #[diagnostic::on_unimplemented(
     message = "this does not say how others stand to each other",
@@ -294,7 +295,10 @@ impl Arranges<Ready> for Arrange {
 impl<T: 'static, V: IntoView, F: Fn(&T, &Parts) -> V> Arranges<Own<T>> for F {
     fn said(&self, parts: &dyn Fn() -> Parts) -> Said {
         let parts = parts();
-        let this: Option<Rc<T>> = run::injected();
+        let this = action::this_of::<T>();
+        if this.is_none() {
+            run::failed(run::at_work(), &action::stranger::<T>());
+        }
         let view = this.map(|this| self(&this, &parts).into_view());
         let known = parts.iter().map(|own| own.0.name.clone()).collect();
         Said { how: Arrange::Below, known, view }

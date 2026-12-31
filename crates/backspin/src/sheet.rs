@@ -199,7 +199,7 @@ pub(crate) fn put_up<C: Component>(
     component: &Rc<C>,
     draw: impl Fn(&mut Vec<Handler>) -> Node + 'static,
 ) -> Owners {
-    let owners = Owners::of(Rc::clone(component) as _, None);
+    let owners = Owners::of(Rc::clone(component) as _);
     let draw: Draw = Rc::new(move |_, handlers| Content::View(draw(handlers)));
     run::open_sheet(id.to_owned(), Rc::new(OpenSheet { draw, owners: owners.clone() }));
     owners

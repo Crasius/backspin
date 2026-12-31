@@ -11,6 +11,7 @@ use backspin_contract::{Blob, decode, encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::seen::names::{OrSay, not_there};
 use super::{Op, Place, Subject, TestApp};
 use crate::clips::Fact;
 use crate::input::Input;
@@ -128,6 +129,17 @@ impl<T: Addon> TestApp<T> {
         self.tell(ToAddon::Changed(Changed::Settings));
     }
 
+    /// What the user set for one game alone, beside [`settings`](Self::settings) for all of them.
+    ///
+    /// ```ignore
+    /// app.settings_for("cs2", &Prefs { is_on: false, ..Prefs::default() });
+    /// ```
+    pub fn settings_for<S: Settings>(&mut self, game: &str, settings: &S) {
+        let settings = Blob(encode(settings));
+        self.library.settings.borrow_mut().insert(Some(game.to_owned()), settings);
+        self.tell(ToAddon::Changed(Changed::Settings));
+    }
+
     /// The user has entered this secret: `app.secret("webhook", "https://discord.com/api/x")`. An
     /// address in it has to be one the add-on may reach, as in the app.
     pub fn secret(&mut self, name: &str, value: &str) {
@@ -234,10 +246,12 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When there is none.
+    #[track_caller]
     pub fn titled(&self, title: &str) -> ClipId {
         let clips = self.library();
         let own = clips.iter().find(|clip| clip.title == title);
-        own.unwrap_or_else(|| panic!("no clip is called `{title}`")).id
+        let all = clips.iter().map(|own| own.title.clone());
+        own.or_say(|| not_there(&format!("no clip is called `{title}`"), all)).id
     }
 
     /// Something the add-on holds open ends by itself: an offer was fetched, the user stopped
@@ -245,9 +259,10 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When it holds nothing like that.
+    #[track_caller]
     pub fn ends(&mut self, which: impl Fn(&Op) -> bool) {
         let at = self.open.iter().position(|(_, op)| which(op));
-        let at = at.unwrap_or_else(|| panic!("nothing like that is open"));
+        let at = at.expect("nothing like that is open");
         let (ticket, _) = self.open.remove(at);
         self.tell(ToAddon::Done { ticket, result: Ok(Blob::default()) });
     }
@@ -275,6 +290,7 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// Where the add-on's clips go; `None` while it is not set up.
+    #[track_caller]
     pub fn storage(&mut self) -> Option<Storage> {
         match self.look(&Place::Storage, Subject::None) {
             Content::Storage(own) => Some(*own),

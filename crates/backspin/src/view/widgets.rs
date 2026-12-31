@@ -77,7 +77,8 @@ pub fn scroll(children: impl Children) -> View {
     parent(Kind::Scroll, children).grow()
 }
 
-/// A surface with padding.
+/// A surface with padding; rows of [`setting`] go straight into it: `card((setting(..), setting(..)))`.
+/// In a `column` they have a card of their own, and it would stand in this one.
 #[track_caller]
 pub fn card(children: impl Children) -> View {
     parent(Kind::Card, children)
@@ -98,7 +99,7 @@ pub fn section(title: impl Into<String>, children: impl Children) -> View {
 }
 
 /// A line of a settings page: its name on the left, the control on the right. `.hint(..)` says
-/// more below the name.
+/// more below the name. Rows under each other share one card.
 #[track_caller]
 pub fn setting(label: impl Into<String>, control: impl IntoView) -> View {
     parent(Kind::Setting { label: label.into() }, control)
@@ -256,7 +257,8 @@ pub fn skeleton() -> View {
     View::of(Kind::Skeleton)
 }
 
-/// Nothing here yet, and what to do about it.
+/// Nothing here yet, and what to do about it; `column(empty(..)).align(Align::Center)` puts it into the
+/// middle.
 #[track_caller]
 pub fn empty(icon: Icon, title: impl Into<String>, text: impl Into<String>) -> View {
     View::of(Kind::Empty { icon, title: title.into(), text: text.into() })

@@ -64,6 +64,20 @@ impl<T: 'static> State<T> {
         Self(Rc::new(Held { value: RefCell::new(value), readers: Readers::default() }))
     }
 
+    /// Its place among these values, for `segments` and `tabs`, whose value is the place of a choice:
+    ///
+    /// ```ignore
+    /// segments(["8 MB", "25 MB"], &self.limit.among([8, 25]))     // limit: State<u32>
+    /// ```
+    ///
+    /// None looks chosen while it is none of them.
+    pub fn among(&self, values: impl IntoIterator<Item = T>) -> Among<Self, T>
+    where
+        Self: Bind<T>,
+    {
+        Among::new(self, values)
+    }
+
     /// A copy of the value.
     pub fn get(&self) -> T
     where
@@ -157,6 +171,14 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> Saved<T> {
             };
             RefCell::new(saved)
         })
+    }
+
+    /// Its place among these values, as [`State::among`].
+    pub fn among(&self, values: impl IntoIterator<Item = T>) -> Among<Self, T>
+    where
+        Self: Bind<T>,
+    {
+        Among::new(self, values)
     }
 
     pub fn get(&self) -> T
@@ -333,6 +355,36 @@ pub trait Bind<V>: Clone + 'static {
     #[doc(hidden)]
     fn live(&self) -> Option<String> {
         None
+    }
+}
+
+/// See [`State::among`].
+pub struct Among<B, V> {
+    own: B,
+    values: Rc<[V]>,
+}
+
+impl<B: Bind<V>, V> Among<B, V> {
+    pub(crate) fn new(own: &B, values: impl IntoIterator<Item = V>) -> Self {
+        Self { own: own.clone(), values: values.into_iter().collect() }
+    }
+}
+
+impl<B: Clone, V> Clone for Among<B, V> {
+    fn clone(&self) -> Self {
+        Self { own: self.own.clone(), values: Rc::clone(&self.values) }
+    }
+}
+
+impl<B: Bind<V>, V: Clone + PartialEq + 'static> Bind<usize> for Among<B, V> {
+    fn bound(&self) -> usize {
+        let now = self.own.bound();
+        self.values.iter().position(|own| *own == now).unwrap_or(usize::MAX)
+    }
+    fn put(&self, at: usize) {
+        if let Some(value) = self.values.get(at) {
+            self.own.put(value.clone());
+        }
     }
 }
 

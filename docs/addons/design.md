@@ -161,6 +161,8 @@ One of these lines answers, never two: a click with the middle button runs `play
 
 Enter and Space click what has the keyboard, unless it has a line of its own for the key. A key is heard once, by the innermost that has it.
 
+The outermost view of a page hears its keys from the start, before the user clicked anything: `column(..).on(Key::N, Self::new_note)`. Whatever has the keyboard goes before it, and what is typed into a field is typed.
+
 | Gesture | Also |
 |---|---|
 | `Click`, `DoubleClick`, `Press`, `Release` | `.right()`, `.middle()`, `.back()`, `.forward()`, each with `.ctrl()`, `.shift()`, `.alt()`, or `.alone()` for none of them |
@@ -169,7 +171,7 @@ Enter and Space click what has the keyboard, unless it has a line of its own for
 | `Drag` | `Drag.with_path()` for a pen |
 | `Wheel` | What is around it does not scroll then |
 | `PointerOver` | The handler gets a `bool`: it comes or it goes. For what you want to know, not for a look |
-| `Key::DELETE`, `Key::S.ctrl()` | While the view has the keyboard |
+| `Key::DELETE`, `Key::S.ctrl()` | While the view or something in it has the keyboard; on the outermost view of a page also while nothing has it |
 
 The handler gets a `HandAt` when it wants one: the place in points and in shares, where it began, how far it went, the keys, and in `.over` the key of the area it is on: the port a cable is let go over.
 
@@ -296,6 +298,8 @@ You bring a face, the app does the rest: the pointer, the wheel, the arrow keys,
 | `pickable("Fast", is_picked, face)` in a `walk(..)` | One of several |
 | `range("Gain", &self.gain, 0.0..=100.0).face(..)` | A number: a knob, a scrubber, stars |
 | `point("Colour", &self.color, [0.0..=1.0, 0.0..=1.0]).face(..)` | A place on a surface |
+
+What lies in the face of a `range` goes before it. A mark on a timeline that hears a click is clicked, one with a drag of its own is dragged, and everywhere else the hand turns the number.
 
 Five stars, by mouse, wheel and keyboard, in a dozen lines:
 
@@ -486,4 +490,6 @@ fn play_appears_under_the_pointer() {
 | `.drags_over("Ahri", Spot::On, "Sunday")` | still holds it there: for a picture of what is in the hand |
 | `.turns("Gain", 40.0)`, `.points("Colour", [0.2, 0.9])` | moves a `range` or a `point` |
 | `.types_in("Search", "ahri")` | types into the field of that name |
+| `.click("25 MB")`, `.set("Size", "25 MB")` | picks one of `segments`, `tabs` or a `select`; `.set("Loud", true)` and `.set("Length", 15.0)` for the others |
+| `.presses(Key::N)` | presses a key: whatever has the keyboard hears it, as in the app |
 | `.passes(secs(2))`, `.less_motion()`, `.sized(380.0, 700.0)` | waits, asked Windows for less motion, has so much room |

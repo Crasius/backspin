@@ -50,8 +50,8 @@ impl Shelves {
             .takes_moved_clips(|count| format!("Move {count} to Best"), Self::move_here.with(7))
             .takes_items("Move into Best", Self::put.with(7))
             .takes_beside("Move here")
-            .refuses(["best"], None, "It cannot go into itself")
-            .refuses(["twin"], true, "There is one already");
+            .refuses(["best"], "It cannot go into itself")
+            .refuses_beside(["twin"], "There is one already");
         let other = item("Other", ()).drags("other");
         let twin = item("Twin", ()).drags("twin");
         let menu = [entry("Tag it", Self::tag_it), separator()];

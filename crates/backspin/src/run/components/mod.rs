@@ -30,6 +30,7 @@ use std::rc::Rc;
 
 use backspin_contract::place::Subject;
 
+use super::owners::EndsWith;
 use super::subject::{is_about_the_same, only_which};
 use super::{Owners, cancel, drawing, is_at_work, owned, owners, spawn, warn_once, with};
 use crate::component::{Component, Made, Place};
@@ -159,6 +160,8 @@ pub(super) struct Instance {
     /// It is all its place shows, and so the add-on's.
     is_kept: bool,
     run: Option<u64>,
+    /// What it started besides, to end with it.
+    ends: EndsWith,
 }
 
 /// What the component of a place that is not open remembers.
@@ -200,6 +203,7 @@ pub(crate) fn stand(described: Described) -> (Standing, View) {
     }
     let made_of = (Rc::strong_count(&component) > 1).then(|| Rc::clone(&component));
     let runs_on = before.as_ref().and_then(|own| own.run).is_some_and(is_at_work);
+    let ends = before.as_ref().map(|own| own.ends.clone());
     let (component, run, is_new) = match before {
         // Of the same description it has the same inputs: it is that very one.
         Some(before) if is_same(before.made_of.as_ref(), made_of.as_ref()) => {
@@ -218,11 +222,19 @@ pub(crate) fn stand(described: Described) -> (Standing, View) {
             (component.begin(remembered.as_deref()), None, true)
         }
     };
-    let shown = Rc::clone(&component);
-    let own = Instance { component: shown, made_of, is_asked: true, is_kept: is_whole, run };
+    let ends = ends.filter(|_| !is_new).unwrap_or_default();
+    let (shown, ending) = (Rc::clone(&component), ends.clone());
+    let own = Instance {
+        component: shown,
+        made_of,
+        is_asked: true,
+        is_kept: is_whole,
+        run,
+        ends: ending,
+    };
     keep(&name.whole, own);
     let twice = is_again.then(|| (Rc::clone(&component), runs_on || component.has_state()));
-    let owners = Owners::of(Rc::clone(&component).this(), around);
+    let owners = Owners::among(Rc::clone(&component).this(), around, ends);
     let before = go_into(&name);
     let view = owned(Some(owners.clone()), || component.draw());
     let new = (is_new && drawing().is_some()).then_some((component, owners));
@@ -379,8 +391,9 @@ pub(super) fn let_go() {
         }
         for own in gone {
             match own {
-                Gone::Component(Instance { run, component, .. }) => {
+                Gone::Component(Instance { run, component, ends, .. }) => {
                     run.into_iter().for_each(cancel);
+                    ends.end();
                     retire_memos(&*component.this());
                 }
                 Gone::Drawing(before) => drop(before),

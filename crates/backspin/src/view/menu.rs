@@ -101,6 +101,12 @@ impl Entry {
         self
     }
 
+    /// The same while `is_so`: `.disabled_if(self.is_busy.get(), t!("busy"))`.
+    #[must_use]
+    pub fn disabled_if(self, is_so: bool, because: impl Into<String>) -> Self {
+        if is_so { self.disabled(because) } else { self }
+    }
+
     /// Its key, `Del` or `Ctrl+Shift+N`, while what has the menu has the focus.
     #[must_use]
     pub fn key(mut self, key: impl Into<String>) -> Self {

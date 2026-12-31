@@ -66,6 +66,14 @@ fn what_is_shown_follows_the_language_and_what_is_kept_has_none() {
     assert!(app.page("diary").sees("Today 22:13"), "a language nobody wrote is English");
 }
 
+/// A message only looks at its values, as `format!` does, and takes one that is worked out there.
+#[test]
+fn a_message_takes_what_is_worked_out_and_leaves_the_rest_to_its_owner() {
+    let (month, day) = ("May".to_owned(), 3);
+    assert_eq!(t!("day.short", day = day + 1, month), "4 May");
+    assert_eq!(t!("day.short", day, month = &month), "3 May");
+}
+
 #[test]
 fn every_language_has_every_word_of_the_sdk() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -250,6 +250,59 @@ impl Value<'_> {
     }
 }
 
+/// What `t!` takes for a value of a message. It only looks at it, as `format!` does.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is no value for a message",
+    label = "neither words nor a whole number",
+    note = "a message takes text, a whole number, a `bool` for a `select`, a `Text`, or \
+            `Value::decimal(1.234, 2)`; anything else with `.to_string()`"
+)]
+pub trait AsValue {
+    fn as_value(&self) -> Value<'_>;
+}
+
+impl<T: AsValue + ?Sized> AsValue for &T {
+    fn as_value(&self) -> Value<'_> {
+        T::as_value(self)
+    }
+}
+
+impl AsValue for str {
+    fn as_value(&self) -> Value<'_> {
+        Value::from(self)
+    }
+}
+
+impl AsValue for String {
+    fn as_value(&self) -> Value<'_> {
+        Value::from(self.as_str())
+    }
+}
+
+impl AsValue for Cow<'_, str> {
+    fn as_value(&self) -> Value<'_> {
+        Value::from(&**self)
+    }
+}
+
+impl AsValue for Value<'_> {
+    fn as_value(&self) -> Value<'_> {
+        self.clone()
+    }
+}
+
+macro_rules! copies {
+    ($($own:ty),+) => {$(
+        impl AsValue for $own {
+            fn as_value(&self) -> Value<'_> {
+                Value::from(*self)
+            }
+        }
+    )+};
+}
+copies!(bool, Text, u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
+
 impl<'a> From<&'a str> for Value<'a> {
     fn from(text: &'a str) -> Self {
         Self(Given::Text(Cow::Borrowed(text)))

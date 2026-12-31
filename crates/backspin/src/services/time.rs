@@ -34,13 +34,17 @@ pub trait TimeExt {
     fn when(self) -> String;
 }
 
+/// How far the PC's clock is ahead of UTC at that time.
+fn ahead(time: Time) -> i64 {
+    match run::ask(Question::Offset(time)) {
+        Answer::Offset(minutes) => i64::from(minutes) * MINUTE,
+        _ => 0,
+    }
+}
+
 /// The time as if the PC stood in UTC.
 fn local(time: Time) -> i64 {
-    let ahead = match run::ask(Question::Offset(time)) {
-        Answer::Offset(minutes) => i64::from(minutes),
-        _ => 0,
-    };
-    time.0 + ahead * MINUTE
+    time.0 + ahead(time)
 }
 
 impl TimeExt for Time {
@@ -64,7 +68,78 @@ impl TimeExt for Time {
     }
 }
 
+/// A day of the week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl Weekday {
+    /// From Monday to Sunday.
+    pub const ALL: [Self; 7] = [
+        Self::Monday,
+        Self::Tuesday,
+        Self::Wednesday,
+        Self::Thursday,
+        Self::Friday,
+        Self::Saturday,
+        Self::Sunday,
+    ];
+
+    /// `Friday`
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Monday => t!("weekday.monday"),
+            Self::Tuesday => t!("weekday.tuesday"),
+            Self::Wednesday => t!("weekday.wednesday"),
+            Self::Thursday => t!("weekday.thursday"),
+            Self::Friday => t!("weekday.friday"),
+            Self::Saturday => t!("weekday.saturday"),
+            Self::Sunday => t!("weekday.sunday"),
+        }
+    }
+}
+
 impl Day {
+    pub fn weekday(self) -> Weekday {
+        // The first day there is, 1 January 1970, was a Thursday.
+        let at = usize::try_from((self.0 + 3).rem_euclid(7)).unwrap_or_default();
+        Weekday::ALL[at]
+    }
+
+    /// The first day of its week, which begins with `first`: the key of a week.
+    ///
+    /// ```ignore
+    /// let week = app::now().day().week(Weekday::Monday);
+    /// clips::find().since(week.start()).all()                       // this week
+    /// clips::find().since(week.plus(-7).start()).before(week.start()).all()   // the one before
+    /// ```
+    #[must_use]
+    pub fn week(self, first: Weekday) -> Self {
+        let into = (self.weekday() as i64 - first as i64).rem_euclid(7);
+        self.plus(-into)
+    }
+
+    /// So many days later, or earlier for less than none.
+    #[must_use]
+    pub const fn plus(self, days: i64) -> Self {
+        Self(self.0 + days)
+    }
+
+    /// Its midnight on the user's PC.
+    pub fn start(self) -> Time {
+        let there = self.0 * DAY;
+        // How far the PC is ahead changes twice a year, so it is asked for the moment itself.
+        let first = there - ahead(Time(there));
+        Time(there - ahead(Time(first)))
+    }
+
     /// Year, month and day, each as people count them.
     pub fn date(self) -> (i64, u8, u8) {
         // Howard Hinnant's `civil_from_days`: a year that begins in March has its leap day last.
@@ -82,16 +157,7 @@ impl Day {
     /// `Friday, 27 December`
     pub fn name(self) -> String {
         let (_, month, day) = self.date();
-        // The first day there is, 1 January 1970, was a Thursday.
-        let weekday = match self.0.rem_euclid(7) {
-            0 => t!("weekday.thursday"),
-            1 => t!("weekday.friday"),
-            2 => t!("weekday.saturday"),
-            3 => t!("weekday.sunday"),
-            4 => t!("weekday.monday"),
-            5 => t!("weekday.tuesday"),
-            _ => t!("weekday.wednesday"),
-        };
+        let weekday = self.weekday().name();
         let month = match month {
             1 => t!("month.january"),
             2 => t!("month.february"),

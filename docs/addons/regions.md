@@ -99,7 +99,7 @@ region("match").about(&this_match.id).arrange(Arrange::Tabs)
 | `Arrange::Tabs` | One at a time, with a tab for each; the one the user picked stays |
 | `Arrange::Fold` | A line for each, which opens it |
 
-`.titled()` puts the title of each over it. For anything else take a method. It gets what the parts are called and puts each where it goes:
+`.titled()` puts the title of each over it. For anything else take a method. It belongs to the struct whose view opens the region, the add-on or a component, gets what the parts are called and puts each where it goes:
 
 ```rust
 fn two_columns(&self, parts: &Parts) -> View {
@@ -230,7 +230,14 @@ let bracket = app.replaced("league-of-legends/match", &7);
 assert!(bracket.sees("Match 7"));
 ```
 
-What others give to a point you say yourself, `None` for what is still on its way, and what yours gives you ask for:
+Who stands in a region of yours you say yourself, here in one with tabs:
+
+```rust
+app.has_guests("match", [guest("Build tips", "Tips"), guest("Notes", "")]);
+assert!(app.page("matches").sees("Tips"));
+```
+
+What others give to a point you say yourself too, `None` for what is still on its way, and what yours gives you ask for:
 
 ```rust
 app.has_gifts::<MatchMarks>(&7, [("Build tips", Some(vec![Mark { at: 62 }])), ("Notes", None)]);

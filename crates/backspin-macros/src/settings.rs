@@ -106,6 +106,8 @@ fn from_name(name: &str) -> String {
 struct Says {
     default: Option<Expr>,
     drawn: Vec<TokenStream>,
+    /// Those of its words that stand here and can stand in the file too.
+    words: Vec<Ident>,
     group: Option<LitStr>,
     needs: Option<String>,
     is_per_game: bool,
@@ -136,10 +138,12 @@ fn said(field: &Field) -> syn::Result<Says> {
                 }
                 "unit" => {
                     let unit: Lit = meta.value()?.parse()?;
+                    says.words.extend(meta.path.get_ident().cloned());
                     says.drawn.push(quote! { unit: #unit, });
                 }
                 "placeholder" => {
                     let placeholder: Lit = meta.value()?.parse()?;
+                    says.words.extend(meta.path.get_ident().cloned());
                     says.drawn.push(quote! { placeholder: #placeholder, });
                 }
                 "folder" => says.drawn.push(quote! { is_folder: true, }),
@@ -171,6 +175,25 @@ fn last_name(ty: &Type) -> String {
 const DRAWN: &[&str] =
     &["bool", "String", "Secret", "u8", "u16", "u32", "u64", "usize", "i32", "i64", "f32", "f64"];
 
+/// Takes what the language file says besides a field's name and hint.
+fn takes_words(says: &mut Says, name: &syn::Ident, words: &Words) -> syn::Result<()> {
+    for (what, own) in [("unit", quote! { unit }), ("placeholder", quote! { placeholder })] {
+        let word = words.more(&format!("settings.{name}"), what);
+        let Some(word) = word.map_err(|error| syn::Error::new(name.span(), error))? else {
+            continue;
+        };
+        if let Some(here) = says.words.iter().find(|here| *here == what) {
+            let text = format!(
+                "`{what}` of `{name}` stands in locales/en.json too: say it there alone, where it can be \
+                 translated"
+            );
+            return Err(syn::Error::new(here.span(), text));
+        }
+        says.drawn.push(quote! { #own: #word, });
+    }
+    Ok(())
+}
+
 pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
     let own = match &input.data {
         Data::Struct(data) => match &data.fields {
@@ -190,12 +213,7 @@ pub(crate) fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
         let mut says = said(field)?;
         let read = (!says.is_hidden).then(|| words.name_and_hint(&place, name, &field.attrs));
         let (label, hint) = read.transpose()?.unwrap_or_else(unread);
-        for (what, own) in [("unit", quote! { unit }), ("placeholder", quote! { placeholder })] {
-            let word = words.more(&place, what);
-            if let Some(word) = word.map_err(|error| syn::Error::new(name.span(), error))? {
-                says.drawn.push(quote! { #own: #word, });
-            }
-        }
+        takes_words(&mut says, name, &words)?;
         let known = last_name(ty);
         let kind = if says.is_choice || !DRAWN.contains(&known.as_str()) {
             quote! { ::backspin::settings::draws::choice::<#ty>() }

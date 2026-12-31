@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use crate::state::{Bind, Changeable};
+use crate::state::{Among, Bind, Changeable};
 
 /// A value of somebody else that a component shows and changes: a [`State`](crate::State), a setting
 /// that is saved, a number in the app. `Volume::new(&self.volume)`, and in it
@@ -46,6 +46,11 @@ impl<V: 'static> Binding<V> {
     /// One to `value`. `new(..)` of a component makes it from `&self.volume` by itself.
     pub fn to(value: &impl Changeable<V>) -> Self {
         Self(Rc::new(value.clone()))
+    }
+
+    /// Its place among these values, as [`State::among`](crate::State::among).
+    pub fn among(&self, values: impl IntoIterator<Item = V>) -> Among<Self, V> {
+        Among::new(self, values)
     }
 
     /// The value as it is now.

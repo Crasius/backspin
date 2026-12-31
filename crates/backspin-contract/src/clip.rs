@@ -31,6 +31,12 @@ impl fmt::Debug for ClipId {
     }
 }
 
+impl From<&Clip> for ClipId {
+    fn from(clip: &Clip) -> Self {
+        clip.id
+    }
+}
+
 impl std::str::FromStr for ClipId {
     type Err = std::num::ParseIntError;
     fn from_str(text: &str) -> Result<Self, Self::Err> {

@@ -240,6 +240,7 @@ pub(crate) fn close_sheet(id: &str) {
     let sheet = with(|own| own.sheets.borrow_mut().remove(id));
     views::close_all(id);
     if let Some(sheet) = sheet {
+        sheet.owners.end();
         components::retire_memos(sheet.owners.this());
     }
 }

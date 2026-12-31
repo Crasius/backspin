@@ -9,6 +9,8 @@ use backspin_contract::message::{Changed, GameRun, RunId, ToAddon, ViewId};
 use backspin_contract::place::{Content, Contribution, Does, WallFilter};
 use backspin_contract::view::{MenuEntry, Value};
 
+use super::places::words_of;
+use super::seen::names::{OrSay, not_there};
 use super::{Place, Subject, TestApp, entry, topic_of};
 use crate::Addon;
 use crate::event::Event;
@@ -29,6 +31,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When it waits for something that never comes.
+    #[track_caller]
     pub fn other<R: 'static>(
         &mut self,
         work: impl Future<Output = crate::Result<R>> + 'static,
@@ -44,7 +47,7 @@ impl<T: Addon> TestApp<T> {
         drop(entered);
         self.go_on();
         let result = result.borrow_mut().take();
-        result.unwrap_or_else(|| panic!("the other add-on still waits"))
+        result.expect("the other add-on still waits")
     }
 
     /// A game closes while its last clips are still being written: it runs no more, and that it
@@ -52,11 +55,12 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When the game does not run.
+    #[track_caller]
     pub fn game_closes(&mut self, game: &str) {
         let now = self.library.world.now.get();
         let mut running = self.library.world.running.borrow_mut();
         let own = running.iter_mut().find(|run| run.game == game && run.ended == Time::default());
-        own.unwrap_or_else(|| panic!("`{game}` does not run")).ended = now;
+        own.or_say(|| format!("`{game}` does not run")).ended = now;
         drop(running);
         self.tell(ToAddon::Changed(Changed::Running));
     }
@@ -66,13 +70,14 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When the game does not run.
+    #[track_caller]
     pub fn game_ends(&mut self, game: &str) {
         let mut run = {
             let mut running = self.library.world.running.borrow_mut();
             let closed = |run: &GameRun| run.game == game && run.ended != Time::default();
             let at = running.iter().position(closed);
             let at = at.or_else(|| running.iter().position(|run| run.game == game));
-            running.remove(at.unwrap_or_else(|| panic!("`{game}` does not run")))
+            running.remove(at.or_say(|| format!("`{game}` does not run")))
         };
         if run.ended == Time::default() {
             run.ended = self.library.world.now.get();
@@ -118,13 +123,16 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When the add-on has none of that title.
+    #[track_caller]
     pub fn pick(&mut self, title: &str, clips: impl IntoIterator<Item = ClipId>) {
-        let own = self
-            .setup
-            .contributions
-            .iter()
-            .find(|own| own.does == Does::Runs && (own.title == title || own.alone == title));
-        let own = own.unwrap_or_else(|| panic!("`setup` adds nothing called `{title}` to pick"));
+        let runs = || self.adds().filter(|own| own.does == Does::Runs);
+        let own = runs().find(|own| own.title == title || own.alone == title);
+        let own = own.or_say(|| {
+            not_there(
+                &format!("`setup` adds nothing called `{title}` to pick"),
+                runs().map(words_of),
+            )
+        });
         let clips: Vec<Clip> = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let subject = if clips.is_empty() { Subject::None } else { Subject::Clips(clips) };
         let contribution = own.id.clone();
@@ -135,6 +143,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When it shows none of that name.
+    #[track_caller]
     pub fn pick_entry(&mut self, label: &str, clips: impl IntoIterator<Item = ClipId>) {
         let (view, menu) = self.clip_menu(clips);
         self.choose(view, &menu, label);
@@ -142,10 +151,12 @@ impl<T: Addon> TestApp<T> {
 
     /// The words of the menu the add-on makes for these clips; a group
     /// ([`Group::of`](crate::group::Group::of)) says those of its entries.
+    #[track_caller]
     pub fn entries(&mut self, clips: impl IntoIterator<Item = ClipId>) -> Vec<String> {
         said(self.clip_menu(clips).1)
     }
 
+    #[track_caller]
     fn clip_menu(&mut self, clips: impl IntoIterator<Item = ClipId>) -> (ViewId, Vec<MenuEntry>) {
         let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let view = self.show(&Place::ClipMenu, None, Subject::Clips(clips));
@@ -160,6 +171,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When there is no such group or entry.
+    #[track_caller]
     pub fn pick_in_group(&mut self, game: &str, key: &str, label: &str) {
         let view = self.show(&Place::Wall, None, self.on_the_wall(game));
         let menu = match self.shown.get(&view) {
@@ -168,12 +180,14 @@ impl<T: Addon> TestApp<T> {
             }
             _ => None,
         };
-        self.choose(view, &menu.unwrap_or_else(|| panic!("no group `{key}`")), label);
+        self.choose(view, &menu.or_say(|| format!("no group `{key}`")), label);
     }
 
+    #[track_caller]
     fn choose(&mut self, view: ViewId, menu: &[MenuEntry], label: &str) {
         let action = entry(menu, label);
-        let action = action.unwrap_or_else(|| panic!("no entry `{label}` to pick"));
+        let action = action
+            .or_say(|| not_there(&format!("no entry is called `{label}`"), said(menu.to_vec())));
         let revision = self.shown.get(&view).map_or(0, |(revision, _)| *revision);
         self.tell(ToAddon::Act { view, revision, action, value: Value::None });
     }
@@ -182,6 +196,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When the add-on has none of that title, or the app would not show it: it needs a filter.
+    #[track_caller]
     pub fn use_tool(
         &mut self,
         title: &str,
@@ -191,7 +206,7 @@ impl<T: Addon> TestApp<T> {
         let setup = self.setup();
         let is_it = |own: &&Contribution| own.place == Place::WallTool && own.title == title;
         let own = setup.contributions.iter().find(is_it);
-        let own = own.unwrap_or_else(|| panic!("`setup` adds no tool called `{title}`"));
+        let own = own.or_say(|| format!("`setup` adds no tool called `{title}`"));
         let is_there = !own.needs_filter || filter != WallFilter::default();
         assert!(is_there, "`{title}` is not there without a filter");
         let subject = Subject::Wall(self.library.wall(filter, clips.into_iter().collect()));
@@ -209,6 +224,7 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When `setup` says nothing of it: then the add-on never hears of it.
+    #[track_caller]
     pub fn has_addon(&mut self, addon: &str, version: &str) {
         self.other_is(addon, Some(version.to_owned()));
     }
@@ -218,10 +234,12 @@ impl<T: Addon> TestApp<T> {
     ///
     /// # Panics
     /// When `setup` says nothing of it.
+    #[track_caller]
     pub fn loses_addon(&mut self, addon: &str) {
         self.other_is(addon, None);
     }
 
+    #[track_caller]
     fn other_is(&mut self, addon: &str, version: Option<String>) {
         assert!(
             self.setup.other(addon).is_some(),

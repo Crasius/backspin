@@ -24,6 +24,7 @@ impl Addon for League {
         app.page("whose", "Whose", Self::whose);
         app.page("foreign", "Foreign", Self::foreign);
         app.page("nowhere", "Nowhere", Self::nowhere);
+        app.page("component", "Component", MatchDesk::new);
     }
 }
 
@@ -75,6 +76,27 @@ impl League {
 
     fn nowhere(&self) -> View {
         added().arrange(Arrange::Tabs).into_view()
+    }
+}
+
+/// A page of its own that shows others too.
+#[component]
+struct MatchDesk {
+    is_named: State<bool>,
+}
+
+impl Component for MatchDesk {
+    fn view(&self) -> View {
+        region("match").about(&MatchId(7)).arrange(Self::one_below_the_other).into_view()
+    }
+}
+
+impl MatchDesk {
+    fn one_below_the_other(&self, parts: &Parts) -> View {
+        let is_named = self.is_named.get();
+        column(
+            parts.iter().map(|part| column((is_named.then(|| heading(part.title())), part.view()))),
+        )
     }
 }
 
@@ -165,6 +187,14 @@ fn a_group_of_its_own_is_nobody_elses() {
     );
     let placed_now = placed(app.page("whose").tree()).join(" ");
     assert_eq!(placed_now, "league-of-legends/numbers alpha/numbers gamma/numbers");
+}
+
+#[test]
+fn a_component_arranges_others_with_a_method_of_its_own() {
+    let mut app = TestApp::<League>::named("league-of-legends");
+    app.has_guests("match", [guest("Build tips", "Tips"), guest("Notes", "")]);
+    assert_eq!(placed(app.page("component").tree()), ["build-tips/tips", "notes/"]);
+    app.assert_no_failure();
 }
 
 #[test]

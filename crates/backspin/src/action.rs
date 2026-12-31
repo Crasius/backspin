@@ -552,8 +552,8 @@ pub(crate) fn start<T: 'static, A>(work: &Work<T, A>, value: A) -> Option<Task> 
     }
 }
 
-/// The struct a handler runs on.
-fn this_of<T: 'static>() -> Option<Rc<T>> {
+/// The struct a method of a view runs on.
+pub(crate) fn this_of<T: 'static>() -> Option<Rc<T>> {
     if TypeId::of::<T>() == TypeId::of::<()>() {
         // A closure without a value belongs to nobody.
         let nobody: Rc<dyn Any> = Rc::new(());
@@ -576,7 +576,7 @@ pub(crate) fn both(first: Handler, second: Handler) -> Handler {
     })
 }
 
-fn stranger<T>() -> Error {
+pub(crate) fn stranger<T>() -> Error {
     let name = std::any::type_name::<T>();
     Error::new(format!(
         "A handler of `{name}` runs in a view of another struct, and no `inject::<{name}>()` made one"

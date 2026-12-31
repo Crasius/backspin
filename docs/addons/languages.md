@@ -30,7 +30,7 @@ Backspin speaks English, German and Spanish, and an add-on brings its own words 
 
 - A key or a value that `en.json` does not have is a compile error at its line, with the one you may have meant.
 - A user who switches the language sees it at once, on every open view.
-- What a translation lacks is said in English. `cargo backspin test` names the file and the key, and fails until it is there. An add-on in one language is a whole add-on: a file that is not there lacks nothing.
+- What a translation lacks is said in English. `cargo backspin test` names the file and the key, and fails until it is there. A key that no code says fails too, so nobody translates it for nothing. An add-on in one language is a whole add-on: a file that is not there lacks nothing.
 - To be sure of yours, name the languages in the `Cargo.toml` of the workspace: with `languages = ["de", "es"]` under `[workspace.metadata.backspin]`, `cargo backspin pack` refuses an add-on that lacks a word in one of them. Backspin's own are packed that way.
 
 ## A message
@@ -56,7 +56,7 @@ Settings stand under the name of their field, groups and choices under theirs:
 }
 ```
 
-`group = "video"` in the struct is then the key, and `Order::Best` finds `choices.order.best`. A field without words does not compile.
+`group = "video"` in the struct is then the key, and `Order::Best` finds `choices.order.best`. A field without words does not compile. The words of a field stand there alone: a `unit` or a `placeholder` in the file goes without the one in `#[setting(..)]`.
 
 A theme has no code, so its `addon.json` holds them itself:
 

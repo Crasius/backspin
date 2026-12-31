@@ -175,6 +175,8 @@ impl Area {
         self
     }
 
+    /// One of several is picked: a screen reader says so. It looks as before until the area says otherwise:
+    /// `.when(Selected, |look| look.edge(2.0, Color::Text))`.
     #[must_use]
     pub fn selected(mut self, is_selected: bool) -> Self {
         self.part.look.is_selected = is_selected;
@@ -186,6 +188,12 @@ impl Area {
     pub fn disabled(mut self, because: impl Into<String>) -> Self {
         self.part.look.disabled_because = Some(because.into());
         self
+    }
+
+    /// The same while `is_so`: `.disabled_if(self.is_busy.get(), t!("busy"))`.
+    #[must_use]
+    pub fn disabled_if(self, is_so: bool, because: impl Into<String>) -> Self {
+        if is_so { self.disabled(because) } else { self }
     }
 }
 

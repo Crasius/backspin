@@ -66,7 +66,7 @@ use backspin_contract::view::Effect;
 pub use backspin_macros::component;
 pub use inputs::{Binding, Optional};
 
-use crate::action::{Action, Hears, Reaction, Task, Work, start, way};
+use crate::action::{Action, Bound, Hears, Reaction, Task, With, Work, start, way};
 use crate::error::Result;
 use crate::run::{self, Described};
 use crate::view::{Does, IntoView, View};
@@ -222,6 +222,15 @@ impl<A: 'static> Output<A> {
     /// Whether anybody listens. A part can leave out the button that nobody would hear.
     pub const fn is_heard(&self) -> bool {
         self.0.is_some()
+    }
+
+    /// The handler that tells `value` to whoever listens:
+    /// `.on_click(self.on_pick.tells(note.id))`.
+    pub fn tells(&self, value: A) -> Bound<Self, A>
+    where
+        A: Clone,
+    {
+        self.clone().with(value)
     }
 
     /// Tells it to whoever listens.

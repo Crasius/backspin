@@ -166,7 +166,8 @@ pub trait Painted: Sized {
         self
     }
 
-    /// What stands over its edges is cut.
+    /// What stands over its edges is cut, along straight lines: in a round corner a picture or a surface of a
+    /// drawing says its own `round`.
     #[must_use]
     fn cuts(mut self) -> Self {
         self.paint_mut().cuts = Some(true);

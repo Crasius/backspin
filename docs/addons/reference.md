@@ -4,6 +4,16 @@ What you can call and the types you meet first, written from the code by a test.
 
 Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
+## Without a module before it
+
+| | |
+|---|---|
+| `inject() -> Rc<T>` | The add-on's one instance of another struct, made at its first use: put what several parts share into one, and its handlers work in every view. |
+| `spawn(work: impl Future<Output = Result> + 'static) -> Task` | Goes on with something in the background; its error lands in the log and as a line for the user, like a handler's. |
+| `id() -> String` | The id of this add-on. |
+| `info(text: impl Into<String>)` | A line in the log. |
+| `warn(text: impl Into<String>)` | A line in the log that somebody should look at. |
+
 ## Widgets
 
 | | |
@@ -68,7 +78,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `split(share: f32, first: impl IntoView, second: impl IntoView) -> View` | Two parts with a handle between them; the first gets this share of the width. |
 | `columns(least: f32, first: impl IntoView, second: impl IntoView) -> View` | Two halves of a page of settings, side by side; below each other where one of them would get less than `least`. |
 | `scroll(children: impl Children) -> View` | Scrolls when it is higher than its space. |
-| `card(children: impl Children) -> View` | A surface with padding. |
+| `card(children: impl Children) -> View` | A surface with padding; rows of `setting` go straight into it: `card((setting(..), setting(..)))`. |
 | `surface(children: impl Children) -> View` | One of the cards that stand over the app like those of the clip viewer, for a `stage`. |
 | `section(title: impl Into<String>, children: impl Children) -> View` | A headed part of a page. |
 | `setting(label: impl Into<String>, control: impl IntoView) -> View` | A line of a settings page: its name on the left, the control on the right. |
@@ -96,7 +106,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `stat(value: impl ToString, label: impl Into<String>) -> View` | A big number and what it counts. |
 | `progress(part: impl Into<Option<f32>>) -> View` | How far something is, 0 to 1; `None` only runs. |
 | `skeleton() -> View` | Stands for content that is on its way. |
-| `empty(icon: Icon, title: impl Into<String>, text: impl Into<String>) -> View` | Nothing here yet, and what to do about it. |
+| `empty(icon: Icon, title: impl Into<String>, text: impl Into<String>) -> View` | Nothing here yet, and what to do about it; `column(empty(..)).align(Align::Center)` puts it into the middle. |
 | `qr(data: impl Into<String>) -> View` | A QR code, dark on light in every theme. |
 | `drawing(drawing: Drawing) -> View` | A drawing of your own, scaled to the space it gets. |
 | `button(label: impl Into<String>) -> View` | Does something: `button("Reload").on_click(Self::reload)`. |
@@ -161,7 +171,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `app::open_wall(title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Shows these clips on the wall under a title. |
 | `app::open_url(url: impl Into<String>)` | Opens an address in the browser. |
 | `app::copy(text: impl Into<String>)` | Puts words on the clipboard. |
-| `app::pick_folder(title: impl Into<String>).await -> Result<Option<String>>` | Lets the user pick a folder; `None` when they close the dialog. |
+| `app::pick_folder(title: impl Into<String>).await -> Result<Option<String>>` | Lets the user pick the folder a `storage` keeps its clips in; `None` when they close the dialog. |
 | `app::sleep(span: Span).await -> Result` | Goes on after a while. |
 | `app::now() -> Time` | What time it is. |
 | `app::running_game() -> Option<String>` | The game that runs, by its id; the one in front when several do. |
@@ -177,7 +187,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `clips::described() -> Described` | What the clips are described by, in the user's language: the kinds of their moments, and what a game said of their sessions. |
 | `clips::find() -> Find` | Looks for clips: `clips::find().game("cs2").favourites().all()`. |
 | `clips::every() -> Rc<Vec<Clip>>` | Every clip, the newest first, for what is worked out of the whole library. |
-| `clips::tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Puts words on clips: `clips::tag([clip.id], &["ace", "clutch"])`. |
+| `clips::tag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Puts words on clips, after `app.may(Permission::ChangeClips, "to ..")` in `setup`: `clips::tag([clip.id], &["ace", "clutch"])`. |
 | `clips::untag(clips: impl IntoIterator<Item = ClipId>, words: &[impl AsRef<str>])` | Takes words off clips. |
 | `clips::set_facts(facts: impl IntoIterator<Item = (ClipId, F)>)` | Keeps something about several clips at once, each with its own: one change of the library, not one for every clip. |
 | `clips::facts_of(facts: impl IntoIterator<Item = (ClipId, F)>) -> ClipOp` | The change `set_facts` makes, for `change`. |
@@ -202,9 +212,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 |---|---|
 | `media::kept(name: impl Into<String>) -> Picture` | A picture this add-on keeps, by its name. |
 | `media::keep_picture(name: impl Into<String>, data: Vec<u8>).await -> Result` | Keeps a picture (PNG or JPEG) under a name, for `kept`. |
-| `media::draw(name: impl Into<String>, size: (u32, u32), view: impl IntoView).await -> Result` | Draws a view as a picture and keeps it under a name. |
+| `media::draw(name: impl Into<String>, size: (u32, u32), view: impl IntoView).await -> Result` | Draws a view as a picture and keeps it under a name; it is always 360 points high, whatever its pixels. |
 | `media::compose(title: impl Into<String>) -> Video` | A new video from parts of clips; it lands in the library. |
-| `media::portable(clip: &Clip) -> Portable` | A copy any phone and any site can play: H.264 with one stereo track, at most 1080 lines high. |
+| `media::portable(clip: impl Into<ClipId>) -> Portable` | A copy any phone and any site can play: H.264 with one stereo track, at most 1080 lines high. |
 | `media::sound(clip: &Clip, track: Track) -> Sound` | A track of a clip's sound, to change it. |
 
 ## Files, and other devices at home
@@ -322,7 +332,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
 | `.with(parts: impl Children)` | Parts of this view that stand with them and before them. |
 | `.titled(title: impl Into<String>)` | What the user calls it as one of several parts (`added`): on its tab, over it, on the line it folds behind. |
-| `.arrange(an Arrange, or a method that gets Parts)` | How those who stand here stand to each other: a way of `Arrange`, or a method of the add-on (module doc). |
+| `.arrange(an Arrange, or a method that gets Parts)` | How those who stand here stand to each other: a way of `Arrange`, or a method of the struct whose view this is (module doc). |
 | `.tab(value: &impl Bind<String>)` | Whose tab stands open with `Arrange::Tabs`, by `Part::id`: `.tab(&self.tab)`, a `State<String>`. |
 | `.titled()` | With the title of each over it. |
 | `.on_change(a handler that gets the value)` | What a change does: the handler gets the new value. |
@@ -332,7 +342,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on_submit(a handler that gets String)` | What Enter does: the handler gets the text. |
 | `.suggests(words: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
 | `.lines(count: u16)` | A text area of this many lines. |
-| `.focused()` | Takes the keyboard when it appears; the field of `tokens` also when its view begins to say so. |
+| `.focused()` | The field takes the keyboard when it appears; the one of `tokens` also when its view begins to say so. |
 | `.on_pick(a handler that gets Picked)` | What switching a row does. |
 | `.on_create(offer: impl Fn(&str) -> String, a handler that gets String)` | What typing a name no row has does, and what the offer is called: `\|name\| t!("create", name)`. |
 | `.create_hint(words: impl Into<String>)` | What the pointer reads over the offer of `View::on_create`. |
@@ -367,6 +377,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.fix(button: impl IntoView)` | The button at the end of a `message` that does something about it. |
 | `.detail(words: impl Into<String>)` | Quieter words at the end of a `meter`: `3 of 12`. |
 | `.disabled(because: impl Into<String>)` | Cannot be used, and says why. |
+| `.disabled_if(is_so: bool, because: impl Into<String>)` | The same while `is_so`: `.disabled_if(self.is_busy.get(), t!("busy"))`. |
 | `.hint(hint: impl Into<String>)` | Its tooltip; what a screen reader says of an icon or a picture. |
 | `.named(name: impl Into<String>)` | What a screen reader says in place of its words: `All tags` on a button `All`. |
 | `.icon(icon: Icon)` | The icon of a button, a chip, a menu, an item or a field. |
@@ -411,7 +422,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.shift(right: impl Into<Amount>, down: impl Into<Amount>)` | So many points to the right and down from where it stands. |
 | `.at(across: impl Into<Amount>, down: impl Into<Amount>)` | Where it stands in its `stack`, across and down: 0 at the start, 1 at the end, `.at(0.5, 0.5)` in the middle. |
 | `.by(across: f32, down: f32)` | Which point of itself stands at `Painted::at`, in shares of itself: words that begin at a third of a time line, `.at(0.33, 0.5).by(0.0, 0.5)`, a mark whose middle is on the place of a value, `.at(x.over(0.0, 1.0), 0.0).by(0.5, 0.0)`. |
-| `.cuts()` | What stands over its edges is cut. |
+| `.cuts()` | What stands over its edges is cut, along straight lines: in a round corner a picture or a surface of a drawing says its own `round`. |
 | `.part(left: impl Into<Amount>, top: impl Into<Amount>, right: impl Into<Amount>, foot: impl Into<Amount>)` | Only this part of it is seen, in shares of it: from the left and the top to the right and the foot. |
 | `.hidden()` | Not seen and not to be clicked, and its place stays. |
 | `.shown()` | Seen again, in a `when`. |
@@ -469,7 +480,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.takes_items(says: impl Into<String>, a handler that gets Carried)` | Takes what other views of this add-on carry (`Alive::drags`). |
 | `.takes_beside(says: impl Into<String>)` | Items can go before and after it too, for what the user puts in order: `Move here`. |
 | `.takes_order(says: impl Into<String>, a handler that gets Carried)` | Items go before and after it alone, not on it: `.takes_order("Move here", Self::put)`. |
-| `.refuses(items: impl IntoIterator<Item = impl ToString>, beside: impl Into<Option<bool>>, because: impl Into<String>)` | The items that cannot be dropped here, and why; `beside` for before and after it alone, or for on it alone. |
+| `.refuses(items: impl IntoIterator<Item = impl ToString>, because: impl Into<String>)` | The items that cannot be dropped here, and why: `.refuses(["harbor"], "Sunday is full")`. |
+| `.refuses_on(items: impl IntoIterator<Item = impl ToString>, because: impl Into<String>)` | Those that cannot be dropped on it and can go before and after it (`Alive::refuses`). |
+| `.refuses_beside(items: impl IntoIterator<Item = impl ToString>, because: impl Into<String>)` | Those that cannot go before or after it and can be dropped on it (`Alive::refuses`). |
 | `.takes_clips(says: impl Fn(usize) -> String, a handler that gets Vec<ClipId>)` | Takes clips that are dropped on it; `says` stands under the pointer, for so many clips: `\|count\| t!("add_to", count, name)`. |
 | `.takes_moved_clips(says: impl Fn(usize) -> String, a handler that gets Moved)` | Takes clips the user moves here with Shift, out of what the wall shows (`View::shows`): `Move 3 clips to Aces`. |
 | `.on_double_click(a handler)` | What a double click does; a click happens before it. |
@@ -484,12 +497,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `id: String` | Stable over versions. |
-| `key: Option<Key>` | The key it stands for: one the user does not have recorded is marked. |
-| `label: String` | What it reads until the user gives it a name. |
-| `name: String` | What a screen reader calls it. |
-| `chip: String` | What it is called where the user picks it: `L Shift`. |
-| `home: Cell` |  |
 | `.ink(color: impl Into<Color>)` |  |
 | `.strong()` | Bolder. |
 | `.letters(letters: Letters)` |  |
@@ -693,8 +700,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on_click(a handler)` | What a click on it does. |
 | `.named(name: impl Into<String>)` | What a screen reader says for it. |
 | `.hint(hint: impl Into<String>)` | The words of its tooltip, and its name without one. |
-| `.selected(is_selected: bool)` |  |
+| `.selected(is_selected: bool)` | One of several is picked: a screen reader says so. |
 | `.disabled(because: impl Into<String>)` | Cannot be used, and says why. |
+| `.disabled_if(is_so: bool, because: impl Into<String>)` | The same while `is_so`: `.disabled_if(self.is_busy.get(), t!("busy"))`. |
 
 ## A line or an outline: `path(from)`
 
@@ -711,7 +719,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## A key: `.on(Key::S.ctrl(), Self::save)`
 
-`Key`: A key, while the view or something in it has the keyboard: `.on(Key::DELETE, Self::remove)`, `.on(Key::S.ctrl(), Self::save)`. A field takes the ones it types with first.
+`Key`: A key, while the view or something in it has the keyboard: `.on(Key::DELETE, Self::remove)`, `.on(Key::S.ctrl(), Self::save)`. The outermost view of a page hears its keys from the start, while nothing has the keyboard. A field takes the ones it types with first.
 
 `Key::A`, `Key::B`, `Key::C`, `Key::D`, `Key::E`, `Key::F`, `Key::G`, `Key::H`, `Key::I`, `Key::J`, `Key::K`, `Key::L`, `Key::M`, `Key::N`, `Key::O`, `Key::P`, `Key::Q`, `Key::R`, `Key::S`, `Key::T`, `Key::U`, `Key::V`, `Key::W`, `Key::X`, `Key::Y`, `Key::Z`, `Key::DIGIT_0`, `Key::DIGIT_1`, `Key::DIGIT_2`, `Key::DIGIT_3`, `Key::DIGIT_4`, `Key::DIGIT_5`, `Key::DIGIT_6`, `Key::DIGIT_7`, `Key::DIGIT_8`, `Key::DIGIT_9`, `Key::F1`, `Key::F2`, `Key::F3`, `Key::F4`, `Key::F5`, `Key::F6`, `Key::F7`, `Key::F8`, `Key::F9`, `Key::F10`, `Key::F11`, `Key::F12`, `Key::ENTER`, `Key::ESCAPE`, `Key::SPACE`, `Key::TAB`, `Key::BACKSPACE`, `Key::INSERT`, `Key::DELETE`, `Key::HOME`, `Key::END`, `Key::PAGE_UP`, `Key::PAGE_DOWN`, `Key::UP`, `Key::DOWN`, `Key::LEFT`, `Key::RIGHT`, `Key::COMMA`, `Key::PERIOD`, `Key::MINUS`, `Key::PLUS`
 
@@ -899,12 +907,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## What it tells: `on_save: Output<String>`
 
-`Output`: What a component tells whoever uses it. `Output` alone is a sign without a value, `Output<String>` brings a text along. Whoever does not listen hears nothing: it does no harm to send. A function that returns a view takes one too. Whoever calls it says who listens:
+`Output`: What a component tells whoever uses it. `Output` alone is a sign without a value, `Output<String>` brings a text along. Whoever does not listen hears nothing: it does no harm to send.
 
 | | |
 |---|---|
 | `Output::to(a handler that gets the value)` | One that `listener` hears, which runs on the struct in whose view or handler this is written. |
 | `.is_heard() -> bool` | Whether anybody listens. |
+| `.tells(value: A) -> Bound<Self, A>` | The handler that tells `value` to whoever listens: `.on_click(self.on_pick.tells(note.id))`. |
 | `.send(value: A)` | Tells it to whoever listens. |
 
 ## A value of somebody else that it changes: `volume: Binding<f64>`
@@ -914,10 +923,69 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `Binding::to(value: &impl Changeable<V>)` | One to `value`. |
+| `.among(values: impl IntoIterator<Item = V>) -> Among<Self, V>` | Its place among these values, as `State::among`. |
 | `.get() -> V` | The value as it is now. |
 | `.read(look: impl FnOnce(&V) -> R) -> R` | Looks at the value without a copy. |
 | `.set(value: V)` | Changes it where it belongs, for everybody who shows it. |
 | `.update(change: impl FnOnce(&mut V))` | Changes the value as it is now, whatever other handlers did to it meanwhile. |
+
+## What a component or the add-on remembers
+
+`State`: A value of the add-on. A view that reads it is drawn again when it changes.
+
+| | |
+|---|---|
+| `State::new(value: T)` |  |
+| `.among(values: impl IntoIterator<Item = T>) -> Among<Self, T>` | Its place among these values, for `segments` and `tabs`, whose value is the place of a choice: None looks chosen while it is none of them. |
+| `.get() -> T` | A copy of the value. |
+| `.read(look: impl FnOnce(&T) -> R) -> R` | Looks at the value without a copy. |
+| `.set(value: T)` |  |
+| `.update(change: impl FnOnce(&mut T))` | Changes the value as it is now, whatever other handlers did to it meanwhile. |
+| `.try_update(change: impl FnOnce(&mut T) -> Result<R, E>) -> Result<R, E>` | `State::update` with a change that can be refused: after an error the value is as it was. |
+| `.take() -> T` | Takes the value out and leaves the default. |
+
+## The same for good
+
+`Saved`: A value of the add-on that is still there tomorrow. It is loaded when it is first read and written whenever it changes. A value that can no longer be read, because its type changed too much, is kept beside it as `<name>.unreadable`. Its name on the disk is the name of its type, so each type is saved once per add-on; a second one of the same type takes a name of its own with `Saved::named`.
+
+| | |
+|---|---|
+| `Saved::named(name: impl Into<String>)` |  |
+| `.among(values: impl IntoIterator<Item = T>) -> Among<Self, T>` | Its place among these values, as `State::among`. |
+| `.get() -> T` |  |
+| `.read(look: impl FnOnce(&T) -> R) -> R` |  |
+| `.set(value: T)` |  |
+| `.update(change: impl FnOnce(&mut T))` | Changes the value as it is now, whatever other handlers did to it meanwhile, and saves it. |
+| `.try_update(change: impl FnOnce(&mut T) -> Result<R, E>) -> Result<R, E>` | `Saved::update` with a change that can be refused: after an error the value is as it was, here and on the disk. |
+
+## Values by a key, for good
+
+`SavedMap`: Many values of one type that are still there tomorrow, each by a key of its own: the details of every match, the notes of every map. One is read when it is asked for and none is held, so a thousand of them cost nothing until then. A view that read one is drawn again when it changes. Like a `Saved` its name on the disk is its type's.
+
+| | |
+|---|---|
+| `SavedMap::named(name: impl Into<String>)` |  |
+| `.get(key: impl AsRef<str>) -> Option<T>` |  |
+| `.set(key: impl AsRef<str>, value: impl Borrow<T>)` | Keeps `value`, or a borrowed one, under `key`. |
+| `.update(key: impl AsRef<str>, change: impl FnOnce(&mut T))` | Changes what stands under `key`; it begins with the default when nothing does. |
+| `.remove(key: impl AsRef<str>)` |  |
+
+## What is worked out once: `won: Memo<usize>`
+
+`Memo`: Something that takes work to find out, for several views at once: what is in every list, over the whole library. It is worked out when it is first read and kept until one of the values it was made from changes, like a view: a `State`, a `Saved`, the clips, the settings, the language, the day. Then the views that read it are drawn again. In a `component` it is remembered as a `State` is. An input is no such value: what is worked out from one stays when whoever uses the component gives another. Say then which one it is about, `Summary::new(played).id(id)`, or take a `Binding`. A view can be kept in it too, but no `list` by itself, which would stay at its first rows: keep a component that makes the list. Of a component that is gone it keeps nothing. **Bound**: it holds one value.
+
+| | |
+|---|---|
+| `.get(work: impl FnOnce() -> T) -> Rc<T>` | The value, by `work` when there is none that still holds. |
+
+## Work that goes on: `spawn(work)`
+
+`Task`: Work that `spawn` started. It goes on when this is dropped.
+
+| | |
+|---|---|
+| `.stop()` | Ends the work where it waits; what it holds is dropped, and it says nothing. |
+| `.while_shown()` | The same work, which ends by itself as soon as the dialog or the component whose handler started it is not shown any more. |
 
 ## A clip
 
@@ -965,8 +1033,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.game(game: impl Into<String>)` |  |
-| `.since(time: Time)` |  |
-| `.until(time: Time)` |  |
+| `.since(time: Time)` | From this moment on. |
+| `.until(time: Time)` | Up to this moment, with those of the moment itself. |
+| `.before(time: Time)` | Before this moment: what belongs to the week that begins then is left out. |
 | `.tag(tag: impl Into<String>)` |  |
 | `.favourites()` |  |
 | `.with_fact()` | Only clips of which this add-on knows this fact. |
@@ -1000,8 +1069,28 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
+| `.weekday() -> Weekday` |  |
+| `.week(first: Weekday)` | The first day of its week, which begins with `first`: the key of a week. |
+| `.plus(days: i64)` | So many days later, or earlier for less than none. |
+| `.start() -> Time` | Its midnight on the user's PC. |
 | `.date() -> (i64, u8, u8)` | Year, month and day, each as people count them. |
 | `.name() -> String` | `Friday, 27 December` |
+
+## Which day of the week
+
+`Weekday`: A day of the week.
+
+| | |
+|---|---|
+| `Weekday::Monday` |  |
+| `Weekday::Tuesday` |  |
+| `Weekday::Wednesday` |  |
+| `Weekday::Thursday` |  |
+| `Weekday::Friday` |  |
+| `Weekday::Saturday` |  |
+| `Weekday::Sunday` |  |
+| `Weekday::ALL` | From Monday to Sunday. |
+| `.name() -> &'static str` | `Friday` |
 
 ## What happened in a clip
 
@@ -1058,13 +1147,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `title: String` |  |
-| `picture: Option<Picture>` | Before the title: a champion, a map. |
-| `line: String` | Quieter words behind the title: `Ranked · 31 min`. |
-| `chips: Vec<Badge>` | Short words with a tone: `Victory`. |
-| `pictures: Vec<NamedPicture>` | Small ones at the end: the items of a build. |
-| `drawing: Option<Drawing>` | Behind them, 96 by 24 points: how a score went, how close a match was. |
-| `single_game_view: Option<Box<Node>>` | A view of its own in place of all that, on the wall of this game alone. |
 | `Heading::new(title: impl Into<String>)` |  |
 | `.picture(picture: Picture)` | Before the title. |
 | `.line(line: impl Into<String>)` | Quieter words behind the title. |
@@ -1081,8 +1163,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `moment: Moment` |  |
-| `detail: Option<Node>` | Below the preview while the pointer rests on it. |
 | `Mark::new(kind: impl Into<String>, at: Span)` | A moment of its own. |
 | `Mark::on(moment: &Moment)` | More about a moment the clip has. |
 | `.label(label: impl Into<String>)` |  |
@@ -1106,6 +1186,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.checked(is_checked: bool)` | With a check mark. |
 | `.danger()` | Drawn as something that cannot be taken back. |
 | `.disabled(because: impl Into<String>)` | Cannot be picked, and says why. |
+| `.disabled_if(is_so: bool, because: impl Into<String>)` | The same while `is_so`: `.disabled_if(self.is_busy.get(), t!("busy"))`. |
 | `.key(key: impl Into<String>)` | Its key, `Del` or `Ctrl+Shift+N`, while what has the menu has the focus. |
 
 ## A picture
@@ -1148,8 +1229,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.body(file: impl Into<File>)` | Sends one file as the whole body. |
 | `.field(name: &str, value: impl Into<String>)` | A field of a form. |
 | `.file(name: &str, file_name: &str, file: impl Into<File>)` | A file of a form. |
-| `.progress(shown: impl Into<Progress>)` | Shows how far it is, in a job or in a view. |
-| `.any_status()` | Takes an answer of 400 and above too. |
+| `.progress(shown: impl Into<Progress>)` | Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`. |
+| `.any_status()` | Takes an answer of 400 and above too, instead of ending with an error: for a word of your own to a key that is wrong (`401`) or a file that is too large (`413`), by `Reply::status`. |
 
 ## Its answer
 
@@ -1162,6 +1243,77 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.bytes() -> &[u8]` |  |
 | `.text() -> String` |  |
 | `.json() -> Result<T>` | The JSON of the answer as a type. |
+
+## A password or a key: a field of the settings
+
+`Secret`: A secret: a password, a key, an address with a key in it. Windows keeps it; the add-on uses it in a request without ever seeing it (`http::post(&prefs.webhook)`).
+
+| | |
+|---|---|
+| `Secret::named(name: impl Into<String>)` | The secret of this name. |
+| `.is_set() -> bool` | Whether the user has given it. |
+| `.ask_if_missing().await -> crate::Result` | Asks the user to enter it when it is not set, and goes on once it is; when they close the dialog, the handler ends there. |
+| `.forget()` | Forgets it, as when a server no longer knows it: `Secret::ask_if_missing` then asks anew. |
+| `.name() -> String` | The name it is kept under, for a place that takes one: `crate::storage::S3::key`. |
+| `.sign_in(service: SignIn).await -> crate::Result` | Has the user sign in to a service in the browser. |
+| `.lead_on(page: Option<String>)` | Where the browser goes that waits at the end of a sign-in with `SignIn::leads_on`: a page of the service, or none to say that the user can go back to Backspin. |
+| `.open_again()` | Opens the page of a sign-in that still waits for the browser once more. |
+| `.sign_out().await -> crate::Result` | Ends a sign-in, at the service and here. |
+
+## Work the user sees and can stop: `jobs::start(title)`
+
+`Job`: A job; it goes on until it is dropped.
+
+| | |
+|---|---|
+| `.part(part: f32)` | How far it is, 0 to 1. |
+| `.text(text: &str)` | What it does right now. |
+
+## A new video: `media::compose(title)`
+
+`Video`: A video on its way (`compose`).
+
+| | |
+|---|---|
+| `.game(game: &str)` |  |
+| `.part(clip: ClipId, from: Span, to: Span)` | A stretch of a clip; what lies before its start or behind its end is left out. |
+| `.clip(clip: &Clip)` | A whole clip. |
+| `.cover(picture: Picture, length: Span)` | A picture before the first part, which is also what the library shows. |
+| `.tracks(tracks: &[Track])` | Only these tracks of the sound; none of them is a video without sound. |
+| `.fade_out(length: Span)` | Goes dark at the end. |
+| `.progress(shown: impl Into<Progress>)` | Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`. |
+| `.make().await -> Result<ClipId>` | Makes it; the new clip's id. |
+
+## A clip for elsewhere: `media::portable(&clip)`
+
+`Portable`: A copy of a clip on its way (`portable`): `.await` makes the file.
+
+| | |
+|---|---|
+| `.max_height(lines: u32)` | The most lines of its picture. |
+| `.at_most(bytes: u64)` | The most bytes it takes; the picture gets as good as fits. |
+| `.progress(shown: impl Into<Progress>)` | Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`. |
+
+## The sound of a clip: `media::sound(&clip, track)`
+
+`Sound`: The sound of a clip to work on (`sound`).
+
+| | |
+|---|---|
+| `.blocks_of(samples: usize)` | How many samples the function gets at once, 48 kHz mono; the last block is filled up with silence. |
+| `.comes_late(samples: usize)` | By how many samples the function answers late; the copy is shifted back by them. |
+| `.progress(shown: impl Into<Progress>)` | Shows how far it is: in a `&job`, in a view by its `&State<f32>`, or in both, `(&job, &self.part)`. |
+| `.is_silent().await -> Result<bool>` | Whether nothing is heard in it, as when the microphone was off. |
+| `.through(change: F) -> Changed<F>` | The function that changes each block in place. |
+
+## A file another device can fetch: `files::offer(file, title)`
+
+`Offered`: A file on offer in the home network, until it is dropped.
+
+| | |
+|---|---|
+| `.url() -> &str` | Its address for the other device. |
+| `.fetched().await -> Result` | Waits until somebody fetched it. |
 
 ## An error
 
@@ -1275,6 +1427,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.saved(name: &str) -> Option<V>` | What the add-on saved under a name, a `Saved` under that of its type. |
 | `.saved_before(name: &str, value: &impl Serialize)` | Something was saved under a name by an earlier version. |
 | `.settings(settings: &S)` |  |
+| `.settings_for(game: &str, settings: &S)` | What the user set for one game alone, beside `settings` for all of them. |
 | `.secret(name: &str, value: &str)` | The user has entered this secret: `app.secret("webhook", "https://discord.com/api/x")`. |
 | `.answer_http(status: u16, body: impl Into<Vec<u8>>)` | The next request is answered with this. |
 | `.file(root: &str, path: &str, content: impl Into<Vec<u8>>)` | A file in a folder the add-on may read. |
@@ -1340,7 +1493,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.leaves_out() -> Vec<&'static str>` | The parts of the area the view stands around or instead of that it puts nowhere: they are gone for the user, and what other add-ons have in them stands behind the app's "More". |
 | `.hovers(name: &str) -> &mut Self` | The pointer rests on what is called so: a view, or an area of a drawing. |
 | `.hovers_at(name: &str, at: [f32; 2]) -> &mut Self` | `Shown::hovers` at a place on it, in shares of it: `[0.8, 0.5]` is far to the right, in the middle of its height. |
-| `.focuses(name: &str) -> &mut Self` | The keyboard is on what is called so. |
+| `.focuses(name: &str) -> &mut Self` | The keyboard goes to what is called so. |
+| `.presses(key: impl Trigger) -> &mut Self` | The user presses a key, `page.presses(Key::N)`. |
 | `.sized(width: f32, height: f32) -> &mut Self` | The view has so much room, in points. |
 | `.drags_over(item: &str, spot: Spot, name: &str) -> &mut Self` | The hand holds what is called `item`, and what is picked with it, over what is called `name`, and has not let go: the looks of a drag, and in a picture what is in the hand and the place that opens. |
 | `.less_motion() -> &mut Self` | The user asked Windows for less motion. |
@@ -1358,12 +1512,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.text() -> String` | The words the user sees from top to bottom, one text to a line: none of what is folded or shows only under the pointer. |
 | `.is_empty() -> bool` | Whether the add-on shows nothing here. |
 | `.shot(name: &str) -> &Self` | Hands the view over to `backspin shot`, which makes a picture of it, and to `backspin preview`; in any other test run this does nothing. |
+| `.app() -> &TestApp<T>` | The app the view is open in, to look at what the add-on did while it is: `assert_eq!(dialog.app().jobs(), ["Make the film"])`. |
 | `.outside(happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self` | Something happens elsewhere while the view stays open. |
 | `.sees(words: &str) -> bool` | Whether the user sees these words in it. |
 | `.unsaved() -> Option<&str>` | What the user would lose if the sheet closed now (`Sheet::unsaved`). |
 | `.node(name: &str) -> &Node` | What is called so: a line, a button, a text; its hint and its name for a screen reader count too. |
 | `.clip_of(name: &str) -> Option<ClipId>` | The clip that what is called so is to the app (`.clip(..)`). |
-| `.click(name: &str) -> &mut Self` | Clicks what is called so, a button, a line, an entry. |
+| `.click(name: &str) -> &mut Self` | Clicks what is called so: a button, a line, an entry, a switch, one of the choices of `segments`, `tabs` or a `select`. |
 | `.click_in(name: &str, what: &str) -> &mut Self` | Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line. |
 | `.does(name: &str, on: On, value: Value) -> &mut Self` | Does anything a user can do to what is called so. |
 | `.drop_clips(name: &str, clips: impl IntoIterator<Item = ClipId>) -> &mut Self` | Drops clips on what is called so. |
@@ -1375,9 +1530,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.parts() -> Vec<&BoardPart>` | The parts of the board. |
 | `.rows() -> Vec<&PickRow>` | The rows there are to pick from. |
 | `.change(on: On, value: Value) -> &mut Self` | Changes the first control of this kind: `change(On::Change, Value::Bool(true))`. |
-| `.set(name: &str, value: Value) -> &mut Self` | Switches the control with this tooltip or name: a select, a toggle. |
+| `.set(name: &str, value: impl Into<Value>) -> &mut Self` | Changes the control with this tooltip or name, or that of the setting called so: `.set("Included", false)`, `.set("At least", 15.0)`, and by its words what the user chooses from a list, `.set("The week starts on", "Sunday")`. |
 | `.types(text: &str) -> &mut Self` | Types into the first field. |
-| `.types_in(name: &str, text: &str) -> &mut Self` | Types into the field that is called so: by its name, its hint or what stands in it while it is empty. |
+| `.types_in(name: &str, text: &str) -> &mut Self` | Types into the field that is called so: by its name, its hint, the setting it stands in or what stands in it while it is empty. |
 | `.act(action: u32, value: Value) -> &mut Self` | Does what the tree has this number for, as the app does: for a program that shows the view itself. |
 | `.revision() -> u64` | Which of the add-on's answers this is, for `Self::act_on`. |
 | `.act_on(revision: u64, action: u32, value: Value) -> &mut Self` | The user does something to what the add-on showed as `revision`; it may show something else by now. |

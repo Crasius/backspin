@@ -213,7 +213,7 @@ fn said(english: &English, call: &Call) -> syn::Result<TokenStream> {
     let source = english.source(&key, &english.messages[&key]);
     let values = call.values.iter().map(|(name, value)| {
         let name = name.to_string();
-        quote! { (#name, ::backspin::words::Value::from(#value)) }
+        quote! { (#name, ::backspin::words::AsValue::as_value(&(#value))) }
     });
     Ok(quote! { ::backspin::words::say_with(#source, &[#(#values),*]) })
 }

@@ -35,6 +35,7 @@ fn told(tree: &Node, from: &str, to: &str) -> Vec<(Option<u32>, Vec<Effect>)> {
 impl<T: Addon> Shown<'_, T> {
     /// The pointer rests on what is called so: a view, or an area of a drawing. What waits for it
     /// hears of it, and what it was on before.
+    #[track_caller]
     pub fn hovers(&mut self, name: &str) -> &mut Self {
         self.goes_to(OnIt { name: name.to_owned(), at: None })
     }
@@ -42,10 +43,12 @@ impl<T: Addon> Shown<'_, T> {
     /// [`Shown::hovers`] at a place on it, in shares of it: `[0.8, 0.5]` is far to the right, in the
     /// middle of its height. A `pointer(..)` over it is there too, and so is the hand that then
     /// does something to it.
+    #[track_caller]
     pub fn hovers_at(&mut self, name: &str, at: [f32; 2]) -> &mut Self {
         self.goes_to(OnIt { name: name.to_owned(), at: Some(at) })
     }
 
+    #[track_caller]
     fn goes_to(&mut self, to: OnIt) -> &mut Self {
         let from = self.eyes().hovered.replace(to.clone()).unwrap_or_default();
         let (tree, revision) = (self.tree(), self.revision());

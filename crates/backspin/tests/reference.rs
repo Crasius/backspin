@@ -15,7 +15,7 @@ use syn::{
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 57] = [
+const TYPES: [(&str, &str, &[&str]); 69] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
@@ -55,11 +55,17 @@ const TYPES: [(&str, &str, &[&str]); 57] = [
     ("A part with inputs, outputs and a state: `#[component]`", "Component", &[]),
     ("What it tells: `on_save: Output<String>`", "Output", &[]),
     ("A value of somebody else that it changes: `volume: Binding<f64>`", "Binding", &[]),
+    ("What a component or the add-on remembers", "State", &[]),
+    ("The same for good", "Saved", &[]),
+    ("Values by a key, for good", "SavedMap", &[]),
+    ("What is worked out once: `won: Memo<usize>`", "Memo", &[]),
+    ("Work that goes on: `spawn(work)`", "Task", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),
     ("A length of time", "Span", &[]),
     ("A day", "Day", &[]),
+    ("Which day of the week", "Weekday", &[]),
     ("What happened in a clip", "Moment", &[]),
     ("A card on the wall", "CardFace", &[]),
     ("A badge: `badge(icon)`", "Badge", &[]),
@@ -70,6 +76,12 @@ const TYPES: [(&str, &str, &[&str]); 57] = [
     ("What a colour says", "Tone", &[]),
     ("A request: `http::get(url)`", "Request", &[]),
     ("Its answer", "Reply", &[]),
+    ("A password or a key: a field of the settings", "Secret", &[]),
+    ("Work the user sees and can stop: `jobs::start(title)`", "Job", &[]),
+    ("A new video: `media::compose(title)`", "Video", &[]),
+    ("A clip for elsewhere: `media::portable(&clip)`", "Portable", &[]),
+    ("The sound of a clip: `media::sound(&clip, track)`", "Sound", &[]),
+    ("A file another device can fetch: `files::offer(file, title)`", "Offered", &[]),
     ("An error", "Error", &[]),
     ("Why something failed", "FaultKind", &[]),
     ("What an add-on asks the user for: `app.may(..)`", "Permission", &[]),
@@ -80,7 +92,8 @@ const TYPES: [(&str, &str, &[&str]); 57] = [
 ];
 
 /// The modules whose functions an add-on calls; what each is for.
-const MODULES: [(&str, &str); 11] = [
+const MODULES: [(&str, &str); 12] = [
+    ("lib", "Without a module before it"),
     ("view", "Widgets"),
     ("region", "Areas and regions, in a view"),
     ("app", "The app and the PC"),
@@ -126,17 +139,18 @@ fn the_reference_says_what_the_code_says() {
 }
 
 fn written(root: &Path) -> String {
-    let mut items = Vec::new();
-    for folder in ["../backspin-contract/src", "src"] {
-        items.extend(items_in(&root.join(folder)));
-    }
+    let sdk = items_in(&root.join("src"));
+    let mut all = items_in(&root.join("../backspin-contract/src"));
+    all.extend(items_in(&root.join("src")));
     let mut page = HEAD.to_owned();
     for (module, heading) in MODULES {
         writeln!(page, "\n## {heading}").unwrap();
         table(&mut page, functions(root, module));
     }
     for (heading, name, traits) in TYPES {
-        let (about, rows) = described(&items, name, traits);
+        // A name of the SDK's own can be one of the contract too, which nobody sees.
+        let items = if sdk.iter().any(|own| is_called(own, name)) { &sdk } else { &all };
+        let (about, rows) = described(items, name, traits);
         writeln!(page, "\n## {heading}\n\n`{name}`: {about}").unwrap();
         if name == "Key" {
             writeln!(page, "\n{}", keys(root)).unwrap();
@@ -234,12 +248,22 @@ fn functions(root: &Path, module: &str) -> Vec<(String, String)> {
             // The prelude has these by their own names.
             let code = called(&own.sig, module);
             let code = code.replace("settings::", "").replace("view::clips(", "clip_grid(");
-            let code = code.replace("view::", "");
+            let code = code.replace("view::", "").replace("lib::", "");
             Some((code, first(&own.attrs)))
         }
         _ => None,
     });
     rows.collect()
+}
+
+/// Whether this declares the type.
+fn is_called(own: &Item, name: &str) -> bool {
+    match own {
+        Item::Struct(own) => own.ident == name,
+        Item::Enum(own) => own.ident == name,
+        Item::Trait(own) => own.ident == name,
+        _ => false,
+    }
 }
 
 /// What is said about a type, and a row for each of its parts and methods.
@@ -386,7 +410,7 @@ fn plain(tokens: &impl ToTokens) -> String {
     text
 }
 
-/// Everything said about something, as one paragraph and without its examples.
+/// Everything said about something, as one paragraph, without its examples and what leads to them.
 fn whole(attrs: &[Attribute]) -> String {
     let lines = attrs.iter().filter_map(|attr| match &attr.meta {
         syn::Meta::NameValue(own) if own.path.is_ident("doc") => match &own.value {
@@ -396,16 +420,25 @@ fn whole(attrs: &[Attribute]) -> String {
         _ => None,
     });
     let mut is_code = false;
-    let mut words = Vec::new();
+    let mut paragraphs = vec![Vec::new()];
     for line in lines {
         let line = line.trim().to_owned();
         if line.starts_with("```") {
             is_code = !is_code;
-        } else if !is_code && !line.is_empty() {
-            words.push(line);
+            let leads = |own: &mut Vec<String>| own.last().is_none_or(|own| own.ends_with(':'));
+            if is_code && paragraphs.len() > 1 {
+                while paragraphs.len() > 1 && paragraphs.last_mut().is_some_and(leads) {
+                    paragraphs.pop();
+                }
+                paragraphs.push(Vec::new());
+            }
+        } else if !is_code && line.is_empty() {
+            paragraphs.push(Vec::new());
+        } else if !is_code {
+            paragraphs.last_mut().expect("there is one").push(line);
         }
     }
-    unlinked(&words.join(" "))
+    unlinked(&paragraphs.concat().join(" "))
 }
 
 /// Its first sentence.

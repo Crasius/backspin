@@ -55,6 +55,10 @@ fn line(&self, this_match: &Match) -> View {
 
 What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(Tone::Good)`, `.gap(Space::Small)`, `.grow()`, `.hint("..")`, `.disabled("why")`, `.menu([..])`. The [reference](reference.md#widgets) has every widget with what it takes, and everything that can follow one. Looks of your own, states such as `Hover`, motion, every kind of click and controls nobody has built yet are on a page of their own: [design.md](design.md).
 
+- Rows of `setting(..)` share one card. In a `card(..)` put them straight into it, `card((setting(..), setting(..)))`: in a `column` between them they would have a card of their own.
+- `column(empty(..)).align(Align::Center)` puts what an empty page says into its middle.
+- A method whose ways are of different types says `.into_view()` in each: `Some(clip) => Desk::new(clip).into_view()`.
+
 ## State
 
 | Type | Lives | For |

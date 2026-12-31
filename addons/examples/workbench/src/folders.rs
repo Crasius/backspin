@@ -120,7 +120,7 @@ impl ClipFolders {
                 Self::move_folders_to.with(id.clone()),
             )
             .takes_beside("Move here")
-            .refuses(ids_within(folders, id), None, "Cannot move a folder into itself")
+            .refuses(ids_within(folders, id), "Cannot move a folder into itself")
             .when(DropOver, |look| {
                 look.fill(Color::Tone(Tone::Accent).faded(0.16)).edge(1.5, Tone::Accent)
             })

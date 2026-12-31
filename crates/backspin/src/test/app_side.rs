@@ -49,7 +49,7 @@ impl<T: Addon> TestApp<T> {
                         self.logged.push((Level::Error, text));
                     }
                     if let Content::View(node) = &content {
-                        self.eyes.entry(view).or_default().look_at(&node.look.lives);
+                        self.eyes.entry(view).or_default().look_at(node);
                     }
                     self.shown.insert(view, (revision, content));
                 }
@@ -279,6 +279,7 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// Does what only changes the test's own library.
+    #[track_caller]
     fn change(&mut self, op: &Op, next: &mut VecDeque<ToAddon>) -> Blob {
         let library = &self.library;
         match op {

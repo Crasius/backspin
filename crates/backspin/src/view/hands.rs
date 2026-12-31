@@ -228,7 +228,8 @@ impl Trigger for Over {
 }
 
 /// A key, while the view or something in it has the keyboard: `.on(Key::DELETE, Self::remove)`,
-/// `.on(Key::S.ctrl(), Self::save)`. A field takes the ones it types with first.
+/// `.on(Key::S.ctrl(), Self::save)`. The outermost view of a page hears its keys from the start, while
+/// nothing has the keyboard. A field takes the ones it types with first.
 #[derive(Clone, Copy, Debug)]
 pub struct Key {
     name: &'static str,

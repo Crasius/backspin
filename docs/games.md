@@ -4,7 +4,7 @@ One entry per supported game: its anti-cheat, where its events come from and why
 
 **The same for every game:**
 
-- It is captured with Windows.Graphics.Capture of its window (AC-01). No process is opened beyond the watcher's image-path lookup, no memory, module or input is touched, and nothing is drawn over the game (AC-05).
+- It is captured with Windows.Graphics.Capture of its window, or of the whole monitor when the user chose that or the window cannot be captured (AC-01). No process is opened beyond the watcher's image-path lookup, no memory, module or input is touched, and nothing is drawn over the game (AC-05).
 - Event providers that run inside the game's process (overlay frameworks) are ruled out by rule `anticheat`, whatever they would offer.
 - A HUD game's detector looks at a few regions of the captured frames, at up to 10 Hz. It reads no game file and no memory. The page of a game whose HUD must be in one language reads that language from Steam's app manifest of the game, or from the game's own settings file (`HUD_NEEDS` in its crate).
 - A push game makes auto clips after the user installed its integration; every other source runs until the user switches the game off, except VALORANT's match report, which is off until switched on.
@@ -67,7 +67,7 @@ One entry per supported game: its anti-cheat, where its events come from and why
 - AC review: the HUD regions are the kill feed, the kill banner's ring and the spectator prompt. Of the game's files the recorder reads its log alone, shared and read only; no line of it is copied anywhere. With the match report on, after a match it reads the Riot Client's lockfile, asks the client's local API on `127.0.0.1` for the session's tokens and Riot's host for the finished match, all from its own process.
 - Not checked: whether the Riot Client's local API chains to the pinned root (League's). If it does not, the report fails with a sentence that says so.
 - Facets: mode and map. Competitive, Unrated and Premier share one path in the log and so one switch.
-- Limits: 16:9 only, the default colour mode only. A stream overlay over the feed's right end hides tiles, a tile wider than the region is not read, nor is a death by the player's own ability. Match details state a kill's finishing damage and not where it hit, so there is no headshot.
+- Limits: a native 16:9 picture only, not 4:3 stretched to 16:9; the default colour mode only. A stream overlay over the feed's right end hides tiles, a tile wider than the region is not read, nor is a death by the player's own ability. Match details state a kill's finishing damage and not where it hit, so there is no headshot.
 - Reliability: 16 public Twitch sections (6 Team Deathmatch, 10 in round modes; HUDs in 8 languages), 14,224 s.
 
   | Kind, by the detector | Precision | Recall |

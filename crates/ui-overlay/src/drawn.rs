@@ -14,7 +14,7 @@
 //! - **Cost.** The shapes are laid out only when what they are made from changes (`Key`), and the
 //!   question is written again only then.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
@@ -70,7 +70,7 @@ struct Asks {
 /// What the shapes on screen were laid out from (module doc, Cost).
 struct Key {
     /// The drawing: the answer it came in and which of its frames it is.
-    drawing: (Rc<Content>, usize),
+    drawing: (Arc<Content>, usize),
     rect: Rect,
     per_point: u32,
     /// The palette the words were laid out under: a theme switch loads the fonts again, and
@@ -80,7 +80,7 @@ struct Key {
 
 impl Key {
     fn is(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.drawing.0, &other.drawing.0)
+        Arc::ptr_eq(&self.drawing.0, &other.drawing.0)
             && (self.drawing.1, self.rect, self.per_point, self.is_dark)
                 == (other.drawing.1, other.rect, other.per_point, other.is_dark)
     }
@@ -91,7 +91,7 @@ impl Key {
 pub struct Drawn {
     asks: Option<(Asks, Blob)>,
     /// The drawing on the screen, with the clip it is of.
-    last: Option<(ClipId, Rc<Content>, usize)>,
+    last: Option<(ClipId, Arc<Content>, usize)>,
     key: Option<Key>,
     laid: Laid,
     /// What the pieces were arranged from.
@@ -225,7 +225,7 @@ impl Drawn {
         let mut ink = Ink::new(&palette, &layer.added.addon, pictures);
         let painter = ui.painter_at(clip);
         let key = Key {
-            drawing: (Rc::clone(&content), at),
+            drawing: (Arc::clone(&content), at),
             rect,
             per_point: ui.ctx().pixels_per_point().to_bits(),
             is_dark: ui.visuals().dark_mode,

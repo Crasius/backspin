@@ -1,6 +1,6 @@
 //! What stands open at a place: its view asked for, kept, answered to and closed again.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::decode;
 use backspin_contract::link::{About, AddonState, Cause, Condition, ShownWall, ToHost};
@@ -118,7 +118,7 @@ impl Places {
             }
         };
         open.size = size_of(&content);
-        open.content = Some(Rc::new(content));
+        open.content = Some(Arc::new(content));
         true
     }
 
@@ -158,18 +158,18 @@ impl Places {
 
     /// What a view showed when the app ran last. One that does not read or is too large is thrown
     /// away: it would do the same at every start.
-    fn kept(&self, key: &Key) -> Option<Rc<Content>> {
+    fn kept(&self, key: &Key) -> Option<Arc<Content>> {
         let name = kept_name(key)?;
         let content = decode::<Content>(&self.kept.load(&name)?).ok();
         let content = content.filter(|content| limits::content(content).is_ok());
         if content.is_none() {
             self.kept.keep(&name, &[]);
         }
-        content.filter(|content| is_of(content, &key.2)).map(Rc::new)
+        content.filter(|content| is_of(content, &key.2)).map(Arc::new)
     }
 
     /// What a contribution shows for a subject: its last content, or nothing yet.
-    pub fn show(&self, added: &Added, about: About) -> Option<Rc<Content>> {
+    pub fn show(&self, added: &Added, about: About) -> Option<Arc<Content>> {
         let key = (added.addon.clone(), added.contribution.id.clone(), about);
         if added.contribution.place == Place::ClipMenu {
             self.opens_menu(&key);
@@ -180,7 +180,7 @@ impl Places {
     /// What `added` has for the menu of `about` while that is closed, for the keys of its entries:
     /// it is asked, and heard until nobody calls this any more. When the menu opens it is asked
     /// once more.
-    pub fn ahead(&self, added: &Added, about: About) -> Option<Rc<Content>> {
+    pub fn ahead(&self, added: &Added, about: About) -> Option<Arc<Content>> {
         self.show_key((added.addon.clone(), added.contribution.id.clone(), about))
     }
 
@@ -228,7 +228,7 @@ impl Places {
     }
 
     /// What `added` said about this last, while its view is open. Nobody is asked.
-    pub fn known(&self, added: &Added, about: &About) -> Option<Rc<Content>> {
+    pub fn known(&self, added: &Added, about: &About) -> Option<Arc<Content>> {
         let key = (added.addon.clone(), added.contribution.id.clone(), subject(about));
         let open = self.open.borrow();
         let open = open.get(&key).filter(|open| open.about == *about && !open.is_old)?;
@@ -236,11 +236,11 @@ impl Places {
     }
 
     /// What an open sheet shows.
-    pub fn show_sheet(&self, addon: &str, id: &str) -> Option<Rc<Content>> {
+    pub fn show_sheet(&self, addon: &str, id: &str) -> Option<Arc<Content>> {
         self.show_key((addon.to_owned(), id.to_owned(), About::None))
     }
 
-    fn show_key(&self, (addon, contribution, about): Key) -> Option<Rc<Content>> {
+    fn show_key(&self, (addon, contribution, about): Key) -> Option<Arc<Content>> {
         let key = (addon, contribution, subject(&about));
         let mut all = self.open.borrow_mut();
         if let Some(open) = all.get_mut(&key) {

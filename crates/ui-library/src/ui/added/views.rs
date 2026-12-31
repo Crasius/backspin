@@ -8,6 +8,7 @@
 //! answered they take no room. The one of what an add-on shows there is [`super::scope`]'s.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::About;
@@ -188,7 +189,7 @@ fn paint<R>(
 }
 
 /// The heads that stand over the wall now, with what they show.
-pub(in crate::ui) fn heads(page: &Page<'_>) -> Vec<(Rc<Added>, About, Rc<Content>)> {
+pub(in crate::ui) fn heads(page: &Page<'_>) -> Vec<(Rc<Added>, About, Arc<Content>)> {
     let (None, Some(game)) = (&page.filter.own, &page.filter.game) else { return Vec::new() };
     let Some(places) = page.places else { return Vec::new() };
     let about = About::Game(game.as_str().to_owned());

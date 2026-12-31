@@ -1,6 +1,6 @@
 //! One open view: what is known of it, and the key it is found and kept under.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::Span;
@@ -26,7 +26,7 @@ pub(super) struct Open {
     pub(super) revision: u64,
     /// The first of those of this run that came one after the other; zero until one came.
     pub(super) first: u64,
-    pub(super) content: Option<Rc<Content>>,
+    pub(super) content: Option<Arc<Content>>,
     /// How large `content` is, for a view.
     pub(super) size: Size,
     /// The outermost area of the app it stands in, for one that stands in any.

@@ -12,7 +12,8 @@
 //!
 //! - **Asking is showing.** The first [`Places::show`] of a view tells the host to show it; a
 //!   view nobody asked for in `KEEP_FRAMES` frames is hidden again, and those of a page the user
-//!   left at once ([`Places::left`]). No page opens or closes
+//!   left at once ([`Places::left`]). A stretch of a layer's frames goes after `KEEP_STRETCHES`: the clip is
+//!   past it, and a page that stands still while a clip plays counts few frames. No page opens or closes
 //!   anything. A clip's menu that opens again before that is asked for again: the add-on hears of
 //!   every opening, and what it said last stands meanwhile.
 //! - **Nothing waits.** The content is the last one the add-on sent; until the first one comes
@@ -55,7 +56,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost, Updates};
+use backspin_contract::link::{About, AddonState, FromHost, JobState, ShownWall, ToHost, Updates};
 use backspin_contract::message::ViewId;
 use backspin_contract::moving::{MovePage, MoveState};
 use backspin_contract::op::Fault;
@@ -79,6 +80,8 @@ use crate::looks;
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
 /// must not close and open it.
 const KEEP_FRAMES: u64 = 90;
+/// The same for a stretch of a layer's frames.
+const KEEP_STRETCHES: u64 = 4;
 /// The messages of the host one frame takes, and the bytes of views after which it takes no more.
 const MOST_MESSAGES: usize = 256;
 const MOST_BYTES: usize = 1 << 20;
@@ -223,7 +226,10 @@ impl Places {
                 break;
             }
         }
-        self.close_all(|_, open| open.asked_in + KEEP_FRAMES < frame);
+        self.close_all(|_, open| {
+            let is_stretch = matches!(open.about, About::Frames { count: 2.., .. });
+            open.asked_in + if is_stretch { KEEP_STRETCHES } else { KEEP_FRAMES } < frame
+        });
         self.begin_areas();
         changed
     }

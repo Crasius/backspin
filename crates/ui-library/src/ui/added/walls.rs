@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
@@ -32,7 +33,7 @@ pub struct Choices(pub BTreeMap<String, String>);
 struct Wall {
     game: String,
     added: Rc<Added>,
-    content: Rc<Content>,
+    content: Arc<Content>,
 }
 
 /// What the page keeps of the groups.
@@ -158,7 +159,7 @@ impl Walls {
                 chosen(&offered, self.choices.0.get(game)).and_then(|at| offered.get(at))?;
             let content = places
                 .show(added, About::Library(game.clone()))
-                .or_else(|| self.before(game, added).map(|before| Rc::clone(&before.content)))?;
+                .or_else(|| self.before(game, added).map(|before| Arc::clone(&before.content)))?;
             Some(Wall { game: game.clone(), added: Rc::clone(added), content })
         };
         self.games.1.iter().filter_map(answer).collect()
@@ -173,20 +174,20 @@ pub(in crate::ui) fn take(page: &mut Page<'_>) {
     let mut now = walls.ask(places);
     now.retain_mut(|wall| match walls.before(&wall.game, &wall.added) {
         Some(before) if hand != Hand::Free && !is_same_order(&before.content, &wall.content) => {
-            wall.content = Rc::clone(&before.content);
+            wall.content = Arc::clone(&before.content);
             true
         }
         // The first answer moves the wall once, but never under a busy hand.
         None => hand != Hand::Busy,
         Some(_) => true,
     });
-    let is_same = |(a, b): (&Wall, &Wall)| a.game == b.game && Rc::ptr_eq(&a.content, &b.content);
+    let is_same = |(a, b): (&Wall, &Wall)| a.game == b.game && Arc::ptr_eq(&a.content, &b.content);
     if now.len() == walls.shown.len() && now.iter().zip(&walls.shown).all(is_same) {
         return;
     }
     walls.shown = now;
     let answers = walls.shown.iter();
     page.derived.group(Groups::new(answers.map(|wall| {
-        (Rc::from(wall.game.as_str()), Rc::clone(&wall.added), Rc::clone(&wall.content))
+        (Rc::from(wall.game.as_str()), Rc::clone(&wall.added), Arc::clone(&wall.content))
     })));
 }

@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::iter;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
@@ -45,13 +46,13 @@ type Key = (String, String, String);
 /// One portion's answer.
 struct Answer {
     added: Rc<Added>,
-    content: Rc<Content>,
+    content: Arc<Content>,
     /// Each clip's card in it.
     of: HashMap<u128, usize>,
 }
 
 impl Answer {
-    fn new(added: &Rc<Added>, content: Rc<Content>) -> Self {
+    fn new(added: &Rc<Added>, content: Arc<Content>) -> Self {
         let cards = match &*content {
             Content::Cards(cards) => cards.as_slice(),
             _ => &[],
@@ -147,7 +148,7 @@ impl Cards {
                 let portions = self.answers.entry(key).or_default();
                 let is_known = portions
                     .get(&portion)
-                    .is_some_and(|answer| Rc::ptr_eq(&answer.content, &content));
+                    .is_some_and(|answer| Arc::ptr_eq(&answer.content, &content));
                 if !is_known {
                     portions.insert(portion, Answer::new(added, content));
                 }

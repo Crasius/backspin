@@ -116,6 +116,10 @@ pub(super) fn open_for_piece(path: &Path, is_fresh: bool, is_direct: bool) -> io
 /// Lets the pieces of the fresh `file` come in any order. One far behind the others makes the drive write
 /// zeros up to it, and the others wait for them \[measured: `share_measure`\]. A sparse file has a gap there
 /// until it is whole ([`finish`]). A drive that knows no such files writes the zeros.
+///
+/// NTFS puts what goes into a gap wherever there is room, so the whole file lies on the drive in about one
+/// piece for each [`STEP`], also when its room was reserved before \[measured: 1,700 pieces instead of 50 for
+/// 1.8 GB\]. An SSD reads it as fast as one in few pieces \[measured\].
 pub(super) fn takes_any_order(file: &File) {
     if let Err(error) = set_sparse(file, true) {
         tracing::debug!("The file of a copy to a folder is not sparse: {error}");

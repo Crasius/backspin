@@ -31,7 +31,7 @@
     "plan": "Plan",
     "no_plan": "Angemeldet. Noch kein Plan.",
     "open_page": "Kontoseite öffnen",
-    "no_answer": "Backspin Cloud hat nicht geantwortet: {trouble}. Backspin versucht es von selbst erneut.",
+    "no_answer": "Backspin Cloud ist gerade nicht erreichbar: {trouble}. Backspin versucht es von selbst erneut.",
     "sign_out_ask": "Abmelden?",
     "sign_out": "Abmelden",
     "stay": "Angemeldet bleiben",
@@ -119,7 +119,7 @@
   },
   "waits": {
     "signed_out": "Melde dich bei Backspin Cloud an, um hochzuladen.",
-    "no_answer": "Backspin Cloud antwortet nicht. Backspin versucht es von selbst erneut.",
+    "no_answer": "Backspin Cloud ist gerade nicht erreichbar. Backspin versucht es von selbst erneut.",
     "unread": "Backspin Cloud hat noch nicht geantwortet.",
     "no_plan": "Wähle einen Plan, um hochzuladen.",
     "away": "Melde dich in den Einstellungen bei Backspin Cloud an, um diesen Clip zu nutzen."

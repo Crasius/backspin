@@ -363,8 +363,8 @@ fn without_a_plan_the_page_leads_to_one() {
 
     let page = shown(&state("no-answer"));
     page.get_by_label(
-        "Backspin Cloud did not answer: Reading the account: no connection. Backspin tries again \
-         by itself.",
+        "Backspin Cloud is not available right now: Reading the account: no connection. Backspin \
+         tries again by itself.",
     );
 }
 

@@ -41,14 +41,8 @@
 //! What names another `ETag` is another object ([`Problem::Replaced`]). What proves nothing is a fault of
 //! the storage, which may pass ([`Problem::Busy`]).
 //!
-//! # IPv4 first
-//! `ureq` tries a host's addresses one after another, not side by side (no Happy Eyeballs), and an
-//! address that does not answer keeps the next one waiting for its share of [`CONNECT`]. So an
-//! address family whose route hangs costs every new connection that budget, though the other family
-//! would answer at once \[measured: on a network whose IPv6 route hung, each new connection waited
-//! 10.0 to 10.1 s while IPv4 answered in milliseconds; an open took 80 s, 1.1 s with IPv4 first\].
-//! Every agent's resolver ([`Ipv4First`]) therefore puts a host's IPv4 addresses first, in the
-//! system's order; IPv6 is still tried after them, so a network without IPv4 connects as before.
+//! # Names
+//! A host's addresses come from [`Names`]: IPv4 first, and never waiting for IPv6 once there is one.
 //!
 //! # Where a request may end
 //! A name says nothing about where it leads, and add-ons name the hosts here. So every agent looks
@@ -62,6 +56,7 @@
 
 pub mod connection;
 mod lines;
+pub(crate) mod names;
 
 use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, SocketAddr};
@@ -72,12 +67,13 @@ use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use ureq::config::Config;
 use ureq::http::{HeaderMap, StatusCode, Uri};
-use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{Connector, NextTimeout};
-use ureq::{Agent, Body, BodyReader};
+use ureq::{Agent, Body, BodyReader, Timeout};
 
 use self::connection::{Dial, Trust};
 pub use self::lines::{Calls, Line, Lines};
+pub use self::names::Names;
 use crate::limit::Limits;
 use crate::pace::is_stopped;
 pub use crate::platform::hang_up;
@@ -130,26 +126,8 @@ pub fn agent(https_only: bool, timeouts: Timeouts, limits: &Limits) -> Agent {
 
 /// The same over the connections `dial` opens.
 pub fn agent_over(dial: impl Connector, https_only: bool, timeouts: Timeouts) -> Agent {
-    let resolver = Guarded(Ipv4First(DefaultResolver::default()));
+    let resolver = Guarded(Names::default());
     Agent::with_parts(config(https_only, timeouts), dial, resolver)
-}
-
-/// The system's resolver, a host's IPv4 addresses first (module doc, IPv4 first).
-#[derive(Debug, Default)]
-pub struct Ipv4First<R = DefaultResolver>(R);
-
-impl<R: Resolver> Resolver for Ipv4First<R> {
-    fn resolve(
-        &self,
-        uri: &Uri,
-        config: &Config,
-        timeout: NextTimeout,
-    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let mut addresses = self.0.resolve(uri, config, timeout)?;
-        // A stable sort: each family keeps the system's order.
-        addresses.sort_by_key(SocketAddr::is_ipv6);
-        Ok(addresses)
-    }
 }
 
 /// Whether an address is one of the home network or this PC itself.
@@ -399,8 +377,10 @@ pub fn retry_after(header: Option<&str>) -> Option<TimeSpan> {
 pub fn transport_error(what: impl Into<Kept>, error: &ureq::Error) -> TargetError {
     let why = match error {
         ureq::Error::Io(error) => return io_error(what, error),
+        ureq::Error::HostNotFound | ureq::Error::Timeout(Timeout::Resolve) => {
+            kept!("why.no_name")
+        }
         ureq::Error::Timeout(phase) => kept!("why.timeout", phase = phase.to_string()),
-        ureq::Error::HostNotFound => kept!("why.no_name"),
         ureq::Error::ConnectionFailed => kept!("why.no_connection"),
         ureq::Error::Rustls(error) => kept!("why.tls", error = error.to_string()),
         ureq::Error::Tls(reason) => kept!("why.tls", error = *reason),
@@ -464,14 +444,6 @@ mod tests {
 
     fn addr(text: &str) -> SocketAddr {
         text.parse().unwrap()
-    }
-
-    /// What [`Ipv4First`] makes of the system's answer `system`.
-    fn first_v4(system: Vec<SocketAddr>) -> Vec<SocketAddr> {
-        let uri: Uri = "https://example.invalid/".parse().unwrap();
-        let config = config(true, Timeouts::PRODUCT);
-        let answer = Ipv4First(Fixed(system)).resolve(&uri, &config, NextTimeout::default());
-        answer.unwrap().to_vec()
     }
 
     /// Where an add-on's request to a name with these addresses goes, in the order they are tried.
@@ -558,24 +530,5 @@ mod tests {
         ] {
             assert_eq!(broken_line(kind).source(), kind.to_string());
         }
-    }
-
-    #[test]
-    fn ipv4_addresses_come_first_and_each_family_keeps_the_systems_order() {
-        let system = vec![
-            addr("[2001:db8::1]:443"),
-            addr("192.0.2.1:443"),
-            addr("[2001:db8::2]:443"),
-            addr("192.0.2.2:443"),
-        ];
-        assert_eq!(
-            first_v4(system),
-            [
-                addr("192.0.2.1:443"),
-                addr("192.0.2.2:443"),
-                addr("[2001:db8::1]:443"),
-                addr("[2001:db8::2]:443"),
-            ]
-        );
     }
 }

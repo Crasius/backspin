@@ -23,7 +23,7 @@
     "unknown": "Diesen Speicher gibt es nicht mehr."
   },
   "net": {
-    "not_found": "{host} wurde nicht gefunden",
+    "not_found": "Dieser PC findet die Adresse von {host} nicht",
     "silent": "{host} antwortet nicht",
     "no_trust": "{host} hat kein vertrauenswürdiges Zertifikat",
     "late": "{host} hat nicht rechtzeitig geantwortet",
@@ -40,6 +40,7 @@
     "unfinished": "Der Dienst hat die Anmeldung nicht abgeschlossen. Starte sie erneut.",
     "not_kept": "Die Windows-Anmeldeinformationsverwaltung hat die Anmeldung nicht angenommen.",
     "silent": "Der Dienst antwortet nicht",
+    "not_found": "Dieser PC findet die Adresse des Dienstes nicht",
     "busy": "Der Dienst kann dich gerade nicht anmelden",
     "not_accepted": "Die Anmeldung wurde nicht angenommen. Starte sie erneut.",
     "cancelled": "Die Anmeldung wurde abgebrochen.",

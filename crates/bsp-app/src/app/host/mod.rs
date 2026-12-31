@@ -150,10 +150,10 @@ pub struct Host {
 
 impl Host {
     pub fn new(parts: HostParts, ctx: &Context, is_first_start: bool) -> Self {
-        let ctx = ctx.clone();
         // For a request at once egui draws two frames, and an answer needs one: `follow` asks for the next
         // where something has to settle.
         const ONE_FRAME: Duration = Duration::from_nanos(1);
+        let ctx = ctx.clone();
         let wake = Arc::new(move || ctx.request_repaint_after(ONE_FRAME));
         let line = line::Shared::new((parts.line)(wake));
         if parts.starts {

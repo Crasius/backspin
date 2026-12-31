@@ -10,7 +10,8 @@
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
 //! - [`form`]: an add-on's settings.
 //! - [`menu`]: what add-ons have in a menu, as it stood when that opened.
-//! - [`parts`]: what a view needs of the app: its pictures, its clips and its wall.
+//! - [`parts`]: what a view needs of the app: its pictures, its clips and its wall. [`players`]: and the
+//!   clips that play in it.
 #![forbid(unsafe_code)]
 
 pub mod areas;
@@ -25,6 +26,7 @@ mod nodes;
 pub mod painter;
 pub mod parts;
 pub mod places;
+pub mod players;
 pub mod popup;
 pub mod sheet;
 mod stage;
@@ -39,5 +41,6 @@ pub use nodes::clips::order::{At, Order};
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Own, Parts, Pictures, Shown};
 pub use places::{Added, Around, Asked, For, Kept, Link, MoveSaid, Pick, Picked, Places, Wants};
+pub use players::{Film, Level, Players, Strip, Whose};
 
 bsp_i18n::catalog!("en", "de", "es");

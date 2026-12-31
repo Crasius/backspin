@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
-use backspin_contract::view::Node;
+use backspin_contract::view::{Node, Played};
 use bsp_view::{Id, View, root_id};
 use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::{self, Palette};
@@ -32,6 +32,7 @@ use crate::nodes::clips::order;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
+use crate::players::{Players, Whose};
 use crate::sheet::cards::Cards;
 use crate::stage::{area, eid, lifted, scrolling};
 
@@ -48,6 +49,8 @@ pub struct Painter<'a> {
     pub places: &'a Places,
     pub pictures: &'a mut dyn Pictures,
     pub parts: &'a mut dyn Parts,
+    /// The clips that play in it, where the place has any ([`crate::players`]).
+    pub players: Option<&'a mut dyn Players>,
     /// What the view it draws stands around or instead of.
     pub(crate) stand: Option<Stand<'a>>,
     /// What lies around what it draws, where that is an area of the app.
@@ -158,8 +161,14 @@ impl<'a> Painter<'a> {
         pictures: &'a mut dyn Pictures,
         parts: &'a mut dyn Parts,
     ) -> Self {
-        let (stand, nest, guests) = (None, None, None);
-        Self { places, pictures, parts, stand, nest, paints: Paints::All, guests }
+        let (players, stand, nest, guests) = (None, None, None, None);
+        Self { places, pictures, parts, players, stand, nest, paints: Paints::All, guests }
+    }
+
+    /// The same with players for the clips in what it draws.
+    #[must_use]
+    pub fn with_players(self, players: &'a mut dyn Players) -> Self {
+        Self { players: Some(players), ..self }
     }
 
     /// The painter of a page that is the area `area` of the app: what it draws there in any way is
@@ -202,11 +211,12 @@ impl Painter<'_> {
 
     /// The same for one that stands around or instead of something.
     pub(crate) fn standing<'s>(&'s mut self, stand: Option<Stand<'s>>) -> Painter<'s> {
-        let Self { places, pictures, parts, nest, paints, .. } = self;
+        let Self { places, pictures, parts, players, nest, paints, .. } = self;
         Painter {
             places,
             pictures: &mut **pictures,
             parts: &mut **parts,
+            players: lent(players),
             stand,
             nest: nest.clone(),
             paints: *paints,
@@ -397,6 +407,16 @@ impl Painter<'_> {
     }
 }
 
+/// The players of a painter for one that lives shorter.
+pub(crate) fn lent<'s>(
+    players: &'s mut Option<&mut dyn Players>,
+) -> Option<&'s mut (dyn Players + 's)> {
+    match players {
+        Some(own) => Some(&mut **own),
+        None => None,
+    }
+}
+
 /// What is left to do with a view that is measured.
 trait PutDown<'d> {
     /// Draws its tree where `ui` stands, and does what the user does to it.
@@ -422,6 +442,7 @@ pub(crate) fn lay<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, (node, id): (&'d Node
 
 /// The view is drawn: what the hands did in it happens.
 pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
+    d.stage.keeps_players();
     if d.stage.has_clips {
         let order = order::of(d, ui);
         d.stage.painter.parts.stand(eid(d.stage.id), order);
@@ -527,6 +548,25 @@ impl<'d, 'a> Hand<'d, 'a> {
     /// The view stands in `room`.
     pub fn stands_in(&mut self, room: Rect) {
         self.room = room;
+    }
+
+    /// Whose the player called `key` is: that of all parts of what the add-on shows here, whichever of them
+    /// this view is.
+    pub fn whose<'k>(&self, key: &'k str, own: &'k Played) -> Whose<'k> {
+        Whose { view: self.whole(), key, own }
+    }
+
+    fn whole(&self) -> egui::Id {
+        let Added { addon, contribution, .. } = self.added;
+        egui::Id::unique(("players", addon, &contribution.id, self.about))
+    }
+
+    /// The view is drawn: what plays in it plays on.
+    fn keeps_players(&mut self) {
+        let whole = self.whole();
+        if let Some(players) = &mut self.painter.players {
+            players.drawn(whole);
+        }
     }
 
     /// What lies around a region of this view.

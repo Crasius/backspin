@@ -51,6 +51,16 @@
   "picker": {
     "search": "Search"
   },
+  "player": {
+    "play": "Play",
+    "pause": "Pause",
+    "back": "One picture back",
+    "on": "One picture on",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "volume": "Volume",
+    "strip": "Position in the clip"
+  },
   "progress": "Progress",
   "qr": "QR code",
   "refused": {

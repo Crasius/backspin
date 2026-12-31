@@ -34,7 +34,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 
 use bsp_media::RgbaImage;
 use bsp_model::ids::ClipId;
@@ -44,7 +43,6 @@ use ui_base::runtime::{ColdTier, Holder, Spawner, TextureMemory};
 use ui_theme::theme::tokens;
 
 use crate::logic::ambient;
-use crate::stage::jobs::Done;
 
 static HOLDER: Holder = Holder::new("timeline strips");
 
@@ -57,6 +55,9 @@ const COLD_PREFIX: &str = "strip/v1";
 /// Makes the cells of a clip that is only on a copy from the copy: so many cells, so many
 /// pixels high. It reads the network, so it runs on a strip job (module doc).
 pub type StripMaker = Arc<dyn Fn(usize, u32) -> Result<Vec<RgbaImage>, String> + Send + Sync>;
+
+/// What a strip job made, or why there is none; [`Strips::arrived`] takes it.
+pub type Made = (StripKey, Result<StripImage, String>);
 
 /// Where a strip job reads and writes besides the clip's video.
 #[derive(Clone, Default)]
@@ -225,13 +226,13 @@ impl Default for Strips {
 
 impl Strips {
     /// Starts the job for `key` of the clip whose video is, or was, at `video`, unless it is
-    /// held, loading or failed. `here` says whether the video is on this PC: of a clip only on
-    /// a copy the path is never opened.
+    /// held, loading or failed; `deliver` gets what it made, on the job's thread. `here` says whether
+    /// the video is on this PC: of a clip only on a copy the path is never opened.
     pub fn want(
         &mut self,
         key: StripKey,
         video: &Path,
-        jobs: (&Spawner, &Sender<Done>),
+        (spawner, deliver): (&Spawner, impl FnOnce(Made) + Send + 'static),
         (stores, here, maker): (&Stores, bool, Option<StripMaker>),
     ) {
         if self.held.contains_key(&key) || self.loading.contains(&key) || self.failed.contains(&key)
@@ -239,12 +240,9 @@ impl Strips {
             return;
         }
         self.loading.insert(key);
-        let (spawner, done) = jobs;
-        let (done, stores, path) = (done.clone(), stores.clone(), video.to_path_buf());
+        let (stores, path) = (stores.clone(), video.to_path_buf());
         spawner.spawn(move || {
-            let result = load(key, here.then_some(path.as_path()), &stores, maker.as_ref());
-            // The editor is gone when nobody listens; the strip is not needed then.
-            let _editor_gone = done.send(Done::Strip { key, result });
+            deliver((key, load(key, here.then_some(path.as_path()), &stores, maker.as_ref())));
         });
     }
 

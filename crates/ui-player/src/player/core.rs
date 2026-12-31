@@ -217,9 +217,23 @@ impl Core {
         position
     }
 
+    /// How often the position jumped, over and over from nothing.
+    pub(super) fn jumps(&self) -> u32 {
+        #[expect(clippy::cast_possible_truncation, reason = "it only has to be another one")]
+        let jumps = self.jumps as u32;
+        jumps
+    }
+
     /// The rate the clip plays at; [`Rate::Paused`] whenever it does not play.
     pub(super) fn rate(&self) -> Rate {
         if self.state == PlayerState::Playing { self.rate } else { Rate::Paused }
+    }
+
+    /// Whether it stands, and what it stands on is on the screen.
+    pub(super) fn is_at_rest(&self) -> bool {
+        matches!(self.state, PlayerState::Ready | PlayerState::Ended)
+            && self.scrub.is_none()
+            && self.frames.accepted() == Some(self.cursor)
     }
 
     /// The frame on screen.

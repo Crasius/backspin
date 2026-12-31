@@ -168,6 +168,7 @@ pub fn run_library_actions(
             Action::LetGo(clip) => app.stage.let_go(clip),
             Action::Delete(clip) => {
                 app.stage.let_go(clip);
+                app.players.let_go(clip);
                 app.host.clips_changed(&[clip]);
             }
             Action::RevealInFolder(videos) => reveal(&mut app.toasts, now, &videos),
@@ -271,6 +272,7 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 // The video may have left this PC: the stage lets go of it first.
                 if let Some(id) = id {
                     app.stage.let_go(id);
+                    app.players.let_go(id);
                 }
                 app.library.refresh(&app.background);
             }

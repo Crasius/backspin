@@ -74,6 +74,7 @@ mod overlay_walkthrough;
 mod pictured;
 mod pictures_walkthrough;
 mod places_walkthrough;
+mod players_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;
 mod reconnect_walkthrough;

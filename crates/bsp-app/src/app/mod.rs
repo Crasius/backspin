@@ -123,6 +123,8 @@ pub struct App {
     /// The add-ons (`host`), and what draws their pictures.
     host: Host,
     pictures: host::pictures::Shelf,
+    /// The clips that play in their views.
+    players: host::players::ClipPlayers,
     /// The storages among them: links, jobs and streams.
     addons: Addons,
     /// What the storages' surfaces keep between frames (`addons::ui::Kept`).
@@ -350,6 +352,7 @@ impl ui_shell::App for App {
         self.pictures.forget();
         self.preview.forget_pictures();
         self.stage.forget_pictures();
+        self.players.forget_pictures();
         self.library.forget_pictures();
         self.settings.forget_pictures();
     }
@@ -361,7 +364,9 @@ impl ui_shell::App for App {
     fn logic(&mut self, ctx: &egui::Context) {
         self.announce_window(ctx);
         self.every_pass(ctx);
-        self.stage.set_unseen(Presence::of(ctx) == Presence::Hidden);
+        let is_unseen = Presence::of(ctx) == Presence::Hidden;
+        self.stage.set_unseen(is_unseen);
+        self.players.set_unseen(is_unseen);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &ui_shell::Frame<'_>) {
@@ -385,6 +390,7 @@ impl ui_shell::App for App {
         // In full screen the stage's own title row is the top: no caption over the picture.
         let is_full = self.stage.is_open() && self.stage.editor().is_fullscreen();
         title_bar::begin(&ctx, self.is_caption && !is_full);
+        host::players::begin(self, &ctx);
         let mut out = page::show(self, ui);
         // Over the head's lower edge, the popover is a hole in the caption too.
         let quick = quick::show(self, ui, out.state.take().as_ref());
@@ -412,6 +418,7 @@ impl ui_shell::App for App {
             quick::run(self, &ctx, asked);
         }
         host::show_over(self, &ctx);
+        host::players::end(self, &ctx);
         self.zoom.show_overlay(&ctx, &mut self.ui_state.ui_scale);
         self.ui_state.library.clone_from(self.library.filter());
         self.ui_state.details_open = self.library.is_details_open();

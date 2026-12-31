@@ -1,5 +1,5 @@
-//! The app's own pictures of clips in a view ([`Kind::Clips`], [`Kind::Player`]): bare ones side by
-//! side, or one as large as its room.
+//! The app's own pictures of clips in a view ([`Kind::Clips`]): bare ones side by side. One as large as its
+//! room stands for a [`Kind::Player`] that nobody steers.
 //!
 //! - **Each is a clip to the page** as whatever an add-on makes one is ([`Parts::touched`]).
 //! - **A clip that is gone is passed over**; the add-on hears of it and shows its view again.
@@ -17,8 +17,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::view::Picture;
 use bsp_view::Id;
 use egui::accesskit::Role;
-use egui::{Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
-use ui_theme::theme::{icons, tokens};
+use egui::{Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2};
+use ui_theme::theme::{Palette, icons, tokens};
 use ui_widgets::{focus, glyph};
 
 use super::words;
@@ -115,6 +115,12 @@ pub(crate) fn large(hand: &mut Hand<'_, '_>, ui: &mut Ui, clip: ClipId, (id, rec
     one(hand, ui, (clip, &title), (id, own));
 }
 
+/// The sign on a picture that a click plays.
+pub(super) fn play_sign(ui: &Ui, center: Pos2, palette: &Palette) {
+    ui.painter().circle_filled(center, tokens::ICON_LARGE, palette.deep.gamma_multiply(0.7));
+    glyph::paint(ui, icons::PLAY, center, tokens::ICON_LARGE, palette.text_primary);
+}
+
 /// The picture of `clip` in `rect`, a button that is the clip.
 fn one(
     hand: &mut Hand<'_, '_>,
@@ -146,9 +152,7 @@ fn one(
         ui.painter().rect_stroke(rect, radius, edge, StrokeKind::Inside);
     }
     if response.hovered() {
-        let plate = palette.deep.gamma_multiply(0.7);
-        ui.painter().circle_filled(rect.center(), tokens::ICON_LARGE, plate);
-        glyph::paint(ui, icons::PLAY, rect.center(), tokens::ICON_LARGE, palette.text_primary);
+        play_sign(ui, rect.center(), &palette);
     }
     focus::ring_control(ui, &response, rect);
     response.on_hover_text(title);

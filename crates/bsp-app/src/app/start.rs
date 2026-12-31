@@ -11,6 +11,7 @@ use raw_window_handle::HasWindowHandle;
 use ui_base::frame_stats::FrameStats;
 use ui_base::platform::{self, PlacedWindow};
 use ui_base::runtime::Background;
+use ui_editor::strips::Stores;
 use ui_library::Sources;
 use ui_settings::{Frames, Level, SettingsPage, Setup};
 use ui_theme::theme;
@@ -20,6 +21,7 @@ use ui_view::Looks;
 
 use super::addons::Addons;
 use super::host::Host;
+use super::host::players::ClipPlayers;
 use super::link::Link;
 use super::nav::{History, Page, Section};
 use super::pointer::PointerWatch;
@@ -66,7 +68,9 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
     let Parts { paths, settings, ui_state, clock, utc_offset_minutes, recorder, .. } = parts;
     let background = Background::new(ctx.clone());
     let labels = settings.settings.auto_clips.verdict_labels;
-    let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
+    let strips = Stores { cold: parts.strips, kept: paths.kept_strips_dir().ok() };
+    let players = ClipPlayers::new(ctx, Arc::clone(&clock), parts.editor_sound, strips.clone());
+    let workers = (background.spawner(), strips.cold, strips.kept);
     let files = Arc::clone(&parts.editor_files);
     let pictures = (Shelf::of(&paths), Rc::clone(&parts.pick_picture));
     let of_editor = (parts.editor_files, pictures);
@@ -95,6 +99,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         pick_package: parts.pick_package,
         host,
         pictures: host::pictures::Shelf::default(),
+        players,
         addons: storages(ctx, parts.addons.dial, &clock),
         addons_kept: addons::ui::Kept::default(),
         trims: addons::trim::Trims::new(Arc::clone(&files)),

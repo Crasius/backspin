@@ -30,7 +30,7 @@ use super::arranged::{Arranger, Guests, Shown};
 use super::nest::Nest;
 use super::{At, Level, Now, Spot, Stand, Subject, Surface, Walk, ask_view, besides, draw_view};
 use crate::limits::{self, Refused};
-use crate::painter::{Drawer, Hand, Painter, done};
+use crate::painter::{Drawer, Hand, Painter, done, lent};
 use crate::places::{Added, Here};
 use crate::stage::{area as own_rect, eid, scrolling};
 
@@ -314,11 +314,13 @@ pub(super) fn passes(d: &Drawer<'_, '_>, node: &Node) {
 /// The painter of a view for something in it, and what the view stands around.
 fn lend<'x>(d: &'x mut Drawer<'_, '_>) -> (Painter<'x>, Option<Stand<'x>>) {
     let is_resting = d.stage.is_resting();
-    let Painter { places, pictures, parts, stand, nest, paints, .. } = &mut *d.stage.painter;
+    let Painter { places, pictures, parts, players, stand, nest, paints, .. } =
+        &mut *d.stage.painter;
     let painter = Painter {
         places,
         pictures: &mut **pictures,
         parts: &mut **parts,
+        players: lent(players),
         stand: None,
         nest: nest.clone(),
         paints: if is_resting { paints.at_most_painted() } else { *paints },

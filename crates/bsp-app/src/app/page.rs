@@ -86,7 +86,8 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
                 out.editor = app.stage.poll(ui, &mut app.toasts);
                 // Toasts stand in the page's corner, never over the title bar (UL-14).
                 let mut parts = AppParts::new(&app.library);
-                let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+                let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+                    .with_players(&mut app.players);
                 let notes = Notes::new(painter, &app.library);
                 app.exports.show_with(ui, (&mut app.toasts, notes), body);
                 let done = parts.done();
@@ -114,7 +115,8 @@ fn show_stage(app: &mut App, ui: &mut Ui, (body, view): (Rect, frame::View), out
     poll_library(app, ui.ctx(), out);
     let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));
     let mut parts = AppParts::new(&app.library);
-    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+        .with_players(&mut app.players);
     let show = |ui: &mut Ui| stage.show(ui, notes, (painter, &app.library));
     out.editor = frame::stage_view(ui, body, view, show);
     let done = parts.done();
@@ -176,7 +178,8 @@ fn show_library(app: &mut App, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
     });
     let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
     let mut parts = NoParts;
-    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+        .with_players(&mut app.players);
     let mut view = view.with_painter(painter);
     view.is_covered = app.host.asks.is_open();
     ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
@@ -223,7 +226,8 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
         Page::Settings(section) => {
             host::games::follow(app);
             let mut parts = host::parts::AppParts::new(&app.library);
-            let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+            let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+                .with_players(&mut app.players);
             let (settings, link) = (&mut app.settings, &app.link);
             out.settings =
                 settings.show(&mut page, section, &app.settings_query, link, &mut painter);

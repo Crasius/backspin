@@ -72,6 +72,7 @@ struct Seen {
     clip: Option<Arc<ClipInfo>>,
     tracks: Vec<AudioTrack>,
     is_held: bool,
+    is_at_rest: bool,
     shown: Option<Shown>,
     rate: Rate,
     speed: Speed,
@@ -156,6 +157,12 @@ impl Player {
         self.seen.is_held
     }
 
+    /// Whether it stands, and the exact frame of the position is on the screen: not while a seek or a step is
+    /// on its way there, nor under a dragged playhead.
+    pub fn is_at_rest(&self) -> bool {
+        self.seen.is_at_rest
+    }
+
     /// Says whether too little of the clip lies ahead of the position at its source: a
     /// forward play holds while it is so (`transport`, A starved source). Whoever sets it
     /// clears it. A clip that closes clears it too.
@@ -176,6 +183,12 @@ impl Player {
     /// The playback position now.
     pub fn position(&self) -> TimeSpan {
         lock(&self.core).position()
+    }
+
+    /// How often the position jumped: a seek, a step, a drag. Whoever sees another number than before knows
+    /// that nothing between the two places played.
+    pub fn jumps(&self) -> u32 {
+        lock(&self.core).jumps()
     }
 
     /// The rate the clip plays at; [`Rate::Paused`] whenever it does not play.
@@ -385,6 +398,7 @@ impl Seen {
             clip: core.clip().cloned(),
             tracks: core.tracks().to_vec(),
             is_held: core.waits_for_picture(),
+            is_at_rest: core.is_at_rest(),
             shown: core.shown(),
             rate: core.rate(),
             speed: core.speed(),

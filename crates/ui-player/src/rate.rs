@@ -104,6 +104,22 @@ impl Speed {
         Self::ALL.into_iter().min_by_key(distance).unwrap_or(Self::NORMAL)
     }
 
+    /// The listed speed nearest to so many `times` the recorded one.
+    pub fn of(times: f32) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped before"
+        )]
+        let percent = (times * 100.0).round().clamp(0.0, 1000.0) as u16;
+        Self::nearest(percent)
+    }
+
+    /// How many times as fast as it was recorded.
+    pub fn times(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+
     pub fn percent(self) -> u16 {
         self.0
     }
@@ -165,6 +181,10 @@ mod tests {
         );
         assert_eq!(Speed::nearest(110), Speed::NORMAL);
         assert_eq!(Speed::nearest(9_000), Speed::ALL[6]);
+        for speed in Speed::ALL {
+            assert_eq!(Speed::of(speed.times()), speed);
+        }
+        assert_eq!((Speed::of(-1.0), Speed::of(f32::NAN)), (Speed::ALL[0], Speed::ALL[0]));
         assert!(
             !Speed::ALL[0].has_sound() && Speed::ALL[1].has_sound() && Speed::ALL[6].has_sound()
         );

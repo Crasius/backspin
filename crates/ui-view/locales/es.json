@@ -51,6 +51,16 @@
   "picker": {
     "search": "Buscar"
   },
+  "player": {
+    "play": "Reproducir",
+    "pause": "Pausar",
+    "back": "Un fotograma atrás",
+    "on": "Un fotograma adelante",
+    "mute": "Silenciar",
+    "unmute": "Activar sonido",
+    "volume": "Volumen",
+    "strip": "Posición en el clip"
+  },
   "progress": "Progreso",
   "qr": "Código QR",
   "refused": {

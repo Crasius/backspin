@@ -60,7 +60,7 @@ use ui_base::runtime::{ColdTier, Spawner};
 use ui_editor::strips::StripMaker;
 use ui_editor::{
     ClipFiles, Editor, EditorAction, EditorEnv, Labels, Mode, Neighbour, OpenClip, Opener,
-    RemoteClip, RemoteStream,
+    Playback, RemoteClip, RemoteStream,
 };
 use ui_library::Library;
 use ui_library::logic::place;
@@ -372,6 +372,11 @@ impl Stage {
     /// Whether something stands over the Viewer that has the keys for itself.
     pub fn set_covered(&mut self, is_covered: bool) {
         self.editor.set_covered(is_covered);
+    }
+
+    /// How loud the user hears clips, and what else holds for every clip the editor opens.
+    pub fn set_playback(&mut self, playback: Playback) {
+        self.editor.set_playback(playback);
     }
 
     /// The film of the open clip stands still.

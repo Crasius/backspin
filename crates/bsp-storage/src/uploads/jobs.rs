@@ -33,8 +33,8 @@
 //! sixteen on, until a clip went faster than those need.
 //!
 //! # Stopping
-//! [`Row::stop`] tells the jobs it names to stop, hangs up their connections and wakes the lanes,
-//! so a part that waits for one looks at its stop. `Target::hang_up` closes every connection of
+//! [`Row::stop`] tells the jobs it names to stop, hangs up their connections and wakes whoever waits
+//! for a lane or for memory, so it looks at its stop. `Target::hang_up` closes every connection of
 //! its object, so one that a job which goes on uses too is not hung up: the stopped upload's parts
 //! then end with their next read of the file's bytes. That decides how a storage makes its targets:
 //! the uploads by hand need another object than the automatic ones, because a game closes the
@@ -46,7 +46,7 @@ use std::thread::JoinHandle;
 use bsp_cloud::measure::Steps;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::Target;
-use bsp_cloud::transfer::{CONNECTIONS, Lanes, PART_SIZE, Transfer};
+use bsp_cloud::transfer::{CONNECTIONS, HELD, Lanes, PART_SIZE, Transfer};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -323,6 +323,7 @@ impl Row {
             }
         }
         self.lanes.wake();
+        HELD.wake();
     }
 
     /// The outcome of `job` came: its thread is over. `None` for a job the row does not have.
@@ -354,6 +355,10 @@ impl Row {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Sender, channel};
+
+    use bsp_cloud::wait::Wait;
+
     use super::*;
 
     const NOW: Timestamp = Timestamp::from_hns(1);
@@ -417,6 +422,39 @@ mod tests {
             }
             assert_eq!(seat.lanes.cap(), after);
         }
+    }
+
+    /// A stop that tells when somebody who waits looked at it.
+    struct Looks(Arc<StopSignal>, Sender<()>);
+
+    impl Wait for Looks {
+        fn wait(&self, from: Timestamp, span: TimeSpan) -> bool {
+            self.0.wait(from, span)
+        }
+
+        fn stopped(&self) -> bool {
+            let is_stopped = self.0.stopped();
+            // Nobody listens any more after the first time.
+            self.1.send(()).ok();
+            is_stopped
+        }
+    }
+
+    /// Regression: a stopped upload whose file beside the video waited for memory was woken only once another
+    /// upload gave some back.
+    #[test]
+    fn a_stop_wakes_what_waits_for_memory() {
+        let mut row = Row::new(Places::Several);
+        let seat = row.seat(Timing::Speed(1), false);
+        let (stop, all) = (Arc::clone(&seat.stop), HELD.take(&*seat.stop, u64::MAX).unwrap());
+        let target: Arc<dyn Target> = target();
+        put(&mut row, seat, What::Clip(ClipId::from_u128(1), ByteSize::from_bytes(1)), &target);
+        let (looks, looked) = channel();
+        let waits = std::thread::spawn(move || HELD.take(&Looks(stop, looks), 1).is_none());
+        looked.recv().unwrap();
+        row.stop(Which::All);
+        assert!(waits.join().unwrap(), "stopped, though nothing came free");
+        drop(all);
     }
 
     /// The files beside two clips go next to a full row of clips and take no clip's place; the clip

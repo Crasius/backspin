@@ -56,6 +56,7 @@ Delegation pays only for independent parallel parts, reading that would flood th
 ## Placement
 - Rules, skills and hooks live in `.agents/`; `.claude/` holds only pointer stubs. Scratch goes to `tmp/`, runtime data to `runtime/`; git ignores both.
 - Docs live in `docs/` (map: `docs/repo-structure.md`). Every fact has one home; link, never copy.
+- A doc holds what good code cannot show: reasons, flows across files or systems, limits from outside, steps people take, and orientation where the code is hard to follow. No copy of code (routes, shapes, tokens, file lists); a plan, handover or status leaves with the change that finishes it.
 
 ## Commands
 - Ship: `pwsh -NoProfile -File scripts/ship.ps1 -Stop -Start [-StartApp]` from the main checkout after each land, as a background job outside the resource guard (rule `crates`, Ship)

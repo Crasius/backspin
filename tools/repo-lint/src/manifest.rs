@@ -7,7 +7,7 @@ use crate::finding::{Finding, Rule};
 use crate::items::TEST_FEATURE;
 use crate::repo::Crate;
 
-/// The direction table (.agents/rules/crates.md, Workspace; keep both in step): each member, the
+/// The direction table (what each crate is for: .agents/rules/crates.md, Workspace): each member, the
 /// workspace crates it may depend on as a normal, build or dev dependency, and the ones it may
 /// use only as a dev-dependency. A new member needs a row here before it builds clean; crates
 /// are checked the moment they appear under `crates/`. A member may also name itself as a

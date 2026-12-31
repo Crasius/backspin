@@ -12,60 +12,53 @@ paths:
 Rule `rust-build` holds the workspace, lint, toolchain and check contract; rule `rust` the code rules every Rust project shares. This rule holds Backspin's own: the layer table, the RS-* rules with their stable ids (an id never changes meaning and is never reused), the analyzer and the ship. Tests and the unit-test matrix are in rule `testing`; the real-time recording path adds rule `pipeline`. Code comments cite these ids and sections as rule `rust`; they mean this rule.
 
 ## Workspace
-The layer table. A crate depends only on the crates its row allows (normal, optional, dev or build dependency). The direction table in `tools/repo-lint/src/manifest.rs` holds the same table; change both together. A new crate gets its row before its first commit, so repo-lint checks it from the start. The design behind the table is `docs/architecture.md`.
+A crate depends only on the crates its row allows (normal, optional, dev or build dependency). The rows are the direction table in `tools/repo-lint/src/manifest.rs`, their one home; the table here says what each crate is for. A new crate gets its row in both before its first commit, so repo-lint checks it from the start. The design behind the layers is `docs/architecture.md`.
 
-| Layer | Crate | Holds | May depend on |
-|---|---|---|---|
-| 0 | `bsp-i18n` | The app's languages: the catalog of ICU messages a crate brings in `locales/<tag>.json`, the language in use, numbers in it, the check of the files. Every crate may depend on it, so no other row names it | none |
-| 0 | `bsp-addon` | The add-on contract: the manifest, the messages, the block, frame-in and paint-list formats as plain data | none |
-| 0 | `bsp-model` | Time base (QPC ticks, the injectable clock), ids, clip, bookmark and event types (the event definitions games declare), the game catalog's types and match modes (`ModeDef`), settings schema, the add-on ids and switches, a clip's copies | addon |
-| 1 | `bsp-testkit` | Test support: `assert_hermetic`, the counting allocator, the pattern-window source, synthetic media fixtures | model |
-| 1 | `bsp-ring` | The replay buffer: GOP-aligned packet ring with a byte budget | model |
-| 1 | `bsp-store` | Data folders (`AppPaths`), settings, the clip library index, the clip's lock, add-on discovery, retention | model, addon |
-| 1 | `bsp-input` | Mouse and key input samples: the log, the typing guard, the companion file, the trail and key models, their mesh and its rasteriser | model |
-| 1 | `bsp-ipc` | Recorder and UI protocol over a named pipe; the add-ons' pipes and the data pipe's framing | model, addon |
-| 1 | `bsp-integration` | The contract of a game integration: `Game` with its declared event kinds, its push, poll, stats-files and HUD definitions, the tracker traits and their erased forms, the loopback GET a poll round reads through | model |
-| 2 | `game-<id>` | One game's integration: its event kinds (`events.rs`), payloads, trackers, match modes and HUD profiles per language (`hud/<code>/`); one row for every game crate | model, integration |
-| 2 | `bsp-games` | The registry: every game crate in the catalog's order and the games known by name only; the only crate that may depend on a game crate | model, integration, every `game-*` crate; detect only as a dev-dependency |
-| 3 | `bsp-gpu` | The D3D11 device on the chosen adapter, texture pool, colour conversion and ROI shaders | model |
-| 3 | `bsp-audio` | WASAPI loopback, process loopback and microphone capture, QPC stamps, resampling | model |
-| 3 | `bsp-media` | Containers: MP4 and fragmented MP4 writing and reading, clip remux with edit lists, probing, the codec configurations, the decoded picture in memory and the still recipe (which frames, scaling, RGBA), AAC decode; no video decoder | model |
-| 2 | `bsp-policy` | The clip trigger policy, generic over the games: pre and post roll, one clip per fight or round, streaks, cooldown, the replay buffer's limit; the split of a long recording by the same rules | model |
-| 3 | `bsp-events` | Event sources, generic over the games: the GSI listener and config install, the poll threads and the loopback client, the stats-files watch, the match report's fetch and replay through the policy | model, integration, policy; games only as a dev-dependency |
-| 3 | `bsp-detect` | Frame and audio detectors without machine learning: colour, layout and text-mask rules on the class masks of `bsp-gpu`'s region pass, audio cue matching, fusion, the profile loader | model, integration; games only as a dev-dependency |
-| 3 | `bsp-sdk` | What the hardware encoder and decoder share of a GPU vendor's runtime: AMF's and oneVPL's loaders, FFI declarations, objects and status names; NVIDIA's loaders stay with their one user each | model |
-| 4 | `bsp-capture` | Windows.Graphics.Capture sessions, frame pacing, game window discovery | model, gpu; games only as a dev-dependency |
-| 4 | `bsp-encode` | Hardware video encoders (NVENC first), packet output | model, gpu, sdk |
-| 4 | `bsp-decode` | Hardware video decoders (NVDEC, AMF, oneVPL) on the recording adapter behind one seam, the capability query, stills, the pattern backend for tests; never a CPU decoder | model, gpu, media, sdk |
-| 4 | `bsp-cloud` | The upload engine the cloud add-ons share: the target contract and the S3 target, the upload journal, the schedule and its gates, pacing, the ranged byte source with its cache, credentials. Only an add-on links it | model, store, media |
-| 5 | `bsp-engine` | The recording pipeline: wiring, health, statistics, clip saves | every `bsp-*` crate of layers 0 to 4 |
-| 6 | `bsp-recorder` | The `backspin-recorder` binary, shipped as `Backspin Recorder.exe`: tray, hotkey thread and its input capture, IPC server, process priority and CPU sets | model, store, ipc, games, engine, input |
-| 7 | `ui-theme` | What egui code needs without a window: theme (palette, tokens, style, fonts, icons, motion), text, zoom, keys, the pointer rules, the toasts' model, the caption facts, the UI test support; no `eframe`, no Windows call | model |
-| 7 | `ui-base` | The window and platform FFI, background work, caches, frame metrics; the `#[global_allocator]` | model, store, ui-theme |
-| 8 | `ui-widgets` | The atom widgets | model, store, ui-theme |
-| 9 | `bsp-addon-kit` | The add-on SDK: the process frame (single instance, log, the recorder's status), the stream server, the view runner, the sidecar patch, thread placement, and the whole loop of an add-on that keeps copies in one place (`copies`); never `eframe`, never linked by the base | addon, model, store, ipc, cloud, media, decode, ui-theme, ui-widgets |
-| 10 | `addon-<id>` | One add-on's program with its `addon.json`, shipped as `addons\<id>\Backspin <name>.exe`; today `addon-cloud-s3` (`backspin-addon-cloud-s3`: the uploads, the streams, its settings page), `addon-share` (`backspin-addon-share`: the copies on a network share, the streams, its settings page) and `addon-backspin-cloud` (`backspin-addon-backspin-cloud`: the sign-in, the uploads to Backspin Cloud, the streams, its settings page); the `crates/addon-*` folders list them. One row for every add-on; nothing depends on one | addon, addon-kit, model, store, ipc, cloud, media, ui-theme, ui-widgets |
-| 9 | `bsp-setup` | The setup (`backspin-setup`, shipped as `Backspin Setup.exe`): installs, changes and removes the base and the add-ons from the payload appended to its own file; its own window, links no program it installs | model, addon, store, ui-theme, ui-widgets |
-| 8 | `ui-player` | Decode thread, YUV renderer, audio clock | model, media, decode, ui-theme, ui-base |
-| 9 | `ui-library` | Library grid, game groups, filters, thumbnails | model, store, ipc, media, decode, ui-theme, ui-base, ui-widgets, ui-player |
-| 8 | `ui-overlay` | The input overlay's editing, shared by the clip editor and the settings: the parts on a picture, their moving and sizing, Edit layout, the panel's rows, the demo track | model, input, ui-theme, ui-widgets |
-| 9 | `ui-editor` | Trim timeline, export, the input overlay's lane, section and popover | model, store, input, media, ui-theme, ui-base, ui-widgets, ui-player, ui-overlay |
-| 9 | `ui-settings` | Settings, game profiles, onboarding | model, store, ipc, integration, games, input, ui-theme, ui-base, ui-widgets, ui-overlay |
-| 10 | `bsp-app` | The `backspin` binary, shipped as `Backspin.exe`: `main`, app shell, the add-on host, the walkthrough tests | model, games, policy, store, ipc, media, decode, addon, every `ui-*` crate |
-| tool | `tools/repo-lint` | The repository rules clippy cannot check (Analyzer, below) | none |
-| tool | `tools/detect-eval` | Detector evaluation on recorded clips and profile maintenance (rule `detect`, DT-06, DT-08); never shipped | model, detect, games |
-| tool | `tools/render-icon` | Renders the app icon from its SVG master into the committed `.ico` and window PNG; never shipped | none |
-| tool | `tools/ac-proof` | The anti-cheat proof (rule `anticheat`, AC-02, AC-03): runs the product's own reads against a process and fails when one opens it, holds a handle to it or sends a message to its windows; its ignored test runs it against the pattern window; never shipped | capture; model and testkit only as dev-dependencies |
+| Layer | Crate | Holds |
+|---|---|---|
+| 0 | `bsp-i18n` | The app's languages (`docs/localization.md`). Every crate may depend on it, so no row names it |
+| 0 | `bsp-addon` | The add-on contract as plain data |
+| 0 | `bsp-model` | The clock and time types, ids, clip, event and game types, the settings schema |
+| 1 | `bsp-testkit` | Test support: the counting allocator, the pattern-window source, synthetic media fixtures; a dev-dependency only |
+| 1 | `bsp-ring` | The replay buffer |
+| 1 | `bsp-store` | Data folders (`AppPaths`), settings files, the clip library, add-on discovery, retention |
+| 1 | `bsp-input` | Mouse, key and press-depth samples: the log, the typing guard, the companion file, the overlay's mesh |
+| 1 | `bsp-ipc` | The protocol between recorder, app and add-ons over named pipes |
+| 1 | `bsp-integration` | The contract of a game integration |
+| 2 | `game-<id>` | One game's integration; one row for every game crate |
+| 2 | `bsp-games` | The registry of games; the only crate that may depend on a game crate |
+| 2 | `bsp-policy` | The clip trigger policy, generic over the games |
+| 3 | `bsp-gpu` | The D3D11 device, colour conversion and region shaders |
+| 3 | `bsp-audio` | WASAPI capture, QPC stamps, resampling |
+| 3 | `bsp-media` | Containers, remux, codec configurations, AAC decode; no video decoder |
+| 3 | `bsp-events` | Event sources, generic over the games |
+| 3 | `bsp-detect` | HUD detection rules on the class masks of `bsp-gpu`'s region pass |
+| 3 | `bsp-sdk` | What encoder and decoder share of a GPU vendor's runtime |
+| 4 | `bsp-capture` | Windows.Graphics.Capture sessions, frame pacing, game discovery |
+| 4 | `bsp-encode` | Hardware video encoders |
+| 4 | `bsp-decode` | Hardware video decoders on the recording adapter, stills; never a CPU decoder |
+| 4 | `bsp-cloud` | The upload engine the storage add-ons share. Only add-ons and their kit link it |
+| 5 | `bsp-engine` | The recording pipeline: wiring, health, statistics, clip saves, export |
+| 6 | `bsp-recorder` | The recorder's program, shipped as `Backspin Recorder.exe` |
+| 7 | `ui-theme` | What egui code needs without a window: theme, text, icons, motion, UI test support; no `eframe`, no Windows call |
+| 7 | `ui-base` | The window and platform FFI, background work, caches; the `#[global_allocator]` |
+| 8 | `ui-widgets` | The atom widgets |
+| 8 | `ui-player` | Decode thread, YUV renderer, audio clock |
+| 8 | `ui-overlay` | The input overlay's editing, shared by the clip editor and the settings |
+| 9 | `ui-library`, `ui-editor`, `ui-settings` | The app's pages |
+| 9 | `bsp-addon-kit` | The add-on SDK; never `eframe`, never linked by the base |
+| 9 | `bsp-setup` | The setup, shipped as `Backspin Setup.exe`; links no program it installs |
+| 10 | `addon-<id>` | One add-on's program, shipped as `addons\<id>\Backspin <name>.exe`; one row for every add-on, and nothing depends on one |
+| 10 | `bsp-app` | The app's program, shipped as `Backspin.exe`: shell, add-on host, walkthrough tests |
+| tool | `tools/*` | Never shipped (`docs/repo-structure.md`) |
 
-`bsp-testkit` is a dev-dependency of every crate except `bsp-model` (a cycle), `ui-theme`, `ui-base`, `ui-widgets` and `ui-overlay`; the direction table in `manifest.rs` lists it per crate.
-
-- Game integrations plug in: a game is a crate `crates/game-<id>` that depends on `bsp-model` and `bsp-integration` only, and one line in `bsp_games::GAMES`. Nothing else names a game crate or keys on a game's id; the machinery in `bsp-events`, `bsp-detect` and `bsp-engine` takes a `&Game`. The direction table's `game-*` row covers every game crate, so a new game adds no row.
-- The base and the add-ons (the picture is `docs/architecture.md`, Add-ons). The base is `bsp-recorder`, `bsp-app` and everything they link; it may link `bsp-addon` (the contract as data) and never `bsp-addon-kit`, an `addon-*` crate, a web view or a script engine, and loads no library but a driver's from System32 (RL019, RL018, on the graph `cargo tree` prints for the two, external crates included); `bsp-cloud` stays out of it by the direction table (RL005). A network client is allowed anywhere. The kit and every add-on draw with `egui`, `ui-theme` and `ui-widgets` and never depend on `eframe` (RL006): an add-on's view draws into the app's frame. No `ui-*` crate depends on `bsp-cloud`: the player reads a clip through `bsp-media`'s byte source, the pages get an add-on's state as `bsp-addon` data from `bsp-app`.
+- Game integrations plug in: a game is a crate `crates/game-<id>` that depends on `bsp-model` and `bsp-integration` only, registered in `bsp-games` (its crate doc has the steps). Nothing else names a game crate or keys on a game's id; the machinery in `bsp-events`, `bsp-detect` and `bsp-engine` takes a `&Game`.
+- The base and the add-ons (`docs/architecture.md`, Add-ons). The base is `bsp-recorder`, `bsp-app` and everything they link; it may link `bsp-addon` (the contract as data) and never `bsp-addon-kit`, an `addon-*` crate, a web view or a script engine, and loads no library but a driver's from System32 and Intel's VPL runtime from its Driver Store folder (RL019, RL018, on the graph `cargo tree` prints for the two, external crates included); `bsp-cloud` stays out of it by the direction table (RL005). A network client is allowed anywhere. The kit and every add-on draw with `egui`, `ui-theme` and `ui-widgets` and never depend on `eframe` (RL006): an add-on's view draws into the app's frame. No `ui-*` crate depends on `bsp-cloud`: the player reads a clip through `bsp-media`'s byte source, the pages get an add-on's state as `bsp-addon` data from `bsp-app`.
 - Keep this direction. The engine never depends on a UI crate; a UI crate never depends on capture, encode, detect or the engine: the app talks to the recorder only through `bsp-ipc`, so nothing the UI does can stall a recording. repo-lint RL005/RL006 check it (RS-DO-03).
 - `bsp-testkit` exports the counting allocator as a type; a test binary that needs it installs it with `#[global_allocator]` (RS-ENG-02). Test binaries that link `ui-base` never do: `ui-base` owns the app's global allocator, and two in one binary fail to link.
 - Workspace members: the root `Cargo.toml` lists `crates/*` and `tools/*`, so a new crate or tool is a member from its first commit. repo-lint RL005 reports any `crates/<name>/Cargo.toml` that is not a member, so no crate escapes the checks.
 - Test helpers that another crate's tests need sit under `#[cfg(any(test, feature = "test-support"))]`. The feature only adds items; it never removes one that shipped code calls. Only `[dev-dependencies]` and `[features]` turn it on (RL015, rule `testing`).
-- Windows 11 x64 is the only target. Platform-neutral crates (`bsp-model`, `bsp-ring`, `bsp-store`, `bsp-ipc` types, `bsp-policy`, the fusion part of `bsp-detect`) hold no Windows types, so their logic stays testable without a GPU, a display or a game.
+- Windows x64 is the only target. Platform-neutral crates (`bsp-model`, `bsp-ring`, `bsp-store`, `bsp-ipc` types, `bsp-policy`, the fusion part of `bsp-detect`) hold no Windows types, so their logic stays testable without a GPU, a display or a game.
 
 ## Dependencies
 Rule `rust`, Dependencies, holds the workspace table and `cargo add`. Backspin adds:
@@ -262,7 +255,7 @@ Rule `rust`, Dependencies, holds the workspace table and `cargo add`. Backspin a
 - Why: per-frame allocation and copying is the common hidden cost of both immediate-mode UIs and media pipelines.
 - Enforced by: clippy perf group, `needless_pass_by_value`, `large_types_passed_by_value`, `redundant_clone`, RS-ENG-02.
 
-**RS-PERF-07** Run expensive work (remux, smart-cut re-encode, thumbnail strips, offline detection) on background threads with a size or time budget, at below-normal priority on the second CCD while a game runs (rule `pipeline`, PL-05), and show progress until the result arrives.
+**RS-PERF-07** Run expensive work (remux, smart-cut re-encode, thumbnail strips, offline detection) on background threads with a size or time budget, at below-normal priority on the second CCD while a game runs (rule `pipeline`, PL-07), and show progress until the result arrives.
 - Why: frame time stays bounded whatever a clip holds, and a clip export never costs the game a frame.
 - Enforced by: review; RS-DONT-06 bans the blocking forms.
 
@@ -271,7 +264,7 @@ Rule `rust`, Dependencies, holds the workspace table and `cargo add`. Backspin a
 - Enforced by: review.
 
 ## Analyzer
-`tools/repo-lint` checks the rules above that clippy cannot: file length (RL001/RL002), names (RL003/RL004), crate direction and UI crates (RL005/RL006), unsafe placement (RL007), folder budgets (RL008), `deny(warnings)` (RL009), member profiles (RL010), workspace dependencies (RL011), TODO comments (RL012), `block_on` in app and pipeline code (RL013), its own waivers (RL014), the `test-support` feature outside tests (RL015), banned process, hook and input APIs (RL016, rule `anticheat`), no library loading in the base (RL018), nothing the base links is add-on code, a web view or a script engine (RL019, rule `desktop`), and no program links a video decoder crate or names Media Foundation's decoders (RL020); RL017 is retired. Each check, its waiver comment and its registry is documented in `tools/repo-lint/README.md`.
+`tools/repo-lint` checks the rules above that clippy cannot, and the boundaries of rules `anticheat`, `desktop` and `testing`. Each check, its waiver comment and its registry is documented in `tools/repo-lint/README.md`.
 - Run `sh scripts/repo-lint.sh --base <rev> <paths>` on changed paths including deletions. The default `HEAD` misses an allowlist raise once committed.
 
 ## Ship

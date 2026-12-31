@@ -2,7 +2,7 @@
 
 One sidecar per schema version that must still load (rule `testing`, Persistence formats); the
 tests are `the_sidecar_fixtures_of_versions_1_to_5_load` and
-`a_sidecar_of_version_3_4_and_5_reads_to_the_same_clip` in `src/clip.rs`. The overlay's look
+`a_sidecar_of_version_3_4_and_5_reads_to_the_same_clip` in `src/clip/tests.rs`; version 6 is in `crates/bsp-store/tests/fixtures/`. The overlay's look
 values changed without a new version, so the fixtures with the first look are kept as
 they were written and the tests hold that they load with the defaults in its place.
 

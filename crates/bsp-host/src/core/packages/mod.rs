@@ -366,7 +366,8 @@ impl Core {
     }
 
     /// Uninstalls the add-on `id` ([`packages::uninstall`]) and leaves it switched off, for a later
-    /// install. A package that does not go stays as it is, and `client` hears why.
+    /// install; one that is on until the user says otherwise is on again when the setup brings it back.
+    /// A package that does not go stays as it is, and `client` hears why.
     pub(super) fn remove(&mut self, client: ClientId, id: &str) {
         let Some(own) = self.addons.get(id) else { return };
         let folder = own.found.folder.clone();
@@ -382,6 +383,12 @@ impl Core {
             own.choice.destinations.clear();
         }
         self.switch(id, false);
+        if let Some(own) =
+            self.addons.get_mut(id).filter(|own| own.package.setup.enabled_by_default)
+        {
+            own.choice.is_on = None;
+            self.save_choices();
+        }
         self.addons.remove(id);
         self.needs_changed();
         self.end_storage(id);

@@ -14,8 +14,8 @@
 //! Nothing else may stand in it ([`Place::of`]): a path that climbs out or a file of `addons2/`
 //! itself is an error, so an archive can never write outside the install folder.
 //!
-//! The user picks the add-ons that keep clips elsewhere ([`Contents::addons`]). The others (the
-//! games, the collections, the input overlays) are part of Backspin and count as its base.
+//! The user picks among the add-ons ([`Contents::addons`]), which stand in the groups of the app's
+//! Add-ons page ([`Group`]).
 //!
 //! Deflate, not zstd: the workspace already links flate2's pure-Rust decoder, a shell packs it
 //! with `gzip` alone, and the decode of the whole payload takes a fraction of a second; the
@@ -24,7 +24,7 @@
 //! in.
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Take};
 use std::path::{Path, PathBuf};
@@ -34,6 +34,7 @@ use backspin_contract::package::{PACKAGE_FILE, Package, is_id};
 use backspin_contract::place::Place as At;
 use bsp_i18n::{language, t};
 use bsp_store::packages::MOST_DESCRIPTION;
+use bsp_store::packages::groups::Group;
 use flate2::read::GzDecoder;
 
 pub mod tar;
@@ -92,13 +93,14 @@ fn is_plain_name(part: &str) -> bool {
         && !part.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])
 }
 
-/// One add-on the payload carries and the user picks.
+/// One add-on the payload carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AddonPackage {
     pub id: String,
     pub name: String,
     /// One line about it for the setup's list (module [`describe`]).
     pub line: String,
+    pub group: Group,
     pub version: String,
     /// Its files' bytes, for the progress and the estimated size.
     pub bytes: u64,
@@ -107,12 +109,10 @@ pub struct AddonPackage {
 /// What a payload holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contents {
-    /// The base's files at the top of the folder, and the size of everything always installed.
+    /// The base's files at the top of the folder, and their size.
     pub base: Vec<String>,
     pub base_bytes: u64,
-    /// The add-ons that are always installed.
-    pub always: BTreeSet<String>,
-    /// The add-ons the user picks, by id.
+    /// The add-ons, by id.
     pub addons: BTreeMap<String, AddonPackage>,
 }
 
@@ -177,23 +177,15 @@ impl Payload {
                     *sizes.entry(id.clone()).or_default() += header.size;
                     if file == Path::new(PACKAGE_FILE) {
                         let bytes = entries.read_body(MOST_DESCRIPTION)?;
-                        match describe(&id, &bytes)? {
-                            Some(package) => {
-                                contents.addons.insert(id, package);
-                            }
-                            None => {
-                                contents.always.insert(id);
-                            }
-                        }
+                        let package = describe(&id, &bytes)?;
+                        contents.addons.insert(id, package);
                     }
                 }
             }
         }
         entries.finish()?;
         for (id, bytes) in sizes {
-            if contents.always.contains(&id) {
-                contents.base_bytes += bytes;
-            } else if let Some(package) = contents.addons.get_mut(&id) {
+            if let Some(package) = contents.addons.get_mut(&id) {
                 package.bytes = bytes;
             } else {
                 return Err(io::Error::new(
@@ -208,8 +200,8 @@ impl Payload {
 
 /// The add-on `id` from its package's description `bytes`, named by its `name` and described by its
 /// optional `description`; without one, by the places it offers. Its words are the ones of the
-/// language in use, where the package brings them. `None` for one that is always installed.
-pub fn describe(id: &str, bytes: &[u8]) -> io::Result<Option<AddonPackage>> {
+/// language in use, where the package brings them.
+pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
     let invalid = |why: String| {
         let words = t!("payload.manifest", id, file = PACKAGE_FILE, why);
         io::Error::new(io::ErrorKind::InvalidData, words)
@@ -222,16 +214,14 @@ pub fn describe(id: &str, bytes: &[u8]) -> io::Result<Option<AddonPackage>> {
     if package.contract != CONTRACT {
         return Err(invalid(format!("contract {}", package.contract)));
     }
-    if !package.setup.is_storage() {
-        return Ok(None);
-    }
     let package = package.in_language(language().tag);
     let line = match package.description.trim() {
         "" => places_line(&package),
         line => line.to_owned(),
     };
-    let Package { name, version, .. } = package;
-    Ok(Some(AddonPackage { id: id.to_owned(), name, line, version, bytes: 0 }))
+    let Package { name, version, setup, .. } = package;
+    let group = Group::of(&setup);
+    Ok(AddonPackage { id: id.to_owned(), name, line, group, version, bytes: 0 })
 }
 
 /// "Keeps copies of your clips on S3-compatible storage." from the places a package offers.
@@ -293,11 +283,11 @@ mod tests {
 
     #[test]
     fn an_add_on_is_described_by_its_description_or_else_by_its_targets() {
-        let with = describe("network-share", &share("")).unwrap().unwrap();
+        let with = describe("network-share", &share("")).unwrap();
         assert_eq!(with.line, "Moves old clips to your NAS.");
         let bucket = place("S3-compatible storage");
         let without = package("s3-storage", &format!(r#""name":"Private Cloud",{bucket}"#));
-        let package = describe("s3-storage", &without).unwrap().unwrap();
+        let package = describe("s3-storage", &without).unwrap();
         assert_eq!(package.name, "Private Cloud");
         assert_eq!(package.line, "Keeps copies of your clips on S3-compatible storage.");
     }
@@ -309,7 +299,7 @@ mod tests {
             "description":"Verschiebt alte Clips auf dein NAS."}}"#,
         );
         let told = || {
-            let package = describe("network-share", &with).unwrap().unwrap();
+            let package = describe("network-share", &with).unwrap();
             (package.name, package.line)
         };
         let [english, german, ..] = &LANGUAGES;
@@ -324,12 +314,5 @@ mod tests {
     #[test]
     fn a_manifest_whose_id_is_not_its_folder_is_refused() {
         assert!(describe("network-share", &package("other", r#""name":"X""#)).is_err());
-    }
-
-    /// The user is asked about places for clips alone: a game or the collections are Backspin's
-    /// own.
-    #[test]
-    fn an_add_on_that_keeps_no_clips_is_always_installed() {
-        assert_eq!(describe("cs2", &package("cs2", r#""name":"Counter-Strike 2""#)).unwrap(), None);
     }
 }

@@ -33,6 +33,7 @@ pub mod saved;
 pub mod sheets;
 mod storages;
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -55,6 +56,7 @@ use self::manage::{arrivals, others, uninstall};
 use super::App;
 use super::nav::{Move, Page};
 use super::retention;
+use crate::platform;
 
 /// What the app needs from outside for its add-ons (`super::parts`).
 pub struct HostParts {
@@ -65,7 +67,12 @@ pub struct HostParts {
     pub starts: bool,
     /// The folder of the programs, whose packages bring games; none where the games are a test's.
     pub programs: Option<PathBuf>,
+    /// Opens the setup that installed Backspin, which adds and removes our add-ons; none where no
+    /// setup did, as in the portable folder.
+    pub setup: Option<OpensSetup>,
 }
+
+pub type OpensSetup = Box<dyn Fn() -> io::Result<()>>;
 
 /// Asks for a frame, from any thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -88,12 +95,15 @@ impl HostParts {
         let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {
             Ok(name) => Box::new(move |wake| {
                 let host = programs.join(bsp_model::exe::HOST);
-                let start = Box::new(move || crate::platform::start_recorder(&host));
+                let start = Box::new(move || platform::start_recorder(&host));
                 Box::new(pipe::Pipe::new(name, start, wake))
             }),
             Err(_) => Box::new(|_| Box::new(line::NoLine)),
         };
-        Self { line, kept: Box::new(kept::Folder::open(views)), starts, programs: Some(folder) }
+        let setup = Some(folder.join(bsp_model::exe::SETUP)).filter(|exe| exe.is_file());
+        let setup = setup.map(|exe| Box::new(move || platform::open_setup(&exe)) as OpensSetup);
+        let kept = Box::new(kept::Folder::open(views));
+        Self { line, kept, starts, programs: Some(folder), setup }
     }
 
     /// No host and no add-on.
@@ -103,6 +113,7 @@ impl HostParts {
             kept: Box::new(kept::Nothing),
             starts: false,
             programs: None,
+            setup: None,
         }
     }
 }
@@ -131,6 +142,8 @@ pub struct Host {
     pub switches: others::Switches,
     pub uninstalls: uninstall::Uninstalls,
     pub arrivals: arrivals::Arrivals,
+    /// [`HostParts::setup`].
+    pub setup: Option<OpensSetup>,
     pub commands: commands::Commands,
     pub first: first::First,
     pub drafts: ui_view::form::Drafts,
@@ -162,6 +175,7 @@ impl Host {
             switches: others::Switches::default(),
             uninstalls: uninstall::Uninstalls::default(),
             arrivals: arrivals::Arrivals::default(),
+            setup: parts.setup,
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
             drafts: ui_view::form::Drafts::default(),
@@ -391,6 +405,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         Asked::StartHost => app.host.start(),
         Asked::Uninstall(addon) => uninstall::ask(app, &addon),
         Asked::InstallFile => arrivals::pick(app, ctx),
+        Asked::AddOrRemove => arrivals::open_setup(app, ctx),
         Asked::Values(Changed::Value(whose, value)) => save(&app.host, whose, value),
         Asked::Values(Changed::Secret(addon, name, value)) => {
             app.host.places.keep_secrets(&addon, vec![(name, value)]);

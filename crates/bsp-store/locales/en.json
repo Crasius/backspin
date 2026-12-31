@@ -19,6 +19,14 @@
     "too_large": "Its code is larger than 16 MB: look for a newer version of it",
     "wrong": "Its author has to mend its description: {problem}"
   },
+  "group": {
+    "games": "Games",
+    "overlays": "Overlays",
+    "storages": "Storage",
+    "library": "Library",
+    "more": "More",
+    "only_there": "{count, plural, one {{count} clip is only there. It stays there, but Backspin can't play it without the add-on.} other {{count} clips are only there. They stay there, but Backspin can't play them without the add-on.}}"
+  },
   "rests": {
     "circle": "{is_itself, select, true {it} other {{own}}} and {other} need each other",
     "line": "Rests: {lack}",

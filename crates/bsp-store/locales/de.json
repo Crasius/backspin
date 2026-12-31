@@ -19,6 +19,14 @@
     "too_large": "Sein Code ist größer als 16 MB: such nach einer neueren Version davon",
     "wrong": "Seine Beschreibung muss sein Autor beheben: {problem}"
   },
+  "group": {
+    "games": "Spiele",
+    "overlays": "Overlays",
+    "storages": "Speicherorte",
+    "library": "Bibliothek",
+    "more": "Weitere",
+    "only_there": "{count, plural, one {{count} Clip liegt nur dort. Er bleibt dort, aber ohne das Add-on kann Backspin ihn nicht abspielen.} other {{count} Clips liegen nur dort. Sie bleiben dort, aber ohne das Add-on kann Backspin sie nicht abspielen.}}"
+  },
   "rests": {
     "circle": "{is_itself, select, true {es} other {{own}}} und {other} brauchen sich gegenseitig",
     "line": "Ruht: {lack}",

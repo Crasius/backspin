@@ -4,12 +4,18 @@
 //! real form is `platform::registry::User` and whose test form keeps them in memory.
 //!
 //! The install folder is found again from the entry's `InstallLocation`; the installed add-ons
-//! from the folder itself (`addons2\<id>\addon.json`), so the registry holds no list of them.
+//! from the folder itself (`addons2\<id>\addon.json`), so the registry holds no list of them. It holds
+//! which ones a setup ever offered ([`offered`]): what is not there was either left out or is new
+//! (`crate::plan`).
 
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::layout::{PUBLISHER, Places, RUN_VALUE, SETUP_EXE};
+
+/// The entry's value with the ids of the add-ons a setup offered, with commas between them.
+const OFFERED: &str = "BackspinAddonsOffered";
 
 /// A value of a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +75,24 @@ pub fn installed_dir(registry: &dyn Registry, places: &Places) -> io::Result<Opt
 /// The version the Uninstall entry names.
 pub fn installed_version(registry: &dyn Registry, places: &Places) -> io::Result<Option<String>> {
     registry.text(&places.uninstall_key(), "DisplayVersion")
+}
+
+/// The add-ons setups offered before; `None` where none wrote them down, as before 0.8.0.
+pub fn offered(registry: &dyn Registry, places: &Places) -> io::Result<Option<BTreeSet<String>>> {
+    let text = registry.text(&places.uninstall_key(), OFFERED)?;
+    Ok(text.map(|text| text.split(',').filter(|id| !id.is_empty()).map(str::to_owned).collect()))
+}
+
+/// Writes down that a setup offered `ids`, beside the ones of before.
+pub fn write_offered<'a>(
+    registry: &dyn Registry,
+    places: &Places,
+    ids: impl Iterator<Item = &'a String>,
+) -> io::Result<()> {
+    let mut all = offered(registry, places)?.unwrap_or_default();
+    all.extend(ids.cloned());
+    let text = all.into_iter().collect::<Vec<_>>().join(",");
+    registry.set(&places.uninstall_key(), OFFERED, &Value::Text(text))
 }
 
 /// Removes the Uninstall entry, and the recorder's autostart value when it starts the recorder of
@@ -143,6 +167,20 @@ mod tests {
         let values = entry(Path::new(r"C:\Programs\Backspin"), "0.2.0", 2049);
         let size = values.iter().find(|(name, _)| *name == "EstimatedSize").map(|(_, value)| value);
         assert_eq!(size, Some(&Value::Number(3)));
+    }
+
+    /// Of the two setups one lacks Backspin Cloud: after it, the other does not take for new what the
+    /// user uninstalled.
+    #[test]
+    fn what_another_setup_offered_stays_written_down() {
+        let (registry, places) = (Memory::default(), places());
+        assert_eq!(offered(&registry, &places).unwrap(), None);
+        for setup in [&["cs2", "backspin-cloud"][..], &["cs2", "valorant"]] {
+            let ids: Vec<_> = setup.iter().map(|id| (*id).to_owned()).collect();
+            write_offered(&registry, &places, ids.iter()).unwrap();
+        }
+        let all = ["backspin-cloud", "cs2", "valorant"].map(str::to_owned);
+        assert_eq!(offered(&registry, &places).unwrap(), Some(all.into()));
     }
 
     #[test]

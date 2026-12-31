@@ -9,6 +9,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{Stage, World};
 use crate::app::host::fake::{self, FakeHost};
+use crate::app::host::{HostParts, OpensSetup};
 use crate::app::nav::Page;
 
 const NOTES: &str = "Match Notes";
@@ -25,10 +26,19 @@ pub(super) fn addons(off: &[&str]) -> Vec<AddonState> {
 }
 
 pub(super) fn started(name: &str, addons: Vec<AddonState>) -> (Stage, FakeHost) {
+    with_setup(name, addons, None)
+}
+
+/// [`started`] where `setup` opens the setup that installed Backspin.
+pub(super) fn with_setup(
+    name: &str,
+    addons: Vec<AddonState>,
+    setup: Option<OpensSetup>,
+) -> (Stage, FakeHost) {
     let host = FakeHost::new(addons);
     let world = World::new(name);
     let mut parts = world.parts();
-    parts.host = host.parts();
+    parts.host = HostParts { setup, ..host.parts() };
     let mut stage = world.start_with(parts);
     stage.settle();
     stage.open(Page::Addons);

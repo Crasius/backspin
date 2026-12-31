@@ -140,8 +140,10 @@ impl Wanted {
 pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
     let mut all: Vec<(Author, PathBuf, Vec<View>)> = Vec::new();
     for own in projects {
-        let Some(code) = &own.code else { continue };
-        let folder = code.target.join("shots").join(&own.package.id);
+        if own.code.is_none() {
+            continue;
+        }
+        let folder = own.target.join("shots").join(&own.package.id);
         // Yesterday's are no answer to today's tests.
         forget(&folder, wanted.is_light)?;
         build::test_with_shots(own, &folder)?;

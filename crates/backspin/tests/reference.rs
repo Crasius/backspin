@@ -596,7 +596,7 @@ fn first(attrs: &[Attribute]) -> String {
     end.map_or(whole.clone(), |end| whole[..end].to_owned())
 }
 
-/// `[`Time`]`, `[`crate::Time`]` and `[`Time`](crate::Time)` as `Time`: the page has nowhere to lead.
+/// Links as their words alone, without the way to the type in front: the page has nowhere to lead.
 fn unlinked(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;

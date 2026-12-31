@@ -227,7 +227,8 @@ def made_of(code, lines, here, structs, seen):
         for name in re.findall(r"(?:Self::|self\.)?\b(\w+)\b", text):
             if name in seen:
                 continue
-            if name in here and is_called(name, text):
+            is_free = name in here and not lines[here[name][0]].startswith(" ")
+            if name in here and is_called(name, text, is_free):
                 seen.add(name)
                 meet(dedent(lines[here[name][0]:here[name][1] + 1]))
             elif name in structs:
@@ -242,9 +243,11 @@ def state_word(name):
     return words.get(name) or re.sub(r"(?<!^)([A-Z])", r"-\1", name).lower()
 
 
-def is_called(name, text):
-    """Whether a function of the chapter is meant, and not one of the SDK that is called alike."""
+def is_called(name, text, is_free):
+    """Whether a function of the chapter is meant, and not one of the SDK that is called alike: no
+    free function of the chapter is (`is_free`)."""
     return re.search(rf"(Self::|self\.){name}\b", text) or (
+        is_free and re.search(rf"(?<![\w.:]){name}\(", text)) or (
         re.search(rf"[(,] ?{name}\)", text) and not re.search(rf"\b(let|\|).*\b{name}\b", text))
 
 

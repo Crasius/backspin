@@ -5,7 +5,7 @@
 //! finds each place in the window by the words in [`ALL`]. What a method says above it is what the
 //! user sees there.
 
-use backspin::layer::{Layer, LayerWords, Look, Spot as OnPicture};
+use backspin::layer::{self, Layer, LayerWords, Look};
 use backspin::prelude::*;
 
 /// A place of the app's window.
@@ -265,7 +265,7 @@ fn speed_layer() -> Layer {
         ..LayerWords::default()
     };
     let plain = Look { id: "plain".to_owned(), label: "Plain".to_owned(), ..Look::default() };
-    let spot = OnPicture { x: 1_600, y: 7_600, height: 1_000 };
+    let spot = layer::Spot { x: 1_600, y: 7_600, height: 1_000 };
     Layer { spot, words, looks: vec![plain], ..Layer::default() }
 }
 

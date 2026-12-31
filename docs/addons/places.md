@@ -21,7 +21,10 @@ What can follow such a line, `.icon(..)`, `.key(..)`, `.game(..)`, `.needs_video
 
 ## The wall of clips
 
-![The wall, with what add-ons put there: app.page, app.wall, app.card, app.rail](pictures/wall.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="pictures/wall-light.webp">
+  <img alt="The wall, with what add-ons put there: app.page, app.wall, app.card, app.rail" src="pictures/wall.webp">
+</picture>
 
 | Line | What the user sees | Your method |
 |---|---|---|
@@ -59,7 +62,10 @@ fn rail(&self) -> View {
 
 ## One clip or several
 
-![A clip's menu with an entry of app.clip_menu below Play](pictures/menu.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="pictures/menu-light.webp">
+  <img alt="A clip's menu with an entry of app.clip_menu below Play" src="pictures/menu.webp">
+</picture>
 
 | Line | What the user sees | Your method |
 |---|---|---|
@@ -176,7 +182,10 @@ There is room for everybody: a menu has 500 entries of one add-on at most, with 
 
 ## The player
 
-![The player with app.overlay, app.moments and app.player_panel](pictures/player.webp)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="pictures/player-light.webp">
+  <img alt="The player with app.overlay, app.moments and app.player_panel" src="pictures/player.webp">
+</picture>
 
 | Line | What the user sees | Your method |
 |---|---|---|

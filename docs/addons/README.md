@@ -10,6 +10,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 | [views.md](views.md) | How a view is built, and why it is always up to date |
 | [components.md](components.md) | Parts of a view that you use again: a function, or a component with inputs, outputs and a state |
 | [design.md](design.md) | Your own look: states such as hover, motion, layout, every kind of click, controls and drawings of your own |
+| [player.md](player.md) | A player in your view: play, stop, go to a place, know the time |
 | [reference.md](reference.md) | What a `Clip`, a `Heading`, an error and the others hold, and the names of the icons |
 | [games.md](games.md) | What each game writes on its clips, and how you read it |
 | [cookbook.md](cookbook.md) | Settings, the internet, long work, videos, other add-ons, tests |

@@ -1,0 +1,1 @@
+One module per group of words an author writes in a view (widgets, looks, live values, the player, menus, hands): all of them make or change the View of mod.rs, and a sub-folder would only hide where a word is.

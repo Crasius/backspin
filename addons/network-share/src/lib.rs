@@ -2,22 +2,18 @@
 //! checks each copy and plays it from there.
 
 mod page;
+mod place;
 
 use backspin::prelude::*;
 use backspin::storage::{Folder, Storage};
-use kit_storage::{Page, Place, Words};
+use kit_storage::Chosen;
 use serde::{Deserialize, Serialize};
-
-use page::Form;
 
 #[derive(Default)]
 pub struct NetworkShare {
     share: Saved<Share>,
-    page: Page,
-    /// What the user types; none while the page shows what is saved.
-    form: State<Option<Form>>,
-    /// "Save and test" was clicked and the test has not ended.
-    is_saving: State<bool>,
+    /// Which clips go, and what becomes of their videos here.
+    chosen: Saved<Chosen>,
 }
 
 /// The folder as the user set it up.
@@ -29,6 +25,12 @@ struct Share {
     /// Windows reaches it with the user's name and password, not with its own sign-in.
     signs_in: bool,
     user: String,
+}
+
+impl Share {
+    fn is_set_up(&self) -> bool {
+        !self.folder.is_empty()
+    }
 }
 
 #[derive(Settings)]
@@ -57,7 +59,7 @@ impl Addon for NetworkShare {
 impl NetworkShare {
     fn storage(&self) -> Option<Storage> {
         let share = self.share.get();
-        if share.folder.is_empty() {
+        if !share.is_set_up() {
             return None;
         }
         // A clip keeps this name of the place, so it is the folder and no word of a language.
@@ -67,32 +69,8 @@ impl NetworkShare {
             folder.user = share.user;
             folder.password = settings::<Prefs>().password.name();
         }
-        let rules = self.page.chosen.get().rules;
+        let rules = self.chosen.get().rules;
         Some(Storage { rules, ..Storage::new(name, folder) })
-    }
-}
-
-impl Place for NetworkShare {
-    fn page(&self) -> &Page {
-        &self.page
-    }
-
-    fn words() -> Words {
-        Words {
-            uploads: t!("uploads.title"),
-            switch: t!("uploads.switch"),
-            stored: t!("uploads.stored"),
-            no_place: t!("uploads.no_place"),
-            is_copy: true,
-            what: t!("rules.what"),
-            age: t!("rules.age"),
-            after: t!("rules.after"),
-            kept: t!("rules.kept"),
-            remove_explained: t!("rules.remove_explained"),
-            question: t!("rules.question"),
-            confirm: t!("rules.confirm"),
-            ..Words::default()
-        }
     }
 }
 

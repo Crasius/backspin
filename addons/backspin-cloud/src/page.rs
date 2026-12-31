@@ -11,11 +11,14 @@
 //!   how many there are and "Add to library". Nothing when none is missing.
 
 use backspin::prelude::*;
-use backspin::storage::{self, Line, Quality, StorageState};
-use kit_storage::{COLUMN_MIN, Page, Place, Words, network, rules, uploads};
+use backspin::storage::{self, Bringing, Line, Quality, StorageState};
+use backspin::words::decimal;
+use kit_storage::{
+    AfterUploadCard, COLUMN_MIN, HoursCard, NetworkCard, RulesCard, UploadsCard, Words,
+};
 
-use crate::Cloud;
-use crate::account::{Shortage, Stand, Visit};
+use crate::account::{AccountState, Shortage, Stand, UsedSpace};
+use crate::{Cloud, Sharing};
 
 /// A gigabyte as plans count it.
 const GB: u64 = 1_000_000_000;
@@ -23,165 +26,143 @@ const GB: u64 = 1_000_000_000;
 pub const QUALITIES: [Quality; 4] =
     [Quality::Original, Quality::High, Quality::Balanced, Quality::Small];
 
-impl Place for Cloud {
-    fn page(&self) -> &Page {
-        &self.page
-    }
-
-    fn words() -> Words {
-        Words {
-            uploads: t!("uploads.title"),
-            switch: t!("uploads.switch"),
-            stored: t!("uploads.stored"),
-            // Signed out, the page has no such card.
-            no_place: "",
-            is_copy: false,
-            what: t!("rules.what"),
-            age: t!("rules.age"),
-            after: t!("rules.after"),
-            kept: t!("rules.kept"),
-            remove_explained: t!("rules.remove_explained"),
-            question: t!("rules.question"),
-            confirm: t!("rules.confirm"),
-            tested: t!("speed.line").to_owned(),
-            typed: t!("speed.typed", free = Line::FREE),
-            to: t!("speed.to"),
-            at: t!("speed.at"),
-        }
-    }
-}
-
 impl Cloud {
     pub(crate) fn settings_page(&self) -> View {
-        let own = storage::state();
-        let (known, visit) = (self.known.get(), self.visit.get());
-        let stand = Stand::of(&known, &visit);
+        let (known, state) = (self.known.get(), self.state.get());
+        let stand = Stand::of(&known, &state);
         let is_running = matches!(stand, Stand::Running { .. });
-        let stopped = visit.shortage.map(|_| t!("uploads.no_space"));
-        let left = [
-            is_running.then(|| uploads::card(self, &own, stopped)),
-            Some(section(t!("account.title"), card(self.account(&stand, &visit, &own)))),
-        ];
         let can_share = known.of_user().is_some_and(|seen| seen.account.can_share());
+
+        let stopped = state.shortage.map(|_| t!("uploads.no_space"));
+        let left = column((
+            is_running.then(|| UploadsCard::new(words()).stopped(stopped)),
+            section(t!("account.title"), card(self.account_rows(&stand, &state))),
+        ));
         let right = is_running.then(|| {
-            let mut cards = rules::cards(self, true);
-            cards.extend(can_share.then(|| self.what_links_play()));
-            cards.extend(network::cards(self, &own));
-            column(cards)
+            column((
+                RulesCard::new(&self.chosen, words()),
+                AfterUploadCard::new(&self.chosen, words()),
+                can_share.then(|| LinksCard::new(&self.sharing)),
+                NetworkCard::new(&self.chosen, words()),
+                HoursCard::new(&self.chosen),
+            ))
         });
-        columns(COLUMN_MIN, column(left), right)
-            .on_arrive(Self::page_opened)
-            .on_return(Self::came_back)
+        columns(COLUMN_MIN, left, right).on_arrive(Self::page_opened).on_return(Self::came_back)
     }
 
-    /// The card of where the user stands.
-    fn account(&self, stand: &Stand, visit: &Visit, own: &StorageState) -> Vec<View> {
-        let mut rows = match stand {
-            Stand::Out => {
-                let start = button(t!("account.start")).primary().on_click(Self::sign_in);
-                vec![setting(t!("addon.name"), start).hint(t!("account.invited")).one_line()]
-            }
-            Stand::Browser => {
-                let again = button(t!("account.open_again")).on_click(Self::open_again);
-                vec![message(t!("account.in_browser")).tone(Tone::Accent).fix(again)]
-            }
-            Stand::Unread if visit.trouble.is_empty() => vec![message(t!("account.unread"))],
-            Stand::Unread => Vec::new(),
-            Stand::NoPlan => {
-                let open = account_page(button(t!("account.open_page")).primary());
-                vec![setting(t!("account.plan"), open).hint(t!("account.no_plan")).one_line()]
-            }
-            Stand::Ended(until) => {
-                let open = account_page(button(t!("account.open_page")));
-                vec![message(ended(*until)).tone(Tone::Warning).fix(open)]
-            }
-            Stand::Running { payment_failed, used, limit } => {
-                space((*used, *limit), visit.shortage, *payment_failed)
-            }
-        };
-        rows.extend(missing(visit, own));
-        rows.extend(visit.note.iter().map(|note| message(note.text()).tone(Tone::Warning)));
-        if !visit.trouble.is_empty() {
-            let words = t!("account.no_answer", trouble = &visit.trouble);
+    /// The rows of where the user stands.
+    fn account_rows(&self, stand: &Stand, state: &AccountState) -> Vec<View> {
+        let mut rows = stand_rows(stand, state);
+        rows.extend(missing_clips_rows(state, &storage::state()));
+        if let Some(note) = &state.note {
+            rows.push(message(note.text()).tone(Tone::Warning));
+        }
+        if !state.trouble.is_empty() {
+            let words = t!("account.no_answer", trouble = &state.trouble);
             rows.push(message(words).tone(Tone::Warning));
         }
-        if !matches!(stand, Stand::Out | Stand::Browser) {
-            rows.extend(self.who(visit));
+        if !matches!(stand, Stand::SignedOut | Stand::InBrowser) {
+            rows.extend(match state.sign_out_question {
+                Some(clips_only_there) => sign_out_question_rows(clips_only_there),
+                None => vec![self.signed_in_row()],
+            });
         }
         rows
     }
 
     /// Who is signed in, the way to the account's page, and out.
-    fn who(&self, visit: &Visit) -> Vec<View> {
-        if let Some(only) = visit.leaving {
-            let buttons = row((
-                button(t!("account.stay")).on_click(Self::stay),
-                button(t!("account.sign_out")).on_click(Self::leave),
-            ));
-            return vec![
-                message(t!("account.leaving", only)).tone(Tone::Warning),
-                setting(t!("account.sign_out_ask"), buttons).one_line(),
-            ];
-        }
+    fn signed_in_row(&self) -> View {
         let email = self.known.read(|known| Some(known.of_user()?.account.email.clone()));
         let label =
             if email.is_some() { t!("account.signed_in_as") } else { t!("account.signed_in") };
         let buttons = row((
-            email.is_some().then(|| account_page(button(t!("account.open")))),
+            email.is_some().then(|| account_page_button(t!("account.open"))),
             button(t!("account.sign_out")).on_click(Self::sign_out),
         ));
-        vec![setting(label, buttons).hint(email.unwrap_or_default()).one_line()]
-    }
-
-    /// What a link plays.
-    fn what_links_play(&self) -> View {
-        let picked = self.sharing.read(|sharing| sharing.quality);
-        let at = QUALITIES.iter().position(|quality| *quality == picked).unwrap_or(0);
-        let list = select(QUALITIES.map(name_of), at).named(t!("link.quality")).on_change(
-            |own: &Self, at: usize| {
-                if let Some(quality) = QUALITIES.get(at) {
-                    own.sharing.update(|sharing| sharing.quality = *quality);
-                }
-            },
-        );
-        let row = setting(t!("link.quality"), list).one_line();
-        section(t!("link.title"), card((row, message(plays(picked)))))
+        setting(label, buttons).hint(email.unwrap_or_default()).one_line()
     }
 }
 
-/// `button`, which opens the account's page.
-fn account_page(button: View) -> View {
-    button.on_click(Cloud::open_account)
+fn words() -> Words {
+    Words {
+        uploads_title: t!("uploads.title"),
+        uploads_switch: t!("uploads.switch"),
+        stored_clips: t!("uploads.stored"),
+        // Signed out, the page has no such card.
+        no_place_yet: "",
+        is_copy: false,
+        rules_title: t!("rules.what"),
+        age_label: t!("rules.age"),
+        after_upload_title: t!("rules.after"),
+        keep_explained: t!("rules.kept"),
+        remove_explained: t!("rules.remove_explained"),
+        remove_question: t!("rules.question"),
+        remove_confirm: t!("rules.confirm"),
+        tested_speed_hint: t!("speed.line").to_owned(),
+        typed_speed_hint: t!("speed.typed", free = Line::FREE),
+        to_place: t!("speed.to"),
+        at_place: t!("speed.at"),
+    }
+}
+
+/// What the user can do where they stand.
+fn stand_rows(stand: &Stand, state: &AccountState) -> Vec<View> {
+    match *stand {
+        Stand::SignedOut => {
+            let start_button = button(t!("account.start")).primary().on_click(Cloud::sign_in);
+            vec![setting(t!("addon.name"), start_button).hint(t!("account.invited")).one_line()]
+        }
+        Stand::InBrowser => {
+            let again_button = button(t!("account.open_again")).on_click(Cloud::open_again);
+            vec![message(t!("account.in_browser")).tone(Tone::Accent).fix(again_button)]
+        }
+        Stand::Unread if state.trouble.is_empty() => vec![message(t!("account.unread"))],
+        Stand::Unread => Vec::new(),
+        Stand::NoPlan => {
+            let open_button = account_page_button(t!("account.open_page")).primary();
+            vec![setting(t!("account.plan"), open_button).hint(t!("account.no_plan")).one_line()]
+        }
+        Stand::Ended { deleted_at } => {
+            let open_button = account_page_button(t!("account.open_page"));
+            vec![message(plan_ended_words(deleted_at)).tone(Tone::Warning).fix(open_button)]
+        }
+        Stand::Running { has_payment_failed, space } => {
+            let mut rows = space_rows(space, state.shortage);
+            rows.extend(what_is_wrong(space, state.shortage, has_payment_failed));
+            rows
+        }
+    }
+}
+
+fn account_page_button(label: &str) -> View {
+    button(label).on_click(Cloud::open_account_page)
+}
+
+fn sign_out_question_rows(clips_only_there: u32) -> Vec<View> {
+    let buttons = row((
+        button(t!("account.stay")).on_click(Cloud::stay_signed_in),
+        button(t!("account.sign_out")).on_click(Cloud::sign_out_now),
+    ));
+    vec![
+        message(t!("account.leaving", only = clips_only_there)).tone(Tone::Warning),
+        setting(t!("account.sign_out_ask"), buttons).one_line(),
+    ]
 }
 
 /// The clips in the cloud that this library does not have (module doc).
-fn missing(visit: &Visit, own: &StorageState) -> Vec<View> {
-    let add = |is_busy: bool| {
-        let button = button(t!("restore.add")).icon(Icon::PLUS).busy(is_busy);
-        let button = button.on_click(Cloud::add_clips);
-        if is_busy { button.disabled("") } else { button }
-    };
-    let coming = own.bringing.filter(|far| far.total > 0);
-    if coming.is_some() || visit.is_searching {
-        let far = coming.map_or_else(
-            || t!("restore.searching").to_owned(),
-            |far| t!("restore.progress", done = far.done, total = far.total),
-        );
-        let part = coming.map(|own| share(own.done.into(), own.total.into()));
-        let button = visit.is_searching.then(|| add(true));
-        return vec![
-            setting(t!("restore.title"), button).hint(&far).one_line(),
-            progress(part).named(far),
-        ];
+fn missing_clips_rows(state: &AccountState, storage_state: &StorageState) -> Vec<View> {
+    let bringing = storage_state.bringing.filter(|bringing| bringing.total > 0);
+    if bringing.is_some() || state.is_adding_clips {
+        return coming_clips_rows(bringing, state.is_adding_clips);
     }
-    let brought = own.brought.clone().unwrap_or_default();
+    let brought = storage_state.brought.clone().unwrap_or_default();
     let mut rows = Vec::new();
-    if visit.has_added && brought.because.is_empty() {
+    if state.has_added_clips && brought.because.is_empty() {
         rows.push(message(t!("restore.added", count = brought.clips)).tone(Tone::Good));
     }
-    if own.missing > 0 {
-        let title = t!("restore.missing", count = own.missing);
-        rows.push(setting(title, add(false)).hint(t!("restore.missing_hint")).one_line());
+    if storage_state.missing > 0 {
+        let title = t!("restore.missing", count = storage_state.missing);
+        rows.push(setting(title, add_clips_button()).hint(t!("restore.missing_hint")).one_line());
         if !brought.because.is_empty() {
             let words = t!("restore.not_added", why = &brought.because);
             rows.push(message(words).tone(Tone::Warning));
@@ -190,44 +171,90 @@ fn missing(visit: &Visit, own: &StorageState) -> Vec<View> {
     rows
 }
 
-/// The used space as a line and a bar, and what is wrong with it or the plan.
-fn space(space: (u64, u64), shortage: Option<Shortage>, payment_failed: bool) -> Vec<View> {
-    let words = used_of(space);
-    let change = account_page(button(t!("space.change_plan")));
+/// How far the clips are on their way into the library; `None` while they are still looked for.
+fn coming_clips_rows(bringing: Option<Bringing>, was_asked_here: bool) -> Vec<View> {
+    let words = match bringing {
+        Some(Bringing { done, total }) => t!("restore.progress", done, total),
+        None => t!("restore.searching").to_owned(),
+    };
+    let part = bringing.map(|bringing| share(bringing.done.into(), bringing.total.into()));
+    let busy_button = was_asked_here.then(|| add_clips_button().busy(true).disabled(""));
+    vec![
+        setting(t!("restore.title"), busy_button).hint(&words).one_line(),
+        progress(part).named(words),
+    ]
+}
+
+fn add_clips_button() -> View {
+    button(t!("restore.add")).icon(Icon::PLUS).on_click(Cloud::add_clips)
+}
+
+/// The used space as a line and a bar.
+fn space_rows(space: UsedSpace, shortage: Option<Shortage>) -> Vec<View> {
+    let words = used_words(space);
     let tone = match shortage {
-        Some(own) if !own.is_held => Tone::Bad,
-        _ if is_almost_full(space) => Tone::Warning,
+        Some(shortage) if !shortage.is_held => Tone::Bad,
+        _ if space.is_almost_full() => Tone::Warning,
         _ => Tone::Accent,
     };
-    let mut rows = vec![
-        setting(t!("space.title"), change).hint(&words).one_line(),
-        level(share(space.0, space.1)).tone(tone).named(words),
-    ];
-    rows.extend(trouble(shortage, space, payment_failed));
-    rows
+    let change_button = account_page_button(t!("space.change_plan"));
+    vec![
+        setting(t!("space.title"), change_button).hint(&words).one_line(),
+        level(share(space.used, space.limit)).tone(tone).named(words),
+    ]
 }
 
 /// What is wrong with the space or the plan, and the button that helps; the first that holds.
-fn trouble(shortage: Option<Shortage>, space: (u64, u64), payment_failed: bool) -> Option<View> {
-    let more = || account_page(button(t!("space.more")));
+fn what_is_wrong(
+    space: UsedSpace,
+    shortage: Option<Shortage>,
+    has_payment_failed: bool,
+) -> Option<View> {
+    let more_space_button = || account_page_button(t!("space.more"));
     match shortage {
-        Some(own) if own.is_held => Some(message(t!("space.held")).tone(Tone::Warning)),
-        Some(_) => Some(message(t!("space.full")).tone(Tone::Bad).fix(more())),
-        None if payment_failed => {
-            let check = account_page(button(t!("payment.check")));
-            Some(message(t!("payment.failed")).tone(Tone::Warning).fix(check))
+        Some(shortage) if shortage.is_held => Some(message(t!("space.held")).tone(Tone::Warning)),
+        Some(_) => Some(message(t!("space.full")).tone(Tone::Bad).fix(more_space_button())),
+        None if has_payment_failed => {
+            let check_button = account_page_button(t!("payment.check"));
+            Some(message(t!("payment.failed")).tone(Tone::Warning).fix(check_button))
         }
-        None if is_almost_full(space) => {
-            let words = t!("space.almost_full", used = used_of(space));
-            Some(message(words).tone(Tone::Warning).fix(more()))
+        None if space.is_almost_full() => {
+            let words = t!("space.almost_full", used = used_words(space));
+            Some(message(words).tone(Tone::Warning).fix(more_space_button()))
         }
         None => None,
     }
 }
 
+/// What a link plays unless the user picks another quality.
+#[component]
+struct LinksCard {
+    sharing: Binding<Sharing>,
+}
+
+impl Component for LinksCard {
+    fn view(&self) -> View {
+        let picked = self.sharing.read(|sharing| sharing.quality);
+        let index = QUALITIES.iter().position(|quality| *quality == picked).unwrap_or(0);
+        let quality_list = select(QUALITIES.map(quality_name), index)
+            .named(t!("link.quality"))
+            .on_change(Self::pick_quality);
+        let quality_row = setting(t!("link.quality"), quality_list).one_line();
+        section(t!("link.title"), card((quality_row, message(what_plays(picked)))))
+    }
+}
+
+impl LinksCard {
+    fn pick_quality(&self, index: usize) {
+        if let Some(quality) = QUALITIES.get(index) {
+            self.sharing.update(|sharing| sharing.quality = *quality);
+        }
+    }
+}
+
 /// The used space ("120 GB of 250 GB used").
-fn used_of((used, limit): (u64, u64)) -> String {
-    t!("space.used", used = size(used), limit = size(limit))
+fn used_words(space: UsedSpace) -> String {
+    t!("space.used", used = size(space.used), limit = size(space.limit))
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a share of a bar of some hundred pixels")]
@@ -235,43 +262,38 @@ fn share(part: u64, whole: u64) -> f32 {
     (part as f32 / whole.max(1) as f32).clamp(0.0, 1.0)
 }
 
-/// Whether nine tenths of the space are used.
-fn is_almost_full((used, limit): (u64, u64)) -> bool {
-    u128::from(used) * 10 >= u128::from(limit) * 9
-}
-
 /// What an ended plan means for the clips.
-fn ended(until: Option<Time>) -> String {
-    match until {
-        Some(until) if until <= app::now() => t!("ended.deleting").to_owned(),
-        Some(until) => t!("ended.until", until = date(until)),
+fn plan_ended_words(deleted_at: Option<Time>) -> String {
+    match deleted_at {
+        Some(deleted_at) if deleted_at <= app::now() => t!("ended.deleting").to_owned(),
+        Some(deleted_at) => t!("ended.until", until = day_and_time(deleted_at)),
         None => t!("ended.none_left").to_owned(),
     }
 }
 
 /// A day and its clock time as the user's language writes them (`2027-01-18 12:00`).
-fn date(at: Time) -> String {
-    let (year, month, day) = at.day().date();
-    let two = |part: u8| format!("{part:02}");
-    t!("date", year = format!("{year:04}"), month = two(month), day = two(day), clock = at.clock())
+fn day_and_time(time: Time) -> String {
+    let (year, month, day) = time.day().date();
+    let (year, month, day) = (format!("{year:04}"), format!("{month:02}"), format!("{day:02}"));
+    t!("date", year, month, day, clock = time.clock())
 }
 
 /// A size as plans count it ("7.4 GB", "120 GB", "1 TB"). It is rounded down, so a storage that
 /// still has room never reads as used up.
 fn size(bytes: u64) -> String {
     let tenths = u32::try_from(bytes / (GB / 10)).unwrap_or(u32::MAX);
-    let one = |tenths: u32| backspin::words::decimal(f64::from(tenths) / 10.0, 1);
+    let with_decimal = |tenths: u32| decimal(f64::from(tenths) / 10.0, 1);
     match tenths {
         0 => "0 GB".to_owned(),
-        1..100 if !tenths.is_multiple_of(10) => format!("{} GB", one(tenths)),
+        1..100 if !tenths.is_multiple_of(10) => format!("{} GB", with_decimal(tenths)),
         1..10_000 => format!("{} GB", tenths / 10),
         _ if tenths % 10_000 < 1_000 => format!("{} TB", tenths / 10_000),
-        _ => format!("{} TB", one(tenths / 1_000)),
+        _ => format!("{} TB", with_decimal(tenths / 1_000)),
     }
 }
 
 /// `quality` in lists: the clip as recorded, or a smaller copy by one of the app's templates.
-pub fn name_of(quality: Quality) -> &'static str {
+pub fn quality_name(quality: Quality) -> &'static str {
     match quality {
         Quality::Original => t!("quality.original"),
         Quality::High => t!("quality.high"),
@@ -281,7 +303,7 @@ pub fn name_of(quality: Quality) -> &'static str {
 }
 
 /// What a link of `quality` plays.
-fn plays(quality: Quality) -> &'static str {
+fn what_plays(quality: Quality) -> &'static str {
     match quality {
         Quality::Original => t!("plays.original"),
         Quality::High => t!("plays.high"),
@@ -296,11 +318,12 @@ mod tests {
 
     #[test]
     fn sizes_read_as_plans_name_them() {
-        assert_eq!(used_of((120 * GB, 250 * GB)), "120 GB of 250 GB used");
-        assert_eq!(used_of((0, 1000 * GB)), "0 GB of 1 TB used");
+        let space = |used: u64, limit: u64| UsedSpace { used: used * GB, limit: limit * GB };
+        assert_eq!(used_words(space(120, 250)), "120 GB of 250 GB used");
+        assert_eq!(used_words(space(0, 1000)), "0 GB of 1 TB used");
         assert_eq!(size(7_450_000_000), "7.4 GB");
         assert_eq!(size(1_500 * GB), "1.5 TB");
         assert_eq!(size(249_999_999_999), "249 GB", "never full before it is");
-        assert!(is_almost_full((225 * GB, 250 * GB)) && !is_almost_full((224 * GB, 250 * GB)));
+        assert!(space(225, 250).is_almost_full() && !space(224, 250).is_almost_full());
     }
 }

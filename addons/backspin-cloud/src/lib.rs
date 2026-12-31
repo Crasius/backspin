@@ -8,9 +8,11 @@
 //! | `account` | the sign-in, what the service said last and when it is asked again |
 //! | `page` | the page |
 //! | `links` | the public links to clips |
+//! | `making` | a link while it is made |
 
 mod account;
 mod links;
+mod making;
 mod page;
 mod service;
 
@@ -19,22 +21,23 @@ use backspin::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ProvideSigns, Quality, ReadAddress, Signed,
     Signs, Space, Storage, Stored, WhichParts,
 };
-use kit_storage::Page;
+use kit_storage::Chosen;
 use serde::{Deserialize, Serialize};
 
-use account::{Known, Visit, name_of};
+use account::{AccountState, Known, name_of};
 use links::Links;
-use service::{HOST, STORES, counted, token};
+use making::LinkInMaking;
+use service::{HOST, STORES, counted};
 
 #[derive(Clone, Default)]
 pub struct Cloud {
     known: Saved<Known>,
     sharing: Saved<Sharing>,
     links: Saved<Links>,
-    page: Page,
-    visit: State<Visit>,
-    /// The links that are being made.
-    making: State<Vec<links::Sharing>>,
+    /// Which clips go, when and how fast.
+    chosen: Saved<Chosen>,
+    state: State<AccountState>,
+    links_in_making: State<Vec<LinkInMaking>>,
 }
 
 /// What a link plays unless the user picks another quality.
@@ -53,8 +56,8 @@ impl Addon for Cloud {
         app.clip_entries(t!("menu.share_link"), Self::link_entries).group(group::SHARE).one_clip();
         app.card(Self::link_badge);
         app.provide::<Signs>();
-        app.on(|own: &Self, _: SettingsChanged| own.has_ended());
-        app.on(|own: &Self, _: MenuAsked| own.menu_opened());
+        app.on(Self::settings_changed);
+        app.on(Self::menu_opened);
         app.may(Permission::Storage, t!("may.clips"));
         app.may(Permission::SendClips, t!("may.clips"));
         app.may_reach(HOST, t!("may.network"));
@@ -72,7 +75,7 @@ impl Addon for Cloud {
     }
 
     fn started(&self) {
-        spawn(self.clone().rounds());
+        spawn(self.clone().read_in_rounds());
     }
 }
 
@@ -81,38 +84,43 @@ impl Cloud {
     /// shows it says so.
     fn storage(&self) -> Option<Storage> {
         let known = self.known.get();
+        let chosen = self.chosen.get();
         let account = known.account.clone();
-        let seen = known.of_user();
-        let is_out = !token().is_set() || self.visit.read(|visit| visit.leaves.is_some());
-        let has_trouble = self.visit.read(|visit| !visit.trouble.is_empty());
-        let closed = match seen {
-            _ if is_out => Some((t!("waits.signed_out"), t!("badge.signed_out"))),
-            None if has_trouble => Some((t!("waits.no_answer"), t!("badge.unread"))),
-            None => Some((t!("waits.unread"), t!("badge.unread"))),
-            Some(seen) if seen.account.running().is_none() => {
-                Some((t!("waits.no_plan"), t!("badge.no_plan")))
-            }
-            Some(_) => None,
-        };
-        let (closed, waits) = closed.unzip();
-        let chosen = self.page.chosen.get();
-        let space = seen.filter(|seen| seen.account.running().is_some()).and_then(|seen| {
-            let shortage = self.visit.read(|visit| visit.shortage);
-            Some(Space {
-                used: seen.storage.used_bytes,
-                limit: seen.storage.limit_bytes?,
-                is_held: shortage.is_some_and(|own| own.is_held),
-            })
-        });
+        let (closed, waits) = self.why_closed(&known).unzip();
         Some(Storage {
             rules: chosen.rules,
             line: Some(chosen.line),
             keeps: self.links.read(|links| links.files(&account)),
             closed: closed.map(str::to_owned),
             waits: waits.unwrap_or_default().to_owned(),
-            away: is_out.then(|| t!("waits.away").to_owned()),
-            space,
+            away: (!self.is_signed_in()).then(|| t!("waits.away").to_owned()),
+            space: self.space(&known),
             ..Storage::new(t!("addon.name"), Signed { account })
+        })
+    }
+
+    /// Why nothing can go there now: in a sentence, and in the few words of a badge.
+    fn why_closed(&self, known: &Known) -> Option<(&'static str, &'static str)> {
+        if !self.is_signed_in() {
+            return Some((t!("waits.signed_out"), t!("badge.signed_out")));
+        }
+        let Some(seen) = known.of_user() else {
+            let has_trouble = self.state.read(|state| !state.trouble.is_empty());
+            let sentence = if has_trouble { t!("waits.no_answer") } else { t!("waits.unread") };
+            return Some((sentence, t!("badge.unread")));
+        };
+        let has_plan = seen.account.running().is_some();
+        (!has_plan).then(|| (t!("waits.no_plan"), t!("badge.no_plan")))
+    }
+
+    /// The space of a plan that runs.
+    fn space(&self, known: &Known) -> Option<Space> {
+        let seen = known.of_user().filter(|seen| seen.account.running().is_some())?;
+        let shortage = self.state.read(|state| state.shortage);
+        Some(Space {
+            used: seen.storage.used_bytes,
+            limit: seen.storage.limit_bytes?,
+            is_held: shortage.is_some_and(|shortage| shortage.is_held),
         })
     }
 }
@@ -126,8 +134,9 @@ impl ProvideSigns for Cloud {
         if file.is_test {
             return Err(Error::of(FaultKind::Full, t!("space.full")));
         }
-        let ended = service::ended().await?.iter().map(|(_, size)| size).sum();
-        let is_held = full.is_held(ended, counted(file.bytes));
+        let ended_uploads = service::ended_uploads().await?;
+        let ended_bytes = ended_uploads.iter().map(|upload| upload.counted_bytes).sum();
+        let is_held = full.is_held(ended_bytes, counted(file.bytes));
         self.had_no_room(file.bytes, is_held);
         let words = if is_held { t!("space.held") } else { t!("space.full") };
         Err(Error::of(FaultKind::Full, words))
@@ -143,7 +152,7 @@ impl ProvideSigns for Cloud {
 
     async fn finish(&self, upload: String) -> Result<Stored> {
         let stored = service::finish(&upload).await?;
-        self.has_changed();
+        self.space_changed();
         Ok(stored)
     }
 
@@ -152,7 +161,7 @@ impl ProvideSigns for Cloud {
     }
 
     async fn ended(&self) -> Result<Vec<String>> {
-        Ok(service::ended().await?.into_iter().map(|(upload, _)| upload).collect())
+        Ok(service::ended_uploads().await?.into_iter().map(|upload| upload.id).collect())
     }
 
     async fn read(&self, object: String) -> Result<ReadAddress> {
@@ -178,7 +187,7 @@ impl ProvideSigns for Cloud {
         self.end_link_of(&object).await?;
         service::delete(&object).await?;
         // The space it held is free: uploads that did not fit may go on.
-        self.has_changed();
+        self.space_changed();
         Ok(())
     }
 

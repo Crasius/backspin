@@ -41,11 +41,11 @@ pub fn token() -> Secret {
 
 /// How the user signs in.
 pub fn sign_in() -> SignIn {
-    let at = |path: &str| format!("https://{HOST}/connect/{path}");
+    let address = |path: &str| format!("https://{HOST}/connect/{path}");
     SignIn {
-        page: at("authorize"),
-        tokens: at("token"),
-        ends: at("revoke"),
+        page: address("authorize"),
+        tokens: address("token"),
+        ends: address("revoke"),
         client: "backspin-desktop".to_owned(),
         scope: "offline_access".to_owned(),
         // To the account's page while no plan runs.
@@ -110,34 +110,39 @@ pub struct Room {
 impl Room {
     /// [`Self::deletion_at`] as a time.
     pub fn deleted_at(&self) -> Option<Time> {
-        self.deletion_at.as_deref().and_then(moment)
+        self.deletion_at.as_deref().and_then(time_of)
     }
 }
 
 /// A timestamp of the service (RFC 3339).
-fn moment(text: &str) -> Option<Time> {
+fn time_of(text: &str) -> Option<Time> {
     let (date, clock) = text.split_once(['T', 't', ' '])?;
-    let numbers = |text: &str, by: char| {
-        let all: Option<Vec<i64>> = text.split(by).map(|own| own.parse().ok()).collect();
-        <[i64; 3]>::try_from(all?).ok()
+    let three_numbers = |text: &str, separator: char| {
+        let numbers: Option<Vec<i64>> =
+            text.split(separator).map(|number| number.parse().ok()).collect();
+        <[i64; 3]>::try_from(numbers?).ok()
     };
-    let ([year, month, day], [hour, minute, second]) =
-        (numbers(date, '-')?, numbers(clock.get(..8)?, ':')?);
-    let ahead = clock.get(8..)?.trim_start_matches(|own: char| own == '.' || own.is_ascii_digit());
-    let ahead = match ahead {
-        "Z" | "z" => 0,
-        _ => {
-            let (hours, minutes) = ahead.get(1..)?.split_once(':')?;
-            let minutes = hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?;
-            if ahead.starts_with('-') { -minutes } else { minutes }
-        }
-    };
+    let [year, month, day] = three_numbers(date, '-')?;
+    let [hour, minute, second] = three_numbers(clock.get(..8)?, ':')?;
+    let is_of_fraction = |letter: char| letter == '.' || letter.is_ascii_digit();
+    let minutes_ahead = minutes_ahead(clock.get(8..)?.trim_start_matches(is_of_fraction))?;
     // Howard Hinnant's `days_from_civil`: a year that begins in March has its leap day last.
     let year = if month <= 2 { year - 1 } else { year };
-    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
-    Some(Time((((days * 24 + hour) * 60 + minute - ahead) * 60 + second) * 1000))
+    let (era, year_of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    Some(Time((((days * 24 + hour) * 60 + minute - minutes_ahead) * 60 + second) * 1000))
+}
+
+/// How far a zone (`Z`, `+01:30`) is ahead of UTC.
+fn minutes_ahead(zone: &str) -> Option<i64> {
+    if zone.eq_ignore_ascii_case("z") {
+        return Some(0);
+    }
+    let (hours, minutes) = zone.get(1..)?.split_once(':')?;
+    let minutes = hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?;
+    Some(if zone.starts_with('-') { -minutes } else { minutes })
 }
 
 pub async fn account() -> Result<Account, Unread> {
@@ -155,11 +160,12 @@ pub struct Unread {
 }
 
 async fn look_up<T: DeserializeOwned>(what: &str, path: &str) -> Result<T, Unread> {
-    let answer = sent(what, http::get(at(path))).await;
-    let answer = answer.map_err(|why| Unread { why, wait: None })?;
-    let named = || answer.header("retry-after")?.trim().parse::<u32>().ok();
-    let wait = || named().map(|seconds| secs(i64::from(seconds)));
-    taken(what, &answer).map_err(|why| Unread { why, wait: wait() })
+    let reply = send(what, http::get(api(path))).await;
+    let reply = reply.map_err(|why| Unread { why, wait: None })?;
+    read_reply(what, &reply).map_err(|why| {
+        let seconds = reply.header("retry-after").and_then(|text| text.trim().parse::<u32>().ok());
+        Unread { why, wait: seconds.map(|seconds| secs(i64::from(seconds))) }
+    })
 }
 
 /// Starts an upload, or says that there is no room for it.
@@ -170,14 +176,14 @@ pub async fn begin(file: &Begin) -> Result<Result<Begun, Full>> {
         id: String,
         part_count: u32,
     }
-    let part = file.part_bytes.max(LEAST_PART);
-    let asked = json!({ "name": file.name, "size": file.bytes, "partSize": part });
+    let part_size = file.part_bytes.max(LEAST_PART);
+    let body = json!({ "name": file.name, "size": file.bytes, "partSize": part_size });
     let what = t!("call.start");
-    let answer = sent(what, http::post(at("storage/uploads")).json(&asked)).await?;
-    if let Some(full) = Full::of(answer.status(), &answer.text()) {
+    let reply = send(what, http::post(api("storage/uploads")).json(&body)).await?;
+    if let Some(full) = Full::of(reply.status(), &reply.text()) {
         return Ok(Err(full));
     }
-    let started: Started = taken(what, &answer)?;
+    let started: Started = read_reply(what, &reply)?;
     Ok(Ok(Begun { upload: started.id, parts: started.part_count }))
 }
 
@@ -219,9 +225,9 @@ pub async fn held(upload: &str) -> Result<Vec<HeldPart>> {
     struct Parts {
         parts: Vec<Part>,
     }
-    let list: Parts = ask(t!("call.resume"), http::get(of_upload(upload, "/parts")?)).await?;
-    let part = |own: Part| HeldPart { number: own.number, bytes: own.size, etag: own.etag };
-    Ok(list.parts.into_iter().map(part).collect())
+    let Parts { parts } = ask(t!("call.resume"), http::get(of_upload(upload, "/parts")?)).await?;
+    let held = |part: Part| HeldPart { number: part.number, bytes: part.size, etag: part.etag };
+    Ok(parts.into_iter().map(held).collect())
 }
 
 pub async fn parts(upload: &str, numbers: &[u32]) -> Result<Vec<PartAddress>> {
@@ -236,16 +242,16 @@ pub async fn parts(upload: &str, numbers: &[u32]) -> Result<Vec<PartAddress>> {
     struct Parts {
         parts: Vec<Part>,
     }
-    let asked = json!({ "partNumbers": numbers });
-    let list: Parts =
-        ask(t!("call.where"), http::post(of_upload(upload, "/part-urls")?).json(&asked)).await?;
-    let part = |own: Part| PartAddress {
-        number: own.number,
-        bytes: own.length,
-        url: own.url,
+    let body = json!({ "partNumbers": numbers });
+    let request = http::post(of_upload(upload, "/part-urls")?).json(&body);
+    let Parts { parts } = ask(t!("call.where"), request).await?;
+    let address = |part: Part| PartAddress {
+        number: part.number,
+        bytes: part.length,
+        url: part.url,
         holds: PART_HOLDS,
     };
-    Ok(list.parts.into_iter().map(part).collect())
+    Ok(parts.into_iter().map(address).collect())
 }
 
 /// A stored file as the service lists it.
@@ -259,8 +265,9 @@ struct Object {
 }
 
 impl From<Object> for Stored {
-    fn from(own: Object) -> Self {
-        Self { object: own.id, name: own.name, bytes: own.size, etag: own.etag, at: 0 }
+    fn from(object: Object) -> Self {
+        let Object { id, name, size, etag } = object;
+        Self { object: id, name, bytes: size, etag, at: 0 }
     }
 }
 
@@ -274,8 +281,14 @@ pub async fn give_up(upload: &str) -> Result {
     ask(t!("call.clear"), http::delete(of_upload(upload, "")?)).await
 }
 
-/// The uploads whose time ran out, each with what it counts.
-pub async fn ended() -> Result<Vec<(String, u64)>> {
+/// An upload whose time ran out.
+pub struct EndedUpload {
+    pub id: String,
+    /// What it still takes of the plan.
+    pub counted_bytes: u64,
+}
+
+pub async fn ended_uploads() -> Result<Vec<EndedUpload>> {
     #[derive(Deserialize)]
     struct Upload {
         id: String,
@@ -286,9 +299,11 @@ pub async fn ended() -> Result<Vec<(String, u64)>> {
     struct Uploads {
         uploads: Vec<Upload>,
     }
-    let list: Uploads = ask(t!("call.unfinished"), http::get(at("storage/uploads"))).await?;
-    let ended = list.uploads.into_iter().filter(|own| own.ended);
-    Ok(ended.map(|own| (own.id, counted(own.size))).collect())
+    let Uploads { uploads } = ask(t!("call.unfinished"), http::get(api("storage/uploads"))).await?;
+    let ended = uploads.into_iter().filter(|upload| upload.ended);
+    let ended =
+        ended.map(|Upload { id, size, .. }| EndedUpload { id, counted_bytes: counted(size) });
+    Ok(ended.collect())
 }
 
 pub async fn read(object: &str) -> Result<ReadAddress> {
@@ -298,8 +313,9 @@ pub async fn read(object: &str) -> Result<ReadAddress> {
         size: u64,
         etag: String,
     }
-    let own: Address = ask(t!("call.ask"), http::get(of_object(object, "/read-url")?)).await?;
-    Ok(ReadAddress { url: own.url, bytes: own.size, etag: own.etag, holds: READ_HOLDS })
+    let Address { url, size, etag } =
+        ask(t!("call.ask"), http::get(of_object(object, "/read-url")?)).await?;
+    Ok(ReadAddress { url, bytes: size, etag, holds: READ_HOLDS })
 }
 
 /// Where many small files are read from; the service leaves the larger ones out.
@@ -314,19 +330,13 @@ pub async fn reads(objects: &[String]) -> Result<Vec<ObjectAddress>> {
     struct Addresses {
         objects: Vec<Address>,
     }
-    let asked = json!({ "ids": objects });
-    let list: Addresses =
-        ask(t!("call.ask"), http::post(at("storage/read-urls")).json(&asked)).await?;
-    let address = |own: Address| ObjectAddress {
-        object: own.id,
-        address: ReadAddress {
-            url: own.url,
-            bytes: own.size,
-            holds: READ_HOLDS,
-            ..ReadAddress::default()
-        },
+    let request = http::post(api("storage/read-urls")).json(&json!({ "ids": objects }));
+    let Addresses { objects } = ask(t!("call.ask"), request).await?;
+    let address = |Address { id, url, size }: Address| ObjectAddress {
+        object: id,
+        address: ReadAddress { url, bytes: size, holds: READ_HOLDS, ..ReadAddress::default() },
     };
-    Ok(list.objects.into_iter().map(address).collect())
+    Ok(objects.into_iter().map(address).collect())
 }
 
 pub async fn list() -> Result<Vec<Stored>> {
@@ -335,13 +345,14 @@ pub async fn list() -> Result<Vec<Stored>> {
         objects: Vec<Object>,
         next: Option<String>,
     }
-    let mut all = Vec::new();
-    let mut address = at("storage/objects");
+    let first_page = api("storage/objects");
+    let mut stored = Vec::new();
+    let mut address = first_page.clone();
     loop {
         let page: Page = ask(t!("call.list"), http::get(address)).await?;
-        all.extend(page.objects.into_iter().map(Stored::from));
-        let Some(next) = page.next else { return Ok(all) };
-        address = format!("{}?after={}", at("storage/objects"), id(&next)?);
+        stored.extend(page.objects.into_iter().map(Stored::from));
+        let Some(next) = page.next else { return Ok(stored) };
+        address = format!("{first_page}?after={}", checked_id(&next)?);
     }
 }
 
@@ -374,14 +385,14 @@ pub async fn shares() -> Result<Vec<Share>> {
     struct Shares {
         shares: Vec<Share>,
     }
-    let list: Shares = ask(t!("call.links"), http::get(at("shares"))).await?;
-    Ok(list.shares)
+    let Shares { shares } = ask(t!("call.links"), http::get(api("shares"))).await?;
+    Ok(shares)
 }
 
 /// Makes the link that `page` describes, or gives the one of the same file its words.
 pub async fn share(page: Value) -> Result<Shared> {
     let what = t!("call.make_link");
-    let shared: Shared = ask(what, http::post(at("shares")).json(&page)).await?;
+    let shared: Shared = ask(what, http::post(api("shares")).json(&page)).await?;
     // The clipboard gets a page of the service and nothing else.
     if !is_own_page(&shared.url) {
         return Err(Error::new(t!("why.of_call", what, why = t!("why.foreign_link"))));
@@ -391,32 +402,33 @@ pub async fn share(page: Value) -> Result<Shared> {
 
 /// Ends the link; what it played stays.
 pub async fn unshare(share: &str) -> Result {
-    ask(t!("call.end_link"), http::delete(at(&format!("shares/{}", id(share)?)))).await
+    ask(t!("call.end_link"), http::delete(api(&format!("shares/{}", checked_id(share)?)))).await
 }
 
 /// Whether `address` is a page of the service itself.
 pub fn is_own_page(address: &str) -> bool {
     address
         .strip_prefix("https://")
-        .and_then(|own| own.strip_prefix(HOST)?.strip_prefix('/'))
+        .and_then(|without_scheme| without_scheme.strip_prefix(HOST)?.strip_prefix('/'))
         .is_some()
 }
 
-fn at(path: &str) -> String {
+/// The address of a call.
+fn api(path: &str) -> String {
     format!("https://{HOST}/api/v1/{path}")
 }
 
-fn of_upload(upload: &str, what: &str) -> Result<String> {
-    Ok(at(&format!("storage/uploads/{}{what}", id(upload)?)))
+fn of_upload(upload: &str, call: &str) -> Result<String> {
+    Ok(api(&format!("storage/uploads/{}{call}", checked_id(upload)?)))
 }
 
-fn of_object(object: &str, what: &str) -> Result<String> {
-    Ok(at(&format!("storage/objects/{}{what}", id(object)?)))
+fn of_object(object: &str, call: &str) -> Result<String> {
+    Ok(api(&format!("storage/objects/{}{call}", checked_id(object)?)))
 }
 
-/// `id` as part of an address: an id of the service and nothing that could name another path. A
-/// clip's file beside it says it, and anyone can write one.
-fn id(id: &str) -> Result<&str> {
+/// `id` as part of an address, when it is one of the service and nothing that could name another path. It
+/// comes from the file beside a clip, which anyone can write.
+fn checked_id(id: &str) -> Result<&str> {
     let is_id = id.len() == 36 && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
     is_id.then_some(id).ok_or_else(|| Error::of(FaultKind::Missing, t!("why.no_clip")))
 }
@@ -424,23 +436,23 @@ fn id(id: &str) -> Result<&str> {
 /// Sends `request` with the user's token; `what` it does goes into the error. An empty answer reads
 /// as nothing.
 async fn ask<T: DeserializeOwned>(what: &str, request: Request) -> Result<T> {
-    let answer = sent(what, request).await?;
-    taken(what, &answer)
+    let reply = send(what, request).await?;
+    read_reply(what, &reply)
 }
 
-async fn sent(what: &str, request: Request) -> Result<Reply> {
-    let answer = request.secret_header("Authorization", "Bearer ", &token()).any_status().await;
-    answer.map_err(|error| {
+async fn send(what: &str, request: Request) -> Result<Reply> {
+    let reply = request.secret_header("Authorization", "Bearer ", &token()).any_status().await;
+    reply.map_err(|error| {
         let kind = error.kind().unwrap_or_default();
         Error::of(kind, t!("why.of_call", what, why = error.to_string()))
     })
 }
 
-fn taken<T: DeserializeOwned>(what: &str, answer: &Reply) -> Result<T> {
-    if answer.status() >= 300 {
-        return Err(refusal(what, answer.status(), &answer.text()));
+fn read_reply<T: DeserializeOwned>(what: &str, reply: &Reply) -> Result<T> {
+    if reply.status() >= 300 {
+        return Err(refusal(what, reply.status(), &reply.text()));
     }
-    let value = match answer.bytes() {
+    let value = match reply.bytes() {
         [] => Ok(Value::Null),
         bytes => serde_json::from_slice(bytes),
     };
@@ -451,8 +463,8 @@ fn taken<T: DeserializeOwned>(what: &str, answer: &Reply) -> Result<T> {
 /// The name of the refusal in an answer, after the last slash of its type.
 fn problem(body: &str) -> Option<String> {
     let body: Value = serde_json::from_str(body).ok()?;
-    let own = body["type"].as_str()?.strip_prefix(PROBLEM)?;
-    own.rsplit('/').next().map(str::to_owned)
+    let name = body["type"].as_str()?.strip_prefix(PROBLEM)?;
+    name.rsplit('/').next().map(str::to_owned)
 }
 
 /// What a refusal means, and how it reads.
@@ -529,10 +541,10 @@ mod tests {
     #[test]
     fn a_timestamp_of_the_service_is_a_time() {
         let at = Some(Time(1_800_273_600_000));
-        assert_eq!(moment("2027-01-18T12:00:00+00:00"), at);
-        assert_eq!(moment("2027-01-18T13:30:00.1234567+01:30"), at);
-        assert_eq!(moment("2024-02-29T00:00:00Z"), Some(Time(1_709_164_800_000)));
-        assert_eq!((moment("soon"), moment("2027-01-18")), (None, None));
+        assert_eq!(time_of("2027-01-18T12:00:00+00:00"), at);
+        assert_eq!(time_of("2027-01-18T13:30:00.1234567+01:30"), at);
+        assert_eq!(time_of("2024-02-29T00:00:00Z"), Some(Time(1_709_164_800_000)));
+        assert_eq!((time_of("soon"), time_of("2027-01-18")), (None, None));
     }
 
     /// An older service does not name the ability; an ended plan has none.
@@ -550,7 +562,7 @@ mod tests {
 
     #[test]
     fn an_id_from_a_file_never_names_another_path() {
-        assert!(id("0197f0aa-0000-7000-8000-000000000001").is_ok());
-        assert!(id("../account").is_err() && id("").is_err());
+        assert!(checked_id("0197f0aa-0000-7000-8000-000000000001").is_ok());
+        assert!(checked_id("../account").is_err() && checked_id("").is_err());
     }
 }

@@ -292,7 +292,7 @@ A component is known by the line that makes it, so what comes and goes before it
 | What remembers | Forgets |
 |---|---|
 | `State` and `Memo` in a component, `local` | when that part is no longer shown, such as a row that scrolls out of a `list(..)` |
-| `State` in a page that `setup` names, or in the add-on's struct | when the add-on rests, about 12 seconds after it has nothing left to show or to do, or when Backspin closes |
+| `State` in a page that `setup` names, or in the add-on's struct | when the add-on rests: about 12 seconds after it has nothing left to show or to do, and once the user did something in it, not before the last window of Backspin closes |
 | `Saved`, `SavedMap`, a clip's facts | never |
 
 ## A page of its own

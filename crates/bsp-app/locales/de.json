@@ -586,9 +586,9 @@
     "skip": "Überspringen",
     "clip": "Dein Clip: {length}",
     "now": "Jetzt",
-    "av1_how": "Das beste Bild auf dem wenigsten Platz. Nur neuere Grafikkarten nehmen es auf, und ältere Geräte spielen es oft nicht ab.",
-    "hevc_how": "So gut wie H.264 auf weniger Platz. Nicht alles spielt es ab: manche älteren Handys, PCs und Webseiten können es nicht.",
-    "h264_how": "Läuft auf jedem Handy, PC und jeder Webseite. Seine Dateien sind bei gleicher Qualität größer."
+    "av1_how": "Das beste Bild mit gleichzeitig dem geringsten Platzverbrauch. Nur neuere Grafikkarten nehmen es auf, und ältere Geräte spielen es oft nicht ab.",
+    "hevc_how": "Qualitativ wie H.264, aber sparsamer im Platzverbrauch. Einige Geräte könnten Probleme haben, es abzuspielen: manche älteren Handys, PCs und Webseiten.",
+    "h264_how": "Universell abspielbar, gute visuelle Qualität, aber etwas mehr Platzverbrauch pro Minute."
   },
   "setup": {
     "for_pc": "Dein PC",
@@ -600,7 +600,7 @@
     "back": "Zurück",
     "done": "Fertig",
     "skip": "Überspringen",
-    "extras": "Ton, Clips und App",
+    "extras": "Tasten, Ton und Clips",
     "extras_words": "Das kleine i neben einer Einstellung sagt in einfachen Worten, was sie macht. Du kannst alles später in den Einstellungen ändern.",
     "tips": "Das kannst du machen",
     "tips_words": "Drück das kleine i auf einer Karte und sieh, wie es geht."

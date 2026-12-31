@@ -7,7 +7,7 @@
 //! - **Sliders** (Bitrate, Quality level): every step shows, the file is written when the drag
 //!   ends or [`crate::SAVE_DELAY`] after the last arrow key.
 //! - **Keys**: a key the page refuses (another action holds it, a typing key alone) shows its
-//!   message with the way to take it or choose another (`logic::hotkeys`); Esc removes a key.
+//!   message with the way to take it or choose another (`logic::hotkeys`); Esc removes a key ([`hotkey`]).
 //! - **The clips folder**: Change opens the shell's picker in the folder in use; a folder goes
 //!   through `limits::parse_folder` (a full path outside `OneDrive`), Cancel keeps the folder, and
 //!   a picker that did not open turns the row into a field for the full path (checked when the user
@@ -37,6 +37,7 @@
 
 pub(crate) mod addon_keys;
 pub(crate) mod backdrop;
+mod hotkey;
 pub(crate) mod input;
 pub(crate) mod overlay;
 pub(crate) mod places;
@@ -46,8 +47,8 @@ mod video;
 
 use bsp_i18n::{LANGUAGES, Text, kept, t, text};
 use bsp_model::settings::{
-    BufferStorage, GpuChoice, HotkeyAction, HoverPreview, LanguageChoice, LibrarySort, RateControl,
-    Theme, TileSize,
+    BufferStorage, GpuChoice, HoverPreview, LanguageChoice, LibrarySort, RateControl, Theme,
+    TileSize,
 };
 use bsp_model::units::Bitrate;
 use egui::{Id, Key, TextEdit, Ui};
@@ -55,9 +56,8 @@ use ui_base::platform::PickedFolder;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::info;
-use ui_widgets::controls::keys::{self, Capture};
+use ui_widgets::controls::keys;
 use ui_widgets::controls::toggles;
-use ui_widgets::focus;
 
 use super::FolderEdit;
 use super::card::{self, Card, Words};
@@ -65,9 +65,9 @@ use super::controls;
 use super::game::note;
 use super::table::{self, FIXED_KEYS, GroupDef, RowDef, RowId};
 use crate::activity::Level;
-use crate::logic::fields::{self, Field, FieldMessage};
+use crate::logic::fields::{Field, FieldMessage};
+use crate::logic::limits;
 use crate::logic::lists::{self, CAPTURE_NAMES, CAPTURES, Choices, quality};
-use crate::logic::{hotkeys, limits};
 use crate::page::{Action, SettingsPage};
 use crate::save::When;
 
@@ -215,7 +215,7 @@ pub(crate) fn control(
         | RowId::MicrophoneDevice
         | RowId::MicTest
         | RowId::AudioBitrate => audio(ui, page, id, labels),
-        RowId::Key(action) => key(ui, page, action, (name, label), wants_focus),
+        RowId::Key(action) => hotkey::row(ui, page, action, labels, wants_focus),
         RowId::FixedKey(index) => {
             let cap = FIXED_KEYS.get(index).map_or("", |(_, cap)| cap.text());
             keys::fixed_cap(ui, cap).labelled_by(label);
@@ -560,8 +560,11 @@ fn rate(ui: &mut Ui, page: &mut SettingsPage, labels: (&str, Id)) -> Option<When
 
 /// A budget's use as a bar beside its list of sizes.
 fn budget(ui: &mut Ui, page: &mut SettingsPage, labels: (&str, Id), auto: bool) -> Option<When> {
-    let used =
-        page.usage().map(|usage| if auto { usage.auto.bytes } else { usage.recording.bytes });
+    let used = page
+        .usage()
+        .map(|usage| if auto { usage.auto.bytes } else { usage.recording.bytes })
+        // The setup's narrow rows have no room for the bar: their hint says it (`used`).
+        .filter(|_| !page.view.explains);
     let storage = &mut page.draft.storage;
     let size = if auto { &mut storage.auto_clip_budget } else { &mut storage.recording_budget };
     let choices = lists::size_choices(&lists::BUDGET_GB, *size);
@@ -579,41 +582,15 @@ fn budget(ui: &mut Ui, page: &mut SettingsPage, labels: (&str, Id), auto: bool) 
     Some(When::Now)
 }
 
-fn theme_color(ui: &Ui, pick: fn(&ui_theme::theme::Palette) -> egui::Color32) -> egui::Color32 {
-    pick(&ui_theme::theme::palette(ui.ctx()))
+/// "92 GB used": what the clips of a budget take; nothing before the library is read.
+fn used(page: &SettingsPage, auto: bool) -> String {
+    let bytes =
+        page.usage().map(|usage| if auto { usage.auto.bytes } else { usage.recording.bytes });
+    bytes.map_or_else(String::new, |used| t!("budget.used", size = lists::size_words(used)))
 }
 
-/// A hotkey's key cap (module doc).
-fn key(
-    ui: &mut Ui,
-    page: &mut SettingsPage,
-    action: HotkeyAction,
-    (name, label): (&str, Id),
-    wants_focus: bool,
-) -> Option<When> {
-    let current = page.draft.hotkeys.binding(action);
-    let (response, capture) = keys::key_capture(ui, current, name);
-    let response = response.labelled_by(label);
-    if wants_focus {
-        response.request_focus();
-        focus::use_keyboard(ui.ctx());
-    }
-    let Capture::Changed(heard) = capture else {
-        return None;
-    };
-    match hotkeys::check(&page.draft.hotkeys, action, heard) {
-        Ok(()) => {
-            page.draft.hotkeys.bindings.insert(action, heard);
-            Some(When::Now)
-        }
-        Err(refusal) => {
-            if let Some(hotkey) = heard {
-                page.messages
-                    .refuse(Field::Hotkey(action), move || fields::refusal(hotkey, refusal));
-            }
-            None
-        }
-    }
+fn theme_color(ui: &Ui, pick: fn(&ui_theme::theme::Palette) -> egui::Color32) -> egui::Color32 {
+    pick(&ui_theme::theme::palette(ui.ctx()))
 }
 
 /// Takes the folder picker's answer once it is there (module doc).

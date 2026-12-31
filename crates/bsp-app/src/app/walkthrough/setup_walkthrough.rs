@@ -9,16 +9,17 @@ use bsp_model::clip::VideoCodec;
 use bsp_model::control::codec_test::{CodecTests, CodecVerdict};
 use bsp_model::control::{CodecSupport, EncodeSupport, GpuInfo};
 use bsp_model::settings::{
-    BufferStorage, LanguageChoice, OutputResolution, RateControl, Settings, Theme,
+    BufferStorage, Hotkey, HotkeyAction, LanguageChoice, OutputResolution, RateControl, Settings,
+    Theme,
 };
 use bsp_model::units::{Bitrate, ByteSize};
 use egui::accesskit::Role;
-use egui::vec2;
+use egui::{Key, vec2};
 use egui_kittest::kittest::Queryable;
 use ui_base::platform::PickedFolder;
 use ui_theme::test_support::shots;
 
-use super::{Stage, World};
+use super::{Stage, World, clips};
 use crate::app::MINIMUM_WINDOW;
 use crate::app::nav::{Page, Section};
 use crate::app::parts::Parts;
@@ -105,7 +106,7 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
     assert!(stage.harness.query_by_label_contains("Disk: ").is_none(), "one line is full");
     assert!(shots::save(&stage.harness, "setup-2-recording").is_ok());
     press(&mut stage, "Next");
-    assert!(shows(&stage, "Sound, clips and app"));
+    assert!(shows(&stage, "Hotkeys, sound and clips"));
     assert!(shots::save(&stage.harness, "setup-3-extras").is_ok());
     press(&mut stage, "Next");
     assert!(shows(&stage, "Your games"));
@@ -481,4 +482,46 @@ fn a_setup_closed_in_the_middle_begins_again_and_keeps_what_was_chosen() {
     again.settle();
     assert!(shows(&again, SET_UP), "it begins again");
     assert_eq!(again.harness.state().settings.settings().recording.frame_rate, 144);
+}
+
+#[test]
+fn the_setup_takes_other_hotkeys_on_the_welcome_and_on_their_page() {
+    let mut stage = first_start("setup-keys");
+    let bind = |stage: &mut Stage, name: &str, key: Key| {
+        stage.harness.get_by_role_and_label(Role::Button, name).click();
+        stage.settle();
+        stage.harness.key_press(key);
+        stage.settle();
+    };
+    let label = |stage: &Stage, action: HotkeyAction| {
+        let hotkeys = &stage.harness.state().settings.settings().hotkeys;
+        hotkeys.binding(action).map(Hotkey::label)
+    };
+    bind(&mut stage, "Save clip", Key::F9);
+    assert!(shows(&stage, "Start or stop recording already uses F9."), "it says why");
+    assert!(shots::save(&stage.harness, "setup-1-key-taken").is_ok());
+    assert_eq!(label(&stage, HotkeyAction::SaveClip).as_deref(), Some("F8"));
+    bind(&mut stage, "Save clip", Key::F6);
+    assert_eq!(label(&stage, HotkeyAction::SaveClip).as_deref(), Some("F6"));
+    press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
+    bind(&mut stage, "Bookmark", Key::F7);
+    assert_eq!(label(&stage, HotkeyAction::Bookmark).as_deref(), Some("F7"));
+}
+
+/// Regression: the bar of what the clips take left no room for the words of its row.
+#[test]
+fn the_space_the_clips_take_stands_under_the_words_of_its_row() {
+    let world = World::new("setup-space");
+    world.write_clips(&clips::rounds(1..=3));
+    world.recorder.serve();
+    let mut stage = world.start();
+    stage.settle();
+    stage.open(Page::Settings(Section::General));
+    press(&mut stage, "Start the setup");
+    press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
+    assert_eq!(stage.harness.query_all_by_label_contains(" used").count(), 2, "both budgets");
+    assert_eq!(stage.harness.query_all_by_role(Role::Meter).count(), 0);
+    assert!(shots::save(&stage.harness, "setup-3-space").is_ok());
 }

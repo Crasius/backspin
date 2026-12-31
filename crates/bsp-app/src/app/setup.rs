@@ -1,11 +1,11 @@
 //! The first start: a welcome, then the few settings worth a look before the first game.
 //!
 //! - **The welcome** asks for the language and fills the window: the mark draws itself, one line says what Backspin does with
-//!   the key that does it, a strip shows it (the last stretch of a session, and the clip the key
+//!   the key that does it, which a click changes, a strip shows it (the last stretch of a session, and the clip the key
 //!   takes out of it, back from now), and beside the words stands the recorder's codec test, live, so a driver
 //!   that fails a codec shows before the first game instead of as a lost clip.
 //! - **Your PC**: what suits it is set already (`ui_settings::recommended`), and the presets are one
-//!   press. **Sound, clips and app**, and **the games** with auto clips. The rows are the settings'
+//!   press. **Hotkeys, sound and clips**, and **the games** with auto clips. The rows are the settings'
 //!   own, each with an info mark, so nobody has to open Settings before the first game.
 //! - **What add-ons ask** ([`Place::FirstStart`]): a page for each add-on that is on and asks a new
 //!   user something, under the same head and foot.
@@ -41,7 +41,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons, motion};
 use ui_view::Painter;
 use ui_widgets::controls::buttons::{self, Button};
-use ui_widgets::controls::{info, keys};
+use ui_widgets::controls::info;
 use ui_widgets::layout::panel;
 
 use super::host::parts::{self, AppParts};
@@ -295,23 +295,23 @@ fn risen(ui: &mut Ui, t: f32, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn welcome_words(ui: &mut Ui, page: &SettingsPage) -> Option<Asked> {
+fn welcome_words(ui: &mut Ui, page: &mut SettingsPage) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
     let settings = page.settings();
     let key = settings.hotkeys.binding(HotkeyAction::SaveClip);
     let title = TypeRole::Display.font_at(TITLE);
     lines(ui, t!("welcome.title"), title, palette.text_primary);
     ui.add_space(tokens::SPACE_M);
-    if let Some(key) = key {
+    if key.is_some() {
         let length = ui_settings::logic::lists::span_words(settings.recording.clip_length);
         // The number stays with its unit where the line breaks.
         let how = t!("welcome.how", length = length.replace(' ', "\u{a0}"));
         paragraph(ui, &how, TypeRole::Field, palette.text_secondary);
-        ui.add_space(tokens::SPACE_L);
-        keys::key_cap(ui, key);
     } else {
         paragraph(ui, t!("welcome.how_unset"), TypeRole::Field, palette.text_secondary);
     }
+    ui.add_space(tokens::SPACE_L);
+    recommended::save_key(page, ui);
     ui.add_space(tokens::SPACE_2XL);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = tokens::SPACE_S;

@@ -790,6 +790,8 @@
     "system": "Idioma de Windows"
   },
   "setup": {
+    "keys": "Teclas",
+    "change_key": "Haz clic en la tecla para cambiarla.",
     "recommended": "Recomendado para tu PC.",
     "recommended_codec": "Recomendado. También {others}.",
     "recommends": "Recomendado: {value}.",
@@ -819,6 +821,10 @@
     "quality": "Decide cuánto pesan tus archivos. Con Bitrate, cada minuto ocupa lo mismo. Las otras opciones se adaptan al juego.",
     "bitrate": "Cuánto detalle guarda el video. Más alto se ve más limpio cuando hay mucho movimiento, y ocupa más espacio.",
     "save_clip": "Presiona esta tecla mientras juegas, justo después de una buena jugada. Para usar otra, haz clic aquí y presiona la nueva.",
+    "save_short_clip": "Guarda solo los últimos momentos, por ejemplo una baja rápida que no quieres recortar después.",
+    "bookmark": "Marca este momento para que lo encuentres en una grabación larga.",
+    "toggle_recording": "Graba una sesión entera, desde la primera vez que la presionas hasta la segunda.",
+    "toggle_replay_buffer": "Apaga la memoria de tus últimos minutos y la vuelve a encender. Mientras está apagada, «Guardar clip» no tiene nada que guardar.",
     "clip_length": "Cuánto dura cada clip. Con 2 minutos, la tecla guarda los últimos 2 minutos que jugaste.",
     "keep_last": "Cuánto tiempo hacia atrás recuerda Backspin mientras juegas. Un clip no puede durar más que esto.",
     "keep_it_in": "Aquí esperan tus últimos minutos hasta que los guardas. Con tus ajustes ocupan {size}.\n\nMejor RAM: si tienes 32 GB o más. El SSD no escribe todo el tiempo y se desgasta menos.\n\nMejor SSD: si tienes 16 GB o menos, o si guardas muchos minutos. El juego se queda con toda la RAM.\n\nTus clips se ven igual con los dos.",

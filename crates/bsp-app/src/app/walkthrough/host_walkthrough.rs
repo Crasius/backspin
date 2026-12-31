@@ -850,7 +850,7 @@ fn a_first_start_has_the_pages_of_add_ons_that_ask_once() {
     let new = UiState { setup_seen: false, ..UiState::default() };
     let mut stage = start("host-first", &host, &new);
     click(&mut stage, Role::Button, "Continue");
-    for _ in ["Your PC", "Sound, clips and app", "Your games"] {
+    for _ in ["Your PC", "Hotkeys, sound and clips", "Your games"] {
         click(&mut stage, Role::Button, "Next");
     }
     for (title, page) in

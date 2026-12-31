@@ -1,6 +1,6 @@
 //! A package on the disk: the file others install, and the folder that ships in `addons2`.
 //!
-//! **The file** ([`Made::sealed`]) is a zip with everything of the package but the machine code, which
+//! **The file** ([`sealed`]) is a zip with everything of the package but the machine code, which
 //! every PC makes for itself: Backspin loads nobody else's (`bsp_host`'s `runner::code`).
 
 use std::fs;

@@ -23,7 +23,8 @@
 //!   | 2160p | 13 / 22 / 38 | 21 / 35 / 62 | 34 / 57 / 100 |
 //! - **Budgets** plan the most a setting may take before the picture is known
 //!   ([`RecordingSettings::planned_bitrate`]): a preset at [`RecordingSettings::PLANNED_NATIVE`]
-//!   for "Same as the game", constant quality at its maximum. The ring takes blocks as packets
+//!   for "Same as the game" and as wide as [`RecordingSettings::WIDEST`] for a chosen height,
+//!   constant quality at its maximum. The ring takes blocks as packets
 //!   come and holds the buffer length, so a budget above the real rate costs no RAM.
 //! - **An hour of play** ([`RecordingSettings::expected_bitrate`]) names what a setting is
 //!   expected to take on a known picture: a preset resolved for it, and constant quality by its
@@ -126,7 +127,7 @@ impl RateControl {
     }
 
     /// The level constant quality starts at in `codec`: about Balanced's size on the reference
-    /// picture ([`quality_curve`]).
+    /// picture, by the measured rates.
     pub const fn usual_level(codec: VideoCodec) -> u8 {
         match codec {
             VideoCodec::Av1 => 38,
@@ -180,6 +181,11 @@ impl RecordingSettings {
     /// The game's picture the budgets plan a preset for before it is known (module doc,
     /// Budgets).
     pub const PLANNED_NATIVE: FrameSize = FrameSize::new(3840, 2160);
+    /// The widest screen a chosen height is planned for: 32 to 9 makes twice the pixels of 16 to 9.
+    pub const WIDEST: FrameSize = FrameSize::new(5120, 1440);
+    /// The smallest game picture a running preset is taken to have where nobody knows it
+    /// ([`Self::least_bitrate`]).
+    const SMALLEST_NATIVE: FrameSize = FrameSize::new(1280, 720);
     /// A replay buffer's byte budget over its nominal bytes, in percent (our own): keyframe
     /// peaks and the ring's block tails.
     pub const BUFFER_HEADROOM_PERCENT: u64 = 125;
@@ -201,11 +207,23 @@ impl RecordingSettings {
     pub fn planned_bitrate(&self) -> Bitrate {
         match self.rate_control {
             RateControl::Preset(preset) => {
-                let size = self.output_size(Self::PLANNED_NATIVE);
-                preset.bitrate(self.codec, size, self.frame_rate)
+                let native = match self.resolution {
+                    OutputResolution::Native => Self::PLANNED_NATIVE,
+                    OutputResolution::Height(_) => Self::WIDEST,
+                };
+                preset.bitrate(self.codec, self.output_size(native), self.frame_rate)
             }
             RateControl::Bitrate(rate) => rate,
             RateControl::Quality(_) => Self::QUALITY_CEILING,
+        }
+    }
+
+    /// The least this may record at on a picture nobody named: what another bitrate has to stay
+    /// under to be no raise for sure.
+    pub fn least_bitrate(&self) -> Bitrate {
+        match self.rate_control {
+            RateControl::Preset(_) => self.expected_bitrate(Self::SMALLEST_NATIVE),
+            _ => self.planned_bitrate(),
         }
     }
 
@@ -323,8 +341,10 @@ mod tests {
         let planned = RatePreset::Balanced.bitrate(VideoCodec::Av1, UHD, fps);
         assert_eq!(recording.planned_bitrate(), planned, "Same as the game plans 2160p");
         recording.resolution = OutputResolution::Height(1080);
-        let at_1080 = RatePreset::Balanced.bitrate(VideoCodec::Av1, FHD, fps);
-        assert_eq!(recording.planned_bitrate(), at_1080);
+        let widest = FrameSize::new(3840, 1080);
+        let at_1080 = RatePreset::Balanced.bitrate(VideoCodec::Av1, widest, fps);
+        assert_eq!(recording.planned_bitrate(), at_1080, "a chosen height on a 32:9 screen");
+        assert_eq!(recording.expected_bitrate(FrameSize::new(5120, 1440)), at_1080);
         for level in [1, 20, 40] {
             recording.rate_control = RateControl::Quality(level);
             assert_eq!(recording.planned_bitrate(), RecordingSettings::QUALITY_CEILING);

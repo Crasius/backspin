@@ -177,11 +177,16 @@ fn place(takes: ByteSize, memory: Option<u64>, has_ssd: bool) -> BufferStorage {
     }
 }
 
-/// Where the replay buffer of `recording` waits best, by what it takes on this screen.
-pub(crate) fn storage(page: &SettingsPage, recording: &RecordingSettings) -> BufferStorage {
+/// What the replay buffer of `recording` takes on this screen; its budget plans for a larger one.
+pub(crate) fn buffer_takes(page: &SettingsPage, recording: &RecordingSettings) -> ByteSize {
     let rate_control = RateControl::Bitrate(recording.expected_bitrate(page.screen()));
     let recording = RecordingSettings { rate_control, ..*recording };
-    let takes = recording.buffer_bytes(&page.settings().audio, recording.replay_buffer);
+    recording.buffer_bytes(&page.settings().audio, recording.replay_buffer)
+}
+
+/// Where the replay buffer of `recording` waits best.
+pub(crate) fn storage(page: &SettingsPage, recording: &RecordingSettings) -> BufferStorage {
+    let takes = buffer_takes(page, recording);
     place(takes, page.advice.machine.memory, page.ssd.is_ssd())
 }
 
@@ -424,7 +429,7 @@ pub(crate) fn card_words(page: &SettingsPage) -> Option<String> {
     card(page).map(|card| card.name.clone())
 }
 
-/// "We recommend HEVC at 1440p, 60 FPS and 25 Mbps, with the replay buffer in RAM."
+/// "We recommend HEVC at 1440p, 60 FPS and 20 Mbps, with the replay buffer in RAM."
 /// Or why this PC records nothing.
 pub fn words(page: &SettingsPage) -> String {
     if let Some(why) = no_codec(page) {

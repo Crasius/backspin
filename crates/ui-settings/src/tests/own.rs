@@ -424,8 +424,9 @@ fn a_higher_bitrate_waits_for_the_running_game_and_a_lower_one_applies_now() {
     let mut harness = games(&scratch, settings());
     status(&mut harness, Some(&cs2()));
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
-    // An own bitrate (60 Mbit/s) is below Balanced's plan: into the running stream.
+    // What Balanced runs at depends on the game's picture, so an own bitrate may be a raise.
     choose(&mut harness, "Quality", "Custom bitrate");
+    set(&mut harness, Role::Button, hold::APPLY.get());
     settle(&mut harness);
     let start = rate(harness.state().page().settings());
     // Lower: into the running stream, saved at once.

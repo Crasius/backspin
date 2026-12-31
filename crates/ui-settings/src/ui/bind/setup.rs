@@ -156,8 +156,8 @@ const SPACE: GroupDef = GroupDef {
     ..group(text!("group.space"), SPACE_ROWS)
 };
 const SPACE_ROWS: &[RowDef] = &[
-    of(RowId::AutoBudget, text!("row.auto_budget"), None),
-    of(RowId::LongBudget, text!("row.long_budget"), None),
+    of(RowId::AutoBudget, text!("row.auto_budget"), Some(|page| super::used(page, true))),
+    of(RowId::LongBudget, text!("row.long_budget"), Some(|page| super::used(page, false))),
     of(RowId::CleanUp, text!("setup.clean_up"), Some(|_| t!("row.clean_up_hint").to_owned())),
 ];
 

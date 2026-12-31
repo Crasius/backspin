@@ -19,7 +19,7 @@ use egui_kittest::kittest::Queryable;
 use ui_base::platform::PickedFolder;
 use ui_theme::test_support::shots;
 
-use super::{Stage, World};
+use super::{Stage, World, clips};
 use crate::app::MINIMUM_WINDOW;
 use crate::app::nav::{Page, Section};
 use crate::app::parts::Parts;
@@ -507,4 +507,21 @@ fn the_setup_takes_other_hotkeys_on_the_welcome_and_on_their_page() {
     press(&mut stage, "Next");
     bind(&mut stage, "Bookmark", Key::F7);
     assert_eq!(label(&stage, HotkeyAction::Bookmark).as_deref(), Some("F7"));
+}
+
+/// Regression: the bar of what the clips take left no room for the words of its row.
+#[test]
+fn the_space_the_clips_take_stands_under_the_words_of_its_row() {
+    let world = World::new("setup-space");
+    world.write_clips(&clips::rounds(1..=3));
+    world.recorder.serve();
+    let mut stage = world.start();
+    stage.settle();
+    stage.open(Page::Settings(Section::General));
+    press(&mut stage, "Start the setup");
+    press(&mut stage, SET_UP);
+    press(&mut stage, "Next");
+    assert_eq!(stage.harness.query_all_by_label_contains(" used").count(), 2, "both budgets");
+    assert_eq!(stage.harness.query_all_by_role(Role::Meter).count(), 0);
+    assert!(shots::save(&stage.harness, "setup-3-space").is_ok());
 }

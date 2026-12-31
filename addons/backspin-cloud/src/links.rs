@@ -10,6 +10,7 @@
 //! - **A link made on another PC** is known from the service's list by the file it plays: a clip
 //!   whose copy that file is has it.
 //! - **A plan without links** leaves "Stop sharing", so a link can always be ended.
+//! - **A link that ended stays ended**, whatever an answer says that was asked for before.
 //! - **Nobody could stop the link of a clip that is gone**, so every link of a clip ends before its
 //!   copy is deleted, and the copy stays while one may still work ([`Cloud::end_links_of`]).
 //!
@@ -110,6 +111,10 @@ impl Links {
         self.0.iter().any(|link| link.account == account)
     }
 
+    fn ids(&self) -> Vec<String> {
+        self.0.iter().map(|link| link.id.clone()).collect()
+    }
+
     /// The files the links of `account` play and show.
     pub fn files(&self, account: &str) -> Vec<String> {
         let links = self.0.iter().filter(|link| link.account == account);
@@ -140,7 +145,8 @@ impl Links {
         }
     }
 
-    /// The service's list; only a link that was there `before` it was asked for can be gone.
+    /// The service's list; only a link that was there `before` it was asked for can be gone, and one that
+    /// ended here since does not come back.
     fn take(&mut self, account: &str, before: &[String], rows: Vec<service::Share>) {
         let is_gone = |link: &Link| {
             link.account == account
@@ -151,6 +157,7 @@ impl Links {
         for row in rows {
             match self.0.iter_mut().find(|link| link.id == row.id) {
                 Some(link) => (link.url, link.is_blocked) = (row.url, row.is_blocked),
+                None if before.contains(&row.id) => {}
                 None => self.0.push(Link {
                     account: account.to_owned(),
                     id: row.id,
@@ -166,8 +173,7 @@ impl Links {
 
 /// Asks the service for the links.
 pub async fn list(links: &Saved<Links>, account: &str) -> Result {
-    let ids_before: Vec<String> =
-        links.read(|links| links.0.iter().map(|link| link.id.clone()).collect());
+    let ids_before = links.read(Links::ids);
     let rows = service::shares().await?;
     links.update(|links| links.take(account, &ids_before, rows));
     Ok(())
@@ -326,7 +332,12 @@ impl Cloud {
         let plays = storage::plays(id, account);
         let page = page_of(&published, &plays.in_english);
         let words = digest_of(&page);
+        let ids_before = self.links.read(Links::ids);
         let shared = service::share(page).await?;
+        if ids_before.contains(&shared.id) && !self.links.read(Links::ids).contains(&shared.id) {
+            // It ended meanwhile (module doc).
+            return Err(Error::new(t!("link.none")));
+        }
         let link = Link {
             account: account.to_owned(),
             id: shared.id,
@@ -357,7 +368,11 @@ impl Cloud {
             copy_url(t!("link.copied"), link.url);
             return Ok(());
         };
-        match self.publish_words(&account, id, made).await {
+        let published = self.publish_words(&account, id, made).await;
+        if self.link_of(&account, id).is_none() {
+            return Err(Error::new(t!("link.none")));
+        }
+        match published {
             Ok(url) => copy_url(t!("link.copied"), url),
             Err(error) if error.is(FaultKind::NotAllowed) => {
                 self.read_account();

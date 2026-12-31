@@ -115,6 +115,9 @@ pub struct Catalogue {
     file: PathBuf,
     place: Mutex<Place>,
     hold: Mutex<Hold>,
+    /// A test's folder goes after the file that is open in it.
+    #[cfg(any(test, feature = "test-support"))]
+    _folder: Option<bsp_model::scratch::Folder>,
 }
 
 /// Where the library is; the user may choose another clips folder.
@@ -198,8 +201,14 @@ impl Reading {
 impl Catalogue {
     /// A program's hold of the library at `paths` (module doc, Steps). Nothing is opened yet.
     pub fn of(paths: &AppPaths) -> Arc<Self> {
-        let place = Mutex::new(Place::of(paths.clone()));
-        Arc::new(Self { file: paths.catalogue_file(), place, hold: Mutex::default() })
+        let file = paths.catalogue_file();
+        Arc::new(Self {
+            place: Mutex::new(Place::of(paths.clone())),
+            hold: Mutex::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            _folder: bsp_model::scratch::Folder::around(&file),
+            file,
+        })
     }
 
     /// The clips are where `storage` has them from now on. Whoever reads gets the whole library there.

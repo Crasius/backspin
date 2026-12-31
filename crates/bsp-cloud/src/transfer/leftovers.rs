@@ -102,6 +102,7 @@ fn abort(target: &dyn Target, session: &Session) -> Result<u32, TargetError> {
 #[cfg(test)]
 mod tests {
     use bsp_model::ids::ClipId;
+    use bsp_model::scratch::Folder;
     use bsp_model::units::ByteSize;
 
     use super::*;
@@ -117,10 +118,7 @@ mod tests {
     #[test]
     fn the_sweep_aborts_what_nobody_resumes_and_leaves_another_pcs_uploads_alone() {
         let target = FakeTarget::new();
-        let dir = std::env::temp_dir()
-            .join("bsp-cloud-tests")
-            .join(format!("sweep-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new("bsp-cloud-sweep");
         let begin = |name: &str| {
             let plan = ObjectPlan {
                 name: name.to_owned(),
@@ -176,6 +174,5 @@ mod tests {
         assert_eq!(left.len(), 3);
         assert!(young_journal.exists() && !old_journal.exists(), "the old journal is gone");
         assert_eq!(sweep_leftovers(&target, &dir, now), Ok(0), "nothing left to abort");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -123,7 +123,7 @@ Every command begins with `cargo backspin`. Without a name it works on the add-o
 | `cargo backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
 | `cargo backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
 | `cargo backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes nothing |
-| `cargo backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do. They install it on the Add-ons page of the settings |
+| `cargo backspin pack [name..]` | Makes one file you can give to others, `clip-goal-0.1.0.bspaddon`, and says what it adds, under which ids, and what it may do. They open it with "Install from a file" under Settings, Add-ons |
 
 ### See a view without Backspin
 
@@ -180,7 +180,7 @@ Nothing about an add-on needs a restart. The app stays open and a recording goes
 |---|---|
 | Switched on | It starts with the first thing it is needed for |
 | Switched off | Its views, jobs and requests end at once |
-| Updated, or saved under `cargo backspin dev` | The new version is checked beside the old one and then takes its place. An event the old one had not heard yet reaches the new one |
+| Replaced by a new version, or saved under `cargo backspin dev` | The new version is checked beside the old one and then takes its place. An event the old one had not heard yet reaches the new one |
 | A permission taken back | It holds from that moment on |
 | Crashed | It starts again by itself |
 | Removed | It is gone from the app at once |

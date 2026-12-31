@@ -6,10 +6,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::{Folder, Gone};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
@@ -23,14 +23,14 @@ use crate::wait::ClockWait;
 /// The part size of the bench's transfers.
 pub(crate) const PART: u64 = 1000;
 
-static SEQUENCE: AtomicU32 = AtomicU32::new(0);
-
 pub(crate) struct Bench {
-    dir: PathBuf,
+    dir: Folder,
     pub clock: ManualClock,
     pub wait: ClockWait,
     pub progress: Progress,
     pub lanes: Arc<Lanes>,
+    /// A clip that is played from its copy is fetched by threads of its own.
+    _gone: Gone,
 }
 
 impl Bench {
@@ -60,13 +60,8 @@ impl Bench {
     pub fn new(name: &str) -> Self {
         // The bench's folder is a test's own: no flush to the disk.
         bsp_model::scratch::declare();
-        let unique = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir()
-            .join("bsp-cloud-tests")
-            .join(format!("{name}-{}-{unique}", std::process::id()));
-        // A process before with the same id may have left it.
-        let _absent = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new(&format!("bsp-cloud-{name}"));
+        let gone = dir.gone();
         // 2026-11-12, so a journal's age is a real span.
         let clock =
             ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
@@ -76,6 +71,7 @@ impl Bench {
             clock,
             progress: Progress::new(),
             lanes: Arc::new(Lanes::new(1)),
+            _gone: gone,
         }
     }
 
@@ -99,7 +95,7 @@ impl Bench {
 
     /// The library whose clips folder is the bench's own.
     pub fn library(&self) -> Arc<Catalogue> {
-        let paths = AppPaths::new(self.path("config"), self.path("local"), self.dir.clone());
+        let paths = AppPaths::new(self.path("config"), self.path("local"), self.dir.to_path_buf());
         Catalogue::of(&paths)
     }
 
@@ -163,15 +159,6 @@ impl Bench {
             })
         })
         .unwrap()
-    }
-}
-
-impl Drop for Bench {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            // A folder that stays is in the temp folder; a bench of the same name clears it.
-            let _left_behind = fs::remove_dir_all(&self.dir);
-        }
     }
 }
 

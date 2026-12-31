@@ -3,9 +3,7 @@
 //! 32 px head). What the user had before it is a settings file of the program before it, taken over
 //! as at a first start.
 
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use backspin::Addon;
 use backspin_contract::clip::{ClipId, Time};
@@ -18,6 +16,7 @@ use bsp_addon_stage::{Outside, Stage};
 use bsp_cloud::KeyStore;
 use bsp_i18n::language;
 use bsp_model::addon::AddonId;
+use bsp_model::scratch::Folder;
 use bsp_model::settings::Theme;
 use bsp_store::AppPaths;
 use egui::accesskit::Role;
@@ -32,24 +31,6 @@ use ui_view::{Added, Own, Painter, Parts, Pictures, Places, Shown};
 pub const PAGE: Vec2 = vec2(1212.0, 868.0);
 /// The test's result: 12 Nov 2026, 21:30 UTC.
 pub const AT: Time = Time(1_794_519_000_000);
-
-/// A folder of one test, gone with it.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("backspin-storages-{}-{count}", std::process::id());
-        Self(std::env::temp_dir().join(name))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _gone = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// These pages show no pictures and no parts of the app.
 struct Nothing;
@@ -107,7 +88,7 @@ pub struct Bench {
     pub stage: Stage,
     places: Places,
     id: &'static str,
-    _scratch: Scratch,
+    _folder: Folder,
 }
 
 pub type Page = Harness<'static, Bench>;
@@ -115,8 +96,8 @@ pub type Page = Harness<'static, Bench>;
 impl Bench {
     /// The page of the add-on `T`, which is `id`, in a window of `size`.
     pub fn open<T: Addon>(id: &'static str, had: &Had, theme: Theme, size: Vec2) -> Page {
-        let scratch = Scratch::new();
-        let at = |name: &str| scratch.0.join(name);
+        let folder = Folder::new("backspin-storages");
+        let at = |name: &str| folder.join(name);
         let paths = AppPaths::new(at("config"), at("local"), at("clips"));
         if let Some((name, settings)) = &had.before {
             let folder = paths.addon_dir(&AddonId::new(name).unwrap());
@@ -136,7 +117,7 @@ impl Bench {
         }
         stage.set_storage(id, had.state.clone());
         ui_view::Link::send(&stage, ToHost::Language(language().tag.to_owned()));
-        let bench = Self { places: stage.places(), stage, id, _scratch: scratch };
+        let bench = Self { places: stage.places(), stage, id, _folder: folder };
         let egui_theme = if theme == Theme::Light { egui::Theme::Light } else { egui::Theme::Dark };
         let mut page = Harness::builder()
             .with_size(size)

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_model::clip::ClipKind;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
@@ -95,7 +96,7 @@ fn time_until_every_visible_card_shows_its_picture() {
             let _absent = fs::remove_file(picture::picture_path(&e.video_path));
         }
     };
-    let root = std::env::temp_dir().join(format!("bsp-ui-library-measure-{}", std::process::id()));
+    let root = Folder::new("bsp-ui-library-measure");
     let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
     let clock: Arc<dyn Clock> = Arc::new(QpcClock);
     let sources = Sources::on_disk(paths.clone(), clock.clone());
@@ -114,6 +115,4 @@ fn time_until_every_visible_card_shows_its_picture() {
     let sizes: Vec<usize> = steps.iter().map(|(_, bytes)| bytes / 1024).collect();
     let mean_ms = TimeSpan::from_hns(mean).as_millis();
     eprintln!("make step: mean {mean_ms} ms, slowest {slowest} ms; JPEG KB {sizes:?}");
-    // A folder left behind in %TEMP% harms nothing.
-    let _left_behind = fs::remove_dir_all(root);
 }

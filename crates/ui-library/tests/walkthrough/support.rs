@@ -7,8 +7,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use bsp_media::RgbaImage;
@@ -21,6 +20,7 @@ use bsp_model::collection::CollectionId;
 use bsp_model::event::{Confidence, EventSource};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::settings::{
     ExportPreset, HotkeySettings, LibrarySettings, RecordingSettings, Theme,
 };
@@ -65,35 +65,18 @@ const CUT_SHORT: &[u8] = b"cut short";
 /// The moment the hover preview shows.
 pub const PREVIEW_AT: TimeSpan = TimeSpan::from_secs(11);
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-/// A temp folder with the app's three data folders, removed at the end of the test.
-pub struct Scratch {
-    root: PathBuf,
-}
+/// A folder of a test's own with the app's three data folders, which goes with it.
+pub struct Scratch(Folder);
 
 impl Scratch {
     pub fn new(test: &str) -> Self {
         // The folder goes at the test's end: no flush to the disk.
         bsp_model::scratch::declare();
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("bsp-ui-library-{test}-{}-{n}", std::process::id()));
-        // A leftover of an earlier run would add its clips.
-        let _absent = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        Self { root }
+        Self(Folder::new(&format!("bsp-ui-library-{test}")))
     }
 
     pub fn paths(&self) -> AppPaths {
-        AppPaths::new(self.root.join("config"), self.root.join("local"), self.root.join("clips"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A file a failed test left open keeps the folder; the next run picks a new name.
-        let _left_behind = fs::remove_dir_all(&self.root);
+        AppPaths::new(self.0.join("config"), self.0.join("local"), self.0.join("clips"))
     }
 }
 
@@ -544,7 +527,7 @@ impl App {
                     wake();
                 }
             });
-            Background::new(ui.ctx().clone())
+            Background::with_exit_wait(ui.ctx().clone(), None)
         });
         if app.is_away {
             return;

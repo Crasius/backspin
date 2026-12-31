@@ -103,6 +103,7 @@ Only a test that needs real operating system work can exceed the unit test budge
 ## Scratch files
 A durable write ends with a flush to the disk (`bsp_store::atomic`, `bsp_media`'s `DirectFile`). The volume runs the flushes of all processes one after another, so tests that write many small files queued behind each other.
 - A fixture whose files live in a temp folder that it removes gives the scratch word once, in its constructor: `bsp_model::scratch::declare()` (feature `test-support`). The two writers then leave out only the flush. The temp file, the rename and every byte stay.
+- The folder itself is a `bsp_model::scratch::Folder`. It goes with the last who needs it and fails the test when a file in it is still open. What keeps a file of it open (the library's catalogue, a writer thread) holds it in test builds through `Folder::around`, so no test has to see to the order its values go in.
 - A shipped program always flushes: the writers ask for the word under `#[cfg(any(test, feature = "test-support"))]`, and only `[dev-dependencies]` turn the feature on (repo-lint RL015).
 - A test that proves the write itself or races two writers never gives the word. The tests of `bsp-store` and `bsp-media` and the `os_bound` races keep the flush.
 

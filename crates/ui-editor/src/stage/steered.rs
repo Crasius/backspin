@@ -147,20 +147,18 @@ fn intent(to: Steer) -> Option<Intent> {
 }
 
 impl Players for Steered<'_> {
-    fn now(&mut self, whose: Whose<'_>) -> PlayerNow {
+    fn now(&mut self, whose: Whose<'_>) -> Option<PlayerNow> {
         if self.is_own(whose.own.clip) {
-            return self.now;
+            return Some(self.now);
         }
-        let at = whose.own.at.secs();
-        let stands = PlayerNow { at, ..PlayerNow::default() };
-        let mut now = self.others.as_mut().map_or(stands, |players| players.now(whose));
+        let mut now = self.others.as_mut()?.now(whose)?;
         for own in &self.orders {
             match own {
                 Intent::Elsewhere(own) if own.is_for(whose) => done(&mut now, own.to),
                 _ => {}
             }
         }
-        now
+        Some(now)
     }
 
     fn steer(&mut self, whose: Whose<'_>, to: Steer) {

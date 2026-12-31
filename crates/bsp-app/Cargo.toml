@@ -81,6 +81,7 @@ gallery.workspace = true
 # Those in the pictures of the documentation (`examples_walkthrough`).
 coach.workspace = true
 discord.workspace = true
+workbench.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # A thread in place of the export worker.

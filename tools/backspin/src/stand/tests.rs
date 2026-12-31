@@ -1,10 +1,11 @@
-//! What stands over the app, in the frame the app draws around it.
+//! What stands over the app, in the frame the app draws around it, and a clip that plays.
 
 use std::path::PathBuf;
 
+use backspin_contract::clip::{ClipId, secs};
 use backspin_contract::op::SheetKind;
 use backspin_contract::place::{Contribution, Place};
-use backspin_contract::view::{Kind, Node, TextStyle};
+use backspin_contract::view::{Kind, Live, LiveValue, Node, Played, PlayerPart, TextStyle};
 use bsp_view::Forced;
 use egui::accesskit::Role;
 use egui::vec2;
@@ -21,10 +22,18 @@ fn window(kind: SheetKind) -> Harness<'static, Stand> {
     let [head, foot, previous, next] = [(); 4].map(|()| Node::default());
     let children = vec![head, view, foot, previous, next];
     let sheet = Node { children, ..Kind::Sheet(Box::default()).into() };
-    let author = Author { id: "maps".into(), name: "Maps".into(), folder: PathBuf::new() };
     let own = Contribution::new("sheet:1", Place::Sheet, "The next map");
-    let mut stand = Stand::new(&author, (&own, &sheet), Forced::default());
+    let mut stand = stand(&own, &sheet);
     stand.stands_over(Some(kind));
+    shown(stand)
+}
+
+fn stand(own: &Contribution, node: &Node) -> Stand {
+    let author = Author { id: "maps".into(), name: "Maps".into(), folder: PathBuf::new() };
+    Stand::new(&author, (own, node), Forced::default())
+}
+
+fn shown(stand: Stand) -> Harness<'static, Stand> {
     let mut harness = Harness::builder()
         .with_size(vec2(1100.0, 720.0))
         .with_context_setup(|ctx| {
@@ -53,4 +62,24 @@ fn a_popup_is_its_view_alone() {
     window.get_by_label("Harbor");
     assert!(window.query_by_label("The next map").is_none());
     assert!(window.query_by_label("Close").is_none());
+}
+
+/// Nobody recorded it: the time that goes by plays it, under the controls it has in the app.
+#[test]
+fn a_clip_plays_without_a_film() {
+    let own = Played { clip: ClipId(1), length: secs(30), ..Played::default() };
+    let value = LiveValue::Player(Box::new(own));
+    let part = |part| Kind::Player { clip: ClipId(1), key: "own".into(), part }.into();
+    let children = [PlayerPart::Strip, PlayerPart::Controls].map(part).to_vec();
+    let mut view = Node { children, ..Kind::Column.into() };
+    view.look.lives = vec![Live { key: "own".into(), value, ..Live::default() }];
+    let page = Contribution::new("page", Place::Page, "A page");
+    let mut window = shown(stand(&page, &view));
+
+    window.get_by_role_and_label(Role::Button, "Mute");
+    window.get_by_label("0:00 / 0:30");
+    window.get_by_role_and_label(Role::Button, "Play").click();
+    // Four frames are a second.
+    window.run_steps(7);
+    window.get_by_label("0:01 / 0:30");
 }

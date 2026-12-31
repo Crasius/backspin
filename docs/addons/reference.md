@@ -50,7 +50,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `each(items: impl IntoIterator<Item = T>, id: impl Fn(&T) -> K, make: impl Fn(T) -> V) -> Vec<View>` | A view for each of them, each known by what `id` says of it: it keeps what is typed, open and turned in it when others come and go. |
 | `entry(label: impl Into<String>, a handler) -> Entry` | An entry of a menu: `entry("Rename", Self::rename.with(id))`, `entry("Show all", all.flip())`. |
 | `separator() -> Entry` | A line between two groups of a menu's entries. |
-| `player(clip: ClipId) -> Player` | The player of a clip: the picture with the app's controls, or its parts wherever you put them (see the module). |
+| `player(clip: ClipId) -> Player` | The player of a clip: the picture with the app's controls, or its parts wherever you put them. |
 | `piece(words: impl Into<String>) -> Piece` | A few words with a look of their own: `piece("Ace").strong().ink(Tone::Good)`. |
 | `share(amount: impl Into<Amount>) -> Length` | A share of the room something is given: `.width(share(0.5))`. |
 | `narrow(below: f32) -> While<Style>` | The room is less than so many points wide. |
@@ -673,7 +673,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## A part of a drawing with a look and hands: `.area(key, |own| ..)`
 
-`Area`: A place in a drawing; see the module.
+`Area`: A place in a drawing with a look, states and actions of its own: `drawing(map).area("a", |area| ..)`.
 
 | | |
 |---|---|

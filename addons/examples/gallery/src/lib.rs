@@ -21,6 +21,7 @@ mod layout;
 mod look;
 mod motion;
 pub mod place;
+mod player;
 mod specimen;
 mod state;
 mod widget;
@@ -45,6 +46,7 @@ pub struct Gallery {
     color: State<usize>,
     aim: State<[f64; 2]>,
     dragged: State<String>,
+    start: State<Span>,
     key: Secret,
     notes: State<Vec<Note>>,
 }
@@ -65,6 +67,7 @@ impl Default for Gallery {
             color: State::new(1),
             aim: State::new([0.6, 0.4]),
             dragged: State::new("Drag me".to_owned()),
+            start: State::new(secs(4)),
             key: Secret::named("key"),
             notes: State::new(component::first_notes()),
         }
@@ -82,6 +85,7 @@ pub const CHAPTERS: &[Chapter] = &[
         icon: Icon::ARROW_SQUARE_OUT,
         all: dialog::ALL,
     },
+    Chapter { id: "player", title: "Player", icon: Icon::FILM_STRIP, all: player::ALL },
     Chapter { id: "layout", title: "Layout", icon: Icon::SIDEBAR_SIMPLE, all: layout::ALL },
     Chapter { id: "look", title: "Looks", icon: Icon::PALETTE, all: look::ALL },
     Chapter { id: "state", title: "States", icon: Icon::CHECK_SQUARE, all: state::ALL },

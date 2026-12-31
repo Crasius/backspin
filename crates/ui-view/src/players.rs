@@ -1,8 +1,8 @@
 //! The clips that play in views ([`Players`]): who shows them, and what the app's own controls need of
 //! them.
 //!
-//! A place without them is fine: there the time that goes by plays a clip over its still (`bsp_view`), as in
-//! the preview an author has of an add-on.
+//! A place without them is fine: there the time that goes by plays a clip over its still (`bsp_view`). So it
+//! does where they say nothing of it ([`Players::now`]), as in the preview an author has of an add-on.
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::view::{Played, PlayerNow, Steer};
@@ -59,8 +59,9 @@ pub type Playhead = Box<dyn Fn(&Painter, Rect, AtPlayhead)>;
 
 /// The players of the app, for the views it draws.
 pub trait Players {
-    /// How this one is in the frame. What [`Players::steer`] had it do is so from then on.
-    fn now(&mut self, whose: Whose<'_>) -> PlayerNow;
+    /// How this one is in the frame. What [`Players::steer`] had it do is so from then on. `None` where no
+    /// clip plays: the time that goes by takes it on.
+    fn now(&mut self, whose: Whose<'_>) -> Option<PlayerNow>;
 
     /// The view changes when this one's time passes one of `at`, in seconds, and for as long as it plays else
     /// not: nobody draws the page before.

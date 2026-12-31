@@ -1,5 +1,6 @@
 //! The example add-ons in the app, for the pages of the documentation about them: the one for Discord
-//! from the menu of a clip to the word that it is in the channel, and the player for a coach.
+//! from the menu of a clip to the word that it is in the channel, the player for a coach, and the stage
+//! on which a clip is cut.
 //!
 //! Nothing goes out: the test answers in Discord's place, and the address it types leads nowhere. With
 //! `BSP_SHOTS` set each step is written there ([`pictured`]).
@@ -197,4 +198,47 @@ fn a_coach_writes_notes_beside_the_clip() {
     let part = Part { call: "ClipNotes::new(..)", title: "The notes", rect: around(&stage, notes) };
     let (id, title) = ("coach-player", "A player with notes beside the clip");
     Screen { id, title, of: Some("coach"), areas, parts: vec![part] }.keep(&mut stage);
+}
+
+#[test]
+fn a_clip_is_cut_on_a_stage_with_its_player() {
+    let mut stage = open(("example-trim", PLAYER), |stage| {
+        let icon = "sliders_horizontal";
+        stage.with::<workbench::Workbench>("workbench", "Workbench", icon).by_somebody_else()
+    });
+    open_menu(&mut stage, ACE);
+    click(&mut stage, Role::MenuItem, "Trim plan");
+    rest(&mut stage);
+    stage.until("its row of pictures", |app| app.players.held_rows() > 0);
+    // An arrow goes a second on or back. The clip has 24 of them.
+    stage.harness.get_by_role_and_label(Role::Slider, "Position in the clip").focus();
+    stage.settle();
+    let steps = [(Key::ArrowRight, 6, Some(Key::I)), (Key::ArrowRight, 12, Some(Key::O))];
+    for (arrow, seconds, set) in steps.into_iter().chain([(Key::ArrowLeft, 6, None)]) {
+        for key in std::iter::repeat_n(arrow, seconds).chain(set) {
+            press(&mut stage, Modifiers::NONE, key);
+        }
+    }
+    stage.until("its picture", |app| app.players.player().shown().is_some());
+    // Without the ring of the keyboard's focus.
+    stage.harness.ctx.memory_mut(egui::Memory::stop_text_input);
+    rest(&mut stage);
+
+    let parts: [(&str, &str, &[&str]); 5] = [
+        ("player.picture()", "The picture", &["Play or pause"]),
+        (
+            "player.strip()",
+            "The row of pictures, and a handle at each end of what is kept",
+            &["Position in the clip"],
+        ),
+        (
+            "player.with_time(..)",
+            "The start and the end from the player",
+            &["Set start", "Set end"],
+        ),
+        ("self.kept_times()", "What is kept", &["Keep", "0:06.00", "0:18.00", "0:12.00"]),
+        ("media::compose(..)", "The new clip", &["Save as new clip"]),
+    ];
+    let own = ("workbench", "workbench-trim", "A clip is cut on a stage of its own");
+    keep(&mut stage, own, &parts);
 }

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use backspin_contract::area::AppArea;
-use bsp_model::clip::{Facet, FacetKind};
+use bsp_model::clip::{AudioTrackInfo, AudioTrackKind, Facet, FacetKind};
 use bsp_model::control::RunningGame;
 use bsp_model::game::{DetectedGame, Discovery, GameId};
 use bsp_model::settings::Theme;
@@ -55,6 +55,9 @@ pub fn write_clips(world: &World) {
         let clip = if n < PLAYABLE { clip.real() } else { clip };
         clip.seed(&world.scratch.paths(), Some(&video), |sidecar| {
             sidecar.duration = TimeSpan::from_secs(scenery::SECONDS);
+            sidecar.audio = [AudioTrackKind::Game, AudioTrackKind::Microphone]
+                .map(|kind| AudioTrackInfo { kind, sample_rate: 48_000, channels: 2 })
+                .to_vec();
             sidecar.facets.extend(Facet::new(FacetKind::Map, map));
             sidecar.favourite = n == 0;
         });

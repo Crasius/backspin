@@ -235,6 +235,12 @@ impl ClipPlayers {
         &self.player
     }
 
+    /// How many rows of pictures it holds.
+    #[cfg(test)]
+    pub fn held_rows(&self) -> usize {
+        self.rows.strips.held()
+    }
+
     fn is_playing(&self) -> bool {
         self.open.as_ref().is_some_and(|open| open.plays)
             || self.player.state() == PlayerState::Playing
@@ -438,7 +444,7 @@ impl ClipPlayers {
 }
 
 impl Players for ClipPlayers {
-    fn now(&mut self, whose: Whose<'_>) -> PlayerNow {
+    fn now(&mut self, whose: Whose<'_>) -> Option<PlayerNow> {
         let name = self.known(whose);
         self.named.insert(name.clone());
         if whose.run.is_none() && self.has_open(&name) {
@@ -451,11 +457,12 @@ impl Players for ClipPlayers {
         }
         let still = self.all.get(&name).map(One::now).unwrap_or_default();
         if !is_open {
-            return still;
+            return Some(still);
         }
         let at = if is_there { self.player.position_seen().as_secs_f64() } else { still.at };
         let is_playing = self.is_playing();
-        PlayerNow { at, is_playing, is_at_rest: !is_playing && self.player.is_at_rest(), ..still }
+        let is_at_rest = !is_playing && self.player.is_at_rest();
+        Some(PlayerNow { at, is_playing, is_at_rest, ..still })
     }
 
     fn watches(&mut self, whose: Whose<'_>, at: Vec<f64>) {

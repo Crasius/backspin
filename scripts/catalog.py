@@ -170,6 +170,13 @@ def fields(file, addon):
     return {line.split(":")[0].strip(): line.strip().rstrip(",") for line in body.splitlines()}
 
 
+def fields_used(parts, held):
+    """The names of what an add-on holds (`held`) that this code of it uses. In the methods of a struct
+    beside the add-on `self` is that struct."""
+    own = [part for part in parts if not re.search(r"^(?:pub(?:\(crate\))? )?struct ", part, re.M)]
+    return sorted(set(re.findall(r"self\.(\w+)", "\n".join(own))) & held.keys())
+
+
 def read_chapter(name):
     path = GALLERY / "src" / f"{name}.rs"
     source = path.read_text(encoding="utf-8")
@@ -186,7 +193,7 @@ def read_chapter(name):
         parts = made_of(code, lines, here, structs, {make})
         constants = [line for line in lines if (word := re.match(r"const (\w+)", line)) and
                      re.search(rf"\b{word[1]}\b", code)]
-        used = sorted(set(re.findall(r"self\.(\w+)", "\n".join([code, *parts]))) & held.keys())
+        used = fields_used([code, *parts], held)
         all.append({
             "id": f"{name}-{make.replace('_', '-')}",
             "group": name,
@@ -500,7 +507,7 @@ def read_places():
         added = re.search(rf"^ *app\.{call}\b.*?;$", source, re.S | re.M)
         line = dedent(added[0].splitlines())
         parts = made_of(line, lines, here, structs, {"setup"})
-        used = sorted(set(re.findall(r"self\.(\w+)", "\n".join(parts))) & held.keys())
+        used = fields_used(parts, held)
         all.append({
             "id": f"place-{call.replace('_', '-')}",
             "name": call,

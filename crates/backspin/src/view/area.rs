@@ -19,7 +19,7 @@ use super::hands::Click;
 use super::style::Painted;
 use crate::action::{Action, Handler, both};
 
-/// A place in a drawing; see the module.
+/// A place in a drawing with a look, states and actions of its own: `drawing(map).area("a", |area| ..)`.
 pub struct Area {
     part: Part,
     handlers: Vec<Handler>,

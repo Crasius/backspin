@@ -149,7 +149,8 @@ impl Parts {
             starts_with_app: bsp_model::profile::profile().is_none(),
             pause: Pause::default(),
         };
-        let is_new = !paths.ui_state_file().exists();
+        // Who has settings but lost the state of the views is no new user.
+        let is_new = !paths.ui_state_file().exists() && !paths.settings_file().exists();
         let mut parts = Self::on_disk(paths, recorder);
         if is_new {
             parts.ui_state.value.begin();

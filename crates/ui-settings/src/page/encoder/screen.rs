@@ -9,10 +9,9 @@ use crate::page::SettingsPage;
 /// Takes the size of the monitor the window is on, when egui knows it and it changed.
 pub(crate) fn take(page: &mut SettingsPage, ctx: &Context) {
     let viewport = ctx.input(|input| input.viewport().clone());
-    let (Some(points), Some(scale)) = (viewport.monitor_size, viewport.native_pixels_per_point)
-    else {
-        return;
-    };
+    let Some(points) = viewport.monitor_size else { return };
+    // egui measures the monitor in its own points, which the app's zoom scales too.
+    let scale = ctx.pixels_per_point();
     let screen = FrameSize::new(pixels(points.x * scale), pixels(points.y * scale));
     if screen != page.screen && screen.width > 0 && screen.height > 0 {
         page.screen = screen;

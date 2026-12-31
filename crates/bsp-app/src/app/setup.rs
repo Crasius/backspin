@@ -151,6 +151,11 @@ pub fn settings_page(setup: Setup, ui_state: &JsonLoad<UiState>) -> SettingsPage
     page
 }
 
+/// Lets go of the pictures of the last page; they are read again when it shows.
+pub fn forget_pictures(ctx: &Context) {
+    tips::forget(ctx);
+}
+
 /// Shows the setup again: it changes nothing on its own.
 pub fn again(app: &mut App) {
     app.settings.left(&app.host.places);
@@ -166,14 +171,16 @@ fn run(app: &mut App, ctx: &Context, (steps, place): (&[Step], usize), asked: As
     };
     app.setup = next.and_then(|place| steps.get(place).copied());
     if app.setup.is_none() {
-        app.ui_state.setup_seen = true;
         tips::forget(ctx);
-        recommended::setup_ended(&mut app.settings);
-        // The setup has no Apply: its last button is it.
-        if quick::is_held(&app.settings) {
-            quick::apply_held(&mut app.settings, ctx.input(|input| input.time));
+        // Opened again from General it ends there, where a change that waits for Apply has its bar.
+        if !std::mem::replace(&mut app.ui_state.setup_seen, true) {
+            recommended::setup_ended(&mut app.settings);
+            // The setup has no Apply: its last button is it.
+            if quick::is_held(&app.settings) {
+                quick::apply_held(&mut app.settings, ctx.input(|input| input.time));
+            }
+            actions::navigate(app, ctx, Move::Open(Page::Library));
         }
-        actions::navigate(app, ctx, Move::Open(Page::Library));
     }
     ctx.request_repaint();
 }

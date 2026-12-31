@@ -376,3 +376,63 @@ fn every_step_in_german_in_both_palettes() {
         }
     }
 }
+
+/// Regression: the values were worked out for the size a monitor is taken to have before one is known.
+#[test]
+fn the_values_follow_the_real_monitor_also_when_the_test_ends_on_the_welcome() {
+    let mut stage = first_start_on("setup-1080", card([None; 3], Some(VideoCodec::Av1)), |_| ());
+    let window = stage.harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
+    window.monitor_size = Some(vec2(1920.0, 1080.0));
+    stage.world.recorder.set_gpus(card(ALL_WORK, None));
+    let codec = |app: &crate::app::App| app.settings.settings().recording.codec;
+    stage.until("the values", move |app| codec(app) == VideoCodec::Hevc);
+    let rate = stage.harness.state().settings.settings().recording.rate_control;
+    assert_eq!(rate, RateControl::Bitrate(Bitrate::from_mbps(15)));
+}
+
+/// Regression: a value the user chose while the test ran was taken for untouched where it is the default.
+#[test]
+fn what_the_user_chose_while_the_test_ran_stays() {
+    let testing = card([None; 3], Some(VideoCodec::Av1));
+    let mut stage = first_start_on("setup-chosen", testing, |_| ());
+    press(&mut stage, SET_UP);
+    for rate in ["60", "144"] {
+        stage.harness.get_by_role_and_label(Role::RadioButton, rate).click();
+        stage.settle();
+    }
+    stage.world.recorder.set_gpus(card(ALL_WORK, None));
+    let codec = |app: &crate::app::App| app.settings.settings().recording.codec;
+    stage.until("the values", move |app| codec(app) == VideoCodec::Hevc);
+    assert_eq!(stage.harness.state().settings.settings().recording.frame_rate, 144);
+}
+
+/// Regression: the end of a setup opened again applied a change that waited for the user's Apply,
+/// which empties the replay buffer of the running game.
+#[test]
+fn opened_again_it_leaves_a_change_that_waits_for_apply() {
+    let world = World::new("setup-again-held");
+    world.recorder.set_gpus(card(ALL_WORK, None));
+    world.recorder.serve();
+    let mut stage = world.start();
+    stage.settle();
+    stage.open(Page::Settings(Section::Recording));
+    stage.harness.get_by_role_and_label(Role::RadioButton, "120").click();
+    stage.settle();
+    let is_held = |stage: &Stage| ui_settings::quick::is_held(&stage.harness.state().settings);
+    assert!(is_held(&stage));
+    stage.open(Page::Settings(Section::General));
+    press(&mut stage, "Start the setup");
+    press(&mut stage, "Skip");
+    assert!(is_held(&stage), "it waits as before");
+    assert_eq!(stage.page(), Page::Settings(Section::General));
+}
+
+#[test]
+fn a_card_that_records_nothing_gets_no_recommendation() {
+    let broken = card([Some(CodecVerdict::RecordingFailed); 3], None);
+    let mut stage = first_start_on("setup-none", broken, |_| ());
+    press(&mut stage, SET_UP);
+    assert!(stage.harness.query_by_label_contains("We recommend").is_none());
+    assert!(!shows(&stage, "Use recommended"));
+    stage.check_frame();
+}

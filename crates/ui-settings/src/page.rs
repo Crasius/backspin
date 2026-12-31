@@ -314,7 +314,7 @@ impl SettingsPage {
         self.free.take();
         self.view.export.folder.take();
         self.ssd.poll(&self.paths);
-        recommended::poll(self, ctx.input(|input| input.time));
+        recommended::poll(self, ctx);
         if let Some(outcome) = self.saver.poll(ctx, (&self.paths, self.live.to_write()), link) {
             saved::tell(outcome, self.last_field, &mut self.messages, &mut self.activity);
         }
@@ -598,6 +598,7 @@ impl SettingsPage {
         self.revision += 1;
         self.last_field = Some(field);
         self.last_game = game;
+        self.advice.chose(field);
         self.messages.changed(field);
         if field == Field::ClipsFolder {
             self.paths = self.paths.clone().with_storage(&self.draft.storage);

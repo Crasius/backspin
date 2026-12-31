@@ -353,6 +353,7 @@ impl ui_shell::App for App {
         frame::mark::forget(ctx);
         ui_theme::theme::icons::forget(ctx);
         self.pictures.forget();
+        setup::forget_pictures(ctx);
         self.preview.forget_pictures();
         self.stage.forget_pictures();
         self.players.forget_pictures();

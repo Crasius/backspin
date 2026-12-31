@@ -12,7 +12,7 @@
 //!
 //! A first start takes them on its own once the recorder tested the card ([`first_start`]), each only
 //! where the user has not chosen yet. The recorder tests no codec beside a game, so a setup that ends
-//! before the test takes them by what the encoder offers ([`setup_ended`]). Later the setup only
+//! before the test is through takes them by what the encoder offers ([`setup_ended`]). Later the setup only
 //! offers them. The presets are the shortcuts to other pictures: one press sets the
 //! size, the frame rate, the bitrate and where the buffer waits.
 
@@ -33,6 +33,8 @@ use crate::save::When;
 pub(crate) struct Advice {
     machine: Machine,
     waits: Waits,
+    /// What the user chose while it waits, a value that is the default included.
+    chosen: Vec<Field>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +49,18 @@ enum Waits {
 
 impl Advice {
     pub(crate) const fn new(machine: Machine) -> Self {
-        Self { machine, waits: Waits::No }
+        Self { machine, waits: Waits::No, chosen: Vec::new() }
+    }
+
+    /// The user set `field`: a first start that still waits leaves it alone.
+    pub(crate) fn chose(&mut self, field: Field) {
+        let field = match field {
+            Field::Bitrate | Field::Quality => Field::RateControl,
+            field => field,
+        };
+        if self.waits != Waits::No && !self.chosen.contains(&field) {
+            self.chosen.push(field);
+        }
     }
 }
 
@@ -206,6 +219,9 @@ pub(crate) fn hint(is_it: bool, value: &str) -> String {
 /// The Codec row's hint. On the recommended codec it names the others that work too, so nobody takes
 /// it for the only one.
 pub(crate) fn codec_hint(page: &SettingsPage) -> String {
+    if let Some(why) = no_codec(page) {
+        return why;
+    }
     let wanted = of(page).codec;
     let is_it = page.settings().recording.codec == wanted;
     let encoder = super::encoder(page).unwrap_or_default();
@@ -234,25 +250,39 @@ fn take(page: &mut SettingsPage, only_untouched: bool, now: f64) {
     let wanted = of(page);
     let base = RecordingSettings::default();
     let keeps = only_untouched;
+    let chosen = std::mem::take(&mut page.advice.chosen);
     let recording = &mut page.draft.recording;
     let rate_control = wanted.rate_control();
+    let is_free = |field: Field| !keeps || !chosen.contains(&field);
     let changed = [
-        (Field::Codec, put(&mut recording.codec, wanted.codec, &base.codec, keeps)),
+        (
+            Field::Codec,
+            is_free(Field::Codec) && put(&mut recording.codec, wanted.codec, &base.codec, keeps),
+        ),
         (
             Field::Resolution,
-            put(&mut recording.resolution, wanted.resolution, &base.resolution, keeps),
+            is_free(Field::Resolution)
+                && put(&mut recording.resolution, wanted.resolution, &base.resolution, keeps),
         ),
         (
             Field::FrameRate,
-            put(&mut recording.frame_rate, wanted.preset.frame_rate, &base.frame_rate, keeps),
+            is_free(Field::FrameRate)
+                && put(
+                    &mut recording.frame_rate,
+                    wanted.preset.frame_rate,
+                    &base.frame_rate,
+                    keeps,
+                ),
         ),
         (
             Field::RateControl,
-            put(&mut recording.rate_control, rate_control, &base.rate_control, keeps),
+            is_free(Field::RateControl)
+                && put(&mut recording.rate_control, rate_control, &base.rate_control, keeps),
         ),
         (
             Field::BufferStorage,
-            put(&mut recording.buffer_storage, wanted.storage, &base.buffer_storage, keeps),
+            is_free(Field::BufferStorage)
+                && put(&mut recording.buffer_storage, wanted.storage, &base.buffer_storage, keeps),
         ),
     ];
     commit(page, changed, now);
@@ -278,19 +308,25 @@ pub(crate) fn take_preset(page: &mut SettingsPage, preset: Preset, now: f64) {
         (Field::RateControl, was.rate_control != recording.rate_control),
         (Field::BufferStorage, was.buffer_storage != recording.buffer_storage),
     ];
+    for (field, _) in changed {
+        page.advice.chose(field);
+    }
     page.draft.recording = recording;
     commit(page, changed, now);
 }
 
 /// Takes the values a first start waits for, once what they follow from is known (module doc).
-pub(crate) fn poll(page: &mut SettingsPage, now: f64) {
+pub(crate) fn poll(page: &mut SettingsPage, ctx: &egui::Context) {
     if page.advice.waits == Waits::No || page.gpus().is_none() || !page.ssd.is_known() {
         return;
     }
     let tests = super::encoder(page).map_or_default(|encoder| encoder.tests);
-    let is_tested = tests.is_complete() || page.advice.waits == Waits::ForCard;
-    if is_tested && tests.running.is_none() {
+    let is_tested = tests.is_complete() && tests.running.is_none();
+    if is_tested || page.advice.waits == Waits::ForCard {
         page.advice.waits = Waits::No;
+        // The welcome shows no row, so nothing else asked for the monitor's size yet.
+        super::screen::take(page, ctx);
+        let now = ctx.input(|input| input.time);
         take(page, true, now);
         // Nobody has a clip to lose yet, and the setup has no Apply.
         if page.live.is_held() {
@@ -334,8 +370,20 @@ pub fn language(page: &mut SettingsPage, ui: &mut egui::Ui) {
     crate::ui::bind::setup::language(ui, page, now);
 }
 
-/// Whether the recording settings are the recommended ones.
+/// Why there is no codec to recommend: the card that records encodes none, or each one failed its test.
+fn no_codec(page: &SettingsPage) -> Option<String> {
+    let encoder = super::encoder(page)?;
+    if encoder.is_all_broken() {
+        return Some(t!("codec_test.none_works").to_owned());
+    }
+    encoder.offered().next().is_none().then(|| super::backend_words(page))
+}
+
+/// Whether the recording settings are the recommended ones, or nothing can be recommended.
 pub fn is_taken(page: &SettingsPage) -> bool {
+    if no_codec(page).is_some() {
+        return true;
+    }
     let (wanted, recording) = (of(page), &page.settings().recording);
     recording.codec == wanted.codec
         && wanted.preset.is_in(recording, page.screen())
@@ -344,6 +392,7 @@ pub fn is_taken(page: &SettingsPage) -> bool {
 
 /// Takes every recommended value.
 pub fn take_all(page: &mut SettingsPage, now: f64) {
+    page.advice.waits = Waits::No;
     take(page, false, now);
 }
 
@@ -367,7 +416,11 @@ pub(crate) fn card_words(page: &SettingsPage) -> Option<String> {
 }
 
 /// "We recommend HEVC at 1440p, 60 FPS and 25 Mbps, with the replay buffer in RAM."
+/// Or why this PC records nothing.
 pub fn words(page: &SettingsPage) -> String {
+    if let Some(why) = no_codec(page) {
+        return why;
+    }
     let wanted = of(page);
     let height = match wanted.resolution {
         OutputResolution::Native => page.screen().height,

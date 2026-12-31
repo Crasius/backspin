@@ -70,6 +70,10 @@ pub struct UiState {
     pub last_pages: BTreeMap<String, (String, String)>,
     /// The first start is through (`super::setup`). A file from before it says nothing, and
     /// its user needs none: only a new user has no file ([`Self::begin`]).
+    ///
+    /// The name in the file is not `setup_seen`: under that one 0.8 kept whether the pages of add-ons
+    /// were through, and a user whose host never answered had it false for good.
+    #[serde(rename = "first_start_seen")]
     pub setup_seen: bool,
     /// What the file says that nobody reads here goes back into it as it was: an add-on takes over
     /// at its first start what the app kept before it.
@@ -351,6 +355,16 @@ mod tests {
         assert!(is_asked(), "the window was closed on the question");
         std::fs::write(&file, "{}").unwrap();
         assert!(!is_asked(), "a user from before there was a question");
+        std::fs::write(&file, r#"{"setup_seen":false}"#).unwrap();
+        assert!(!is_asked(), "a user of 0.8 whose add-ons never answered");
+    }
+
+    #[test]
+    fn who_has_settings_but_no_state_file_is_no_new_user() {
+        let world = World::new("ui-state-lost");
+        world.write_settings(&bsp_model::settings::Settings::default());
+        let parts = Parts::for_user(world.scratch.paths());
+        assert!(!world.scratch.paths().ui_state_file().exists() && parts.ui_state.value.setup_seen);
     }
 
     #[test]

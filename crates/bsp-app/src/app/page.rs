@@ -47,6 +47,11 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             let body = ui.max_rect();
             if app.setup.is_some() {
                 out.settings = setup::show(app, ui, body);
+                // Opened again from the settings, it stands over work that goes on.
+                if app.ui_state.setup_seen {
+                    poll_library(app, ui.ctx(), &mut out);
+                    out.editor = app.stage.poll(ui, &mut app.toasts);
+                }
                 app.preview.end_frame();
                 return out;
             }

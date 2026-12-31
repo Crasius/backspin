@@ -14,6 +14,7 @@ use bsp_integration::{LogQuery, PollMemory, Reach, Reached, Said};
 use bsp_ipc::{ClientId, HostServer};
 use bsp_model::game::GameId;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_store::packages::arriving::Arriving;
 
 use super::keeper::{LIVES, MOST_KEPT, MOST_TRIES};
 use super::*;
@@ -783,4 +784,36 @@ fn an_entry_of_the_tray_menu_starts_the_host_and_its_word_comes_back() {
     host.send(client, &FromHost::Say { from, text, is_warning: false }).unwrap();
     let Balloon { title, text, is_warning } = said.recv().unwrap();
     assert_eq!((title.as_str(), text.as_str(), is_warning), ("Lamp", "The lamp is on.", false));
+}
+
+/// The PC went down between the two moves of an installation: the add-on that had the only code is
+/// aside, so nothing asks for a host, and only the host brings it back.
+#[test]
+fn what_an_installation_left_that_was_cut_off_has_a_host_once() {
+    let (serves, up) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    let (says, is_back) = mpsc::channel();
+    let paths = stage.folder.paths();
+    let put_back = || {
+        let says = says.clone();
+        stage.link.put_back(&paths, move || says.send(()).unwrap());
+    };
+    put_back();
+    stage.link.needs(Needs::default());
+    assert!(!stage.look(), "nothing was cut off");
+
+    let cut_off = Arriving::new(&paths).unwrap();
+    put_back();
+    let (host, heard) = up.recv().unwrap();
+    // Nobody needs any add-on, and this is over only with its word.
+    stage.link.needs(Needs::default());
+    let (client, _hello) = heard.heard.recv().unwrap();
+    assert!(stage.look() && is_back.try_recv().is_err());
+    let welcome = FromHost::Welcome { contract: CONTRACT, addons: Vec::new() };
+    host.send(client, &welcome).unwrap();
+    is_back.recv().unwrap();
+    drop(cut_off);
+    drop((host, heard));
+    stage.is_left();
+    assert_eq!(stage.starts.try_iter().count(), 1, "once");
 }

@@ -15,13 +15,14 @@ pub(super) mod stream;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::source::Cache;
 use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{
-    Bringing, CONNECTIONS, Downloaded, PART_SIZE, Transfer, TransferError, forget_download,
+    Bringing, CONNECTIONS, Downloaded, Lanes, PART_SIZE, Transfer, TransferError, forget_download,
 };
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::Kept;
@@ -34,7 +35,7 @@ use bsp_store::library::catalogue::Catalogue;
 use super::front::Facts;
 use super::{Files, Kind, Place};
 use crate::library;
-use crate::uploads::count::{Count, FIRST, lanes};
+use crate::uploads::count::Count;
 
 /// What the clip's threads share (module doc).
 pub struct Site {
@@ -47,6 +48,8 @@ pub struct Site {
     pub(crate) facts: Arc<Facts>,
     files: Files,
     cache: OnceLock<Arc<Cache>>,
+    /// The connections the next video comes back over (`crate::uploads::count`).
+    brings: AtomicUsize,
 }
 
 impl Site {
@@ -57,7 +60,8 @@ impl Site {
         facts: Arc<Facts>,
     ) -> Self {
         let files = Files::new(&paths, &place.addon());
-        Self { paths, library, clock, timing, place, facts, files, cache: OnceLock::new() }
+        let (cache, brings) = (OnceLock::new(), AtomicUsize::new(CONNECTIONS));
+        Self { paths, library, clock, timing, place, facts, files, cache, brings }
     }
 
     /// The cache, under the place's budget; the first call reads its folder.
@@ -90,15 +94,25 @@ impl Site {
     ) -> Result<Downloaded, TransferError> {
         let (pace, progress) = (Pace::new(self.clock.as_ref(), stop), Progress::new());
         let is_folder = self.place.words().kind() == Kind::Folder;
-        let lanes = Arc::new(lanes(if is_folder { CONNECTIONS } else { FIRST }));
-        let count = RefCell::new(Count::default());
+        let count = RefCell::new(Count::of_clips(self.brings.load(Ordering::Relaxed)));
+        let (lanes, facts) = (Lanes::new(count.borrow().now()), Arc::clone(&self.facts));
+        // Beside a game all of its threads run on the recorder's processors.
+        let lanes = Arc::new(lanes.entering(move || facts.threads.place_current()));
         let transfer = Transfer::new(line, &pace, &progress).sharing(Arc::clone(&lanes), false);
-        transfer.download(bringing, &|done, size| {
+        let began = self.clock.now();
+        let came = transfer.download(bringing, &|done, size| {
             if !is_folder {
                 count.borrow_mut().follow(&lanes, self.clock.now(), (done, PART_SIZE));
             }
             told(done, size);
-        })
+        })?;
+        let mut count = count.into_inner();
+        // What this PC had of it did not come over the line.
+        if !is_folder && bringing.held.is_none() {
+            count.went(progress.sent(), self.clock.now().since(began), PART_SIZE);
+        }
+        self.brings.store(count.now(), Ordering::Relaxed);
+        Ok(came)
     }
 
     /// The clip `clip` as its sidecar says now (module doc), or why not in the user's words.

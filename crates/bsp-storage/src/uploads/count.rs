@@ -7,8 +7,12 @@
 //! there are as many as the line carries parts in [`SPAN`], which is what a stop costs at most. For a clip
 //! that comes back a stop costs less, and few on a slow line leave some of it to a clip that plays.
 //!
-//! - It begins with [`FIRST`], and gets half as many more at once while the line carries that many. Nobody
-//!   asks whether they made it faster: on a line that is full they cost nothing but connections.
+//! - A move begins with [`FIRST`]. A clip by itself is often there before the first look ends (400 MB in 1.4 s
+//!   \[measured over a line of 2.5 Gbit/s made on one PC, no real storage\]), so it begins
+//!   with [`CONNECTIONS`](bsp_cloud::transfer::CONNECTIONS), and the ones after it with as many as the line has carried at least
+//!   ([`Count::went`]): a slow line never gets more than it needs, not for its first seconds either.
+//! - It gets **half as many more** at once while the line carries that many. Nobody asks whether they made it
+//!   faster: on a line that is full they cost nothing but connections.
 //! - **A quarter fewer** at once while the line does not carry as many. When it gets slower by as
 //!   much, the connections are the slow ones and not the line: they come back, and for [`RESTS`] it stays
 //!   so.
@@ -50,6 +54,25 @@ impl Default for Count {
 }
 
 impl Count {
+    /// Begins with `now`: with `CONNECTIONS` as long as nothing is known of the line.
+    pub(crate) fn of_clips(now: usize) -> Self {
+        Self { now, ..Self::default() }
+    }
+
+    pub(crate) const fn now(&self) -> usize {
+        self.now
+    }
+
+    /// A clip of `bytes` went in `took`, so the line carries that much at least: the next one gets as many
+    /// connections as that makes, up to [`FIRST`]. Never fewer: a clip that is small, or goes beside others,
+    /// says little. Fewer come from a look at the line alone.
+    pub(crate) fn went(&mut self, bytes: u64, took: TimeSpan, part: u64) {
+        let carries = carries(a_second(bytes, took), part).min(FIRST);
+        if carries > self.now {
+            *self = Self::of_clips(carries);
+        }
+    }
+
     /// Gives `lanes` as many as the line carries: the clips on them have carried `bytes` by `now` in parts of
     /// `part` bytes.
     pub(crate) fn follow(&mut self, lanes: &Lanes, now: Timestamp, (bytes, part): (u64, u64)) {
@@ -77,16 +100,14 @@ impl Count {
         if now.since(since) < LOOKS {
             return;
         }
-        let millis = u64::try_from(now.since(since).as_millis()).unwrap_or(u64::MAX).max(1);
-        let rate = (bytes - first).saturating_mul(1000) / millis;
+        let rate = a_second(bytes - first, now.since(since));
         let is_back = self.looked(rate, part.max(1));
         (self.begins, self.began) = (Some(now + if is_back { RESTS } else { SETTLES }), None);
     }
 
     /// The line carries `rate` bytes a second with this count. Whether it has the one before again.
     fn looked(&mut self, rate: u64, part: u64) -> bool {
-        let carries = usize::try_from(rate.saturating_mul(SPAN) / part).unwrap_or(MOST);
-        let carries = carries.clamp(LEAST, MOST);
+        let carries = carries(rate, part).clamp(LEAST, MOST);
         if let Some((before, was)) = self.before.take() {
             // Half way between as fast as before and as much slower as they are fewer.
             let half = u64::try_from(before + self.now).unwrap_or(u64::MAX);
@@ -104,6 +125,16 @@ impl Count {
         }
         false
     }
+}
+
+/// `bytes` in `span`, a second.
+fn a_second(bytes: u64, span: TimeSpan) -> u64 {
+    bytes.saturating_mul(1000) / u64::try_from(span.as_millis()).unwrap_or(0).max(1)
+}
+
+/// The parts of `part` bytes that a line of `rate` bytes a second carries in [`SPAN`].
+fn carries(rate: u64, part: u64) -> usize {
+    usize::try_from(rate.saturating_mul(SPAN) / part.max(1)).unwrap_or(usize::MAX)
 }
 
 /// `cap` lanes for clips. The threads on them run below normal priority (PL-07).
@@ -124,6 +155,7 @@ pub(crate) fn mean_part(sizes: impl Iterator<Item = u64>, part: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use bsp_cloud::transfer::CONNECTIONS;
     use bsp_cloud::wait::StopSignal;
 
     use super::*;
@@ -174,6 +206,26 @@ mod tests {
         let mut count = Count::default();
         let (counts, _) = runs(&mut count, (2500, 5), 120);
         assert_eq!(counts, [48, 36, 48, 36, 48]);
+    }
+
+    /// One clip after the other, each there before a look at the line ends: 400 MB in 1.86 s, and in 13 s.
+    #[test]
+    fn a_clip_begins_with_as_many_as_the_line_carried_before() {
+        let went = |millis| {
+            let mut count = Count::of_clips(CONNECTIONS);
+            count.went(400_000_000, TimeSpan::from_millis(millis), PART);
+            count.now()
+        };
+        assert_eq!([1_860, 6_000, 13_000, 80_000].map(went), [48, 39, 18, 16]);
+        // A small one after a large one says nothing against it, nor one that took no time.
+        let mut count = Count::of_clips(CONNECTIONS);
+        for (bytes, millis) in [(400_000_000, 6_000), (3_000_000, 200), (0, 0)] {
+            count.went(bytes, TimeSpan::from_millis(millis), PART);
+        }
+        assert_eq!(count.now(), 39);
+        // Fewer after a look at a line that got slower.
+        runs(&mut count, (50, 50), 60);
+        assert_eq!(count.now(), LEAST);
     }
 
     /// Clips that have too little to do at the moment say nothing about the line.

@@ -13,6 +13,7 @@ use backspin_contract::message::ToAddon;
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::package::Permission;
 use bsp_ipc::ClientId;
+use bsp_store::packages::needs::may_provide;
 
 use super::operations::Doing;
 use super::storage::nobody;
@@ -21,9 +22,6 @@ use crate::library::fault;
 use crate::permission;
 use crate::runner::mail::Letter;
 use crate::work::Key;
-
-/// The interfaces that are Backspin's own.
-const OUR_INTERFACES: &str = "backspin.";
 
 /// Who waits for the answer of an add-on.
 pub(super) enum Caller {
@@ -55,7 +53,7 @@ impl Core {
 
     /// The first add-on that is on and `fits`: ours, then the stranger's switched on first.
     fn first(&self, fits: impl Fn(&Own) -> bool) -> Option<String> {
-        let own = self.addons.iter().filter(|(id, own)| fits(own) && self.is_on(id));
+        let own = self.addons.iter().filter(|(id, own)| fits(own) && self.works(id));
         let first = own.min_by_key(|(id, own)| (!own.found.is_ours, own.choice.since, *id));
         first.map(|(id, _)| id.clone())
     }
@@ -77,7 +75,7 @@ impl Core {
     pub(super) fn provider(&self, interface: &str) -> Option<String> {
         self.first(|own| {
             own.package.setup.provides.iter().any(|own| own == interface)
-                && (own.found.is_ours || !interface.starts_with(OUR_INTERFACES))
+                && may_provide(own.found.is_ours, interface)
         })
     }
 

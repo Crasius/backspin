@@ -78,6 +78,7 @@ static GAME: Game = Game {
     report: Some(ReportDef {
         provider: "Acme",
         hosts: &[],
+        file: &[],
         loopback_root: None,
         on_by_default: true,
         holds: TimeSpan::from_secs(75 * 60),

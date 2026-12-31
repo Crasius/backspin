@@ -53,6 +53,16 @@
 //! A resumed upload reads the parts that are at the target already once more and holds them against
 //! the sums they went with: a file whose length and time are the same may still be another one.
 //!
+//! # From another target
+//! A video that is not on this PC goes up right from a copy of it elsewhere ([`Transfer::reading`],
+//! `super::stored`), through the same journal and the same parts. The copy names its object, so nothing
+//! has to be read again when the upload goes on.
+//!
+//! # A video that has to be a certain one
+//! Before the object is made, and before one that was made earlier counts, the parts are held against the
+//! sums of the copy the video has to be of ([`Transfer::like`]). The journal names that copy too, so an
+//! upload goes on only for the same one.
+//!
 //! # A stuck upload
 //! A target can refuse the parts of one upload for good while it answers that upload's other calls
 //! and takes the parts of uploads begun later. A B2 upload id names a storage unit (its
@@ -98,24 +108,27 @@
 //! their sums: 2 MiB from an SSD, 32 MiB from a hard disk (`super::file`).
 
 mod book;
+mod bytes;
 mod resume;
 mod sending;
+mod twice;
 
 use std::path::Path;
 
-use crate::TargetId;
+use crate::{CloudCopy, TargetId};
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
+use self::bytes::Bytes;
 use self::resume::{Resuming, Start};
-use super::file::Source;
+use super::stored::{cut_of, holds};
 use super::{PartPlan, Transfer, TransferError};
 use crate::journal::{self, Journal, Opening};
 use crate::target::{
     ErrorClass, ObjectPlan, PieceDone, Problem, Proof, RemoteRef, Session, TargetError,
 };
 use crate::transfer::Backoff;
-use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
+use crate::verify::{FileStamp, Mismatch, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -123,6 +136,7 @@ pub struct FileUpload<'a> {
     /// The clip the file belongs to; the journal names it.
     pub clip: ClipId,
     pub target: &'a TargetId,
+    /// The file, unless its bytes come from another target.
     pub path: &'a Path,
     /// The name the object is to have under the target's root (module doc, Under a name of its own).
     pub name: &'a str,
@@ -192,8 +206,8 @@ impl Uploading<'_, '_> {
     /// Uploads one file (module doc, One file); [`Problem::Taken`] when somebody else took the name
     /// it had chosen.
     pub(super) fn upload_file(&self, upload: &FileUpload<'_>) -> Result<Uploaded, TransferError> {
-        let file = Source::open(upload.path).map_err(TransferError::file(text!("file.open")))?;
-        let stamp = file.stamp().map_err(TransferError::file(text!("file.stamp")))?;
+        let file = Bytes::of(upload, self.stored)?;
+        let stamp = file.stamp()?;
         let mut backoff = self.backoff();
         let (mut run, before) = match self.start(upload, stamp, &mut backoff)? {
             Start::Run(run) => (*run, None),
@@ -208,6 +222,8 @@ impl Uploading<'_, '_> {
         {
             note_stalled(upload, &mut run);
         }
+        // Also of an upload that was finished before: the program may have ended before this look.
+        let sent = sent.and_then(|()| self.like.map_or(Ok(()), |copy| holds(copy, &run.parts)));
         let finished = sent.and_then(|()| {
             before.map_or_else(|| self.finish(upload, stamp, &run, &mut backoff), Ok)
         });
@@ -233,7 +249,16 @@ impl Uploading<'_, '_> {
             journal::remove(upload.journal)
                 .map_err(TransferError::file(text!("file.remove_journal")))?;
         }
-        let plan = PartPlan::cut(stamp.size, self.part_size.as_bytes());
+        let part_size = self.part_size.as_bytes();
+        let plan = match self.like {
+            Some(copy) if copy.size != stamp.size => {
+                return Err(TransferError::OtherVideo(Mismatch::Size));
+            }
+            Some(copy) => {
+                cut_of(copy, part_size).ok_or(TransferError::OtherVideo(Mismatch::Etag))?
+            }
+            None => PartPlan::cut(stamp.size, part_size),
+        };
         let proof = self.proof_of(&plan);
         let free = || self.target.free_name(upload.name);
         let object = self.attempt_on_lane(backoff, text!("call.objects"), free)?;
@@ -246,9 +271,11 @@ impl Uploading<'_, '_> {
             place: self.target.place(),
             name: upload.name.to_owned(),
             object: session.object.clone(),
+            is_once: self.target.is_once(&session.object),
             upload_id: session.upload_id.clone(),
             part_size: plan.part_size().as_bytes(),
             file: stamp,
+            like: self.like.map(CloudCopy::video),
             started: self.pace.clock.wall_now(),
             checksum: upload.checksum,
             proof,
@@ -262,7 +289,13 @@ impl Uploading<'_, '_> {
     /// What proves the parts of `plan`. One piece alone goes with its sums: they cost it little, and
     /// the target refuses it before there is an object.
     fn proof_of(&self, plan: &PartPlan) -> Proof {
-        if plan.is_single() { Proof::Ahead } else { self.target.proof() }
+        match self.stored {
+            Some(stored) => stored.proof(plan, self.target),
+            // The copy it has to be like is known by its `ETag` alone, which takes MD5s.
+            None if self.like.is_some_and(|copy| copy.crc64nvme.is_none()) => Proof::Ahead,
+            None if plan.is_single() => Proof::Ahead,
+            None => self.target.proof(),
+        }
     }
 
     /// Makes the object and holds it against what was sent (module doc, One file, step 4).
@@ -394,8 +427,12 @@ fn ran_out_of_tries(error: &TransferError) -> bool {
 /// `crate::journal::MAX_AGE` is not resumed, and its upload is aborted then.
 fn gives_up(error: &TransferError) -> bool {
     match error {
-        TransferError::Target(error) => error.class() == ErrorClass::Clip,
-        TransferError::FileChanged | TransferError::WrongCopy(_) => true,
+        TransferError::Target(error) | TransferError::Source(error) => {
+            error.class() == ErrorClass::Clip
+        }
+        TransferError::FileChanged | TransferError::WrongCopy(_) | TransferError::OtherVideo(_) => {
+            true
+        }
         TransferError::File { .. } | TransferError::Stopped => false,
     }
 }

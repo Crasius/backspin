@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::S3Target as Place;
+use bsp_cloud::target::fake::{Call, ROOT};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::verify::Md5;
 use bsp_model::scratch;
@@ -18,6 +19,7 @@ use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{cut_video, read_listed, rename, update_sidecar};
 
 use super::*;
+use crate::carry::town::{Town, bytes, y};
 use crate::copies::test_support::Uploader;
 use crate::deletes::delete_copy;
 
@@ -457,4 +459,47 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
     }
     looks();
     drop(fs::remove_dir_all(&dir));
+}
+
+/// A library that was moved is whole at the new place alone, also when the program ended in the middle: a PC
+/// that has nothing gets every clip from there, with every byte of its video and of what lies beside it.
+#[test]
+fn a_moved_library_comes_back_from_where_it_went() {
+    let town = Town::new("missing-moved", 6);
+    town.comes("y", &town.y);
+    for at in 0..6 {
+        town.puts_beside(at, "jpg", format!("picture {at}").as_bytes());
+        town.puts_beside(at, "bspinput", format!("keys {at}").as_bytes());
+    }
+    let (first, _hears) = town.carrier();
+    let first = Arc::new(first);
+    let stops = Arc::downgrade(&first);
+    town.x.meanwhile(Call::Delete, move |_x| stops.upgrade().unwrap().stop());
+    first.start(town.order(y())).unwrap();
+    first.rest();
+    drop(first);
+    let (next, _hears) = town.carrier();
+    next.go_on();
+    next.rest();
+    let shown = next.shown().unwrap();
+    assert_eq!((shown.done, shown.failed.len(), town.x.objects().len()), (6, 0, 0));
+
+    let there = town.y.objects().into_iter().map(|own| (own.clone(), town.y.object(&own).unwrap()));
+    let objects = Objects::new(Mutex::new(there.collect()));
+    let dir = town.dir.join("another-pc");
+    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+    let went = restored(&paths, &target_of(&bucket(&objects), ROOT));
+    assert_eq!(added(&went), Some(6));
+    let clips = library::scan(&Catalogue::of(&paths)).remote_only;
+    assert_eq!(clips.len(), 6);
+    for (at, (id, _)) in town.clips.iter().enumerate() {
+        let own = clips.iter().find(|own| own.id == *id).unwrap();
+        let copy = CloudCopy::on(&own.sidecar, &main_target()).unwrap();
+        let video = objects.lock().unwrap()[&copy.object].clone();
+        assert_eq!(video, bytes(u32::try_from(at).unwrap()), "clip {at}");
+        for (extension, what) in [("jpg", "picture"), ("bspinput", "keys")] {
+            let here = fs::read(own.video_path.with_extension(extension)).unwrap();
+            assert_eq!(here, format!("{what} {at}").into_bytes(), "clip {at}");
+        }
+    }
 }

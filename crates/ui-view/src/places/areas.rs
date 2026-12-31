@@ -28,7 +28,6 @@ use backspin_contract::view::Kind;
 use bsp_view::Id;
 use serde::{Deserialize, Serialize};
 
-use super::open::Key;
 use super::shows::is_stopped;
 use super::{Added, Places};
 use crate::areas::{Composition, Level, is_for};
@@ -465,14 +464,7 @@ impl Places {
     /// The user left the page that is the area `area`: everything in it is closed at once.
     pub fn left_area(&self, area: &str) {
         let is_in = |root: &str| root == area || area::is_inside(root, area);
-        let gone: Vec<Key> = {
-            let open = self.open.borrow();
-            let gone = open.iter().filter(|(_, own)| own.root.as_deref().is_some_and(is_in));
-            gone.map(|(key, _)| key.clone()).collect()
-        };
-        for key in gone {
-            self.close(&key);
-        }
+        self.close_all(|_, own| own.root.as_deref().is_some_and(is_in));
         self.composed.borrow_mut().clear();
     }
 

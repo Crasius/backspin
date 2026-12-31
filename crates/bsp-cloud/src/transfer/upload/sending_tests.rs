@@ -14,8 +14,8 @@ use crate::target::{
     Cut, ObjectPlan, Probe, Recorded, RemoteRef, RemoteStat, Resume, Target, TargetTraits,
     Unfinished,
 };
-use crate::transfer::Uploaded;
 use crate::transfer::test_support::{Bench, bytes};
+use crate::transfer::{Stored, Transfer, Uploaded};
 
 const LEN: usize = 3500;
 const SLOW: u32 = 1;
@@ -74,11 +74,32 @@ impl<'a> Roads<'a> {
         (comes, head)
     }
 
-    /// Uploads a clip of [`LEN`] bytes. All of it is there afterwards and counted once, and the slow part
-    /// went as often as said.
-    fn upload(&self, checksum: bool) -> Uploaded {
+    /// Uploads a clip of [`LEN`] bytes ([`Self::has`]).
+    fn upload(&self, checksum: bool) {
         let video = self.bench.file("cs2/clip.mp4", LEN);
-        let uploaded = self.bench.upload(self, &video, checksum).unwrap();
+        self.has(&self.bench.upload(self, &video, checksum).unwrap());
+    }
+
+    /// The same right from its copy at another target.
+    fn relays(&self, stored: Stored<'_>) {
+        let (id, journal) = (Bench::target_id(), self.bench.journal());
+        let uploaded = self.bench.with(self, |transfer| {
+            let (lanes, stored, like) =
+                (Arc::clone(&transfer.lanes), Some(stored), Some(stored.copy));
+            Transfer { lanes, stored, like, ..*transfer }.upload_file(&FileUpload {
+                clip: Bench::clip(),
+                target: &id,
+                path: &self.bench.path("nowhere.mp4"),
+                name: "cs2/clip.mp4",
+                journal: &journal,
+                checksum: false,
+            })
+        });
+        self.has(&uploaded.unwrap());
+    }
+
+    /// All of it is there and counted once, and so is each part.
+    fn has(&self, uploaded: &Uploaded) {
         assert_eq!((uploaded.parts_sent, uploaded.parts_kept), (LAST, 0));
         assert_eq!(self.inner.object(&uploaded.remote.object), Some(bytes(LEN)));
         assert_eq!(self.inner.sent_parts(), [2, 3, LAST, SLOW], "each is there once");
@@ -90,7 +111,6 @@ impl<'a> Roads<'a> {
         progress.more(3500);
         assert_eq!(progress.bytes().0, 3500, "nothing counts twice");
         assert!(self.bench.wait.waits().is_empty(), "nothing failed");
-        uploaded
     }
 
     fn times(&self) -> usize {
@@ -244,6 +264,18 @@ fn nothing_goes_twice_where_the_target_names_a_part_by_something_else_than_its_m
         roads.upload(true);
         assert_eq!(roads.times(), 1, "opaque: {is_opaque}, {proof:?}");
     }
+}
+
+/// A part that comes right from another target stands still: nobody has its sum before it passed, so a
+/// second connection would wait for it for ever. With the fault this test does not end.
+#[test]
+fn a_part_that_comes_from_another_target_never_goes_twice() {
+    let (bench, x, y) = (Bench::new("relayed").lanes(2), FakeTarget::new(), FakeTarget::new());
+    let copy = bench.upload_to(&x, &bench.file("cs2/clip.mp4", LEN));
+    std::fs::remove_file(bench.journal()).unwrap();
+    let roads = Roads::new(&y, &bench, [Comes::WhenAlone, Comes::AtOnce]);
+    roads.relays(Stored { at: &x, copy: &copy });
+    assert_eq!(roads.times(), 1);
 }
 
 /// Another clip's part waits for the connection: it gets it.

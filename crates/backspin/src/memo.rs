@@ -22,6 +22,13 @@ use crate::state::Readers;
 /// }
 /// ```
 ///
+/// In a [`component`](crate::component) it is remembered as a `State` is. An input is no such value:
+/// what is worked out from one stays when whoever uses the component gives another. Say then which
+/// one it is about, `Summary::new(played).id(id)`, or take a [`Binding`](crate::component::Binding).
+///
+/// A view can be kept in it too, but no [`list`](crate::view::list) by itself, which would stay at its
+/// first rows: keep a component that makes the list. Of a component that is gone it keeps nothing.
+///
 /// **Bound**: it holds one value.
 pub struct Memo<T>(Rc<Kept<T>>);
 
@@ -30,11 +37,16 @@ struct Kept<T> {
     /// The name its work reads under, once it has one.
     id: Cell<Option<ViewId>>,
     readers: Readers,
+    /// The component it belonged to is gone ([`Memo::retire`]).
+    is_retired: Cell<bool>,
 }
 
 impl<T: 'static> Memo<T> {
     /// The value, by `work` when there is none that still holds.
     pub fn get(&self, work: impl FnOnce() -> T) -> Rc<T> {
+        if self.0.is_retired.get() {
+            return Rc::new(work());
+        }
         self.0.readers.add();
         if let Some(value) = self.0.value.borrow().clone() {
             return value;
@@ -48,6 +60,27 @@ impl<T: 'static> Memo<T> {
     }
 }
 
+impl<T> Memo<T> {
+    /// The component it belongs to is gone. A handler that is still on its way can read it, and gets what
+    /// it asks for, but nothing is kept any more: that could hold the component.
+    #[doc(hidden)]
+    pub fn retire(&self) {
+        self.0.is_retired.set(true);
+        let value = self.0.value.take();
+        self.0.forget_id();
+        drop(value);
+    }
+}
+
+impl<T> Kept<T> {
+    /// Nothing it was made from tells it any more.
+    fn forget_id(&self) {
+        if let Some(id) = self.id.get() {
+            run::forget_memo(id);
+        }
+    }
+}
+
 impl<T> Forgets for Kept<T> {
     fn forget(&self) {
         self.value.take();
@@ -55,10 +88,16 @@ impl<T> Forgets for Kept<T> {
     }
 }
 
+impl<T> Drop for Kept<T> {
+    fn drop(&mut self) {
+        self.forget_id();
+    }
+}
+
 impl<T> Default for Memo<T> {
     fn default() -> Self {
         let (value, id, readers) = (RefCell::default(), Cell::default(), Readers::default());
-        Self(Rc::new(Kept { value, id, readers }))
+        Self(Rc::new(Kept { value, id, readers, is_retired: Cell::new(false) }))
     }
 }
 

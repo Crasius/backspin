@@ -14,6 +14,8 @@
 //! - [`beside`]: the files that belong to a clip beside its video, on a copy: sent again when they
 //!   change, brought back, deleted with it.
 //! - [`check`]: whether the place holds its copy of a clip now, asked before another copy goes.
+//! - [`carry`]: many clips from one storage to another at once.
+//! - `claims`: one clip, one owner, among all that send, fetch and delete.
 //! - [`export`]: a file made from a clip by the recorder's program, and whether a game is in front.
 //! - [`menu`]: the answer to a clip menu's ask, one offer per clip, in messages that fit the
 //!   pipe.
@@ -35,7 +37,9 @@
 mod platform;
 
 pub mod beside;
+pub mod carry;
 pub mod check;
+mod claims;
 pub mod copies;
 pub mod deletes;
 pub mod export;

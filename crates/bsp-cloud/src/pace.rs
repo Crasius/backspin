@@ -110,8 +110,11 @@ impl Progress {
     }
 
     pub fn set_problem(&self, problem: Option<Kept>) {
-        if let Ok(mut held) = self.problem.lock() {
+        let Ok(mut held) = self.problem.lock() else { return };
+        if *held != problem {
             *held = problem;
+            drop(held);
+            self.tell();
         }
     }
 }

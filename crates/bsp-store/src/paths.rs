@@ -52,6 +52,13 @@ const REPLAY_BUFFER_FOLDER: &str = "replay-buffer";
 /// The add-ons' data folders under the local folder.
 const ADDONS_FOLDER: &str = "addons";
 
+/// Where Backspin lies unless the user chose another folder in its setup:
+/// `%LOCALAPPDATA%\Programs\Backspin`, where per-user programs go.
+pub fn default_install_dir() -> Option<PathBuf> {
+    let local = known_folder(KnownFolder::LocalAppData).ok()?;
+    Some(local.join("Programs").join(APP_FOLDER))
+}
+
 /// The data folders of one user (or one test).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPaths {
@@ -167,8 +174,8 @@ impl AppPaths {
         self.local.join("ui-state.json")
     }
 
-    /// The move of clips from one storage place to another while one runs: what is left and which
-    /// videos it fetched. The app is its only writer.
+    /// The move of clips between storages while there is one ([`crate::library::clip_move::order`]).
+    /// The add-on host is its only writer.
     pub fn clip_move_file(&self) -> PathBuf {
         self.local.join("clip-move.json")
     }
@@ -182,6 +189,12 @@ impl AppPaths {
     /// The running long recording, so a crash leaves a record of what to finalise (PL-08).
     pub fn recording_state_file(&self) -> PathBuf {
         self.local.join("recording-state.json")
+    }
+
+    /// The clip the recorder is just writing, so one that a crash cuts off before its sidecar is a clip
+    /// at the next start.
+    pub fn clip_state_file(&self) -> PathBuf {
+        self.local.join("clip-state.json")
     }
 
     /// The clips no add-on had heard of when the recorder ended, by their ids. The recorder is its
@@ -270,6 +283,11 @@ impl AppPaths {
     /// What the user chose about the add-ons ([`crate::packages::Choices`]).
     pub fn addon_choices_file(&self) -> PathBuf {
         self.config.join("addons.json")
+    }
+
+    /// The keys of ours that count no more ([`crate::packages::proof`]).
+    pub fn called_back_file(&self) -> PathBuf {
+        self.local.join("addon-keys.json")
     }
 
     /// The settings of the add-on `id`, for all games and per game, which the add-on host writes.

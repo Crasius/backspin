@@ -341,6 +341,12 @@ Whose
   contribution?: String
   about?: About
   job?: Option<u64>
+Agreed
+  addon: String
+  version: String
+  sum: String
+  permissions: Vec<Permission>
+  opens: Vec<Opening>
 Who
   | App
   | Recorder
@@ -362,7 +368,9 @@ ToHost
   | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
-  | Install path: String
+  | Move (MoveAsk)
+  | Install path: String agreed?: Option<Agreed>
+  | GoBack addon: String
   | Remove addon: String
   | Reload addon: String
   | Language (String)
@@ -386,7 +394,10 @@ FromHost
   | ClipsChanged (Vec<ClipId>)
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
+  | Moves (Option<Box<MoveState>>)
+  | MovePage (MovePage)
   | Failed addon: String what: String text: String detail?: String
+  | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish> opens: Vec<Opening>
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -403,7 +414,8 @@ AddonState
   folder?: String
   is_on?: bool
   condition?: Condition
-  refused?: Vec<crate::package::Permission>
+  rests?: Option<Rests>
+  refused?: Vec<Permission>
   hidden?: Vec<String>
   settings?: Blob
   games?: BTreeMap<String, Blob>
@@ -412,6 +424,7 @@ AddonState
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
+  came_with?: Option<String>
   storage?: Option<String>
 Condition
   | Resting
@@ -454,6 +467,7 @@ Changed
   | Day
   | Storage
   | Guests
+  | Addons
   | Newer (and whatever is newer)
 FromAddon
   | Setup contract: u32 setup: Box<Setup>
@@ -478,6 +492,57 @@ GameRun
   started?: crate::clip::Time
   ended?: crate::clip::Time
 
+== moving
+MoveAsk
+  | Start (MoveWay) (Vec<(ClipId, u64)>)
+  | Stop
+  | GoOn
+  | Close
+  | Tell (MoveTells) (u64)
+MoveTells
+  | Stayed
+  | Left
+  | Twice
+MovePage
+  of: MoveTells
+  from: u64
+  clips: Vec<(ClipId, String)>
+MoveWay
+  from: String
+  to: MoveTo
+  deletes: bool
+MoveTo
+  | Storage (String)
+  | ThisPc
+  | Folder (String)
+MoveState
+  way: MoveWay
+  clips: u64
+  bytes: u64
+  done: u64
+  done_bytes: u64
+  rate?: u64
+  left_s?: Option<u64>
+  took_s?: Option<u64>
+  under_way?: Vec<ClipUnderWay>
+  failed?: u64
+  why?: Option<String>
+  left_there?: u64
+  why_left?: Option<String>
+  twice?: u64
+  stand: MoveStand
+  waits?: Option<String>
+  is_stopping?: bool
+ClipUnderWay
+  clip: ClipId
+  bytes: u64
+  done: u64
+MoveStand
+  | Goes
+  | Holds (String)
+  | Stopped
+  | Ended
+
 == op
 Question
   | Now
@@ -496,6 +561,7 @@ Question
   | Described
   | OnWall wall: u64 first: u32 count: u32
   | Guests (String)
+  | Has (String)
 Answer
   | Now (Time)
   | Offset (i32)
@@ -513,6 +579,7 @@ Answer
   | Described (Box<Described>)
   | OnWall (Vec<Option<Clip>>)
   | Guests (Vec<Guest>)
+  | Has (bool)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -680,6 +747,8 @@ Setup
   listens?: Vec<String>
   provides?: Vec<String>
   needs?: Vec<String>
+  needs_addons?: Vec<Other>
+  goes_with?: Vec<Other>
   settings?: Vec<Setting>
   regions?: Vec<String>
   works_in_background?: bool
@@ -693,6 +762,31 @@ Theme
   dark?: std::collections::BTreeMap<String, String>
   light?: std::collections::BTreeMap<String, String>
   radius?: Option<u8>
+Opening
+  game: String
+  what: Opens
+Opens
+  | Host (String)
+  | Port (Option<u16>)
+  | Reads (String)
+  | Writes (String)
+Other
+  addon?: String
+  name?: String
+  from?: String
+  why?: String
+Rests
+  addon?: String
+  name?: String
+  lack?: Lack
+Lack
+  | Missing (Other)
+  | Off (Other)
+  | Old (Other) (String)
+  | New (Other) (String)
+  | Circle (Other)
+  | Unprovided interface: String by: Vec<String>
+  | Newer (and whatever is newer)
 Entered = BTreeMap<String, String>
 Wish
   permission: Permission
@@ -1213,6 +1307,7 @@ Node
   children?: Vec<Node>
   tools?: Vec<Node>
   key?: String
+  drawn_by?: String
   on?: Vec<Reaction>
   source?: String
 Shows

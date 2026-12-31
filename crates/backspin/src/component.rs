@@ -35,18 +35,27 @@
 //! - **Its handlers run on the one the user clicked**, `Self::edit` on this row. One of a struct
 //!   around it works too: the nearest that fits is taken.
 //! - **What a field is, its type says.** [`State`](crate::State) begins with its default and stays
-//!   while the part is shown. [`Output`] and `Option` can be left out, and so can what has a
-//!   `#[default(..)]`; each has a method with its name. Everything else is an input of `new(..)`, in
-//!   the order of the fields.
+//!   while the part is shown, and so does a [`Memo`](crate::Memo), which begins empty. [`Output`] and
+//!   `Option` can be left out, and so can what has a `#[default(..)]`; each has a method with its
+//!   name. Everything else is an input of `new(..)`, in the order of the fields. A default can name
+//!   the inputs before it: `#[default(note.text.clone())] new_text: State<String>`.
 //! - **`Vec<View>` takes children**, `Vec<String>` words, `["Mon", "Tue"]`, and [`Binding`] a value of
 //!   somebody else that the part changes.
+//! - **Made is not shown yet.** `NoteRow::new(..)` says what is to stand there. The part is drawn,
+//!   remembers and does its [`run`](Component::run) from the moment a view shows it. One in a folder
+//!   that is closed does nothing, and one that was made for a dialog begins with the dialog. The same
+//!   row can stand in two views, each with a state of its own, so every input has to be `Clone`.
 //! - **It is known by the line that makes it**, so what comes and goes before it changes nothing. In
 //!   [`each`](crate::view::each) it is known by the id there. Where one line makes several, say
 //!   which is which with [`Component::id`].
 //! - **In a view it forgets with the view**; a page, or another place, that is a component as a whole
 //!   forgets with the add-on: `app.page("calendar", "Calendar", Calendar::new)`. A
 //!   [`Saved`](crate::Saved) forgets nothing.
+//! - **What the user did arrives.** Who saves in a dialog is heard although the row that opened it is
+//!   gone meanwhile: its handler runs, and only what the row itself remembered changes nothing more.
 //! - A part without a state or an output is shorter as a function that returns a [`View`].
+
+mod inputs;
 
 use std::panic::Location;
 use std::rc::Rc;
@@ -54,12 +63,12 @@ use std::rc::Rc;
 use backspin_contract::view::Effect;
 
 pub use backspin_macros::component;
+pub use inputs::{Binding, Optional};
 
-use crate::action::{Action, Reaction, Task, start, way};
+use crate::action::{Action, Hears, Reaction, Task, Work, start, way};
 use crate::error::Result;
-use crate::run;
-use crate::state::Bind;
-use crate::view::{IntoView, View};
+use crate::run::{self, Described};
+use crate::view::{Does, IntoView, View};
 
 /// A part of a view with inputs, outputs and a state of its own: a struct with `#[component]` over
 /// it.
@@ -76,7 +85,9 @@ pub trait Component: 'static {
     }
 
     /// Which of several that the same line makes this is: `NoteRow::new(note).id(id)`. In
-    /// [`each`](crate::view::each) that is known already.
+    /// [`each`](crate::view::each) that is known already. What it remembers and what the user typed in
+    /// it go with the id, also in a long [`list`](crate::view::list); with another one it is another
+    /// part, which begins anew. That holds for a whole page too.
     #[must_use]
     fn id(mut self, id: impl ToString) -> Self
     where
@@ -87,6 +98,12 @@ pub trait Component: 'static {
     }
 }
 
+/// The view an optional input was given, unless it is one of nothing: a `None`.
+#[doc(hidden)]
+pub fn some_view(view: impl IntoView) -> Option<View> {
+    Some(view.into_view()).filter(|view| !view.is_nothing())
+}
+
 /// What `#[component]` writes.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
@@ -95,12 +112,24 @@ pub trait Component: 'static {
     note = "write `#[component]` over `struct {Self}`"
 )]
 pub trait Made: Component + Sized {
-    /// Whether it has a [`State`](crate::State).
-    const REMEMBERS: bool;
+    /// What it remembers: every [`State`](crate::State) and [`Memo`](crate::Memo) of it, `()` without
+    /// one.
+    type States: 'static;
     fn place(&self) -> &Place;
     fn place_mut(&mut self) -> &mut Place;
-    /// Takes over what `before` remembers, the one that stood there when the view was drawn last.
-    fn remember(&mut self, before: &Self);
+    fn states(&self) -> Self::States;
+    /// The same to put away for the next one of its kind, which works out anew what its memos hold.
+    fn states_to_put_away(&self) -> Self::States;
+    /// Goes on with what another one of its kind remembers.
+    fn go_on_with(&mut self, states: &Self::States);
+    /// Its states and memos begin as if it had just been made of its inputs.
+    fn begin_anew(&mut self);
+    /// It is gone, so its memos hold nothing any more.
+    fn retire_memos(&self);
+    /// Another one with the same inputs. It has the states of this one until it gets some of its own,
+    /// by [`Made::go_on_with`] or [`Made::begin_anew`].
+    #[must_use]
+    fn another(&self) -> Self;
 }
 
 /// Where in the code a component was made, and its id.
@@ -118,16 +147,23 @@ impl Place {
     pub const fn here() -> Self {
         Self { line: Location::caller(), id: None }
     }
+
+    /// The place of a `C`, which has a [`State`](crate::State) or a [`Memo`](crate::Memo).
+    #[must_use]
+    pub fn of_one_that_remembers<C: Made>(self) -> Self {
+        run::remembers::<C>();
+        self
+    }
 }
 
 #[diagnostic::do_not_recommend]
 impl<C: Made> IntoView for C {
     fn into_view(self) -> View {
-        run::stand(self)
+        View::described(Described::new(self, false))
     }
 
     fn into_place(self) -> View {
-        run::stand_in_place(self)
+        View::described(Described::new(self, true))
     }
 }
 
@@ -164,7 +200,16 @@ impl<A: 'static> Output<A> {
     /// One that `listener` hears, which runs on the struct in whose view or handler this is written.
     /// The method with the output's name does this: `.on_save(Self::change_note)`.
     pub fn to<T: 'static, M>(listener: impl Action<T, A, M>) -> Self {
-        let Reaction { work, in_app } = listener.reaction();
+        Self::heard_by(listener)
+    }
+
+    /// The method with the output's name.
+    #[doc(hidden)]
+    pub fn heard_by<T: 'static, M>(listener: impl Hears<T, A, M>) -> Self {
+        let Reaction { work, in_app } = listener.heard();
+        if work.is_none() && in_app.is_none() {
+            return Self::default();
+        }
         let act = work.map(|work| -> Box<dyn Fn(A) -> Option<Task>> {
             Box::new(move |value| start(&work, value))
         });
@@ -205,15 +250,44 @@ impl<A: 'static> Action<(), A, way::Sends> for &Output<A> {
     }
 }
 
+/// `.on(Click, &self.on_open)`: an output without a value leaves out what the event brings.
+impl<A: 'static> Hears<(), A, way::LeavesOut> for &Output {
+    fn heard(self) -> Reaction<(), A> {
+        self.clone().heard()
+    }
+}
+
+impl<A: 'static> Hears<(), A, way::LeavesOut> for Output {
+    fn heard(self) -> Reaction<(), A> {
+        let Reaction { work, in_app } = self.reaction();
+        let leave_out =
+            |work: Work<(), ()>| -> Work<(), A> { Box::new(move |this, _| work(this, ())) };
+        Reaction { work: work.map(leave_out), in_app }
+    }
+}
+
+/// The same with something in the app: `(more.flip(), &self.on_open)`.
+impl<A: 'static> Hears<(), A, way::Both<way::LeavesOut>> for (Does, &Output) {
+    fn heard(self) -> Reaction<(), A> {
+        (self.0, self.1.clone()).heard()
+    }
+}
+
+impl<A: 'static> Hears<(), A, way::Both<way::LeavesOut>> for (Does, Output) {
+    fn heard(self) -> Reaction<(), A> {
+        Reaction { in_app: Some(self.0.0), ..self.1.heard() }
+    }
+}
+
 /// `.on_click(on_delete)` in a function that was given it.
 impl<A: 'static> Action<(), A, way::Sends> for Output<A> {
     fn reaction(self) -> Reaction<(), A> {
-        let in_app = self.0.as_ref().and_then(|heard| heard.in_app.clone());
-        if in_app.is_some() && self.0.as_ref().is_some_and(|heard| heard.act.is_none()) {
+        let Some(heard) = self.0 else { return Reaction { work: None, in_app: None } };
+        let in_app = heard.in_app.clone();
+        if heard.act.is_none() {
             return Reaction { work: None, in_app };
         }
         let work = Reaction::of(move |_, value| {
-            let heard = self.0.as_ref()?;
             let wrapped = |task| run::Owned { owners: heard.owners.clone(), task };
             heard.start(value, |task| Some(Box::pin(wrapped(task?)) as Task))
         });
@@ -231,56 +305,5 @@ impl<A> Clone for Output<A> {
 impl<A> Default for Output<A> {
     fn default() -> Self {
         Self(None)
-    }
-}
-
-/// A value of somebody else that a component shows and changes: a [`State`](crate::State), a setting
-/// that is saved, a number in the app. `Volume::new(&self.volume)`, and in it
-/// `slider(&self.volume, 0.0..=1.0)`.
-pub struct Binding<V>(Rc<Bound<V>>);
-
-struct Bound<V> {
-    get: Box<dyn Fn() -> V>,
-    set: Box<dyn Fn(V)>,
-    live: Option<String>,
-}
-
-impl<V: 'static> Binding<V> {
-    /// One to `value`. `new(..)` of a component makes it from `&self.volume` by itself.
-    pub fn to(value: &impl Bind<V>) -> Self {
-        let (get, set, live) = (value.clone(), value.clone(), value.live());
-        let (get, set) = (Box::new(move || get.bound()), Box::new(move |value| set.put(value)));
-        Self(Rc::new(Bound { get, set, live }))
-    }
-
-    /// The value as it is now.
-    pub fn get(&self) -> V {
-        (self.0.get)()
-    }
-
-    /// Changes it where it belongs, for everybody who shows it.
-    pub fn set(&self, value: V) {
-        (self.0.set)(value);
-    }
-}
-
-impl<V: 'static> Bind<V> for Binding<V> {
-    fn bound(&self) -> V {
-        self.get()
-    }
-
-    fn put(&self, value: V) {
-        self.set(value);
-    }
-
-    fn live(&self) -> Option<String> {
-        self.0.live.clone()
-    }
-}
-
-/// The same value, not a copy of it.
-impl<V> Clone for Binding<V> {
-    fn clone(&self) -> Self {
-        Self(Rc::clone(&self.0))
     }
 }

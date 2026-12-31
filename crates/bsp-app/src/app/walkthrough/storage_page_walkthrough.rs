@@ -61,7 +61,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     .unwrap();
     std::fs::remove_file(&second.video_path).unwrap();
     // The page holds the stand-in view, so it answers and rests.
-    let (mut stage, _dials) = yard::start(world, &Yard::new(), &[S3]);
+    let (mut stage, _dials, _host) = yard::start(world, &Yard::default(), &[S3]);
     let size = |bytes| bsp_model::units::ByteSize::from_bytes(bytes);
     let there = format!("2 clips, {}", size(kept + gone));
     let line =

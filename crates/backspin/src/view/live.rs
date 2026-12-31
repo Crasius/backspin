@@ -33,9 +33,9 @@ use super::rich::Piece;
 use super::style::Style;
 use super::when::While;
 use super::{IntoView, View};
-use crate::action::{Action, FromValue, Handler, Reaction, Work, both, parts, way, work};
+use crate::action::{Action, FromValue, Handler, Hears, Reaction, Work, both, parts, way, work};
 use crate::run;
-use crate::state::{Bind, State};
+use crate::state::{Bind, Changeable, State};
 
 /// A value of the view that is being drawn, as it goes to the app.
 pub(crate) struct Draft {
@@ -53,7 +53,7 @@ fn declare(name: impl ToString, start: LiveValue) -> Own {
     })
 }
 
-fn heard<T: 'static, A: FromValue, M: 'static>(own: &Own, reaction: impl Action<T, A, M>) {
+fn heard<T: 'static, A: FromValue, M: 'static>(own: &Own, reaction: impl Hears<T, A, M>) {
     if let (Some(handler), _) = parts(reaction) {
         let mut own = own.borrow_mut();
         own.handler = Some(match own.handler.take() {
@@ -101,7 +101,7 @@ impl Flag {
 
     /// Hears when the user changed it: `fn opened(&self, is_on: bool)`.
     #[must_use]
-    pub fn on_change<T: 'static, M: 'static>(self, reaction: impl Action<T, bool, M>) -> Self {
+    pub fn on_change<T: 'static, M: 'static>(self, reaction: impl Hears<T, bool, M>) -> Self {
         heard(&self.0, reaction);
         self
     }
@@ -174,7 +174,7 @@ impl Number {
 
     /// Hears when the user changed it.
     #[must_use]
-    pub fn on_change<T: 'static, M: 'static>(self, reaction: impl Action<T, f64, M>) -> Self {
+    pub fn on_change<T: 'static, M: 'static>(self, reaction: impl Hears<T, f64, M>) -> Self {
         heard(&self.own, reaction);
         self
     }
@@ -214,6 +214,8 @@ impl Bind<f64> for Number {
     }
 }
 
+impl Changeable<f64> for Number {}
+
 /// Two numbers in the app, across and down, which a [`point`](super::point) moves and looks outside
 /// of it follow: a colour, the part of a picture that is seen, a stick.
 ///
@@ -243,7 +245,7 @@ impl Position {
 
     /// Hears when the user moved it.
     #[must_use]
-    pub fn on_change<T: 'static, M: 'static>(self, reaction: impl Action<T, [f64; 2], M>) -> Self {
+    pub fn on_change<T: 'static, M: 'static>(self, reaction: impl Hears<T, [f64; 2], M>) -> Self {
         heard(&self.own, reaction);
         self
     }
@@ -278,6 +280,8 @@ impl Bind<[f64; 2]> for Position {
         Some(self.key())
     }
 }
+
+impl Changeable<[f64; 2]> for Position {}
 
 /// Runs from 0 to 1 in this time: a spinner, a title that comes in, a playhead.
 ///
@@ -360,6 +364,8 @@ impl Bind<f64> for Clock {
         Some(self.key())
     }
 }
+
+impl Changeable<f64> for Clock {}
 
 impl Read for Clock {
     fn reading(&self) -> Reading {
@@ -455,7 +461,7 @@ impl Pointer {
     /// it where the arrows went.
     pub fn picks<T: 'static, M: 'static>(
         &self,
-        action: impl Action<T, usize, M>,
+        action: impl Hears<T, usize, M>,
     ) -> impl Action<T, HandAt, way::Picks> {
         let stops = match &self.0.borrow().live.value {
             LiveValue::Pointer { stops, .. } => stops.clone(),
@@ -617,7 +623,9 @@ pub fn each<T, V: IntoView, K: ToString>(
 ) -> Vec<View> {
     let one = |item: T| {
         let id = id(&item).to_string();
-        let mut view = run::scoped(&id, || make(item).into_view());
+        let step = run::Step::Row(&id).to_string();
+        let mut view = run::in_step(&step, || make(item).into_view());
+        view.rows.insert_str(0, &step);
         if view.key.is_empty() {
             view.key = id;
         }

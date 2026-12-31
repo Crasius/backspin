@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use crate::settings::S3Target as S3Settings;
-use bsp_model::time::TimeSpan;
+use bsp_model::time::{TimeSpan, WallTime};
 use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport};
 
 use super::*;
@@ -423,6 +423,21 @@ fn the_unfinished_uploads_are_listed_page_by_page_under_the_prefix_or_by_object(
     assert!(request(2).contains("prefix=clips%2Fcs2%2Fa.mp4&"), "{}", request(2));
 }
 
+/// The words of other PCs are the objects right under the target's folder that begin so, each with the time
+/// the service gives it.
+#[test]
+fn a_word_has_the_time_of_the_service() {
+    let word = "<ListBucketResult><Contents><Key>clips/backspin-move-1.json</Key>\
+        <LastModified>2026-12-30T04:35:08.000Z</LastModified><ETag>&quot;a&quot;</ETag>\
+        <Size>30</Size></Contents></ListBucketResult>";
+    let canned = serve(vec![answer("200 OK", &[], word)]);
+    let words = target(&canned, false).words("backspin-move-").unwrap();
+    let written = WallTime::from_unix_millis(1_798_605_308_000);
+    let (name, object) = ("backspin-move-1.json".into(), "clips/backspin-move-1.json".into());
+    assert_eq!(words, [Word { name, object, written }]);
+    assert!(canned.requests()[0].contains("prefix=clips%2Fbackspin-move-"));
+}
+
 /// Every page under the target's folder; names come with their entities resolved, and an answer
 /// that is no listing is told.
 #[test]
@@ -739,6 +754,9 @@ fn upload_through(target: &S3Target, len: usize) -> (Result<Uploaded, TransferEr
         part_size: ByteSize::from_bytes(u64::try_from(len).unwrap()),
         lanes: Arc::new(Lanes::new(1)),
         first: false,
+        asks_freely: false,
+        stored: None,
+        like: None,
     };
     let (id, journal) = (Bench::target_id(), bench.journal());
     let uploaded = transfer.upload_file(&FileUpload {

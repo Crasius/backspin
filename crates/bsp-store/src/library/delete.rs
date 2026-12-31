@@ -41,6 +41,10 @@
 //! is about to take the last copy away somewhere else relies on that: it marks the clip first
 //! (`super::patch_brought_back`, under the same lock) and then looks whether the video is still here.
 //!
+//! A clip that moved to a folder leaves only with the files the folder took ([`Trigger::MovedOut`]). Any
+//! other one that lies beside it by then, such as a film the user just laid over it, is nowhere else: the
+//! clip counts as changed.
+//!
 //! # Plain files
 //! [`delete_files`] deletes files that are no clips (the exports) the same way: one that
 //! cannot be deleted stays and is named.
@@ -119,8 +123,9 @@ pub enum Trigger<'a> {
     OwnerSelection,
     /// Retention at start, with the rule it enforced (for example "1 older than 30 days").
     Retention { rule: &'a str },
-    /// The user moved the clips to a folder outside the library, which has checked copies.
-    MovedOut,
+    /// The user moved the clips to a folder outside the library, which has checked copies of the files
+    /// `taken` from here. Nothing but these goes, and the sidecar (module doc, Whose the files are).
+    MovedOut { taken: &'a [KnownFile] },
     /// They were only on a copy, which is gone, and a newer copy of each takes its place in the library.
     CopyGone,
     /// An add-on takes the videos off this PC and keeps the clips as their copies (module doc,
@@ -133,7 +138,7 @@ impl fmt::Display for Trigger<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Owner | Self::OwnerSelection => f.write_str("the user deleted them"),
-            Self::MovedOut => f.write_str("the user moved them to a folder"),
+            Self::MovedOut { .. } => f.write_str("the user moved them to a folder"),
             Self::CopyGone => f.write_str("their copies are gone, and newer ones come in"),
             Self::Retention { rule } => write!(f, "retention enforced its rule: {rule}"),
             Self::CopyStays { why } => {
@@ -158,9 +163,10 @@ impl Removes {
     /// What a delete for `trigger` removes of `entry`.
     pub fn of(entry: &ClipEntry, trigger: Trigger<'_>) -> Self {
         match trigger {
-            Trigger::Owner | Trigger::OwnerSelection | Trigger::MovedOut | Trigger::CopyGone => {
-                Self::WholeClip
-            }
+            Trigger::Owner
+            | Trigger::OwnerSelection
+            | Trigger::MovedOut { .. }
+            | Trigger::CopyGone => Self::WholeClip,
             Trigger::Retention { .. } => Self::by_retention(entry),
             Trigger::CopyStays { .. } if entry.standing_copy_of_video().is_some() => {
                 Self::VideoOnly
@@ -321,32 +327,45 @@ fn delete_clip(clip: HeldClip, trigger: Trigger<'_>) -> Result<Removes, KeptReas
         Removes::Nothing => return Err(KeptReason::NoStandingCopy),
         Removes::VideoOnly => {}
         Removes::WholeClip => {
-            going.push(sidecar);
-            let films = films::held(&entry.video_path);
-            going.extend(films.map_err(|error| KeptReason::Failed(error.to_string()))?);
-            let track = input::input_path(&entry.video_path);
-            for beside in [picture::picture_path(&entry.video_path), track.clone()] {
-                match HeldFile::open(&beside) {
-                    Ok(held) => {
-                        let is_its = || KnownFile::of(held.file()).ok() == entry.files.input;
-                        if beside == track && !is_its() {
-                            return Err(KeptReason::Changed);
-                        }
-                        going.push(held);
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        tracing::warn!(
-                            "{} stays without its clip: {error}",
-                            ops::file_name(&beside)
-                        );
-                    }
-                }
+            going.extend(beside(&entry)?);
+            if let Trigger::MovedOut { taken } = trigger
+                && !going.iter().all(|own| is_one_of(taken, own))
+            {
+                return Err(KeptReason::Changed);
             }
+            going.push(sidecar);
         }
     }
     HeldFile::delete_all(going).map_err(|error| KeptReason::Failed(error.to_string()))?;
     Ok(removes)
+}
+
+/// What lies beside the video of the clip `entry` and goes with it, held (module doc).
+fn beside(entry: &ClipEntry) -> Result<Vec<HeldFile>, KeptReason> {
+    let films = films::held(&entry.video_path);
+    let mut going = films.map_err(|error| KeptReason::Failed(error.to_string()))?;
+    let track = input::input_path(&entry.video_path);
+    for beside in [picture::picture_path(&entry.video_path), track.clone()] {
+        match HeldFile::open(&beside) {
+            Ok(held) => {
+                let is_its = || KnownFile::of(held.file()).ok() == entry.files.input;
+                if beside == track && !is_its() {
+                    return Err(KeptReason::Changed);
+                }
+                going.push(held);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!("{} stays without its clip: {error}", ops::file_name(&beside));
+            }
+        }
+    }
+    Ok(going)
+}
+
+/// Whether the file `own` is one of `known`, as it was read.
+fn is_one_of(known: &[KnownFile], own: &HeldFile) -> bool {
+    KnownFile::of(own.file()).is_ok_and(|own| known.contains(&own))
 }
 
 /// Deletes one plain file; one that is gone already counts as deleted.

@@ -1,43 +1,49 @@
 //! The live check of the S3 target against a Backblaze B2 bucket (what B2 does differently from
 //! the local `MinIO` of `s3_local`). It runs only when asked:
 //!
-//! `BSP_B2_LIVE_KEYS=<key file> cargo test -p bsp-cloud --test b2_live -- --ignored net_b2
-//! --test-threads 1`
+//! `BSP_B2_LIVE_KEYS=<key file, or the word stored> BSP_B2_LIVE_BUCKET=<bucket>
+//! BSP_B2_LIVE_LEDGER=<a file for the count of the calls> cargo test -p bsp-cloud --test b2_live --
+//! --ignored net_b2 --test-threads 1`
 //!
 //! The tests run in the order of their names and report what B2 answered as lines starting
 //! with `b2:` (`live`, Lines); each asserts the behaviour the S3 target relies on. The probes
 //! that only printed what B2 answered (latency, checksum headers, throughput) were dropped: a
-//! test that cannot fail proves nothing.
+//! test that cannot fail proves nothing. One is left that says what no page of B2's does and a move of
+//! clips waits for (`live::service`).
 //!
 //! Every test works under `backspin-e2e/<run>/<test>` in the bucket and removes every
 //! version it stored; the last test removes what any earlier run left under
-//! `backspin-e2e/`. The keys are read by this process from the file `BSP_B2_LIVE_KEYS`
-//! names and go nowhere else (`live::keys`).
+//! `backspin-e2e/`. What lies outside is counted and left alone. The keys are read by this process from
+//! where `BSP_B2_LIVE_KEYS` says and go nowhere else (`live::keys`).
 
 mod live;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{self, Write};
 use std::os::windows::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use bsp_cloud::CloudCopy;
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::Addressing;
-use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target, Unfinished,
+    ByteRange, ObjectPlan, Piece, Probe, Problem, Proof, Recorded, RemoteRef, Resume, Session,
+    Target, Unfinished, read_whole,
 };
 use bsp_cloud::transfer::{Bringing, ClipUpload, PART_SIZE, TransferError, abort_leftovers};
-use bsp_cloud::verify::{Crc64Nvme, Verdict, bare_etag};
+use bsp_cloud::verify::{Crc64Nvme, Md5, Verdict, bare_etag};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
+use bsp_store::library::of_today;
 
+use live::budget::removing;
 use live::rig::{PROBE, Rig, etag_of, ids, target_id};
-use live::{Metered, ROOT, live};
+use live::{ROOT, Watched, live};
 
 /// The smallest part Amazon S3 takes.
 const SMALL_PART: u64 = 5 << 20;
@@ -86,9 +92,13 @@ fn net_b2_1_the_key_the_endpoint_and_the_connection_test() {
     ];
     let mut passed = Vec::new();
     for (name, addressing, region) in tries {
+        if addressing == Addressing::VirtualHost && !live::raw::is_far(&live.endpoint) {
+            rig.say("the loopback server of a try has no name to put a bucket before");
+            continue;
+        }
         let place = live.place(&rig.prefix, addressing, region);
-        let target = live.hold("setting up the target", S3Target::new(&place, &live.keys, false));
-        let probe = live.seen(&format!("connection test, {name}"), Metered::new(&target).check());
+        let target = live.target_at(&place, &live.keys, false);
+        let probe = live.seen(&format!("connection test, {name}"), Watched::new(&target).check());
         if let Some(probe) = probe {
             rig.say(format!("connection test, {name}: {probe:?}"));
         }
@@ -99,8 +109,8 @@ fn net_b2_1_the_key_the_endpoint_and_the_connection_test() {
     let wrong = S3Keys::new(live.keys.access_key_id().to_owned(), "backspin-wrong-key".into())
         .expect("two texts make a pair");
     let place = live.place(&rig.prefix, Addressing::Path, &live.region);
-    let target = live.hold("setting up the target", S3Target::new(&place, &wrong, false));
-    match Metered::new(&target).check() {
+    let target = live.target_at(&place, &wrong, false);
+    match Watched::new(&target).check() {
         Ok(probe) => rig.say(format!("a wrong application key: ACCEPTED, {probe:?}")),
         Err(error) => rig.say(format!("a wrong application key: {:?}: {error}", error.problem)),
     }
@@ -180,16 +190,13 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
     let remote = RemoteRef::of_copy(&copy);
     let stat = live.hold("HeadObject of the video", target.stat(&remote));
     assert_eq!((stat.size, bare_etag(&stat.etag)), (copy.size, bare_etag(&copy.etag)));
-    for (extension, size) in [("jpg", 20_000), ("json", SIDECAR.len())] {
-        let beside = RemoteRef::named(
-            copy.sibling(extension).expect("the test's own files and names are sound"),
-        );
-        let stat = live.hold("HeadObject of a file beside the video", target.stat(&beside));
-        assert_eq!(
-            stat.size.as_bytes(),
-            u64::try_from(size).expect("the test's own files and names are sound"),
-            "{extension}"
-        );
+    // The sidecar goes as this version writes it (`of_today`), whatever wrote the one here.
+    for (extension, own) in
+        [("jpg", fs::read(video.with_extension("jpg"))), ("json", of_today(SIDECAR.as_bytes()))]
+    {
+        let beside = copy.sibling(extension).expect("the test's own files and names are sound");
+        let there = live.hold("a file beside the video", read_whole(target, &beside, 1 << 20));
+        assert!(there == own.ok(), "{extension} is as it was sent");
     }
 
     ranges_read_back(rig, target, &remote, &bytes, name);
@@ -219,7 +226,7 @@ fn net_b2_6_clips_go_up_verified_and_read_back_in_ranges() {
     let probe = rig.probe();
     rig.say(format!("the connection test: {probe:?}"));
     let s3 = rig.target();
-    let target = Metered::new(&s3);
+    let target = Watched::new(&s3);
     let large = usize::try_from(2 * PART_SIZE).unwrap() + 12_345;
     let old = clip_round_trip(&rig, &target, "small", 300 * 1024);
     clip_round_trip(&rig, &target, "large", large);
@@ -278,7 +285,7 @@ fn net_b2_7_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
     let journal_path = rig.journal("killed");
 
     // The child uploads the same file, a part at a time, and dies when its third part is due. It
-    // reads the keys itself, from the file the variable it inherits names.
+    // reads the keys itself, from where the variable it inherits says.
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "net_b2_child_upload_that_dies", "--nocapture"])
         .env(CHILD_DIR, &rig.dir)
@@ -293,13 +300,12 @@ fn net_b2_7_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
         .spawn()
         .unwrap();
     assert!(!child.wait().unwrap().success(), "the child died in its upload");
-    live::spend(2 * SMALL_PART, 0, 4);
 
     let journal = Journal::load(&journal_path).expect("the journal outlives the process");
     assert_eq!(journal.parts.len(), 2, "written after each part");
     let upload_id = journal.upload_id.unwrap();
     let of_video = journal.object.strip_prefix(&format!("{}/", rig.prefix));
-    let target = Metered::new(&s3);
+    let target = Watched::new(&s3);
     let listed = ids(&rig.live.hold("ListMultipartUploads", target.unfinished(of_video)));
     rig.say(format!(
         "after the kill: the journal names 2 parts; ListMultipartUploads by the object's name \
@@ -343,7 +349,7 @@ fn net_b2_child_upload_that_dies() {
     let mut rig = Rig::at(PathBuf::from(dir), prefix, false);
     rig.lanes = 1;
     let s3 = rig.target();
-    let dying = Metered::dying_at(&s3, 3);
+    let dying = Watched::dying_at(&s3, 3, &rig.clock);
     let ended = rig.upload(&dying, &rig.dir.join("cs2/killed.mp4"), SMALL_PART);
     panic!("the upload ended without the kill: {}", ended.is_ok());
 }
@@ -353,7 +359,7 @@ fn net_b2_child_upload_that_dies() {
 fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     let rig = Rig::new("leftovers");
     let (live, s3) = (rig.live, rig.target());
-    let target = Metered::new(&s3);
+    let target = Watched::new(&s3);
     let plan = |name: &str| ObjectPlan {
         name: format!("cs2/{name}.mp4"),
         is_full_name: false,
@@ -413,9 +419,107 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     assert_eq!(gone.map_err(|error| error.problem), Err(Problem::Missing));
 }
 
+/// The lines a call of ours writes into the log.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut own = self.0.lock().map_err(|_| io::Error::other("a writer panicked"))?;
+        own.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Objects that go with one call.
+const MANY: usize = 8;
+
+/// Whether B2's word about many deletes holds (`bsp_cloud`'s `target::s3::versions`, Many at once): what
+/// it says is gone is gone, what came under the same name since stays, and one that is no version of
+/// the bucket costs no other one.
+#[test]
+#[ignore = "net: b2 live"]
+fn net_b2_9_many_versions_go_with_one_call_and_nothing_else_does() {
+    let rig = Rig::new("many");
+    let (live, s3) = (rig.live, rig.target().deleting_many());
+    let put = |name: &str, len: usize| {
+        let bytes = vec![b'b'; len];
+        let len = u64::try_from(len).unwrap();
+        let plan = ObjectPlan {
+            name: name.to_owned(),
+            is_full_name: false,
+            size: ByteSize::from_bytes(len),
+            part_size: ByteSize::from_bytes(SMALL_PART),
+            checksum: false,
+            over: None,
+        };
+        let session = live.hold("begin", s3.begin(&plan, None));
+        let (md5, mut body) = (Some(Md5::of(&bytes)), bytes.as_slice());
+        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body, cut: None };
+        let sent = live.hold("PutObject", s3.send(&session, piece));
+        let made = live.hold("finish", s3.finish(&session, &[sent], None));
+        let stat = live.hold("HeadObject", s3.stat(&made));
+        Recorded { object: made.object, stat }
+    };
+    let mut own: Vec<Recorded> =
+        (0..MANY).map(|at| put(&format!("cs2/Füße & Co <{at}>.jpg"), 1000 + at)).collect();
+    let newer = put("cs2/Füße & Co <0>.jpg", 77);
+    let theirs = put("cs2/theirs.jpg", 78);
+    // One that is gone already, and one whose version is another object's.
+    let raw = live.raw();
+    let gone = own[1].stat.version.clone().expect("B2 names the version");
+    assert!(raw.delete_version(&own[1].object, &gone).ok());
+    let mut wrong = own[2].clone();
+    wrong.stat.version.clone_from(&theirs.stat.version);
+    own.push(wrong);
+
+    let log = Log::default();
+    let writes = log.clone();
+    let hears = tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::DEBUG)
+        .with_writer(move || writes.clone())
+        .finish();
+    let said = tracing::subscriber::with_default(hears, || s3.delete_many(&own));
+    let is_one_call = !String::from_utf8_lossy(&log.0.lock().unwrap()).contains("one by one");
+    let folder = format!("{}/", rig.prefix);
+    let left = live.hold("listing the versions", raw.versions(&folder));
+    let is_left = |own: &Recorded| {
+        left.iter()
+            .any(|left| left.key == own.object && own.stat.version.as_ref() == Some(&left.id))
+    };
+    let count = said.iter().filter(|own| own.is_ok()).count();
+    rig.say(format!(
+        "DeleteObjects of {} versions: taken as one call: {is_one_call}; said to be gone: {count}; \
+         one that was gone already: {:?}; one with another object's version: {:?}; left there: {} \
+         versions and {} markers",
+        own.len(),
+        said[1].as_ref().map_err(|error| error.problem),
+        said[MANY].as_ref().map_err(|error| error.problem),
+        left.iter().filter(|own| !own.marker).count(),
+        left.iter().filter(|own| own.marker).count(),
+    ));
+    let lied = own.iter().zip(&said).any(|(own, said)| said.is_ok() && is_left(own));
+    let (first, others) = (is_left(&newer), is_left(&theirs));
+    let whole = left.len() == 2 && said[..1].iter().chain(&said[2..MANY]).all(Result::is_ok);
+    let is_right = is_one_call && !lied && first && others && whole;
+    rig.say(format!("VERDICT DeleteObjects can be switched on: {is_right}"));
+    rig.end();
+    assert!(is_one_call, "B2 took the call");
+    assert!(!lied, "what it said is gone is gone");
+    assert!(first && others, "what is not named stays");
+    assert!(whole, "and all that is named goes");
+}
+
 #[test]
 #[ignore = "net: b2 live"]
 fn net_b2_z_nothing_of_any_run_stays_in_the_bucket() {
+    removing(nothing_stays);
+}
+
+fn nothing_stays() {
     let live = live();
     let swept = live.sweep(ROOT);
     live.say(format!(
@@ -426,6 +530,7 @@ fn net_b2_z_nothing_of_any_run_stays_in_the_bucket() {
     let after = live.hold("listing the versions", live.raw().versions(&format!("{ROOT}/")));
     let names: Vec<&str> = after.iter().map(|version| version.key.as_str()).collect();
     live.say(format!("versions under {ROOT}/ after the cleanup: {} {names:?}", after.len()));
+    live.counts_outside();
     live.secret_check();
     assert!(swept.stays.is_empty() && after.is_empty(), "something stays in the bucket");
 }

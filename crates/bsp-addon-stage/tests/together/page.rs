@@ -111,6 +111,16 @@ impl Page {
         self.0.run();
     }
 
+    pub fn types(&mut self, field: &str, words: &str) {
+        self.click(field);
+        self.0.event(egui::Event::Text(words.to_owned()));
+        self.0.run();
+    }
+
+    pub fn typed(&self, field: &str) -> String {
+        self.0.get_by_label(field).value().unwrap_or_default()
+    }
+
     pub fn says(&self, words: &str) -> bool {
         self.0.query_by_label(words).is_some()
     }

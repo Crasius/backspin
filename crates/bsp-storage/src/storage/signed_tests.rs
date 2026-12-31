@@ -1,7 +1,7 @@
 //! How long a signed address is used, against a store on loopback that takes one no more when the
 //! test says.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
 
 use backspin_contract::clip::mins;
@@ -24,6 +24,8 @@ struct Inside {
     ran_out: (u32, u16),
     /// The addresses asked for to read.
     reads: u32,
+    /// The one file is not there any more.
+    is_gone: bool,
 }
 
 /// The service and its store in one: one file, and uploads that nobody finishes.
@@ -111,8 +113,19 @@ impl Signs for SigningStore {
                 };
                 encode(&which.numbers.into_iter().map(part).collect::<Vec<_>>())
             }
+            "finish" => {
+                let (object, name) = ("upload".to_owned(), "clip".to_owned());
+                let (bytes, etag) = (self.bytes.len() as u64, "e".to_owned());
+                encode(&Stored { object, name, bytes, etag, at: 0 })
+            }
             "read" => {
-                lock(&self.inside).reads += 1;
+                let mut inside = lock(&self.inside);
+                inside.reads += 1;
+                if inside.is_gone {
+                    let gone = Fault { kind: FaultKind::Missing, text: "it is gone".to_owned() };
+                    return answer.send(Err(gone)).unwrap();
+                }
+                drop(inside);
                 let (url, bytes) = (self.address(), self.bytes.len() as u64);
                 encode(&ReadAddress { url, bytes, etag: "e".to_owned(), holds: mins(15) })
             }
@@ -240,5 +253,33 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
         service.all_ran_out(status);
         assert_eq!(send().expect_err("it ran out").problem, Problem::Busy, "{status}");
         send().expect("a new address");
+    }
+}
+
+/// Regression: the look that another copy's delete rests on took the answer to the upload for the service's word
+/// of now, and the file was gone already.
+#[test]
+fn net_what_was_just_made_is_asked_for_before_anything_rests_on_it() {
+    let service = SigningStore::start(vec![7; 1000]);
+    let (target, _clock) = target_of(&service, "made");
+    let session = Session {
+        object: "upload".to_owned(),
+        upload_id: Some("upload".to_owned()),
+        held: Vec::new(),
+        checksum: false,
+        over: None,
+    };
+    for is_gone in [false, true] {
+        lock(&service.inside).is_gone = is_gone;
+        let made = target.finish(&session, &[], None).expect("it is made");
+        let stat = target.stat(&made).expect("the upload ends with this look");
+        assert_eq!(lock(&service.inside).reads, 2 * u32::from(is_gone), "the answer says it");
+        target.finish(&session, &[], None).expect("it is made");
+        let own = Recorded { object: made.object, stat };
+        for _look in 0..2 {
+            let held = target.prove(&own).expect("the service answers");
+            assert_eq!(held.is_some(), !is_gone);
+        }
+        assert_eq!(lock(&service.inside).reads, 2 * u32::from(is_gone) + 2, "each look asks");
     }
 }

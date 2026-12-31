@@ -34,9 +34,9 @@ use std::rc::Rc;
 use backspin_contract::clip::{Clip, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::layer::{Film, Layer};
-use backspin_contract::package::{Matter, Permission, Rule, Theme, Wish};
+use backspin_contract::package::{Matter, Other, Permission, Rule, Theme, Wish};
 use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands, Subject};
-use backspin_contract::view::{Kind, Node};
+use backspin_contract::view::Node;
 use backspin_contract::{Blob, package};
 
 use crate::action::{Action, Handler, Listed, Task, work};
@@ -256,24 +256,19 @@ impl<T: 'static> Setup<T> {
     /// ([`View::shows`]).
     pub fn rail<V: IntoView>(&mut self, title: &str, view: impl Fn(&T) -> V + 'static) -> More<'_> {
         let name = named(&view);
-        let drawn = move |this: &T| {
-            let (mut view, mut lists) = (view(this).into_view(), BTreeMap::new());
-            view.take_lists(&mut lists);
-            (view, lists)
-        };
         // Of the lines that stand there: whoever shows the clips of one need not draw them all.
         let last: RefCell<BTreeMap<String, Listed>> = RefCell::default();
         self.show(name, Place::Rail, title, move |this, subject, handlers| {
             let Subject::Shown(key) = subject else {
-                let (view, lists) = drawn(this);
+                let (node, lists) = view(this).into_view().into_node_with_lists(handlers);
                 last.replace(lists);
                 run::redraw_lines();
-                return shown(view, handlers);
+                return content_of(node);
             };
             let lists = if run::stands_beside() {
                 last.borrow().get(key).cloned()
             } else {
-                drawn(this).1.remove(key)
+                view(this).into_view().into_lists().remove(key)
             };
             lists.map_or(Content::Nothing, |lists| Content::Clips {
                 key: key.clone(),
@@ -518,8 +513,30 @@ impl<T: 'static> Setup<T> {
         self.served.push((I::NAME, Rc::new(I::serve)));
     }
 
-    /// Cannot work without an interface: without it the app says which add-on is missing.
-    pub fn needs<I: crate::interface::Interface>(&mut self) {
+    /// Cannot work without another add-on, by its id: while that is off, not there or older than
+    /// `from`, this one rests, and the user reads why and gets a button for it. `why` goes on after
+    /// "it needs League of Legends". `"1.2"` takes 1.2 and every later 1.x, and not 2.0, which may
+    /// have dropped what you use.
+    ///
+    /// ```ignore
+    /// app.needs("league-of-legends", "1.2", "to show your notes beside each match");
+    /// ```
+    pub fn needs(&mut self, addon: &str, from: &str, why: &str) {
+        self.says.needs_addons.push(other(addon, from, why));
+    }
+
+    /// Does more with another add-on and works without it: [`app::has`](crate::app::has) says whether
+    /// it is there. The user reads `why` among the add-on's details, after "Goes well with Collections".
+    ///
+    /// ```ignore
+    /// app.goes_with("organise", "1.0", "to put a match's clips into a collection");
+    /// ```
+    pub fn goes_with(&mut self, addon: &str, from: &str, why: &str) {
+        self.says.goes_with.push(other(addon, from, why));
+    }
+
+    /// Cannot work without an interface, whoever provides it: it rests as with [`Self::needs`].
+    pub fn needs_interface<I: crate::interface::Interface>(&mut self) {
         self.says.needs.push(I::NAME.to_owned());
     }
 
@@ -616,12 +633,18 @@ impl<T: 'static> Setup<T> {
     }
 }
 
+fn other(addon: &str, from: &str, why: &str) -> Other {
+    let [addon, from, why] = [addon, from, why].map(str::to_owned);
+    Other { addon, from, why, name: String::new() }
+}
+
 /// What a view says of its place: an empty one leaves the place as if nobody added to it.
 fn shown(view: impl IntoView, handlers: &mut Vec<Handler>) -> Content {
-    match view.into_place().into_node(handlers) {
-        Node { kind: Kind::Nothing, .. } => Content::Nothing,
-        node => Content::View(node),
-    }
+    content_of(view.into_place().into_node(handlers))
+}
+
+fn content_of(node: Node) -> Content {
+    if node.kind.is_nothing() { Content::Nothing } else { Content::View(node) }
 }
 
 impl<T> Added<T> {

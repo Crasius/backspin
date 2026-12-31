@@ -8,7 +8,7 @@ use backspin_contract::link::{AddonState, Condition, FromHost, ToHost};
 use backspin_contract::package::{Matter, Permission, Wish};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
-use bsp_store::packages;
+use bsp_store::packages::{self, arriving::Arriving};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
@@ -16,6 +16,7 @@ use ui_theme::test_support::shots;
 use super::copies_walkthrough::with_copy;
 use super::host_walkthrough::words;
 use super::{Stage, World};
+use crate::app::host::HostParts;
 use crate::app::host::fake::{self, FakeHost, private_cloud, storage};
 use crate::app::nav::{Page, Section};
 
@@ -242,6 +243,19 @@ fn shot(stage: &mut Stage, theme: Theme, name: &str) {
     if let Some(path) = shots::save(&stage.harness, name).unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
+}
+
+/// The PC went down while a package took its place: only the host ends that.
+#[test]
+fn an_installation_that_did_not_end_starts_the_host() {
+    let world = World::new("addons-unfinished");
+    let paths = world.scratch.paths();
+    let starts = || HostParts::in_folder(&paths, world.scratch.root.join("program")).starts;
+    assert!(!starts(), "no add-on is on");
+    let arriving = Arriving::new(&paths).unwrap();
+    assert!(starts());
+    drop(arriving);
+    assert!(!starts());
 }
 
 /// "Uninstall" asks first and says what plays no more; a no changes nothing. A yes takes the add-on

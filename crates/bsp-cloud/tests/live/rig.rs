@@ -19,7 +19,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 
-use super::{Live, Metered, ROOT, live};
+use super::{Live, ROOT, Watched, live};
 
 /// What the connection test found, asked once per process.
 pub static PROBE: OnceLock<Probe> = OnceLock::new();
@@ -62,7 +62,7 @@ impl Rig {
     pub fn probe(&self) -> Probe {
         *PROBE.get_or_init(|| {
             let target = self.live.target(&self.prefix, false);
-            self.live.hold("the connection test", Metered::new(&target).check())
+            self.live.hold("the connection test", Watched::new(&target).check())
         })
     }
 

@@ -138,3 +138,86 @@ struct AHandlerTakesSomethingElse;
 /// let rows = || column(NoteRow { words: "Smoke late".to_owned() });
 /// ```
 struct TheAttributeIsMissing;
+
+/// What a component is given can be copied: the same description can stand in two views.
+///
+/// ```
+/// use backspin::prelude::*;
+///
+/// #[derive(Clone)]
+/// struct Note {
+///     words: String,
+/// }
+///
+/// #[component]
+/// struct NoteRow {
+///     note: Note,
+/// }
+///
+/// impl Component for NoteRow {
+///     fn view(&self) -> View {
+///         text(&self.note.words)
+///     }
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// use backspin::prelude::*;
+///
+/// struct Note {
+///     words: String,
+/// }
+///
+/// #[component]
+/// struct NoteRow {
+///     note: Note,
+/// }
+///
+/// impl Component for NoteRow {
+///     fn view(&self) -> View {
+///         text(&self.note.words)
+///     }
+/// }
+/// ```
+struct AnInputIsNoCopy;
+
+/// A `Binding` leads to the value itself. What `get` brings is a copy, which nobody would see change.
+///
+/// ```
+/// use backspin::prelude::*;
+///
+/// #[component]
+/// struct Volume {
+///     volume: Binding<f64>,
+/// }
+///
+/// impl Component for Volume {
+///     fn view(&self) -> View {
+///         slider(&self.volume, 0.0..=1.0).into_view()
+///     }
+/// }
+///
+/// fn volume(volume: &State<f64>) -> View {
+///     Volume::new(volume).into_view()
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// use backspin::prelude::*;
+///
+/// #[component]
+/// struct Volume {
+///     volume: Binding<f64>,
+/// }
+///
+/// impl Component for Volume {
+///     fn view(&self) -> View {
+///         slider(&self.volume, 0.0..=1.0).into_view()
+///     }
+/// }
+///
+/// fn volume(volume: &State<f64>) -> View {
+///     Volume::new(&volume.get()).into_view()
+/// }
+/// ```
+struct ABindingToACopy;

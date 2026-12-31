@@ -3,6 +3,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::place::Subject;
@@ -25,6 +26,16 @@ pub(crate) fn is_about_the_same(before: &Subject, now: &Subject) -> bool {
         (Subject::Wall(_), Subject::Wall(_)) => true,
         (Subject::Whether(before), Subject::Whether(now)) => is_about_the_same(before, now),
         _ => before == now,
+    }
+}
+
+/// `subject` as far as [`is_about_the_same`] needs it, for whoever keeps it.
+pub(crate) fn only_which(subject: &Rc<Subject>) -> Rc<Subject> {
+    let which = |clip: &Clip| Clip { id: clip.id, ..Clip::default() };
+    match &**subject {
+        Subject::Clip(clip) => Rc::new(Subject::Clip(Box::new(which(clip)))),
+        Subject::Clips(clips) => Rc::new(Subject::Clips(clips.iter().map(which).collect())),
+        _ => Rc::clone(subject),
     }
 }
 

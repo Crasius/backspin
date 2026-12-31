@@ -39,14 +39,14 @@ impl Bench {
         ClipId::from_u128(u128::from(std::process::id()) << 64 | 7)
     }
 
-    /// Its sidecar, in words every version of the reader takes.
+    /// Its sidecar as this version writes it, so it goes as it is.
     pub fn sidecar() -> String {
         Self::sidecar_of(Self::clip())
     }
 
     pub fn sidecar_of(clip: ClipId) -> String {
         format!(
-            r#"{{"version":3,"id":"{clip}","game":"cs2","game_name":"CS2",
+            r#"{{"version":8,"id":"{clip}","game":"cs2","game_name":"CS2",
             "kind":"auto","created":1,"duration":10,"video":{{"codec":"av1","width":1,"height":1,
             "frame_rate":{{"num":60,"den":1}},"bitrate":1}}}}"#
         )
@@ -121,6 +121,9 @@ impl Bench {
             part_size: ByteSize::from_bytes(PART),
             lanes: Arc::clone(&self.lanes),
             first: false,
+            asks_freely: false,
+            stored: None,
+            like: None,
         };
         work(&transfer)
     }

@@ -143,7 +143,7 @@ bsp-wasm = { path = "crates/bsp-wasm" }
 # the code.
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["full"] }
+syn = { version = "2", features = ["full", "visit"] }
 # Serialisation of sidecars, settings, IPC messages and GSI payloads; repo-lint reads
 # `cargo metadata` with serde_json too.
 serde = { version = "1", features = ["derive", "rc"] }
@@ -217,6 +217,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # The poll client's certificate check (bsp-events): RSA and ECDSA verification, SHA-1 RSA for the
 # legacy signature Riot's root may carry down to its leaf; the crate rustls already runs on.
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
+# The versions of add-ons (bsp-store).
+semver = { version = "1", features = ["serde"] }
+# The packages of add-ons that update alone (bsp-host): its deflate is flate2's.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Certificates made at test time for the poll client's loopback TLS tests (dev-dependency only).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # Windows' check of a certificate for the connections bsp-cloud opens itself; the crate ureq's
@@ -226,8 +230,8 @@ rustls-platform-verifier = { version = "0.7", default-features = false }
 # runtime, TLS through the rustls and ring the workspace already has.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 # S3 request signing (SigV4 presigned URLs), without I/O. The multipart calls exist only with
-# its `xml` feature; bsp-cloud reads and writes their few XML fields itself.
-rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+# its `xml` feature and the delete of many objects with `full`; bsp-cloud reads their few XML fields itself.
+rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "full"] }
 # The MD5 of every part an upload sends (`Content-MD5`, the expected ETag); rusty-s3's own.
 md-5 = { version = "0.11", default-features = false }
 # The CRC64NVME of what goes up and comes back, by the processor's carry-less multiplication.

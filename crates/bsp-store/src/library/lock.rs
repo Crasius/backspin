@@ -106,12 +106,19 @@ impl Held {
     /// Reads the sidecar at `path` as it is now, refusing a file of another clip.
     pub fn read(path: &Path, clip: ClipId) -> io::Result<Self> {
         let bytes = fs::read(path).map_err(|e| at_path(e, path))?;
-        let bad = |what| at_path(io::Error::new(io::ErrorKind::InvalidData, what), path);
-        let sidecar: Sidecar = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
-        if sidecar.id != clip {
-            return Err(bad("the file holds another clip".to_owned()));
+        let held = Self::of(&bytes).map_err(|error| at_path(error, path))?;
+        if held.sidecar.id != clip {
+            let other = io::Error::new(io::ErrorKind::InvalidData, "the file holds another clip");
+            return Err(at_path(other, path));
         }
-        let file = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
+        Ok(held)
+    }
+
+    /// The sidecar in `bytes`.
+    fn of(bytes: &[u8]) -> io::Result<Self> {
+        let bad = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+        let sidecar: Sidecar = serde_json::from_slice(bytes).map_err(bad)?;
+        let file = serde_json::from_slice(bytes).map_err(bad)?;
         Ok(Self { was: words(&sidecar)?, sidecar, file })
     }
 
@@ -128,6 +135,11 @@ impl Held {
 
     /// Writes the sidecar to `path`, atomically; the caller holds the clip's lock.
     pub fn write(&self, path: &Path) -> io::Result<()> {
+        atomic::write_json(path, &self.told()?)
+    }
+
+    /// What is written of it (module doc, What a write leaves alone).
+    fn told(&self) -> io::Result<Value> {
         let mut now = words(&self.sidecar)?;
         let version = self.file.get("version").and_then(Value::as_u64).unwrap_or(0);
         let is_older = version < u64::from(SIDECAR_VERSION);
@@ -137,8 +149,19 @@ impl Held {
                 now.insert(key.clone(), own.clone());
             }
         }
-        atomic::write_json(path, &Value::Object(now))
+        Ok(Value::Object(now))
     }
+}
+
+/// The sidecar in `bytes` as this version writes it, whichever wrote it: what goes to a place says there
+/// that a version of today sent it.
+pub fn of_today(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let mut held = Held::of(bytes)?;
+    if held.sidecar.version >= SIDECAR_VERSION {
+        return Ok(bytes.to_vec());
+    }
+    held.change(|_own| {})?;
+    Ok(serde_json::to_vec_pretty(&held.told()?)?)
 }
 
 /// The fields whose shape changed with a version: a write tells them in today's.

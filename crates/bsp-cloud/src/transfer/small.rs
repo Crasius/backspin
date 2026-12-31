@@ -11,7 +11,8 @@
 //! A path says it for a moment only: while a long video goes up the user may rename the clip and give its old
 //! name to another one, or cut it. So all of them are read, or opened, in one moment in which nobody can, and
 //! only while the clip and its video are the ones that are meant ([`read_beside`]). Nothing is read by a path
-//! after that.
+//! after that. A sidecar goes in this version's words, whichever wrote the file: the version it says tells
+//! other PCs what to make of it (`crate::beside`, Which version sent a sidecar).
 //!
 //! # Under the video's name
 //! What lies beside a video whose name was given once is the clip's (`crate::target`, A name that is given
@@ -31,8 +32,9 @@ use std::path::Path;
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
-use bsp_store::library::{NotProven, while_it_stays};
+use bsp_store::library::{NotProven, of_today, while_it_stays};
 
+use super::memory::{HELD, Holding};
 use super::summing::Sum;
 use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
@@ -60,6 +62,8 @@ struct Part {
     md5: Md5,
     crc64nvme: Option<u64>,
     bytes: Vec<u8>,
+    /// Its share of the memory for files, while it lives.
+    _held: Option<Holding<'static>>,
 }
 
 /// A file beside a video as it was in the moment it was the clip's (module doc, Whose they are).
@@ -99,7 +103,7 @@ pub(super) fn read_beside(
         for &extension in wanted {
             let path = video.with_extension(extension);
             let content = match extension {
-                SIDECAR => Ok(Content::Whole(json.to_vec())),
+                SIDECAR => of_today(json).map(Content::Whole),
                 INPUT if own.input_removed => continue,
                 INPUT => File::open(path).map(Content::Open),
                 LAYOUT_EXTENSION => File::open(video).map(Content::Open),
@@ -157,7 +161,11 @@ impl Small<'_, '_> {
     fn track(&self, file: &File, place: Place<'_>, checksum: bool) -> Result<Sent, TransferError> {
         let len = file.metadata().map_err(TransferError::file(text!("file.stamp")))?.len();
         let plan = PartPlan::cut(ByteSize::from_bytes(len), self.part_size.as_bytes());
-        self.parts(&plan, place, checksum, |number| read_part(file, &plan, number, checksum))
+        self.parts(&plan, place, checksum, |number| {
+            let len = plan.part(number).map_or(0, |part| part.len);
+            let held = HELD.take(self.pace.wait, len).ok_or(TransferError::Stopped)?;
+            Ok(Part { _held: Some(held), ..read_part(file, &plan, number, checksum)? })
+        })
     }
 
     /// Uploads `bytes` in one piece; the object it became.
@@ -170,7 +178,8 @@ impl Small<'_, '_> {
         let size = ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let plan = PartPlan::cut(size, size.as_bytes());
         let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
-        let mut whole = Some(Part { number: 1, md5: Md5::of(&bytes), crc64nvme, bytes });
+        let mut whole =
+            Some(Part { number: 1, md5: Md5::of(&bytes), crc64nvme, bytes, _held: None });
         self.parts(&plan, place, checksum, |_one| whole.take().ok_or(TransferError::FileChanged))
     }
 
@@ -363,5 +372,5 @@ fn read_part(
         _ => TransferError::file(text!("file.read"))(error),
     })?;
     let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
-    Ok(Part { number, md5: Md5::of(&bytes), crc64nvme, bytes })
+    Ok(Part { number, md5: Md5::of(&bytes), crc64nvme, bytes, _held: None })
 }

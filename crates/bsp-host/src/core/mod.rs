@@ -11,6 +11,7 @@ mod asks;
 mod clients;
 mod guests;
 mod interfaces;
+mod moving;
 mod operations;
 mod outside;
 mod packages;
@@ -28,18 +29,20 @@ use std::time::Duration;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
+use backspin_contract::link::{AddonState, Agreed, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId};
 use backspin_contract::op::{Fault, Op};
-use backspin_contract::package::{Package, Permission};
+use backspin_contract::package::{Package, Permission, Rests};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_model::time::Timestamp;
+use bsp_storage::carry::{Board, Carrier, Shown};
 use bsp_storage::storage::Start;
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{Choice, Found};
 
 use crate::Secrets;
+use crate::install::Arrived;
 use crate::keep::Keep;
 use crate::library::{ClipsChanged, Librarian};
 use crate::manners::{Behave, Stance};
@@ -149,6 +152,10 @@ pub(crate) enum Event {
     },
     /// The storage of a removed add-on ended.
     StorageGone(String),
+    /// The move of clips stands like this now (`moving`).
+    Moves(Option<Box<Shown>>),
+    /// The library's thread speaks the language the user reads now.
+    Spoken,
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -170,10 +177,13 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
-    /// A package the client asked for lies in its place, or why it does not.
-    Installed {
+    /// The package at this path, which the client asked for, is ready to take its place, or why it
+    /// cannot.
+    Arrived {
         client: ClientId,
-        result: Result<Box<Found>, String>,
+        path: String,
+        agreed: Option<Agreed>,
+        result: Result<Box<Arrived>, String>,
     },
     /// Everybody who listens was told of this clip of the recorder ([`Telling`]).
     Told(ClipId),
@@ -204,11 +214,23 @@ struct Own {
     /// Its start, while it runs.
     up: Option<Up>,
     condition: Condition,
+    /// What it lacks of the others it needs, while it is on ([`Core::needs_changed`]).
+    rests: Option<Rests>,
     /// When it ended by itself.
     faults: VecDeque<Timestamp>,
 }
 
 impl Own {
+    /// Whether the user wants it and it can be used here.
+    fn is_on(&self) -> bool {
+        self.choice.is_on(&self.found) && self.found.problem.is_none()
+    }
+
+    /// Whether nothing it needs is missing either.
+    fn works(&self) -> bool {
+        self.is_on() && self.rests.is_none()
+    }
+
     /// What the user took back is refused from here on, whatever the add-on is doing.
     fn refuses_now(&self) {
         let mut gate = self.refused.write().unwrap_or_else(PoisonError::into_inner);
@@ -233,6 +255,8 @@ struct Up {
     has_clips: Arc<AtomicBool>,
     /// The clicks it has opened nothing for yet.
     openings: VecDeque<u64>,
+    /// The user did something in it, which its `State` may hold ([`Core::runs_on`]).
+    is_used: bool,
     /// When it rests, if nothing comes until then ([`Core::rest_later`]).
     rests: Option<Due>,
 }
@@ -300,6 +324,9 @@ pub(crate) struct Core {
     orders: HashMap<String, Key>,
     /// The storages of add-ons, by the add-on.
     storages: HashMap<String, storage::Kept>,
+    /// Where a move of clips between two storages finds them, and the move (`moving`).
+    board: Arc<Board>,
+    carrier: Option<Carrier>,
     /// The storages of removed add-ons that have not ended yet.
     going: HashSet<String>,
     /// The storages that were looked at for what a program before them knew.
@@ -327,8 +354,6 @@ pub(crate) struct Core {
     leaving: HashSet<(String, u64)>,
     /// The folders of removed add-ons, until nothing of them runs ([`Core::clear_away`]).
     removed: HashMap<String, PathBuf>,
-    /// Packages on their way into the user's folder.
-    installing: usize,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
     /// How the windows heard that each add-on stands, without its package ([`Core::tell`]).
@@ -363,6 +388,8 @@ impl Core {
             taken: BTreeSet::new(),
             signing: HashMap::new(),
             is_ending: Arc::default(),
+            board: Arc::default(),
+            carrier: None,
             times: Times::default(),
             leaves: None,
             clips_rest: None,
@@ -373,7 +400,6 @@ impl Core {
             behind: None,
             leaving: HashSet::new(),
             removed: HashMap::new(),
-            installing: 0,
             number: 0,
             told: BTreeMap::new(),
             untold: Untold::Nothing,
@@ -386,6 +412,7 @@ impl Core {
     pub(crate) fn run(mut self, events: &Receiver<Event>) {
         self.find_addons();
         self.start_background();
+        self.carry();
         self.leave_later();
         while !self.is_over {
             let Some(event) = self.next(events) else { continue };
@@ -509,6 +536,8 @@ impl Core {
             }
             Event::Stored { addon, start, is_up } => self.stored(&addon, start, is_up),
             Event::StorageGone(addon) => self.storage_gone(&addon),
+            Event::Moves(shown) => self.moves(shown.map(|shown| *shown)),
+            Event::Spoken => self.move_speaks(),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }
@@ -521,7 +550,9 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
-            Event::Installed { client, result } => self.installed(client, result),
+            Event::Arrived { client, path, agreed, result } => {
+                self.arrived((client, path), agreed.as_ref(), result);
+            }
             Event::Told(clip) => self.told_of(clip),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),

@@ -18,6 +18,7 @@
 //! - [`lanes`]: the connections uploads may hold at once, and with them their memory.
 //! - `memory`: what they hold of files beside that.
 //! - `file`: a video as its transfers read it.
+//! - `stored`: a video that goes up right from its copy at another target.
 //! - `summing`: the sums of its parts, read from the disk.
 //! - [`retry`]: what follows a failed call ([`Backoff`]). Every call on the target that may
 //!   pass later is tried again inside the transfer, with the back-off's waits, up to [`TRIES`]
@@ -42,8 +43,8 @@ pub mod parts;
 pub mod release;
 pub mod retry;
 mod small;
+mod stored;
 mod summing;
-mod twice;
 pub mod upload;
 
 use std::fmt;
@@ -66,6 +67,7 @@ pub use memory::{HELD, Holding, Memory};
 pub use parts::{PART_SIZE, PartPlan};
 pub use release::{Kept, release_copy, still_holds};
 pub use retry::{Backoff, Next, TRIES};
+pub use stored::{Stored, holds_video};
 pub use upload::{FileUpload, Uploaded};
 
 use crate::pace::{Pace, Progress};
@@ -85,6 +87,13 @@ pub struct Transfer<'a> {
     /// An upload the user started by hand: its calls take the next free lane ([`lanes`],
     /// First).
     pub first: bool,
+    /// Its small calls take no lane: whoever runs many transfers at once bounds those, and a lane is
+    /// for bytes alone ([`lanes`]).
+    pub asks_freely: bool,
+    /// The copy its uploads read the video from, in the place of the file (`stored`).
+    pub stored: Option<Stored<'a>>,
+    /// The copy whose bytes the video has to be, wherever it is read from (`stored`, Sums).
+    pub like: Option<&'a CloudCopy>,
 }
 
 /// Why a transfer ended without its result.
@@ -92,12 +101,16 @@ pub struct Transfer<'a> {
 pub enum TransferError {
     /// The target failed in a way a retry does not mend.
     Target(#[from] TargetError),
+    /// The same of the target the video comes from (`stored`).
+    Source(TargetError),
     /// A file on this PC could not be read or written; `what` was to be done with it.
     File { what: bsp_i18n::Kept, source: io::Error },
     /// The file changed while it was read; nothing of it stays on the target as a copy.
     FileChanged,
     /// The target holds something else than what was sent or recorded.
     WrongCopy(Mismatch),
+    /// What was read is another video than the copy it has to be of ([`Transfer::like`]).
+    OtherVideo(Mismatch),
     /// The transfer was told to stop; an upload's journal stays for the resume.
     Stopped,
 }
@@ -110,12 +123,13 @@ impl TransferError {
     /// Why, for the user.
     pub fn words(&self) -> bsp_i18n::Kept {
         match self {
-            Self::Target(error) => error.what.clone(),
+            Self::Target(error) | Self::Source(error) => error.what.clone(),
             Self::File { what, source } => {
                 kept!("call.failed", what = what, why = source.to_string())
             }
             Self::FileChanged => kept!("transfer.file_changed"),
             Self::WrongCopy(mismatch) => kept!("transfer.wrong_copy", why = mismatch.words()),
+            Self::OtherVideo(mismatch) => kept!("transfer.other_video", why = mismatch.words()),
             Self::Stopped => kept!("transfer.stopped"),
         }
     }
@@ -137,7 +151,32 @@ impl<'a> Transfer<'a> {
             part_size: ByteSize::from_bytes(PART_SIZE),
             lanes: Arc::new(Lanes::default()),
             first: false,
+            asks_freely: false,
+            stored: None,
+            like: None,
         }
+    }
+
+    /// The same transfer, whose uploads read the video right from a copy at another target
+    /// (`stored`).
+    #[must_use]
+    pub const fn reading(mut self, copy: Option<Stored<'a>>) -> Self {
+        self.stored = copy;
+        self
+    }
+
+    /// The same transfer, whose uploads make no object of another video than the one of `copy`
+    /// ([`TransferError::OtherVideo`]).
+    #[must_use]
+    pub const fn like(mut self, copy: Option<&'a CloudCopy>) -> Self {
+        self.like = copy;
+        self
+    }
+
+    /// Whether the video of `own`, read whole, is the one of `other` (`stored`, Sums); not when `other`
+    /// does not record enough to tell.
+    pub fn is_same(&self, own: Stored<'_>, other: &CloudCopy) -> Result<bool, TransferError> {
+        stored::is_same(self, own, other)
     }
 
     /// The same transfer on `lanes`, which other transfers share; `first` for an upload the
@@ -146,6 +185,13 @@ impl<'a> Transfer<'a> {
     pub fn sharing(mut self, lanes: Arc<Lanes>, first: bool) -> Self {
         self.lanes = lanes;
         self.first = first;
+        self
+    }
+
+    /// The same transfer, whose small calls take no lane.
+    #[must_use]
+    pub const fn asking_freely(mut self) -> Self {
+        self.asks_freely = true;
         self
     }
 
@@ -220,8 +266,8 @@ impl<'a> Transfer<'a> {
         }
     }
 
-    /// [`Transfer::attempt`] for a call of an upload: each try holds a lane while it runs and
-    /// gives it back before a wait ([`lanes`]).
+    /// [`Transfer::attempt`] for a small call of an upload: each try holds a lane while it runs and
+    /// gives it back before a wait ([`lanes`]), when the transfer's calls take any.
     fn attempt_on_lane<T>(
         &self,
         backoff: &mut Backoff,
@@ -229,8 +275,11 @@ impl<'a> Transfer<'a> {
         mut call: impl FnMut() -> Result<T, TargetError>,
     ) -> Result<T, TransferError> {
         self.attempt(backoff, what, || {
-            let Some(_lane) = self.lanes.take(self.pace.wait, self.first) else {
-                return Err(TargetError::stopped(what));
+            let lane = || self.lanes.take(self.pace.wait, self.first);
+            let _lane = if self.asks_freely {
+                None
+            } else {
+                Some(lane().ok_or_else(|| TargetError::stopped(what))?)
             };
             call()
         })

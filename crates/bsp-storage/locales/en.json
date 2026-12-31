@@ -14,6 +14,39 @@
   "card": {
     "queued": "Queued for {name}"
   },
+  "carry": {
+    "another_pc": "Another PC is moving clips in {name} right now. This goes on by itself when that one is done.",
+    "changed": "Its copy in {name} is another one by now.",
+    "differs": "The video here and the copy in {name} are two versions of this clip. Delete the one you do not want in the clip's menu, then try again.",
+    "folder_away": "{folder} cannot be reached. Connect it, then go on.",
+    "folder_full": "{folder} is full. Make room there, then go on.",
+    "in_a_row": "Several clips in a row did not go. {why}",
+    "left": "{why}.",
+    "left_other": "Something else lies there now, so it stays.",
+    "left_unknown": "They may belong to something else, so they stay there.",
+    "lost": "Backspin stopped working on this clip.",
+    "no_input": "Its input data in {name} could not be read, so its copy there stays. Open the clip and remove its input data, then try again.",
+    "no_picture": "Its preview picture in {name} was replaced by another one, so its copy there stays. Bring the clip back to this PC, then try again.",
+    "no_use": "The clips that are left did not go, even after several tries. {why}",
+    "no_thread": "Windows could not send it on its way: {error}.",
+    "not_copied": "It could not be copied to {folder}: {error}.",
+    "not_held": "Its video could not be opened: {error}.",
+    "not_left": "Its files could not be removed from this PC: {error}.",
+    "not_whole": "{name} does not keep all of its files, so its other copy stays. Try again.",
+    "not_stopped": "It stopped, but Backspin could not write that down, so it may go on after a restart: {error}.",
+    "not_there": "One of the two storages is switched off or still starting.",
+    "nowhere": "{name} has no checked copy, and its video is not on this PC.",
+    "one_at_a_time": "Other clips are still on their way.",
+    "other_place": "{name} leads to another place than at the start. Set up the old one again, or close this.",
+    "same_place": "{name} keeps its clips in {folder}. Choose another folder.",
+    "two_details": "Its details, such as its title, tags or overlay, were changed here and on another PC. Set them here the way you want them, then try again.",
+    "two_versions": "{from} and {to} have two versions of this clip. Delete the one you do not want in the clip's menu, then try again.",
+    "unmarked": "The clip's file could not be written: {error}.",
+    "unproven": "{name} has no checked copy of it after the upload.",
+    "unsaved": "Backspin could not write down how far it is: {error}.",
+    "went": "Its video is no longer on this PC.",
+    "y_lost": "{name} no longer has the copy that was just made there."
+  },
   "check": {
     "no_answer": "{error}.",
     "not_written": "The clip's file could not be written: {error}."
@@ -100,6 +133,7 @@
     "settling": "Waiting until the clip is no longer being changed."
   },
   "storage": {
+    "another_place": "This clip is not in the place {name} leads to now.",
     "no_place": "Say where your clips go to start.",
     "no_secret": "The key or the password is missing.",
     "testing": "Looking whether the place can be used…",

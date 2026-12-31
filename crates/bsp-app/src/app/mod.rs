@@ -186,7 +186,8 @@ impl App {
     /// Closing the window).
     fn every_pass(&mut self, ctx: &egui::Context) {
         self.take_news(ctx);
-        if ctx.input(|input| input.viewport().minimized == Some(true)) {
+        // A frame that draws the wall says it itself. Behind a game there may be none for hours.
+        if Presence::of(ctx) == Presence::Hidden || retention::game_may_run(&self.link) {
             self.library.out_of_sight(&self.background);
         }
         split::follow(self, ctx);
@@ -302,7 +303,7 @@ impl App {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable();
-            let entries = || self.moves.others(self.library.entries_here());
+            let entries = || self.library.entries_here();
             let storage = (&settings.storage, self.paths.clip_move_file());
             let library = &self.sources.library;
             let on = (ctx, &self.background);

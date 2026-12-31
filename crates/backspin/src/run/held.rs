@@ -11,7 +11,8 @@ use backspin_contract::op::FaultKind;
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
 
-use super::{components, drawing, failed, log, redraw, warn_once, with};
+use super::components::Gone;
+use super::{components, drawing, failed, log, name_here, redraw, views, warn_once, with};
 use crate::action::Handler;
 use crate::error::Error;
 use crate::services::app;
@@ -44,13 +45,20 @@ pub(super) struct Local {
     line: &'static Location<'static>,
 }
 
+/// The rows the app wants of a list, and whether the view still had the list when it was drawn last.
+pub(super) struct Rows {
+    wanted: (u32, u32),
+    is_asked: bool,
+}
+
 /// The view begins to be drawn: what it names from here on is its own.
 pub(super) fn begin_names(view: ViewId) {
     with(|own| {
         own.lives.take();
-        own.scope.take();
+        own.names.borrow_mut().begin();
         if let Some(live) = own.views.borrow_mut().get_mut(&view) {
             live.locals.values_mut().for_each(|own| own.is_asked = false);
+            live.rows.values_mut().for_each(|own| own.is_asked = false);
             components::begin_components(&mut live.instances);
         }
     });
@@ -63,13 +71,13 @@ pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<
     let gone = with(|own| {
         let mut views = own.views.borrow_mut();
         let live = views.get_mut(&view)?;
+        live.rows.retain(|_, own| own.is_asked);
         let locals = live.locals.extract_if(.., |_, own| !own.is_asked).collect::<Vec<_>>();
         Some((locals, components::not_asked(&mut live.instances)))
     });
-    // What an author keeps may do something when it goes, so nothing is borrowed here.
     if let Some((locals, instances)) = gone {
-        drop(locals);
-        components::leave(instances);
+        let locals = locals.into_iter().map(|own| Gone::Kept(Box::new(own)));
+        components::goes(instances.into_iter().chain(locals));
     }
     let Content::View(node) = content else { return };
     let lives = lives.into_iter().map(|own| {
@@ -81,11 +89,6 @@ pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<
         own.live.clone()
     });
     node.look.lives = lives.collect();
-}
-
-/// The whole name of what is called so in the scope the view stands in.
-pub(crate) fn name_here(name: &str) -> String {
-    with(|own| format!("{}{name}", own.scope.borrow()))
 }
 
 /// The value in the app that is called so in the scope the view stands in; `make` gets its whole
@@ -143,41 +146,67 @@ pub(crate) fn local<T: 'static>(
     value
 }
 
-/// Runs `make` with names of its own ([`live`], [`local`]).
-pub(crate) fn scoped<R>(id: &str, make: impl FnOnce() -> R) -> R {
-    let before = with(|own| {
-        let mut scope = own.scope.borrow_mut();
-        let before = scope.len();
-        scope.push_str(id);
-        scope.push('/');
-        before
-    });
-    let all = make();
-    with(|own| own.scope.borrow_mut().truncate(before));
-    all
+/// The first row and the count of those a list is asked for, until the app says which it wants.
+const FIRST_ROWS: (u32, u32) = (0, 40);
+
+/// Which [`list`](crate::view::list) a view is. The view that made it hears which rows the app wants of
+/// it, and makes them.
+#[derive(Clone)]
+pub(crate) struct List {
+    view: Option<ViewId>,
+    name: String,
 }
 
-/// The rows a list is asked for; the first ones until the app said.
-pub(crate) fn rows_of(key: &str) -> (u32, u32) {
-    const FIRST: (u32, u32) = (0, 40);
-    let Some(view) = drawing() else { return FIRST };
-    with(|own| own.views.borrow().get(&view)?.rows.get(key).copied()).unwrap_or(FIRST)
-}
+impl List {
+    /// The one that is called `key` where the view stands now.
+    pub(crate) fn here(key: &str) -> Self {
+        Self { view: drawing(), name: name_here(key) }
+    }
 
-/// A handler that takes the rows the app wants of the list `key`.
-pub(crate) fn rows_handler(key: String) -> Handler {
-    let view = drawing();
-    Handler::new(move |value| {
-        if let (Some(view), Value::Range { first, count }) = (view, value) {
-            with(|own| {
-                if let Some(live) = own.views.borrow_mut().get_mut(&view) {
-                    live.rows.insert(key.clone(), (first, count));
-                }
-            });
-            redraw([view]);
+    /// The first row and the count of those the app wants.
+    pub(crate) fn rows(&self) -> (u32, u32) {
+        with(|own| Some(own.views.borrow().get(&self.view?)?.rows.get(&self.name)?.wanted))
+            .unwrap_or(FIRST_ROWS)
+    }
+
+    /// Takes the rows the app wants.
+    pub(crate) fn handler(&self) -> Handler {
+        let Self { view, name } = self.clone();
+        Handler::new(move |value| {
+            if let (Some(view), Value::Range { first, count }) = (view, value) {
+                with(|own| {
+                    if let Some(live) = own.views.borrow_mut().get_mut(&view) {
+                        let rows = Rows { wanted: (first, count), is_asked: true };
+                        live.rows.insert(name.clone(), rows);
+                    }
+                });
+                redraw([view]);
+            }
+            None
+        })
+    }
+
+    /// It goes to the app. What the app wants of it is kept for as long as it does.
+    pub(crate) fn is_sent(&self) {
+        if self.view != drawing() {
+            let (_, count) = FIRST_ROWS;
+            return warn_once(
+                "list(..)",
+                &format!(
+                    "was made in a `Memo`, in a handler or in another view than the one that shows it, \
+                     so the app cannot ask for more than its first {count} rows: hand over a component \
+                     that makes the list in its `view`"
+                ),
+            );
         }
-        None
-    })
+        with(|own| {
+            let mut views = own.views.borrow_mut();
+            let live = self.view.and_then(|view| views.get_mut(&view));
+            if let Some(rows) = live.and_then(|live| live.rows.get_mut(&self.name)) {
+                rows.is_asked = true;
+            }
+        });
+    }
 }
 
 /// Says that the order `what`, which nothing waited for, did not work. A value that was not kept is
@@ -205,7 +234,11 @@ pub(crate) fn open_sheet(id: String, sheet: Rc<OpenSheet>) {
     with(|own| own.sheets.borrow_mut().insert(id, sheet));
 }
 
+/// A sheet is closed. All that stood in it ends now, however long the app still shows it.
 pub(crate) fn close_sheet(id: &str) {
     let sheet = with(|own| own.sheets.borrow_mut().remove(id));
-    drop(sheet);
+    views::close_all(id);
+    if let Some(sheet) = sheet {
+        components::retire_memos(sheet.owners.this());
+    }
 }

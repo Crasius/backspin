@@ -76,6 +76,9 @@ pub enum Question {
     /// name: what other add-ons put beside what is there, and what they have in the older places
     /// that lie in it.
     Guests(String),
+    /// Whether another add-on works here, in a version this one was made for; only for one it says it
+    /// needs or goes well with.
+    Has(String),
 }
 
 impl Question {
@@ -106,6 +109,7 @@ impl Question {
             Self::Described => Answer::Described(Box::default()),
             Self::OnWall { .. } => Answer::OnWall(Vec::new()),
             Self::Guests(_) => Answer::Guests(Vec::new()),
+            Self::Has(_) => Answer::Has(false),
         }
     }
 }
@@ -137,6 +141,7 @@ pub enum Answer {
     OnWall(Vec<Option<Clip>>),
     /// In the user's order.
     Guests(Vec<Guest>),
+    Has(bool),
     /// What this version does not know yet; nobody here asked for it.
     #[serde(other)]
     Newer,

@@ -1,21 +1,26 @@
 //! What the threads of one file's upload share (`super`, Side by side; Sums): the parts that are at
-//! the target, the journal that names them, the sums and the first failure, under one lock. So
-//! parts that finish at the same moment are recorded one after another, and the journal on the disk
-//! is always a whole one (`bsp_store::atomic`).
+//! the target, the journal that names them, the sums and the first failure, under one lock.
+//!
+//! The journal on the disk is always a whole one (`bsp_store::atomic`). It names every part, so it is as long
+//! as the file has parts, and it goes to the disk at most every [`APART`] and once more when the parts end,
+//! however they do. A program that dies sends again what arrived since.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use bsp_i18n::text;
-use bsp_model::time::Timestamp;
+use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::super::TransferError;
 use super::super::summing::Sum;
-use super::super::twice::{Going, Took, Way};
+use super::twice::{Going, Took, Way};
 use crate::journal::{self, Journal};
 use crate::target::PieceDone;
 use crate::verify::Md5;
+
+/// How far apart the journal is written while parts go (our own): a fast line has twenty and more a second.
+const APART: TimeSpan = TimeSpan::from_secs(1);
 
 /// The book of an upload (module doc).
 pub(super) struct Book<'r> {
@@ -31,6 +36,9 @@ pub(super) struct Book<'r> {
 struct Kept<'r> {
     parts: &'r mut Vec<PieceDone>,
     journal: &'r mut Journal,
+    /// When the journal was written last, and whether it has a part since.
+    written: Timestamp,
+    is_behind: bool,
     /// The part that began to go last.
     sending: u32,
     /// The parts on their way.
@@ -40,14 +48,23 @@ struct Kept<'r> {
 }
 
 impl<'r> Book<'r> {
+    /// The book of an upload whose `journal` is on the disk as it is `now`.
     pub(super) fn new(
         journal_file: &'r Path,
         parts: &'r mut Vec<PieceDone>,
         journal: &'r mut Journal,
-        ahead: usize,
+        (ahead, now): (usize, Timestamp),
     ) -> Self {
-        let (going, sums) = (Going::default(), BTreeMap::new());
-        let kept = Kept { parts, journal, sending: 0, going, sums, failure: None };
+        let kept = Kept {
+            parts,
+            journal,
+            written: now,
+            is_behind: false,
+            sending: 0,
+            going: Going::default(),
+            sums: BTreeMap::new(),
+            failure: None,
+        };
         let ahead = u32::try_from(ahead).unwrap_or(u32::MAX);
         Self { journal_file, kept: Mutex::new(kept), changed: Condvar::new(), ahead }
     }
@@ -58,16 +75,19 @@ impl<'r> Book<'r> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Records a finished part and writes the journal.
-    pub(super) fn record(&self, done: PieceDone) {
+    /// Records a part that finished `now`, and writes the journal when it is due (module doc).
+    pub(super) fn record(&self, done: PieceDone, now: Timestamp) {
         let mut kept = self.kept();
         kept.going.is_there(done.number);
         journal::place(kept.parts, done.clone());
         kept.journal.record(done);
-        if let Err(error) = kept.journal.save(self.journal_file) {
-            let error = TransferError::file(text!("file.write_journal"))(error);
-            kept.failure.get_or_insert(error);
-            self.changed.notify_all();
+        kept.is_behind = true;
+        if now.since(kept.written) >= APART {
+            kept.written = now;
+            kept.write(self.journal_file);
+            if kept.failure.is_some() {
+                self.changed.notify_all();
+            }
         }
     }
 
@@ -136,9 +156,22 @@ impl<'r> Book<'r> {
         self.kept().failure.is_some()
     }
 
-    /// The first failure, once every thread of the upload has ended.
+    /// The first failure, once every thread of the upload has ended; the journal names every part then.
     pub(super) fn ended(self) -> Result<(), TransferError> {
-        let kept = self.kept.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.into_inner().unwrap_or_else(PoisonError::into_inner);
+        if kept.is_behind {
+            kept.write(self.journal_file);
+        }
         kept.failure.map_or(Ok(()), Err)
+    }
+}
+
+impl Kept<'_> {
+    fn write(&mut self, journal_file: &Path) {
+        self.is_behind = false;
+        if let Err(error) = self.journal.save(journal_file) {
+            let error = TransferError::file(text!("file.write_journal"))(error);
+            self.failure.get_or_insert(error);
+        }
     }
 }

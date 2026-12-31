@@ -44,7 +44,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bsp_i18n::text;
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::FileIdentity;
 
 use self::board::{Board, Worker};
 use self::partial::Partial;
@@ -72,6 +74,9 @@ pub struct Downloaded {
     pub size: ByteSize,
     /// The bytes were checked against the copy (module doc, Proof).
     pub proven: bool,
+    /// Which file it became, and its time as the drive keeps it.
+    pub file: FileIdentity,
+    pub modified: WallTime,
 }
 
 /// A video on its way back.
@@ -110,8 +115,8 @@ impl Downloading<'_, '_> {
         let pieces = PartPlan::cut(copy.size, PIECE.min(self.part_size.as_bytes()));
         let partial = Partial::open(bringing, pieces, self.pace.clock.wall_now())?;
         let fetched = self.fetch(bringing, &partial, told).and_then(|proven| {
-            partial.place(copy)?;
-            Ok(Downloaded { size: copy.size, proven })
+            let (file, modified) = partial.place(copy)?;
+            Ok(Downloaded { size: copy.size, proven, file, modified })
         });
         if let Err(error) = &fetched {
             partial.ended(goes_on(error));

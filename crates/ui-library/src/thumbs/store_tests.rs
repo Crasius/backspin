@@ -92,7 +92,7 @@ fn the_missing_pictures_are_made_without_a_frame_and_a_start_with_none_missing_d
     let (ctx, wakes) = counting_wakes();
     let background = Background::new(ctx);
     for _start in 0..2 {
-        let store = ThumbStore::new(&sources);
+        let mut store = ThumbStore::new(&sources);
         store.look_for_missing();
         store.fill(true, &background.spawner());
         background.wait_idle();
@@ -171,7 +171,7 @@ fn a_clip_that_gets_no_picture_is_tried_once() {
     let clips = library(&scratch, &sources, 1..=3);
     fs::create_dir_all(picture::picture_path(&clips[0].video_path)).unwrap();
     let background = Background::new(egui::Context::default());
-    let store = ThumbStore::new(&sources);
+    let mut store = ThumbStore::new(&sources);
     for _news in 0..2 {
         store.look_for_missing();
         store.fill(true, &background.spawner());
@@ -179,6 +179,30 @@ fn a_clip_that_gets_no_picture_is_tried_once() {
     }
     assert_eq!(decodes.load(Ordering::SeqCst), 3);
     assert_eq!(clips.iter().map(is_pictured).collect::<Vec<_>>(), [false, false, true]);
+}
+
+/// Regression (review of 30 December): a clip whose video did not open once, because its drive was out,
+/// was grey until the app started anew.
+#[test]
+fn a_picture_that_failed_is_asked_for_again_after_the_next_news() {
+    let scratch = Scratch::new("store-failed");
+    let (maker, decodes) = counting(&scratch);
+    let mut store = ThumbStore::new(&sources(&scratch, maker.pictures));
+    let ctx = egui::Context::default();
+    let background = Background::new(ctx.clone());
+    let entry = scratch.clip(1, b"a clip on a drive that is out");
+    let out = entry.video_path.with_extension("out");
+    fs::rename(&entry.video_path, &out).unwrap();
+    let missing = Thumb::Failed(Unplayable::Missing);
+    assert_eq!(frame(&mut store, (&background, &ctx), &entry, true, 1), missing);
+    fs::rename(&out, &entry.video_path).unwrap();
+    assert_eq!(frame(&mut store, (&background, &ctx), &entry, true, 3), missing, "no news yet");
+    store.look_for_missing();
+    store.receive(5, 0.0);
+    assert_eq!(store.thumb(&entry, true, CARD, 5, 0.0), missing, "until the answer is there");
+    let shown = frame(&mut store, (&background, &ctx), &entry, true, 6);
+    assert!(matches!(shown, Thumb::Ready { is_blurred: false, .. }), "{shown:?}");
+    assert_eq!(decodes.load(Ordering::SeqCst), 1);
 }
 
 /// A card without a picture decodes its clip once and ends sharp (before, its stand-in and its
@@ -212,7 +236,7 @@ fn a_brought_back_clip_asks_for_its_picture_again() {
     bsp_store::atomic::write_json(&entry.sidecar_path, &entry.sidecar).unwrap();
     let video = fs::read(&entry.video_path).unwrap();
     fs::remove_file(&entry.video_path).unwrap();
-    let news = |store: &ThumbStore| {
+    let news = |store: &mut ThumbStore| {
         scan(&sources.library);
         store.look_for_missing();
         store.fill(true, &background.spawner());
@@ -221,7 +245,7 @@ fn a_brought_back_clip_asks_for_its_picture_again() {
 
     frame(&mut store, (&background, &ctx), &entry, false, 1);
     assert_eq!(store.picture_size(entry.id), Some([16, 9]), "away without a picture: the poster");
-    news(&store);
+    news(&mut store);
     assert_eq!(decodes.load(Ordering::SeqCst), 0, "no video here to make one from");
 
     // Bring back: the same entry, its video here again.
@@ -230,7 +254,7 @@ fn a_brought_back_clip_asks_for_its_picture_again() {
     assert_eq!(store.picture_size(entry.id), Some([320, 180]), "the poster replaced");
     assert_eq!(decodes.load(Ordering::SeqCst), 1);
     fs::remove_file(picture::picture_path(&entry.video_path)).unwrap();
-    news(&store);
+    news(&mut store);
     assert_eq!(decodes.load(Ordering::SeqCst), 2);
     assert!(is_pictured(&entry));
 }

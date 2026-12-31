@@ -161,6 +161,7 @@ It is encoded by the graphics card and lands in the library.
 ## A dialog
 
 ```rust
+#[component]
 struct Phone {
     clip: Clip,
     address: State<Option<String>>,
@@ -184,7 +185,7 @@ impl Sheet for Phone {}
 ```
 
 ```rust
-sheet::open("Send to your phone", Phone { clip, address: State::default() });
+sheet::open("Send to your phone", Phone::new(clip));
 ```
 
 `sheet::close()` in a handler of the sheet, or in its `run`, closes that sheet and no other, also when one opened the next.
@@ -206,6 +207,43 @@ One instance for the add-on, made at its first use. Its own methods can be handl
 
 ## Work with another add-on
 
+| You want to | Say in `setup` |
+|---|---|
+| show something in a view of the other one | `app.beside("league-of-legends/match", Self::tips)`: [its region](places.md#a-place-of-another-add-on) |
+| give it values, which it draws | `app.gives::<MatchMarks>(Self::marks)`: [its point](regions.md#values-instead-of-views) |
+| hear its news | `app.on(Self::over)`: [its event](#its-events) |
+| have it do something | nothing, you call it: [its interface](#its-interface) |
+
+Then say whom you build on. Without that nobody learns why something is missing, and `backspin check` reminds you:
+
+```rust
+app.needs("league-of-legends", "1.2", "to show your notes beside each match");
+app.goes_with("organise", "1.0", "to put a match's clips into a collection");
+```
+
+**`needs`: yours cannot work without it.** While the other one is off, not installed or too old, yours rests. Nothing of it stands in the app, its settings and data stay, and the user reads "Rests: League of Legends is off" with a button for that. It comes back by itself.
+
+**`goes_with`: yours does more with it.** The user reads "Goes well with Collections, to put a match's clips into a collection". Ask whether it is there where you use it; a view that asks is drawn again when that changes:
+
+```rust
+app::has("organise").then(|| button("Collect").on_click(Self::collect))
+```
+
+- The version is the first one that has what you use. `"1.2"` takes 1.2 and every later 1.x, and not 2.0, which may have dropped it.
+- The reason goes on after the other one's name, so begin it with "to". Translate it like every other word.
+- Two add-ons that need each other can never start. `backspin check` names such a circle; let one of them say `goes_with`.
+
+In a test everything you need is there. What you go well with comes and goes as you say:
+
+```rust
+app.has_addon("organise", "1.0");
+assert!(app.page("notes").sees("Collect"));
+app.loses_addon("organise");
+assert!(!app.page("notes").sees("Collect"));
+```
+
+### Its interface
+
 ```rust
 #[interface("backspin.tags/1")]
 pub trait Tags {
@@ -222,9 +260,13 @@ match Tags.add(clips, tags).await {
 }
 ```
 
+With `app.needs_interface::<Tags>()` in `setup` yours rests until somebody provides it, whoever that is.
+
 Change what a method takes or gives, and the interface gets a new number, `backspin.tags/2`. An add-on that was built for the old one is told so, also where the new type looks the same.
 
 When everybody who knows something shall say it, and your view shows all of it, open a [point](regions.md#values-instead-of-views).
+
+### Its events
 
 For news instead of questions, tell an event:
 
@@ -242,7 +284,7 @@ publish(MatchOver { won: true });
 The other side says `app.on(Self::over)` in `setup` and has a method for it:
 
 ```rust
-fn over(&self, own: MatchOver) {
+fn over(&self, event: MatchOver) {
 ```
 
 ## Tests

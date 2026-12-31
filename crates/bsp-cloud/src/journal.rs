@@ -36,6 +36,12 @@
 //! proves nothing there: another PC with the same clip may have put it there, and deletes it when its own
 //! clip is cut. So an upload whose last answer was lost goes there a second time, under another name.
 //!
+//! # A receipt
+//! An upload that has to be a certain copy's video names that copy ([`Journal::like`]), and says whether its
+//! own name was given once. So the journal of a finished one says that this PC made the object, and of which
+//! video ([`Journal::is_receipt`]). A move of clips deletes a copy only on such a word, so it keeps the
+//! journal until then (`bsp_storage::carry`).
+//!
 //! # What it leaves
 //! A journal never deletes an object that is whole, not even one its own upload made: another PC with
 //! the same clip may have found it there since, taken it for its copy and let its video go. So an upload
@@ -60,7 +66,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::TargetId;
+use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
@@ -101,6 +107,9 @@ pub struct Journal {
     pub file_size: u64,
     /// The file's modified time when reading began.
     pub file_modified: WallTime,
+    /// The video of another target's copy that this one has to be (module doc, A receipt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub like: Option<Recorded>,
     pub started: WallTime,
     /// The upload sends a CRC64NVME with every part and for the whole object.
     pub checksum: bool,
@@ -109,6 +118,9 @@ pub struct Journal {
     pub proof: Proof,
     /// The finished parts by rising number, each once (module doc, A set of parts).
     pub parts: Vec<PieceDone>,
+    /// The name of the object was given to this upload alone ([`crate::Target::is_once`]).
+    #[serde(default)]
+    pub is_once: bool,
     /// Which file a share said the parts became ([`crate::target::RemoteStat::version`]; module doc, Whose
     /// the object is).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -137,9 +149,11 @@ pub struct Opening {
     pub place: Option<String>,
     pub name: String,
     pub object: String,
+    pub is_once: bool,
     pub upload_id: Option<String>,
     pub part_size: u64,
     pub file: FileStamp,
+    pub like: Option<Recorded>,
     pub started: WallTime,
     pub checksum: bool,
     pub proof: Proof,
@@ -159,10 +173,12 @@ impl Journal {
             part_size: opening.part_size,
             file_size: opening.file.size.as_bytes(),
             file_modified: opening.file.modified,
+            like: opening.like,
             started: opening.started,
             checksum: opening.checksum,
             proof: opening.proof,
             parts: Vec::new(),
+            is_once: opening.is_once,
             file: None,
             stalled: 0,
             beside: BTreeMap::new(),
@@ -256,6 +272,18 @@ impl Journal {
     /// upload became.
     pub fn is_made(&self, now: &RemoteStat) -> bool {
         self.file.is_some() && self.file == now.version
+    }
+
+    /// Whether this upload made `copy` (module doc, Whose the object is).
+    pub fn is_of(&self, copy: &CloudCopy) -> bool {
+        let is_its_file = || self.file.is_some() && self.file == copy.objects.version;
+        let is_named = self.target == copy.target && self.object == copy.object;
+        is_named && (self.is_once || is_its_file())
+    }
+
+    /// Whether this upload made `copy`, and made it of the very video `like` (module doc, A receipt).
+    pub fn is_receipt(&self, copy: &CloudCopy, like: &Recorded) -> bool {
+        self.like.as_ref() == Some(like) && self.is_of(copy)
     }
 
     /// Whether part `number` is finished.

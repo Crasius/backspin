@@ -14,7 +14,7 @@ use backspin::contract::point::{Gift, Point};
 use backspin::contract::view::{Kind, Node, TextStyle};
 use backspin::contract::{Blob, CONTRACT, answer, decode, encode};
 use bsp_cloud::KeyStore;
-use bsp_host::testing::{InTest, Native};
+use bsp_host::testing::{InTest, Native, Natives};
 use bsp_host::{Compile, Host, Launch, Seams};
 use bsp_ipc::HostClient;
 use bsp_store::packages::{PACKAGE_FILE, SHIPPED_FOLDER};
@@ -126,28 +126,36 @@ fn running_but_held(start: u8) -> (Sender<()>, Running) {
         giver(ends.2, held, ends.1.clone())
     };
     let scratch = Scratch::new();
-    let programs = scratch.0.join("programs");
     let gives = || Place::Point(marks());
     let all = [
         ("league", "league", Place::Page),
         ("tips", "tips", gives()),
         ("notes", "zettel", gives()),
     ];
-    for (id, name, place) in all {
-        let folder = programs.join(SHIPPED_FOLDER).join(id);
+    let all = all.map(|(id, name, place)| Package {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        contract: CONTRACT,
+        has_code: true,
+        setup: setup(place),
+        ..Package::default()
+    });
+    let (host, pipe) = host_with(&scratch, &all, Arc::new(native));
+    let app = HostClient::connect(&pipe, |_| {}).unwrap();
+    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
+    (lets_go, Running { app, heard, closed, _host: host, _scratch: scratch })
+}
+
+/// A host with these packages, all off, that runs them by `native`, and the name of its pipe.
+pub fn host_with(scratch: &Scratch, packages: &[Package], native: Natives) -> (Host, String) {
+    let programs = scratch.0.join("programs");
+    for package in packages {
+        let folder = programs.join(SHIPPED_FOLDER).join(&package.id);
         std::fs::create_dir_all(&folder).unwrap();
-        let package = Package {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            contract: CONTRACT,
-            has_code: true,
-            setup: setup(place),
-            ..Package::default()
-        };
-        std::fs::write(folder.join(PACKAGE_FILE), serde_json::to_vec(&package).unwrap()).unwrap();
+        std::fs::write(folder.join(PACKAGE_FILE), serde_json::to_vec(package).unwrap()).unwrap();
     }
     let pipe = format!(r"\\.\pipe\{}", scratch.name());
-    let in_test = InTest { native: Some(Arc::new(native)), ..InTest::default() };
+    let in_test = InTest { native: Some(native), ..InTest::default() };
     let host = Host::start(Launch {
         paths: scratch.paths(),
         programs,
@@ -159,10 +167,7 @@ fn running_but_held(start: u8) -> (Sender<()>, Running) {
         language: &bsp_i18n::LANGUAGES[0],
         stays: true,
     });
-    let host = host.unwrap();
-    let app = HostClient::connect(&pipe, |_| {}).unwrap();
-    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
-    (lets_go, Running { app, heard, closed, _host: host, _scratch: scratch })
+    (host.unwrap(), pipe)
 }
 
 impl Running {

@@ -275,6 +275,16 @@ pub fn streak_clip(dir: &Path, id: u128) -> ClipEntry {
     board_clip_with(dir, id, None, markers)
 }
 
+/// A clip on the sample clip's video with two kills a second apart, and seven kills in a rush, three of them
+/// headshots.
+pub fn rush_clip(dir: &Path, id: u128) -> ClipEntry {
+    let rush = ["kill", "headshot", "kill", "kill", "headshot", "headshot", "kill"];
+    let markers = ["kill", "kill"].into_iter().zip([9_000, 9_900]);
+    let markers = markers.chain(rush.into_iter().zip((30_000..).step_by(500)));
+    let markers = markers.map(|(kind, at)| marker(kind, at)).collect();
+    board_clip_with(dir, id, None, markers)
+}
+
 /// [`board_clip`] with `markers` for its moments.
 fn board_clip_with(
     dir: &Path,

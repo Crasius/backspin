@@ -166,10 +166,31 @@ pub fn children(node: &Node, id: Id) -> impl DoubleEndedIterator<Item = (&Node, 
         .map(move |(index, child)| (child, child_id((node, id), child, index)))
 }
 
-/// Where the state of the child at `index` of a node hangs: on its key, or on its place. For a row
-/// of a long list that is its number in the list, which stays while other rows are made around it.
+/// Where the state of the child at `index` of a node hangs: on what it is called, or on its place. For a
+/// row of a long list that is its number in the list, which stays while other rows are made around it.
 pub fn child_id((node, id): (&Node, Id), child: &Node, index: usize) -> Id {
-    if child.key.is_empty() { id.with(list::number(node, index)) } else { id.with(&child.key) }
+    id_of(child, id, || id.with(list::number(node, index)))
+}
+
+/// The same for the tool at `index` of the node `id`.
+pub fn tool_id(id: Id, tool: &Node, index: usize) -> Id {
+    id_of(tool, id.with("tools"), || id.with(("tool", index)))
+}
+
+/// The same for a node that is all there is at `place`: a view, or what opens over another node.
+pub fn root_id(place: Id, node: &Node) -> Id {
+    id_of(node, place, || place)
+}
+
+/// The id of a node: by what it is called among those in `all`, or by the `place` it has there. It is
+/// called by its key, by the components that drew it, or by both. Wherever a node is measured, listed or
+/// drawn, its id comes from here, so with another name it is another node in all of them.
+pub fn id_of(node: &Node, all: Id, place: impl FnOnce() -> Id) -> Id {
+    match (&*node.key, &*node.drawn_by) {
+        ("", "") => place(),
+        (key, "") => all.with(key),
+        name => all.with(name),
+    }
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a view's children")]

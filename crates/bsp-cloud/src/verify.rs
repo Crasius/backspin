@@ -10,10 +10,10 @@
 //! **verified** when the target reports the file's size and that `ETag`, and, for a target whose
 //! connection test showed that it stores a full-object CRC64NVME, that checksum too ([`judge`]).
 //!
-//! A target that answers with another kind of `ETag` (server-side encryption with its own
-//! keys, a gateway) gives an **unverified** copy: recorded, shown as such, never a reason to
-//! remove anything. A size that differs, or an `ETag` of the expected kind with another value,
-//! is no copy at all ([`Verdict::Wrong`]); the upload failed.
+//! Where a target answers with another kind of `ETag` (server-side encryption with its own keys, a
+//! gateway, a share) the checksum alone decides. Without one the copy is **unverified**: recorded,
+//! shown as such, never a reason to remove anything. A size that differs, or an `ETag` of the
+//! expected kind with another value, is no copy at all ([`Verdict::Wrong`]); the upload failed.
 //!
 //! # Removal
 //! [`removal`] is the one home of the rule that lets a video leave this PC: the target proves
@@ -235,18 +235,15 @@ pub fn judge(sent: &Sent, stat: &RemoteStat) -> Verdict {
         return Verdict::Wrong(Mismatch::Size);
     }
     let reported = bare_etag(&stat.etag);
-    if let Some(etag) = &sent.etag
-        && reported != bare_etag(etag)
-    {
-        let kind = if md5_kind(&reported) {
-            Verdict::Wrong(Mismatch::Etag)
-        } else {
-            Verdict::Unverified(Doubt::OtherKindOfEtag)
-        };
-        return kind;
+    let is_other = sent.etag.as_ref().is_some_and(|etag| reported != bare_etag(etag));
+    if is_other && md5_kind(&reported) {
+        return Verdict::Wrong(Mismatch::Etag);
     }
     match (sent.crc64nvme, stat.crc64nvme) {
         (Some(sent), Some(stored)) if sent != stored => Verdict::Wrong(Mismatch::Checksum),
+        // Whatever kind of `ETag` the target has.
+        (Some(_), Some(_)) => Verdict::Verified,
+        _ if is_other => Verdict::Unverified(Doubt::OtherKindOfEtag),
         (Some(_), None) => Verdict::Unverified(Doubt::ChecksumMissing),
         // Neither an `ETag` nor a checksum to hold it against.
         (None, _) if sent.etag.is_none() => Verdict::Unverified(Doubt::ChecksumMissing),

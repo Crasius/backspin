@@ -26,7 +26,7 @@ pub(crate) mod mail;
 pub(crate) mod walls;
 pub(crate) mod window;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
@@ -43,7 +43,7 @@ use backspin_contract::message::{
     Changed, FromAddon, GameRun, Level, PORTION, Ticket, ToAddon, ViewId,
 };
 use backspin_contract::op::{Answer, Op, Question, Words};
-use backspin_contract::package::{Package, Permission};
+use backspin_contract::package::{Fit, Package, Permission};
 use backspin_contract::place::{Content, Contribution, Place, Stands, Subject};
 use backspin_contract::storage::Plays;
 use backspin_contract::view::Guest;
@@ -90,7 +90,9 @@ pub(crate) struct Shared {
     /// What the wall shows, as the app said it last.
     pub(crate) wall: RwLock<Arc<Wall>>,
     pub(crate) guests: RwLock<Arc<Guests>>,
-    pub(crate) language: RwLock<String>,
+    /// The version of each add-on that works, by its id.
+    pub(crate) working: RwLock<BTreeMap<String, String>>,
+    pub(crate) language: Arc<RwLock<String>>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
     pub(crate) pictures: Pictures,
@@ -149,7 +151,8 @@ pub(crate) fn plays(
 pub(crate) struct Run {
     pub(crate) package: Arc<Package>,
     pub(crate) folder: PathBuf,
-    pub(crate) is_ours: bool,
+    /// Whether its package lies beside the programs (`bsp_store::packages`).
+    pub(crate) is_shipped: bool,
     pub(crate) code: Arc<Kept>,
     pub(crate) keep: Arc<Keep>,
     pub(crate) refused: Arc<RwLock<Vec<Permission>>>,
@@ -253,6 +256,7 @@ impl Run {
                 Answer::Plays(plays(&self.shared.paths, clip.as_deref(), own))
             }
             Question::Guests(region) => Answer::Guests(self.guests(&region)),
+            Question::Has(id) => Answer::Has(self.has(&id)),
             Question::AboutInput(clip) => {
                 Answer::AboutInput(self.inputs.about(&self.shared.library, clip).map(Box::new))
             }
@@ -273,6 +277,14 @@ impl Run {
             || self.package.setup.contributions.iter().any(is_instead);
         let all = self.shared.guests.read().unwrap_or_else(PoisonError::into_inner);
         all.get(region).filter(|_| is_its).cloned().unwrap_or_default()
+    }
+
+    /// Whether the add-on `id` works in a version this one was made for. Any that it does not name is
+    /// not its business.
+    fn has(&self, id: &str) -> bool {
+        let working = self.shared.working.read().unwrap_or_else(PoisonError::into_inner);
+        let (other, version) = (self.package.setup.other(id), working.get(id));
+        other.zip(version).is_some_and(|(other, version)| other.fits(version) == Fit::Yes)
     }
 
     /// Whether the package asked for what a question needs and the user lets it.

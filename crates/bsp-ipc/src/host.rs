@@ -118,7 +118,8 @@ mod tests {
         for view in 0..COUNT {
             let content = Blob(vec![7; 100_000]);
             server.send(to, &FromHost::Shown { view: ViewId(view), revision: 1, content }).unwrap();
-            client.send(&ToHost::Install { path: "x".repeat(100_000) }).unwrap();
+            let (path, agreed) = ("x".repeat(100_000), None);
+            client.send(&ToHost::Install { path, agreed }).unwrap();
         }
 
         for view in 0..COUNT {

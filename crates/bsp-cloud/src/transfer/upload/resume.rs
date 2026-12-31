@@ -9,6 +9,7 @@ use bsp_model::units::ByteSize;
 
 use super::super::{Backoff, PartPlan, TransferError};
 use super::{FileUpload, Run, Uploaded, Uploading, object_plan};
+use crate::CloudCopy;
 use crate::journal::{Journal, MAX_STALLED};
 use crate::target::{ErrorClass, Problem, Proof, RemoteRef, Resume, Session, there};
 use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
@@ -49,15 +50,7 @@ impl Resuming<'_, '_, '_> {
             journal.say_left();
             return Ok(None);
         }
-        let now = self.pace.clock.wall_now();
-        let plan = PartPlan::with_part_size(stamp.size, journal.part_size)
-            .filter(|_| journal.describes(upload.target, upload.name, stamp, now))
-            .filter(|_| journal.checksum == upload.checksum)
-            // Its parts carry the sums of that proof.
-            .filter(|plan| journal.proof == self.proof_of(plan))
-            // An earlier build began it under a name that others may have by now.
-            .filter(|_| self.target.may_go_on(&journal.object));
-        let Some(plan) = plan else {
+        let Some(plan) = self.plan_of(upload, stamp, &journal) else {
             self.end(upload, &session_of(&journal), "its file or its journal changed", backoff)?;
             journal.say_left();
             return Ok(None);
@@ -94,7 +87,7 @@ impl Resuming<'_, '_, '_> {
             return Ok(None);
         }
         let kept = u32::try_from(journal.parts.len()).unwrap_or(u32::MAX);
-        let proof = self.proof_of(&plan);
+        let proof = journal.proof;
         let is_summed = session.checksum || proof == Proof::Checksum;
         if is_summed && journal.parts.iter().any(|part| part.crc64nvme.is_none()) {
             self.end(upload, &session, "its journal lacks a part's checksum", backoff)?;
@@ -108,6 +101,24 @@ impl Resuming<'_, '_, '_> {
         let parts = journal.parts.clone();
         let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true };
         Ok(Some(Start::Run(Box::new(run))))
+    }
+
+    /// The parts of the journal's upload, when it is still the one of `upload`.
+    fn plan_of(
+        &self,
+        upload: &FileUpload<'_>,
+        stamp: FileStamp,
+        journal: &Journal,
+    ) -> Option<PartPlan> {
+        let now = self.pace.clock.wall_now();
+        PartPlan::with_part_size(stamp.size, journal.part_size)
+            .filter(|_| journal.describes(upload.target, upload.name, stamp, now))
+            .filter(|_| journal.checksum == upload.checksum)
+            .filter(|_| journal.like == self.like.map(CloudCopy::video))
+            // Its parts carry the sums of that proof.
+            .filter(|plan| journal.proof == self.proof_of(plan))
+            // An earlier build began it under a name that others may have by now.
+            .filter(|_| self.target.may_go_on(&journal.object))
     }
 
     /// Ends `session`, the unfinished upload of an earlier try that does not go on because of `why`. One of

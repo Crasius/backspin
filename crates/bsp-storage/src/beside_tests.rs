@@ -11,6 +11,7 @@ use bsp_cloud::target::fake::{Call, FakeTarget, marked};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::verify::{Crc64Nvme, Md5};
 use bsp_cloud::wait::Timing;
+use bsp_media::test_support::TempDir;
 use bsp_model::time::{ManualClock, Timestamp};
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
@@ -23,13 +24,14 @@ const VIDEO: &str = "old folder/Test/clip.mp4";
 
 /// A clip whose video is only at the place, in a folder of its own, and the place in memory.
 struct Shelf {
-    dir: PathBuf,
     library: Arc<Catalogue>,
     entry: ClipEntry,
     place: FakeTarget,
     clock: ManualClock,
     addon: AddonId,
     target: TargetId,
+    /// The last to go: the library has files open in it.
+    dir: TempDir,
 }
 
 impl Shelf {
@@ -38,9 +40,9 @@ impl Shelf {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         bsp_model::scratch::declare();
         let of_run = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let dir = std::env::temp_dir().join(format!("bsp-kit-{name}-{}-{}", of_run.0, of_run.1));
-        let library =
-            Catalogue::of(&AppPaths::new(dir.join("config"), dir.join("local"), dir.clone()));
+        let dir = TempDir::new(&format!("shelf-{name}-{}", of_run.1));
+        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.path().to_owned());
+        let library = Catalogue::of(&paths);
         let video = dir.join("Test").join("clip.mp4");
         fs::create_dir_all(dir.join("Test")).unwrap();
         fs::write(&video, b"video").unwrap();
@@ -81,7 +83,7 @@ impl Shelf {
         if !beside.is_empty() {
             place.go_by_id();
         }
-        Self { dir, library, entry, place, clock, addon, target }
+        Self { library, entry, place, clock, addon, target, dir }
     }
 
     /// Its video has a name that was given once.
@@ -162,13 +164,6 @@ impl Shelf {
             stays_in_use,
         };
         send(&sender, &self.entry.video_path)
-    }
-}
-
-impl Drop for Shelf {
-    fn drop(&mut self) {
-        // What stays lies in the temp folder.
-        let _left_behind = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -485,7 +480,7 @@ fn a_removed_input_track_goes_from_the_place_and_never_comes_back() {
         let entry = input::remove_input(&shelf.library, &shelf.entry).unwrap();
         assert!(shelf.is_behind());
         bring(&shelf.place, &shelf.copy(), &entry).unwrap();
-        put(&shelf.entry, INPUT, b"track");
+        put(&shelf.entry, INPUT, b"track").unwrap();
         let track = input::input_path(&entry.video_path);
         assert!(!track.exists(), "though it still lies there");
 
@@ -522,6 +517,31 @@ fn a_removed_input_track_goes_from_a_share() {
     assert!(!input::input_path(&entry.video_path).exists() && there.exists());
     shelf.send_to(&share, &|_| false).unwrap();
     assert!(!there.exists() && there.with_extension("json").exists() && !shelf.is_behind());
+}
+
+/// Regression: a file that went again to a share with the same bytes, because somebody had deleted it there,
+/// was deleted right after as the one it took the place of.
+#[test]
+fn a_file_that_a_share_lost_goes_again_and_stays() {
+    let shelf = Shelf::new("again-share", &[]);
+    let folder = shelf.dir.join("share");
+    fs::create_dir_all(&folder).unwrap();
+    let share = ShareTarget::new(&folder.to_string_lossy(), None).unwrap();
+    for extension in [PICTURE, INPUT] {
+        shelf.write(extension, extension.as_bytes());
+    }
+    shelf.send_to(&share, &|_| false).unwrap();
+    let before = shelf.copy();
+    for extension in [PICTURE, INPUT] {
+        let there = folder.join(VIDEO).with_extension(extension);
+        fs::remove_file(&there).unwrap();
+        shelf.record(|copy| {
+            copy.sent.remove(extension);
+        });
+        shelf.send_to(&share, &|_| false).unwrap();
+        assert_eq!(fs::read(&there).unwrap(), extension.as_bytes());
+        assert_ne!(shelf.copy().stored(extension), before.stored(extension), "it is another file");
+    }
 }
 
 /// Regression: another program's track in the place of the clip's was told from it once, and the record that

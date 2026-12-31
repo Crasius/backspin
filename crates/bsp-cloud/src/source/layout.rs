@@ -41,8 +41,13 @@ pub fn identity_of(copy: &CloudCopy) -> Option<SourceIdentity> {
 /// The bytes of the layout object for the verified `copy` of the file `video` (module doc, The uploader's
 /// half).
 pub fn layout_to_store(video: &FileSource, copy: &CloudCopy) -> Result<Vec<u8>, MediaError> {
+    layout_from(Layout::walk(video)?, copy)
+}
+
+/// The same from the `layout` of another copy of that video ([`fetch_layout`]).
+pub fn layout_from(layout: Layout, copy: &CloudCopy) -> Result<Vec<u8>, MediaError> {
     let identity = identity_of(copy).ok_or(MediaError::TooLarge("layout identity"))?;
-    Layout::walk(video)?.bound_to(identity).encode()
+    layout.bound_to(identity).encode()
 }
 
 /// The stored layout of `copy`, when there is one of this copy (module doc, The app's half).

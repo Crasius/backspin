@@ -36,6 +36,7 @@
 
 mod about_shots;
 mod addon_sheet_walkthrough;
+mod addons_shots;
 mod addons_walkthrough;
 mod areas_walkthrough;
 mod audit_walkthrough;
@@ -63,6 +64,7 @@ mod moving_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
 mod organised;
+mod others_walkthrough;
 mod overlay_circle;
 mod overlay_walkthrough;
 mod pictures_walkthrough;

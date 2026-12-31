@@ -442,3 +442,157 @@ fn who_is_left_hears_it_once_and_with_the_last_view() {
     assert_eq!(left(&mut app), 1, "once for both views of it");
     assert!(app.place(&Place::Quick, Subject::None).sees("Open it"), "it starts anew");
 }
+
+/// Regression: a page that was opened again and again left a reader behind each time, and all of them
+/// were gone through with the next change.
+#[test]
+fn a_view_that_is_gone_reads_nothing() {
+    begin();
+    for view in 1..=3 {
+        show(ViewId(view));
+        assert_eq!(run::readers(), (1, 2), "one view, which read two values");
+        run::handle(ToAddon::Hide(ViewId(view)));
+    }
+    assert_eq!(run::readers(), (0, 0));
+}
+
+/// Regression: a change went through what every view and memo had read, once for each of its readers.
+/// Now they stand beside what they read, and have to go from there too.
+#[test]
+fn a_change_reaches_every_memo_that_read_the_value_and_none_that_is_gone() {
+    #[component]
+    struct Score {
+        tick: Binding<u32>,
+        twice: Memo<u32>,
+    }
+    impl Component for Score {
+        fn view(&self) -> View {
+            text(self.twice.get(|| self.tick.get() * 2).to_string())
+        }
+    }
+    struct Scores {
+        count: State<u32>,
+        tick: State<u32>,
+    }
+    impl Default for Scores {
+        fn default() -> Self {
+            Self { count: State::new(50), tick: State::new(1) }
+        }
+    }
+    impl Addon for Scores {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("count", "Count", |own: &Self| {
+                column((0..own.count.get()).map(|id| Score::new(&own.tick).id(id)))
+            });
+        }
+    }
+    program::begin::<Scores>("scores", std::rc::Rc::new(|question| question.unanswered()));
+    let words = |answers: &[FromAddon]| shown(answers).pop().map(|(_, words)| words);
+    assert_eq!(words(&show(VIEW)), Some(vec!["2".to_owned(); 50]));
+    // The view reads the count and each memo, and each memo reads the tick.
+    assert_eq!(run::readers(), (51, 52));
+    inject::<Scores>().tick.set(4);
+    assert_eq!(words(&run::go_on()), Some(vec!["8".to_owned(); 50]));
+    assert_eq!(run::readers(), (51, 52));
+    inject::<Scores>().count.set(3);
+    assert_eq!(words(&run::go_on()), Some(vec!["8".to_owned(); 3]));
+    assert_eq!(run::readers(), (4, 5));
+}
+
+/// Regression: the rows that were asked of a list stayed in the view when the list was gone, for each
+/// search the user ever made.
+#[test]
+fn the_rows_of_a_list_that_is_gone_are_forgotten() {
+    #[component]
+    struct Results;
+    impl Component for Results {
+        fn view(&self) -> View {
+            list(300, 20.0, |at| text(at.to_string()))
+        }
+    }
+    #[derive(Default)]
+    struct Search {
+        words: State<u32>,
+    }
+    impl Addon for Search {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("count", "Count", |own: &Self| {
+                column(Results::new().id(own.words.get())).into_view()
+            });
+        }
+    }
+    program::begin::<Search>("search", std::rc::Rc::new(|question| question.unanswered()));
+    let mut answers = show(VIEW);
+    for search in 1..=3 {
+        let [(revision, words)] = &shown(&answers)[..] else { panic!("{answers:?}") };
+        assert_eq!(words[0], "0", "a new list begins at its first row");
+        let value = Value::Range { first: 100, count: 40 };
+        let act = ToAddon::Act { view: VIEW, revision: *revision, action: 0, value };
+        assert_eq!(shown(&run::handle(act))[0].1[0], "100");
+        assert_eq!(run::ranges(), 1);
+        inject::<Search>().words.set(search);
+        answers = run::go_on();
+    }
+    assert_eq!(run::ranges(), 0);
+}
+
+/// Regression: a list that was made and left out of the view kept its rows, although the app had
+/// forgotten it.
+#[test]
+fn the_rows_of_a_list_that_is_not_sent_are_forgotten() {
+    #[derive(Default)]
+    struct Scores {
+        is_hidden: State<bool>,
+    }
+    impl Addon for Scores {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("count", "Count", |own: &Self| {
+                let scores = list(300, 20.0, |at| text(at.to_string()));
+                column((!own.is_hidden.get()).then_some(scores))
+            });
+        }
+    }
+    program::begin::<Scores>("scores", std::rc::Rc::new(|question| question.unanswered()));
+    let [(revision, _)] = shown(&show(VIEW))[..] else { panic!("nothing is shown") };
+    let value = Value::Range { first: 100, count: 40 };
+    run::handle(ToAddon::Act { view: VIEW, revision, action: 0, value });
+    assert_eq!(run::ranges(), 1);
+    inject::<Scores>().is_hidden.set(true);
+    run::go_on();
+    assert_eq!(run::ranges(), 0);
+}
+
+/// Regression: a component that was handed on had the whole name of where it was made put behind that of
+/// where it was shown. In each other that doubled the name every time, up to megabytes.
+#[test]
+fn a_name_grows_with_the_components_around_it_and_no_faster() {
+    #[component]
+    struct Frame {
+        content: View,
+    }
+    impl Component for Frame {
+        fn view(&self) -> View {
+            column(&self.content)
+        }
+    }
+    #[component]
+    struct Level {
+        levels_below: u32,
+    }
+    impl Component for Level {
+        fn view(&self) -> View {
+            match self.levels_below.checked_sub(1) {
+                Some(below) => Frame::new(Self::new(below)).into_view(),
+                None => text("End"),
+            }
+        }
+    }
+    let longest = |levels: u32| {
+        let mut longest = 0;
+        let mut shown = TestApp::component(Level::new(levels));
+        shown.outside(|app| longest = app.addon(|_| run::longest_name()));
+        longest
+    };
+    let [few, many] = [6, 12].map(longest);
+    assert!(few < many && many < 3 * few, "{few} for 6 levels and {many} for 12");
+}

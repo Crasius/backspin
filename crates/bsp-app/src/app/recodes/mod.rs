@@ -144,19 +144,6 @@ impl Recodes {
         Self { asking: None, batch: None, tell, told, runs, count: 0, quiet: Vec::new() }
     }
 
-    /// Whether the batch works on `clip` now, its upload included.
-    pub fn works_on(&self, clip: ClipId) -> bool {
-        let Some(batch) = self.batch.as_ref().filter(|batch| batch.ended.is_none()) else {
-            return false;
-        };
-        let at = match &batch.step {
-            Step::Idle => None,
-            Step::Fetching { at, .. } | Step::Encoding { at, .. } => Some(*at),
-        };
-        at.and_then(|at| batch.clips.get(at)).is_some_and(|item| item.clip == clip)
-            || batch.uploads.iter().any(|upload| upload.clip == clip)
-    }
-
     /// Whether a clip is being encoded now.
     fn encodes(&self) -> bool {
         self.batch.as_ref().is_some_and(|batch| matches!(batch.step, Step::Encoding { .. }))

@@ -40,7 +40,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
-    ("bsp-integration", &["bsp-model"], &[]),
+    ("bsp-integration", &["backspin-contract", "bsp-model"], &[]),
     // What several add-ons put into one place, merged by their groups: for the app and the tray.
     ("bsp-groups", &["backspin-contract"], &[]),
     // The add-ons' side: the macros and the SDK. An add-on knows `backspin` and nothing else here,

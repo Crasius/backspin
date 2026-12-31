@@ -12,7 +12,7 @@
 
 use backspin_contract::view::{Button, Gesture, Hand, Kind, Node, On, Value};
 use bsp_view::state::Draft;
-use bsp_view::{Id, children};
+use bsp_view::{Id, children, tool_id};
 use egui::accesskit::Role;
 use egui::{
     Align2, Color32, CursorIcon, Key, Modifiers, Rect, Response, ScrollArea, Sense, Stroke,
@@ -184,7 +184,7 @@ struct Found {
 fn tools_high<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id, width: f32) -> f32 {
     let mut height = 0.0;
     for (at, tool) in node.tools.iter().enumerate().filter(|(_, tool)| !tool.kind.is_nothing()) {
-        height += d.high(ui, tool, id.with(("tool", at)), width) + GAP;
+        height += d.high(ui, tool, tool_id(id, tool, at), width) + GAP;
     }
     height
 }
@@ -252,7 +252,7 @@ pub(crate) fn finder<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id
     found.marked = found.marked.min(picked.len().saturating_sub(1));
     let mut top = place.bottom() + GAP;
     for (at, tool) in node.tools.iter().enumerate().filter(|(_, tool)| !tool.kind.is_nothing()) {
-        let own = id.with(("tool", at));
+        let own = tool_id(id, tool, at);
         let high = d.high(ui, tool, own, rect.width());
         let place = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), high));
         d.stage.is_plain = true;

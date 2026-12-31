@@ -8,6 +8,12 @@
 //! under another one, and what went before stays there (`crate::journal`, What it leaves). It returns
 //! the [`CloudCopy`] of the video, with what the target has of the files beside it.
 //!
+//! Where the target names its objects, each file names the video it belongs to (`crate::beside`,
+//! Labels): clips that go up side by side may have the same name.
+//!
+//! A clip whose video is not on this PC goes up from a copy of it at another target
+//! ([`Transfer::reading`]); what lies beside the video goes from here as always.
+//!
 //! A long recording that went up verified gets its layout object right after the video
 //! (`crate::source::layout`), so the app opens it from the cloud without reading a fragment.
 //! The layout is a help and not part of the copy: a video it cannot be made from goes up
@@ -23,16 +29,17 @@ use std::fs::File;
 use std::path::Path;
 
 use bsp_i18n::text;
-use bsp_media::FileSource;
+use bsp_media::{FileSource, MediaError};
 use bsp_model::ids::ClipId;
 
 use super::later::{Beside, label_beside};
 use super::small::{Content, Place, Sent, Small, read_beside};
+use super::stored::Stored;
 use super::upload::{FileUpload, Uploading};
 use super::{Transfer, TransferError};
 use crate::beside::{INPUT, PICTURE, SIDECAR};
 use crate::journal::{self, Journal};
-use crate::source::{LAYOUT_EXTENSION, layout_to_store};
+use crate::source::{LAYOUT_EXTENSION, fetch_layout, layout_from, layout_to_store};
 use crate::target::{Problem, TargetError};
 use crate::verify::{FileStamp, Verdict};
 use crate::{CloudCopy, Objects, TargetId};
@@ -45,7 +52,8 @@ const NAMES: u32 = 3;
 pub struct ClipUpload<'a> {
     pub clip: ClipId,
     pub target: &'a TargetId,
-    /// Its video; the picture, the input track and the sidecar lie beside it.
+    /// The video, or where it was before it left this PC; the picture, the input track and the sidecar lie
+    /// beside it (module doc).
     pub video: &'a Path,
     /// A long recording: its layout object goes up beside a verified video (module doc).
     pub recording: bool,
@@ -88,7 +96,8 @@ impl UploadingClip<'_, '_> {
             path: clip.video,
             name: &object_name(clip.video)?,
             journal: clip.journal,
-            checksum: clip.checksum,
+            // A copy's bytes go before their sum is known.
+            checksum: clip.checksum && self.stored.is_none(),
         })?;
         let mut copy = CloudCopy {
             target: clip.target.clone(),
@@ -104,11 +113,11 @@ impl UploadingClip<'_, '_> {
             verified: uploaded.verdict == Verdict::Verified,
             left: Vec::new(),
         };
-        // What an earlier try stored beside the video is not stored again.
         if let Some(journal) = Journal::load(clip.journal) {
             (copy.beside, copy.sent) = (journal.beside, journal.sent);
             copy.objects.beside = journal.objects;
         }
+        self.keeps_what_is_there(&mut copy)?;
         let ended = self.beside(clip, &mut copy);
         if let Err(TransferError::Target(error)) = &ended
             && error.is(Problem::Taken)
@@ -116,6 +125,21 @@ impl UploadingClip<'_, '_> {
             forget(clip);
         }
         ended.map(|()| copy)
+    }
+
+    /// What an earlier try stored beside the video of `copy`, by its journal, is not stored again where it is
+    /// still there; what is not is no part of the copy.
+    fn keeps_what_is_there(&self, copy: &mut CloudCopy) -> Result<(), TransferError> {
+        for extension in [LAYOUT_EXTENSION, PICTURE, INPUT, SIDECAR] {
+            let Some(own) = copy.stored(extension) else { continue };
+            let held = self.attempt_on_lane(&mut self.backoff(), text!("call.ask"), || {
+                self.target.hold(&own)
+            })?;
+            if held.is_none() {
+                copy.drops(extension);
+            }
+        }
+        Ok(())
     }
 
     /// Sends what lies beside the video of `copy` and records it there.
@@ -128,14 +152,22 @@ impl UploadingClip<'_, '_> {
         };
         let mut wanted = vec![LAYOUT_EXTENSION, PICTURE, INPUT, SIDECAR];
         wanted.retain(|extension| goes(extension) && copy.stored(extension).is_none());
+        if let Some(from) = &self.stored
+            && let Some(at) = wanted.iter().position(|own| *own == LAYOUT_EXTENSION)
+        {
+            wanted.remove(at);
+            if let Some(layout) = self.layout_there(clip, copy, from)? {
+                self.note(clip, copy, (LAYOUT_EXTENSION, layout));
+            }
+        }
         let of_the_video = |now: Option<FileStamp>| {
-            now.is_some_and(|now| copy.matches_video(now.size, now.modified))
+            now.map_or(self.stored.is_some(), |now| copy.matches_video(now.size, now.modified))
         };
         for (extension, content) in read_beside(clip.clip, clip.video, of_the_video, &wanted)? {
             let file = (extension, &content);
             let sent = match &content {
                 Content::Open(video) if extension == LAYOUT_EXTENSION => {
-                    self.upload_layout(clip, copy, video)?
+                    self.layout_here(clip, copy, video)?
                 }
                 _ if self.target.names_objects() => {
                     let label = label_beside(clip.video, copy, extension)?;
@@ -153,10 +185,8 @@ impl UploadingClip<'_, '_> {
         Ok(())
     }
 
-    /// Stores the layout object of a recording's verified `copy`, made from its `video` (module doc). A
-    /// video no layout can be made from goes without one; a failure of the target is the
-    /// clip's, as for the picture and the sidecar.
-    fn upload_layout(
+    /// Stores the layout object of a recording's verified `copy`, made from its `video` here.
+    fn layout_here(
         &self,
         clip: &ClipUpload<'_>,
         copy: &CloudCopy,
@@ -164,7 +194,36 @@ impl UploadingClip<'_, '_> {
     ) -> Result<Option<Sent>, TransferError> {
         let video = video.try_clone().map_err(TransferError::file(text!("file.open")))?;
         let layout = FileSource::of(video, clip.video);
-        let bytes = match layout.and_then(|video| layout_to_store(&video, copy)) {
+        let made = layout.and_then(|video| layout_to_store(&video, copy));
+        self.upload_layout((clip, copy), made)
+    }
+
+    /// The same made from that of the copy the video came `from`; `None` when that one has none.
+    fn layout_there(
+        &self,
+        clip: &ClipUpload<'_>,
+        copy: &CloudCopy,
+        from: &Stored<'_>,
+    ) -> Result<Option<Sent>, TransferError> {
+        let asked = self.attempt_on_lane(&mut self.backoff(), text!("call.read"), || {
+            fetch_layout(from.at, from.copy)
+        });
+        let layout = match asked {
+            Err(TransferError::Target(error)) => Err(TransferError::Source(error)),
+            asked => asked,
+        };
+        let Some(layout) = layout? else { return Ok(None) };
+        self.upload_layout((clip, copy), layout_from(layout, copy))
+    }
+
+    /// Stores the layout object `made` for `copy` (module doc). A video no layout can be made from goes
+    /// without one; a failure of the target is the clip's, as for the picture and the sidecar.
+    fn upload_layout(
+        &self,
+        (clip, copy): (&ClipUpload<'_>, &CloudCopy),
+        made: Result<Vec<u8>, MediaError>,
+    ) -> Result<Option<Sent>, TransferError> {
+        let bytes = match made {
             Ok(bytes) => bytes,
             Err(error) => {
                 tracing::warn!("cloud: no layout object for clip {}: {error}", clip.clip);

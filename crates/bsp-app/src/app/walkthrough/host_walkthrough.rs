@@ -93,6 +93,8 @@ fn an_add_ons_page_stands_beside_the_clips_until_it_is_switched_off() {
 
     stage.open(Page::Addons);
     switch(&mut stage, "Matches");
+    // Others need it, and the question says so.
+    click(&mut stage, Role::Button, "Switch off");
     let told = host.take_told();
     let off = ToHost::Switch { addon: "matches".to_owned(), is_on: false };
     assert!(told.contains(&off), "{told:?}");

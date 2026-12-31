@@ -3,14 +3,33 @@
 A view is a method that returns what is there right now. Backspin calls it again when something it read has changed, and draws the result with its own widgets.
 
 ```rust
-fn page(&self) -> View {
-    let own = self.matches.get();
-    column((
-        row((title("Matches"), spacer(), button("Reload").quiet().on_click(Self::reload))),
-        own.iter().map(|own| self.line(own)).collect::<Vec<_>>(),
-    ))
+impl Component for Matches {
+    fn view(&self) -> View {
+        let matches = self.matches.get();
+        column((
+            row((title("Matches"), spacer(), button("Reload").quiet().on_click(Self::reload))),
+            matches.iter().map(|this_match| self.line(this_match)).collect::<Vec<_>>(),
+        ))
+    }
 }
 ```
+
+The struct has what the page remembers, and `setup` says where it stands:
+
+```rust
+#[component]
+struct Matches {
+    matches: State<Vec<Match>>,
+    search: State<String>,
+    only_wins: State<bool>,
+}
+```
+
+```rust
+app.page("matches", "Matches", Matches::new);
+```
+
+A page that remembers nothing, or shows only what the add-on holds, can be a method of the add-on: `app.page("week", "This week", Self::page)`.
 
 ## Building blocks
 
@@ -29,8 +48,8 @@ fn page(&self) -> View {
 Children are a tuple, an array, a `Vec` or an `Option`. An `Option` that is `None` is simply not there:
 
 ```rust
-fn line(&self, own: &Match) -> View {
-    column((title(&own.champion), own.note.as_ref().map(|note| text(note))))
+fn line(&self, this_match: &Match) -> View {
+    column((title(&this_match.champion), this_match.note.as_ref().map(|note| text(note))))
 }
 ```
 
@@ -41,20 +60,20 @@ What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(T
 | Type | Lives | For |
 |---|---|---|
 | `State<T>` | while the user looks at the add-on, or it works | what is typed, picked, just loaded |
-| `State<T>` in a [component](design.md#components) | while the component is shown | what one row or one card remembers |
+| `State<T>` in a [component](components.md) | while the component is shown | what one row or one card remembers |
 | `Saved<T>` | for good | one value of the add-on |
 | `SavedMap<T>` | for good | values by a key; a change draws only the views that read that key |
 | A `#[fact]` struct | with the clip | what the add-on knows about a clip; it moves with the clip |
 
-A component in a view forgets with the view, a page that is a component with the add-on, a `Saved` never. So what is half typed is still there when the user comes back to a page: `app.page("calendar", "Calendar", Calendar::new)`.
+What is half typed on a [page of its own](components.md#a-page-of-its-own) is still there when the user comes back to it. [Who forgets when](components.md#who-forgets-when) stands in one table.
 
 All of them change through `&self`: `self.goal.set(..)`, `self.goal.update(|goal| goal.clips += 1)`. A `SavedMap` takes the key first: `self.notes.set(&id, note)`, `self.notes.update(&id, |note| note.stars += 1)`, `self.notes.get(&id)`.
 
 While a handler waits at an `await`, others run. So never read a value, wait and write it back: `update` changes it as it is now, and `try_update` leaves it alone when the change is refused.
 
-When no view of it is open, nothing it started goes on and no game of its own runs, an add-on rests about 12 seconds later: it takes no memory until it is needed again, and begins with a fresh `State`. Who closes its page and opens it again at once still finds the old one, so try it with `app.started_again()` in a test. Whatever should be there tomorrow is a `Saved`.
+When no view of it is open, nothing it started goes on and no game of its own runs, an add-on rests about 12 seconds later: it takes no memory until it is needed again, and begins with a fresh `State`. Once the user did something in it, it stays for as long as a window of Backspin is open, so what they typed an hour ago is still there. What an add-on changes by itself does not keep it. Try a new start with `app.started_again()` in a test. Whatever should be there tomorrow is a `Saved`.
 
-A view only reads. What it finds missing it does not fetch itself: a handler, an event or `Sheet::run` does. `backspin pack` and `backspin dev` show every place once and name the view that breaks this.
+A view only reads. What it finds missing it does not fetch itself: a handler, an event or the `run` of a component does. `backspin pack` and `backspin dev` show every place once and name the view that breaks this.
 
 `app::now()` is a snapshot: time alone draws nothing again. A view that says "three minutes ago" says it until something else it read changes.
 
@@ -91,8 +110,8 @@ A field writes into its `State` by itself, and every view that reads it follows.
 
 ```rust
 button("Reload").on_click(Self::reload),
-button("Open").on_click(Self::open.with(own.id)),
-item(&own.champion, ()).on_rename(Self::rename.with(own.id)),
+button("Open").on_click(Self::open.with(this_match.id)),
+item(&this_match.champion, ()).on_rename(Self::rename.with(this_match.id)),
 ```
 
 The methods get what stands in the brackets, and behind it what the user did: `fn reload(&self)`, `fn open(&self, id: Id)`, `fn rename(&self, id: Id, name: String)`.
@@ -101,4 +120,16 @@ A handler may be `async`, may return `Result`, and may leave out what it does no
 
 ## Long lists
 
-`list(count, height, |at| ..)` asks only for the rows that are on the screen, so a thousand matches cost what twenty do.
+`list(count, height, |at| ..)` asks only for the rows that are on the screen, so a thousand matches cost what twenty do. Make it in the `view` that shows it: one from a `Memo`, from a handler or from the page behind a dialog never gets more than its first 40 rows, and the log says so. Hand over a component that makes the list instead.
+
+## Look things up once
+
+A view is made anew when something it read has changed. What every line needs is best gathered once before the lines are made, and handed to each of them. The rail of `organise` asks which names are already taken:
+
+| The rail with | Every line searches | Gathered once |
+|---|---|---|
+| 20 collections | 0.5 to 1 ms | 0.5 ms |
+| 50 collections | 4.5 to 8 ms | 1.4 ms |
+| 300 collections | 0.8 to 1.3 s | 9 ms |
+
+The time of one drawing of the rail, on a desktop PC. With twenty collections nobody sees the difference, so try a view with hundreds of lines too.

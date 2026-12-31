@@ -5,9 +5,10 @@
 //!   add-on brings, so no author picks a word and none can stand in the wrong place. In a group they
 //!   stand by name. Games, by far the most, have the left column and the others the right one.
 //! - **A row** has the add-on's icon, for a game its picture, then its name, one line under it, its
-//!   switch and a chevron. A game that is off has its picture faint. The line says what the add-on is for; while the add-on has something to say (it works, waits,
-//!   stopped, or cannot run here) it says that instead. An add-on that stopped has "Start again"
-//!   beside its switch.
+//!   switch and a chevron. A game that is off has its picture faint. The line says what the add-on is
+//!   for; while the add-on has something to say (it works, waits, stopped, rests, or cannot run here)
+//!   it says that instead. An add-on that stopped has "Start again" beside its switch, and one that
+//!   rests because another one is off has "Switch on" for that (`super::others`).
 //! - **A click on the row** opens its details under it, one add-on at a time: everything the add-on
 //!   may do with its exact rule (`super::rules`) and the servers it connects to, its version, the
 //!   way to its page and "Uninstall" (`super::uninstall`).
@@ -22,8 +23,8 @@ use bsp_i18n::{Text, t, text};
 use bsp_ipc::storage::message::status::{Activity, Status};
 use egui::accesskit::Role;
 use egui::{
-    Align, Align2, Color32, Id, Layout, Rect, Sense, TextureHandle, Ui, UiBuilder, Vec2,
-    WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, Context, Id, Layout, Rect, Response, Sense, TextureHandle, Ui,
+    UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
@@ -36,6 +37,7 @@ use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{self, Rows, card};
 
 use super::details;
+use super::others;
 use super::values::Changed;
 use crate::app::host::line::State;
 use crate::app::nav::Page;
@@ -146,6 +148,7 @@ pub fn show(
     (host, is_known): (&State, bool),
 ) -> Option<Asked> {
     shown.sort_by_key(|own| (group_of(own), own.addon.package.name.to_lowercase()));
+    let all: Vec<&AddonState> = shown.iter().map(|own| own.addon).collect();
     let mut asked = None;
     frame::area("addons page").show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -168,11 +171,11 @@ pub fn show(
         let games = usize::from(groups.len() > 1 && group_of(&shown[0]) == Group::Games);
         let (left, right) = groups.split_at(games);
         if left.is_empty() {
-            stack(ui, host, right, &mut asked);
+            stack(ui, (host, &all), right, &mut asked);
             return;
         }
-        let right = |ui: &mut Ui, asked: &mut _| stack(ui, host, right, asked);
-        let left = |ui: &mut Ui, asked: &mut _| stack(ui, host, left, asked);
+        let right = |ui: &mut Ui, asked: &mut _| stack(ui, (host, &all), right, asked);
+        let left = |ui: &mut Ui, asked: &mut _| stack(ui, (host, &all), left, asked);
         frame::columns(ui, &mut asked, frame::CARD_MIN, left, Some(right));
     });
     asked
@@ -182,11 +185,24 @@ fn group_of(shown: &Shown<'_>) -> Group {
     Group::of(&shown.addon.package.setup)
 }
 
-/// `groups` one under the other, each a card under its title.
-fn stack(ui: &mut Ui, host: &State, groups: &[&[Shown<'_>]], asked: &mut Option<Asked>) {
-    // One add-on's details are open at a time, over all groups.
-    let open_id = Id::unique("add-on details");
-    let open: Option<String> = ui.data(|data| data.get_temp(open_id)).flatten();
+/// Where it stands whose details are open: one add-on's at a time, over all groups.
+fn open_id() -> Id {
+    Id::unique("add-on details")
+}
+
+/// Opens the details of the add-on `id`.
+pub fn open(ctx: &Context, id: &str) {
+    ctx.data_mut(|data| data.insert_temp(open_id(), Some(id.to_owned())));
+}
+
+/// `groups` one under the other, each a card under its title; `all` are the add-ons in every group.
+fn stack(
+    ui: &mut Ui,
+    (host, all): (&State, &[&AddonState]),
+    groups: &[&[Shown<'_>]],
+    asked: &mut Option<Asked>,
+) {
+    let open: Option<String> = ui.data(|data| data.get_temp(open_id())).flatten();
     for (at, group) in groups.iter().enumerate() {
         let Some(first) = group.first() else { continue };
         if at > 0 {
@@ -201,11 +217,12 @@ fn stack(ui: &mut Ui, host: &State, groups: &[&[Shown<'_>]], asked: &mut Option<
                 let (is_clicked, picked) = row(ui, rows, host, own, (is_open, ends));
                 if is_clicked {
                     let next = (!is_open).then(|| id.clone());
-                    ui.data_mut(|data| data.insert_temp(open_id, next));
+                    ui.data_mut(|data| data.insert_temp(open_id(), next));
                 }
                 *asked = picked.or(asked.take());
                 if is_open {
-                    *asked = details::show(ui, own, text_left(ui, group_of(own))).or(asked.take());
+                    let left = text_left(ui, group_of(own));
+                    *asked = details::show(ui, (own, all), left).or(asked.take());
                 }
             }
         });
@@ -227,7 +244,6 @@ fn mark_size(group: Group) -> Vec2 {
 
 /// Draws the picture or the icon of `shown` (module doc) into `rect`.
 fn mark(ui: &Ui, shown: &Shown<'_>, rect: Rect) {
-    let palette = theme::palette(ui.ctx());
     if let Some(picture) = &shown.picture {
         // Cut in the middle to fill its place, as on the page Games.
         let uv = cover_uv(rect.aspect_ratio(), picture.aspect_ratio());
@@ -239,9 +255,14 @@ fn mark(ui: &Ui, shown: &Shown<'_>, rect: Rect) {
             .paint_at(ui, rect);
         return;
     }
-    let icon = shown.addon.package.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
+    icon(ui, shown.addon, rect);
+}
+
+fn icon(ui: &Ui, addon: &AddonState, rect: Rect) {
+    let ink = theme::palette(ui.ctx()).text_strong;
+    let icon = addon.package.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
     let icon = icon.unwrap_or(icons::SLIDERS_HORIZONTAL);
-    glyph::paint(ui, icon, rect.center(), tokens::ICON_LARGE, palette.text_strong);
+    glyph::paint(ui, icon, rect.center(), tokens::ICON_LARGE, ink);
 }
 
 /// The row of `shown` (module doc), its details open (`is_open`), at the card's top or bottom
@@ -253,7 +274,6 @@ fn row(
     shown: &Shown<'_>,
     (is_open, ends): (bool, (bool, bool)),
 ) -> (bool, Option<Asked>) {
-    let palette = theme::palette(ui.ctx());
     let (addon, package) = (shown.addon, &shown.addon.package);
     let line = line(host, shown);
     let (rect, has_line, response) = rows.clickable(ui, tokens::SETTINGS_ROW, ends);
@@ -265,17 +285,13 @@ fn row(
     let place = Align2::LEFT_CENTER.anchor_size(inner.left_center(), mark_size(group));
     mark(ui, shown, place);
 
-    let caret = if is_open { icons::CARET_UP } else { icons::CARET_DOWN };
-    let center = pos2(inner.right() - tokens::ICON / 2.0, inner.center().y);
-    glyph::paint(ui, caret, center, tokens::ICON, palette.text_secondary);
-
-    let room = inner.with_max_x(inner.right() - tokens::ICON - GAP);
+    let room = inner.with_max_x(caret(ui, inner, is_open));
     let layout = Layout::right_to_left(Align::Center);
     let mut controls =
         ui.new_child(UiBuilder::new().id_salt(&package.id).max_rect(room).layout(layout));
     controls.spacing_mut().item_spacing.x = GAP;
     let mut asked = None;
-    if matches!(addon.condition, Condition::Cannot(_)) {
+    if addon.rests.is_none() && matches!(addon.condition, Condition::Cannot(_)) {
         switch_disabled(&mut controls, false, &package.name);
     } else {
         let mut is_on = addon.is_on;
@@ -289,9 +305,43 @@ fn row(
             _ => Asked::Restart(package.id.clone()),
         });
     }
+    if addon.rests.as_ref().is_some_and(|rests| others::mends(&mut controls, rests)) {
+        asked = Some(Asked::Switch(package.id.clone(), true));
+    }
     let right = controls.min_rect().left() - GAP;
     words(ui, (text_left(ui, group), right, inner.center().y), &package.name, &line);
     (response.clicked(), asked)
+}
+
+/// Draws whether a row is open at the right end of `inner`; where the room before it ends.
+fn caret(ui: &Ui, inner: Rect, is_open: bool) -> f32 {
+    let ink = theme::palette(ui.ctx()).text_secondary;
+    let caret = if is_open { icons::CARET_UP } else { icons::CARET_DOWN };
+    let center = pos2(inner.right() - tokens::ICON / 2.0, inner.center().y);
+    glyph::paint(ui, caret, center, tokens::ICON, ink);
+    inner.right() - tokens::ICON - GAP
+}
+
+/// The row of `addon` in a question: its icon and its name over `line`, and the click that opens what
+/// stands under it.
+pub(super) fn folded(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    addon: &AddonState,
+    (line, is_open, ends): (&str, bool, (bool, bool)),
+) -> Response {
+    let package = &addon.package;
+    let (rect, has_line, response) = rows.clickable(ui, tokens::SETTINGS_ROW, ends);
+    let label = format!("{}, {line}", package.name);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
+    let inner = panel::row_inner(rect, has_line);
+    let size = Vec2::splat(tokens::ICON_LARGE);
+    icon(ui, addon, Align2::LEFT_CENTER.anchor_size(inner.left_center(), size));
+    let (left, right) = (inner.left() + size.x + GAP, caret(ui, inner, is_open));
+    let line = Line::quiet(line.to_owned());
+    words(ui, (left, right, inner.center().y), &package.name, &line);
+    response
 }
 
 /// A row's name and the line under it, from `left` to `right` around `middle`. A line that is cut

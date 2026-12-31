@@ -21,6 +21,7 @@
 //! | `free_name` | nothing: the name is one that is given once (`super`) |
 //! | `S3Target::objects` | `ListObjectsV2` under the prefix (`list`) |
 //! | `delete` | `DeleteObject` of the recorded version (`versions`) |
+//! | `delete_many` | `DeleteObjects` of the recorded versions (`versions`) |
 //! | `check` | the probe of `check` |
 //!
 //! `rusty-s3` has no `ListMultipartUploads`, and its `ListObjectsV2` asks for an encoding of the
@@ -66,6 +67,7 @@ mod versions;
 mod wire;
 
 use std::fmt;
+use std::io::Read;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -85,13 +87,15 @@ use super::{
 use crate::http::Lines;
 use crate::limit::Limits;
 use crate::secret::S3Keys;
+use crate::target::word::Word;
 use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
 
-/// Connections kept for a bucket at most (our own): as many as its jobs have parts on their way.
-pub const LINES: usize = 64;
+/// Connections kept for a bucket at most (our own): as many as its jobs have parts on their way, and some
+/// for the small calls between them.
+pub const LINES: usize = 112;
 
 const CHECKSUM_HEADER: &str = "x-amz-checksum-crc64nvme";
 /// The header a bucket that keeps versions names an object's version in.
@@ -108,6 +112,8 @@ pub struct S3Target {
     /// refused with it since (module doc, Checksums).
     checksum: AtomicBool,
     proof: Proof,
+    /// Many objects go with one call (`versions`, Many at once).
+    takes_many: bool,
     /// The service documents conditions for a write (`over`).
     takes_conditions: bool,
 }
@@ -137,6 +143,7 @@ impl S3Target {
         let https_only = bucket.base_url().scheme() == "https";
         let server = bucket.base_url().authority().to_owned();
         Ok(Self {
+            takes_many: versions::is_proven(&bucket),
             takes_conditions: over::is_documented(&bucket),
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
@@ -150,6 +157,14 @@ impl S3Target {
     #[must_use]
     pub fn proving(mut self, proof: Proof) -> Self {
         self.proof = proof;
+        self
+    }
+
+    /// The same target, which deletes many objects with one call though nobody proved its service
+    /// (tests, and the live check that proves one).
+    #[must_use]
+    pub fn deleting_many(mut self) -> Self {
+        self.takes_many = true;
         self
     }
 
@@ -558,8 +573,38 @@ impl Target for S3Target {
         answer.fetch_range(text!("call.read"), range, into)
     }
 
+    fn open<'a>(
+        &'a self,
+        remote: &'a RemoteRef,
+        range: ByteRange,
+    ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
+        Ok(Box::new(self.range_of(remote, range, None)?.opened(text!("call.read"), range)?))
+    }
+
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         versions::delete(self, own)
+    }
+
+    fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {
+        let start = place::full_name(&self.prefix, start)?;
+        let folder = start.rfind('/').map_or(0, |at| at + 1);
+        let word = |own: list::Listed| {
+            let name = own.object.get(folder..)?.to_owned();
+            let written = answer::moment(&own.modified)?;
+            Some(Word { name, object: own.object, written })
+        };
+        Ok(list::under(self, &start)?.into_iter().filter_map(word).collect())
+    }
+
+    fn deletes_many(&self) -> bool {
+        self.takes_many
+    }
+
+    fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+        if self.takes_many {
+            return versions::delete_many(self, own);
+        }
+        own.iter().map(|own| self.delete(own)).collect()
     }
 
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
@@ -583,6 +628,8 @@ impl Target for S3Target {
 mod connection_measure;
 #[cfg(test)]
 mod connection_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod hollow;
 #[cfg(test)]
 mod limit_measure;
 #[cfg(any(test, feature = "test-support"))]

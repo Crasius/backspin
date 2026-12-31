@@ -411,12 +411,15 @@ impl Painter<'_> {
             head(ui);
             ui.spacing_mut().item_spacing = space;
         };
-        let mut fills = |node: &Node| self.hand(ui, (added, about, node)).0.gives_way(ui, node);
-        if let Some(node) = node.filter(|node| fills(node)) {
-            let side = f32::from(page::PAD_SIDE);
-            let pad = vec2(side, f32::from(page::PAD_TOP));
+        let pad = vec2(f32::from(page::PAD_SIDE), f32::from(page::PAD_TOP));
+        // The space below a page that fills its room: none where the page goes on.
+        let mut below = |node: &Node| {
+            let mut d = self.hand(ui, (added, about, node)).0;
+            d.gives_way(ui, node).then(|| if d.runs_out(ui, node) { 0.0 } else { pad.y })
+        };
+        if let Some((node, below)) = node.and_then(|node| Some((node, below(node)?))) {
             let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-            let inner = Rect::from_min_max(rect.min + pad, rect.max - vec2(side, 0.0));
+            let inner = Rect::from_min_max(rect.min + pad, rect.max - vec2(pad.x, below));
             ui_widgets::within(ui, inner, |ui| {
                 head(ui);
                 let below = ui.available_rect_before_wrap();

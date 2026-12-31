@@ -62,10 +62,13 @@ pub(crate) struct Nature {
     pub in_card: InCard,
 }
 
-/// Whether it scrolls in a room that is lower than it.
+/// Whether it takes what is left of a room, higher or lower than it is by itself.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Gives {
+    /// It scrolls where that is lower.
     Way,
+    /// It is drawn smaller there, all of it.
+    Size,
     /// Where one of its parts does.
     WithParts,
     /// The painter knows ([`Stage::own_gives_way`]).

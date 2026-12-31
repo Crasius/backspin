@@ -424,13 +424,13 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.own(node).fixed().unwrap_or_default()
     }
 
-    /// Whether `node` scrolls in a room that is lower than it, so that it can fill one.
+    /// Whether `node` scrolls or is smaller in a room that is lower than it, so that it can fill one.
     pub fn gives_way(&mut self, on: &S::Floor, node: &'d Node) -> bool {
         let has_height = node.look.room.as_deref().is_some_and(|own| own.height.is_some());
         node.look.height.is_none()
             && !has_height
             && match nature(node).gives {
-                Gives::Way => true,
+                Gives::Way | Gives::Size => true,
                 Gives::WithParts => node.children.iter().any(|own| self.gives_way(on, own)),
                 Gives::AsItIs => S::own_gives_way(self, on, node),
             }

@@ -719,7 +719,7 @@ UNSEEN = {
     "it is a bound, seen where it is reached":
         "at_most at_least below between max_height min_height room_for shown_count",
     "it is a word beside one that is shown, or the value behind it":
-        "split_down in_one_line draws lay start each_part struck slanted in_minutes Corners::Tile "
+        "split_down in_one_line draws lay each_part struck slanted in_minutes Corners::Tile "
         "Scrolls::down Pads::each Pads::top Pads::left Pads::right Fill::Along Fill::Around "
         "Fill::Follows Fill::Turning Fill::Picture Color::Of Shape::Line Shape::Part "
         "Fill::Color Turn::Across Turn::Around Turn::Cells Turn::Drag",

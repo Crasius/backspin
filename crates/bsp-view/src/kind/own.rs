@@ -344,7 +344,7 @@ impl Player {
 impl Widget for Player {
     fn nature(&self, _: &Node) -> Nature {
         let gives = match self.part {
-            PlayerPart::Whole | PlayerPart::Picture => Gives::Way,
+            PlayerPart::Whole | PlayerPart::Picture => Gives::Size,
             _ => Gives::WithParts,
         };
         Nature { gives, ..Nature::BLOCK }

@@ -28,7 +28,7 @@
 //! an add-on the same two cards stand in the room it leaves them ([`Places::cards_in`]).
 //!
 //! In a wide window the user drags the second card's edge ([`Places::panel_line`]). It takes the room
-//! the cards leave at their sides first, then the player's, which keeps [`CARD_LEAST`]. The cards stand
+//! the cards leave at their sides first, then the player's, which keeps a least width. The cards stand
 //! in the middle, so while there is room at the sides the edge goes half as far as the card grows: a
 //! drag counts double there, and the edge stays under the pointer.
 

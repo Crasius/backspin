@@ -235,8 +235,8 @@ pub mod prelude {
         Paints, Piece, Player, Pointer, PointerOver, Position, Press, Pressed, Read, ReadOnly,
         Reading, Release, Renaming, Roomed, Selected, SingleClick, Style, Unsent, Wheel,
         WindowBehind, Words, anywhere, clock, each, flag, high, kit, local, low, narrow, path,
-        pickable, piece, place, point, pointer, pressable, range, scope, share, toggleable, value,
-        walk, wide, within,
+        pickable, piece, place, point, pointer, pressable, range, scope, share, time_text,
+        toggleable, value, walk, wide, within,
     };
     pub use crate::view::{
         Children, Entry, IntoView, Picked, Placed, Set, Shelf, View, asset, board, board_part,

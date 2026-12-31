@@ -53,6 +53,7 @@ use bsp_i18n::{Kept, t, text};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_store::library::ClipEntry;
 use bsp_store::library::films::shelf::Shelf;
 use egui::{Id, ViewportCommand};
 use ui_base::platform::PickPicture;
@@ -130,6 +131,29 @@ enum Order {
     Close,
 }
 
+/// What opens a clip's copy.
+type CopyOf = Box<dyn Fn(&ClipEntry) -> RemoteClip>;
+
+/// Opens copies (`ui_editor::RemoteClip`) through the add-on that serves each, by `streamer`; `game` says
+/// whether one may run.
+fn through(streamer: Option<Streamer>, game: Arc<AtomicBool>) -> CopyOf {
+    Box::new(move |entry| {
+        let standing = entry.sidecar.copies.iter().find(|copy| copy.stands_for_video);
+        let label = standing
+            .map_or_else(|| text!("its_copy").into(), |copy| Kept::from(place::short(&copy.label)));
+        let viewed = Arc::new(Viewed::new(streamer.clone(), entry.clone(), Arc::clone(&game)));
+        let played = Arc::clone(&viewed);
+        let open: Opener = Arc::new(move || {
+            let prepared = played.open()?;
+            Ok((prepared.clip, Box::new(Streaming::new(prepared.stream)) as Box<dyn RemoteStream>))
+        });
+        // The strip of a clip that left before strips were kept: the copy's keyframes through
+        // the player's stream, on a strip job, and never beside a game.
+        let strip: StripMaker = Arc::new(move |cells, height| viewed.strip(cells, height));
+        RemoteClip { label, open, strip: Some(strip) }
+    })
+}
+
 pub struct Stage {
     editor: Editor,
     open: Option<Open>,
@@ -139,8 +163,8 @@ pub struct Stage {
     /// The held close asked for a drawn pass of the hidden window that has not come yet.
     asked_paint: bool,
     clock: Arc<dyn Clock>,
-    /// Opens a clip only on a copy through the add-on that serves it (`set_streamer`).
-    streamer: Option<Streamer>,
+    /// Opens a clip that is only on a copy.
+    copies: CopyOf,
     /// A game may run (`set_game`): no strip is made from a copy meanwhile.
     game: Arc<AtomicBool>,
 }
@@ -170,7 +194,7 @@ impl Stage {
             exit: Exit::Open,
             asked_paint: false,
             clock,
-            streamer: None,
+            copies: through(None, Arc::clone(&game)),
             game,
         }
     }
@@ -191,7 +215,7 @@ impl Stage {
 
     /// What opens a clip only on a copy, from the add-on host whenever its links change.
     pub fn set_streamer(&mut self, streamer: Streamer) {
-        self.streamer = Some(streamer);
+        self.copies = through(Some(streamer), Arc::clone(&self.game));
     }
 
     /// Whether a game may run now (`retention::game_may_run`); until the app says, one may.
@@ -335,28 +359,21 @@ impl Stage {
             if library.is_here(id) {
                 self.editor.open(clip);
             } else {
-                self.editor.open_remote(clip, self.copy_of(entry));
+                self.editor.open_remote(clip, (self.copies)(entry));
             }
         }
         true
     }
 
-    /// The opener of `entry`'s copy (`ui_editor::RemoteClip`), through the add-on that serves it.
-    fn copy_of(&self, entry: &bsp_store::library::ClipEntry) -> RemoteClip {
-        let standing = entry.sidecar.copies.iter().find(|copy| copy.stands_for_video);
-        let label = standing
-            .map_or_else(|| text!("its_copy").into(), |copy| Kept::from(place::short(&copy.label)));
-        let viewed =
-            Arc::new(Viewed::new(self.streamer.clone(), entry.clone(), Arc::clone(&self.game)));
-        let played = Arc::clone(&viewed);
-        let open: Opener = Arc::new(move || {
-            let prepared = played.open()?;
-            Ok((prepared.clip, Box::new(Streaming::new(prepared.stream)) as Box<dyn RemoteStream>))
-        });
-        // The strip of a clip that left before strips were kept: the copy's keyframes through
-        // the player's stream, on a strip job, and never beside a game.
-        let strip: StripMaker = Arc::new(move |cells, height| viewed.strip(cells, height));
-        RemoteClip { label, open, strip: Some(strip) }
+    /// What opens `entry`'s copy, for another player than the editor's.
+    pub fn copy_of(&self, entry: &ClipEntry) -> RemoteClip {
+        (self.copies)(entry)
+    }
+
+    /// Has `copies` open the copies, in place of the add-ons.
+    #[cfg(test)]
+    pub fn set_copies(&mut self, copies: impl Fn(&ClipEntry) -> RemoteClip + 'static) {
+        self.copies = Box::new(copies);
     }
 
     /// Names the open clip and its neighbours again, in the language in use now.

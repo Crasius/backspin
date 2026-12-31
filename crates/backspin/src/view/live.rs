@@ -518,7 +518,7 @@ impl Read for Reading {
 
 /// A value's place as a look keeps it.
 #[expect(clippy::cast_possible_truncation, reason = "a look is no finer than this")]
-fn near(own: impl Into<f64>) -> f32 {
+pub(super) fn near(own: impl Into<f64>) -> f32 {
     own.into() as f32
 }
 

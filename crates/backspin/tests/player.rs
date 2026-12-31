@@ -38,6 +38,7 @@ impl Scenes {
             player.picture().named("Picture").on_click(player.play_or_pause()),
             timeline,
             text("It plays").hidden().when(player.is_playing(), Painted::shown),
+            text((player.time_text().decimals(2), " of ", time_text(secs(20)).decimals(1))),
             text("The first scene")
                 .hidden()
                 .when(player.is_between(secs(5), secs(12)), Painted::shown),
@@ -128,6 +129,7 @@ fn it_hears_what_playing_comes_to_and_where_the_user_leaves_it() {
     assert_eq!((page.player_time(), heard(&mut page)), (Span(0), Vec::new()), "nobody plays it");
     page.click("Picture").passes(secs(6));
     assert!(page.sees("It plays") && page.sees("The first scene"));
+    assert!(page.sees("0:06.00") && page.sees("0:20.0"), "{}", page.text());
     // The view asks for the player four times, and the add-on hears of it once.
     assert_eq!(heard(&mut page), ["scene 0"]);
     page.click("Picture");

@@ -186,6 +186,11 @@ pub fn decimal(value: f64, places: usize) -> String {
     grouped(&format!("{value:.places$}"))
 }
 
+/// What stands between a number and its decimals in the user's language.
+pub(crate) fn point() -> char {
+    in_use().map_or(ENGLISH.decimal, |own| own.signs.decimal)
+}
+
 fn grouped(digits: &str) -> String {
     backspin_words::grouped(digits, in_use().map_or(&ENGLISH, |own| &own.signs))
 }

@@ -183,6 +183,12 @@ impl Players for Steered<'_> {
         others.fault(whose)
     }
 
+    fn waits(&self, whose: Whose<'_>) -> Option<String> {
+        // Of the open clip the page says it.
+        let others = self.others.as_ref().filter(|_| !self.is_own(whose.own.clip))?;
+        others.waits(whose)
+    }
+
     fn playhead(&mut self, whose: Whose<'_>, pixels: f32) -> Option<ui_view::Playhead> {
         if self.is_own(whose.own.clip) {
             return self.playhead.clone().map(Playhead::along);

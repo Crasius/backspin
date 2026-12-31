@@ -1,5 +1,6 @@
 //! A view that is open: reading it, and hands to click with.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use backspin_contract::clip::ClipId;
@@ -48,7 +49,7 @@ impl<T: Addon> Shown<'_, T> {
         self.seen().join("\n")
     }
 
-    fn seen(&self) -> Vec<&str> {
+    fn seen(&self) -> Vec<Cow<'_, str>> {
         match self.app.eyes.get(&self.view) {
             Some(eyes) => words(self.tree(), eyes),
             None => words(self.tree(), &Eyes::default()),

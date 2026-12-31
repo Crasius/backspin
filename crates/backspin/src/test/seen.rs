@@ -6,14 +6,16 @@
 //!
 //! [`Look::now`]: backspin_contract::view::Look::now
 
+use std::borrow::Cow;
+
 use backspin_contract::clip::Span;
 use backspin_contract::drawing::{Part, Shape};
 use backspin_contract::op::SheetKind;
 use backspin_contract::place::{Content, Contribution};
 use backspin_contract::view::{
     Around, Behaviour, Button, Cond, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live,
-    LiveValue, Lives, Look, MenuEntry, Need, Node, On, Point, Range, Reaction, Spot, State, Takes,
-    Value, answering,
+    LiveValue, Lives, Look, MenuEntry, Need, Node, On, Point, Range, Reaction, Run, Says, Spot,
+    State, Takes, Value, answering,
 };
 
 use super::shown::{carries, takes_there};
@@ -295,14 +297,14 @@ impl Around for Stand<'_> {
 }
 
 /// Hands every node that is seen to `look`, from the top.
-fn walk<'a>(own: &Stand<'_>, node: &'a Node, look: &mut impl FnMut(&'a Node)) {
+fn walk<'a>(own: &Stand<'_>, node: &'a Node, look: &mut impl FnMut(&Stand<'_>, &'a Node)) {
     let (paint, room) = node.look.now(own, true);
     let is_hidden = paint.is_hidden == Some(true)
         && !(node.look.can_be_revealed() && own.is(State::FocusWithin));
     if room.is_gone == Some(true) || is_hidden {
         return;
     }
-    look(node);
+    look(own, node);
     let given = room.width.filter(|own| !own.is_share).map(|own| own.to.at);
     let width = given.or(node.look.width).unwrap_or(own.width);
     let above = node.look.above.as_deref().filter(|above| {
@@ -318,11 +320,27 @@ fn walk<'a>(own: &Stand<'_>, node: &'a Node, look: &mut impl FnMut(&'a Node)) {
     }
 }
 
-pub(super) fn words<'a>(tree: &'a Node, eyes: &Eyes) -> Vec<&'a str> {
+pub(super) fn words<'a>(tree: &'a Node, eyes: &Eyes) -> Vec<Cow<'a, str>> {
     let mut words = Vec::new();
     let root = Stand { what: What::Node(tree), around: None, eyes, width: eyes.size()[0] };
-    walk(&root, tree, &mut |node| node.own_words(&mut words));
+    walk(&root, tree, &mut |own, node| {
+        if let Kind::Text { text, runs, .. } = &node.kind {
+            words.push(Cow::Borrowed(text.as_str()));
+            words.extend(runs.iter().map(|run| said(own, run)));
+        } else {
+            let mut its_own = Vec::new();
+            node.own_words(&mut its_own);
+            words.extend(its_own.into_iter().map(Cow::Borrowed));
+        }
+    });
     words
+}
+
+/// The words of a piece, with the number it says as it is now.
+fn said<'a>(own: &Stand<'_>, run: &'a Run) -> Cow<'a, str> {
+    let Some(Says { number, form }) = &run.says else { return Cow::Borrowed(&run.text) };
+    let write = |number, digits: u8| crate::words::decimal(number, digits.into());
+    Cow::Owned(run.text.replacen("{}", &form.of(number.now(own), crate::words::point(), write), 1))
 }
 
 /// What a hand meets: a node or a part of a drawing.

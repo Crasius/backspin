@@ -8,15 +8,16 @@
 //! - **Whose time.** All of it is drawn from what the core knows of the player in this frame, whoever plays
 //!   it. The words of the time change once a second, and the playhead goes on without the page
 //!   ([`Players::playhead`]).
+//! - **One that waits for its clip**, from a storage, says for what over its picture ([`Players::waits`]).
 //! - **One that does not play** says why where the user sees it: over its picture, else in its controls. A
 //!   click on the play button has it try again.
 //!
 //! [`Kind::Player`]: backspin_contract::view::Kind::Player
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::view::{Picture, Played, PlayerNow, PlayerPart, Steer};
+use backspin_contract::view::{Picture, Played, PlayerNow, PlayerPart, Steer, time};
 use bsp_i18n::t;
-use bsp_view::{Id, Stage, look as core, time};
+use bsp_view::{Id, Stage, look as core};
 use egui::accesskit::Role;
 use egui::epaint::RectShape;
 use egui::{
@@ -32,7 +33,7 @@ use ui_widgets::controls::{playing, slider, tabs};
 use ui_widgets::{focus, keeps};
 
 use super::{clips, words};
-use crate::painter::Drawer;
+use crate::painter::{Drawer, Hand};
 use crate::parts::Shown;
 use crate::players::{Film, Level, Players, Strip};
 use crate::stage::eid;
@@ -133,11 +134,28 @@ fn picture(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect) 
     let corners = CornerRadius::same(tokens::RADIUS_SMALL);
     let hand = &mut view.stage;
     let whose = hand.whose(seen.key, &seen.own);
-    let film = hand.painter.players.as_deref_mut();
-    let film = film.map_or(Film::Still(None), |players| players.film(ui, whose, rect, corners));
-    if film == Film::Shown || !ui.is_rect_visible(rect) {
+    let (film, waits) = match hand.painter.players.as_deref_mut() {
+        Some(players) => (players.film(ui, whose, rect, corners), players.waits(whose)),
+        None => (Film::Still(None), None),
+    };
+    if !ui.is_rect_visible(rect) {
         return;
     }
+    if film != Film::Shown {
+        still(hand, ui, seen, (film, rect, corners));
+    }
+    if let Some(words) = waits {
+        waits_for(ui, rect, seen.id.with("waits"), &words);
+    }
+}
+
+/// What stands in the place of a film that is not there.
+fn still(
+    hand: &mut Hand<'_, '_>,
+    ui: &Ui,
+    seen: &Seen<'_>,
+    (film, rect, corners): (Film, Rect, CornerRadius),
+) {
     let addon = &hand.added.addon;
     let mut find = |own| hand.painter.pictures.picture(ui.ctx(), addon, &own, rect.size());
     let its_own = Picture::Clip(seen.clip);
@@ -168,6 +186,23 @@ fn picture(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect) 
 fn contained(rect: Rect, size: Vec2) -> Rect {
     let scale = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
     Rect::from_center_size(rect.center(), size * scale)
+}
+
+/// What the film waits for, on a plate right above the play sign: that near the middle it lies on the film,
+/// however much room there is around that.
+fn waits_for(ui: &Ui, rect: Rect, id: egui::Id, words: &str) {
+    let palette = theme::on_picture(ui.ctx());
+    let pad = vec2(tokens::SPACE_M, tokens::SPACE_S);
+    let room = (rect.width() - 4.0 * pad.x).max(0.0);
+    let line = text::line(ui, words, TypeRole::Small.font(), palette.text_primary, room);
+    let size = line.size() + 2.0 * pad;
+    let foot = rect.center().y - tokens::ICON_LARGE - tokens::SPACE_M;
+    let at = pos2(rect.center().x - size.x / 2.0, foot - size.y);
+    let plate = Rect::from_min_size(at, size).intersect(rect);
+    let response = ui.interact(plate, id, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
+    ui.painter().rect_filled(plate, tokens::RADIUS_CONTROL, palette.deep.gamma_multiply(0.75));
+    ui.painter().galley(plate.min + pad, line, palette.text_primary);
 }
 
 /// Why the clip does not play, over its still.

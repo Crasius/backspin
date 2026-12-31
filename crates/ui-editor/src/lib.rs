@@ -71,6 +71,6 @@ pub use stage::layout::{self, Places};
 pub use stage::{
     ADDED, Buffered, ClipFiles, CopyJob, CopyLine, CopySave, DiskFiles, Editor, EditorAction,
     EditorEnv, Fare, JobState, Mode, Neighbour, OpenClip, Opened, Opener, OverlayShown, PAGES,
-    Playback, RemoteClip, RemoteStream, Shown, Shows, TrackLevel, TrackShown, open_on_thread,
-    play_disc_id,
+    Playback, Remote, RemoteClip, RemoteStream, Says, Shown, Shows, TrackLevel, TrackShown,
+    open_on_thread, play_disc_id,
 };

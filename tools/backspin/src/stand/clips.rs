@@ -69,6 +69,10 @@ impl Players for Clips {
         Film::Still(None)
     }
 
+    fn waits(&self, _: Whose<'_>) -> Option<String> {
+        None
+    }
+
     fn fault(&self, _: Whose<'_>) -> Option<String> {
         None
     }

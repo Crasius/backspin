@@ -52,6 +52,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `separator() -> Entry` | A line between two groups of a menu's entries. |
 | `player(clip: ClipId) -> Player` | The player of a clip: the picture with the app's controls, or its parts wherever you put them. |
 | `piece(words: impl Into<String>) -> Piece` | A few words with a look of their own: `piece("Ace").strong().ink(Tone::Good)`. |
+| `time_text(time: Span) -> Piece` | A time as words: `text(time_text(clip.length))` is `0:24`, and with `.decimals(2)` `0:24.15`, or `0:24,15` where the user's language writes it so. |
 | `share(amount: impl Into<Amount>) -> Length` | A share of the room something is given: `.width(share(0.5))`. |
 | `narrow(below: f32) -> While<Style>` | The room is less than so many points wide. |
 | `wide(width: f32) -> While<Style>` | The room is at least so many points wide. |

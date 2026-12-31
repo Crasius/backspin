@@ -1,7 +1,7 @@
 //! The upload of one clip: the video as `super::upload` sends a file, and what lies beside it.
 //!
-//! [`Transfer::upload_clip`] sends the video, then the picture and the input track at the same time, and the
-//! sidecar after them, so a sidecar means that the clip is whole. They go
+//! [`Transfer::upload_clip`] sends the video, then the picture and the input track, and the sidecar after
+//! them, so a sidecar means that the clip is whole. They go
 //! under `<game folder>/<file name>`, the names they have in the clips folder, with the mark of a name that
 //! is given once (`crate::target`); what lies beside the video has the video's, and at a target that names its
 //! objects a label that names the video (`crate::beside`, Labels). In a folder on a share it is
@@ -33,9 +33,13 @@
 //! clip starts over, and the video without a sidecar is no clip to anybody.
 //!
 //! Each file takes a round trip or, where the target gives the address, three, and on a fast line they are a
-//! good part of a small clip's time: so what may go together does. In a move of many clips, which bounds its
-//! small calls by the clips it has open ([`Transfer::asks_freely`]), they go one after the other: other clips
-//! use the line meanwhile.
+//! good part of a small clip's time: so the picture and the input track go at the same time to a bucket, where
+//! each has a call of its own and a name that is given once. They go one after the other
+//! - to a target that names its objects: such a service takes one upload of a job after the other;
+//! - under a name that is not given once, as in a folder: when somebody else has one of the names by then, the
+//!   clip goes under another one, and nothing more of it may stay under the first;
+//! - in a move of many clips, which bounds its small calls by the clips it has open
+//!   ([`Transfer::asks_freely`]): other clips use the line meanwhile.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -213,7 +217,9 @@ impl UploadingClip<'_, '_> {
         let files = read_beside(clip.clip, clip.video, of_the_video, &wanted)?;
         let (sidecar, others): (Vec<_>, Vec<_>) =
             files.into_iter().partition(|(extension, _)| *extension == SIDECAR);
-        let at_once = if self.asks_freely { 1 } else { others.len().max(1) };
+        // Module doc: each has its own call and a name nobody else gets.
+        let is_apart = !self.target.names_objects() && self.target.is_once(&copy.object);
+        let at_once = if is_apart && !self.asks_freely { others.len().max(1) } else { 1 };
         for files in others.chunks(at_once).chain([sidecar.as_slice()]) {
             self.together(clip, copy, files)?;
         }

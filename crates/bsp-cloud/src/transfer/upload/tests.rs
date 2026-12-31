@@ -5,12 +5,12 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Barrier, Condvar, Mutex};
+use std::sync::{Arc, Barrier, Condvar, Mutex};
 
 use bsp_model::time::TimeSpan;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{ClipUpload, TRIES, TransferError, Uploaded, retry::FIRST_WAIT};
+use super::super::{ClipUpload, Lanes, TRIES, TransferError, Uploaded, retry::FIRST_WAIT};
 use crate::journal::{Journal, MAX_AGE, MAX_STALLED};
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
@@ -624,6 +624,50 @@ fn a_clip_that_goes_under_another_name_leaves_what_went() {
     let left = [NAMED.to_owned(), beside("jpg"), beside("bspinput")].map(|own| target.object(&own));
     assert_eq!(left, [800, 300, 500].map(|len| Some(bytes(len))));
     assert_eq!((target.objects().len(), target.deleted()), (2 * 4, 0));
+}
+
+/// Regression: the input track went beside the picture at the same time, also into a folder, where another PC
+/// may take the picture's name meanwhile. The clip went under another name, and its input track stayed behind
+/// under the first one, where nobody removes it with the clip.
+#[test]
+fn an_input_track_does_not_stay_where_the_picture_was_refused() {
+    let bench = Bench::new("left-input").lanes(2);
+    let target = FakeTarget::new();
+    target.names_as_a_folder();
+    let video = bench.file(VIDEO, 800);
+    bench.file("cs2/clip.jpg", 300);
+    bench.file("cs2/clip.bspinput", 500);
+    let taking = Bent::on_send(&target, |send| {
+        if send == 2 {
+            target.put_object(&NAMED.replace("mp4", "jpg"), b"theirs");
+        }
+        Ok(())
+    });
+    let copy = bench.upload_to(&taking, &video);
+    assert_eq!((copy.object.as_str(), copy.verified), (SECOND, true));
+    let has_track = |name: &str| target.object(&name.replace("mp4", "bspinput")).is_some();
+    assert_eq!((has_track(NAMED), has_track(SECOND)), (false, true));
+}
+
+/// Regression: a service has one upload of a job open at a time, and the picture and the input track each ended
+/// the other one's. They go one after the other there, on the thread of the clip.
+#[test]
+fn a_service_gets_what_lies_beside_the_video_one_after_the_other() {
+    let threads = Arc::new(Mutex::new(Vec::new()));
+    let begins = Arc::clone(&threads);
+    let mut bench = Bench::new("beside-in-turn");
+    bench.lanes = Arc::new(Lanes::new(2).entering(move || {
+        begins.lock().unwrap().push(std::thread::current().name().map(str::to_owned));
+    }));
+    let target = FakeTarget::new();
+    target.go_by_id();
+    let video = bench.file(VIDEO, 800);
+    bench.file("cs2/clip.jpg", 300);
+    bench.file("cs2/clip.bspinput", 500);
+    let copy = bench.upload_to(&target, &video);
+    assert!(["jpg", "bspinput", "json"].iter().all(|own| copy.stored(own).is_some()));
+    let beside = Some("bsp-upload-beside".to_owned());
+    assert!(!threads.lock().unwrap().contains(&beside));
 }
 
 /// Another PC's clip in the folder, under the name this one is to have: a video and its sidecar. What lies

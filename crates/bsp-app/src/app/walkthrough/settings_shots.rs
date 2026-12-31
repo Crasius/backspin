@@ -47,7 +47,7 @@ const COLUMN: f32 = 574.0;
 const RIGHT: f32 = LEFT + COLUMN + 24.0;
 const WIDTH: f32 = 1172.0;
 /// The shots' clips folder.
-const FOLDER: &str = r"C:\Users\you\Videos\Backspin";
+pub(super) const FOLDER: &str = r"C:\Users\you\Videos\Backspin";
 
 fn secs(secs: i64) -> TimeSpan {
     TimeSpan::from_secs(secs)

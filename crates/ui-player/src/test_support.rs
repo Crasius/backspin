@@ -3,9 +3,17 @@
 //! index, its refusing GPUs, and the guard that puts the real adapter in its place for the
 //! ignored `gpu` tests (`bsp_decode::test_support`).
 
-pub use bsp_decode::test_support::{Hardware, failing, hardware, pattern, refusing};
+pub use bsp_decode::test_support::{Hardware, Scene, draw, failing, hardware, pattern, refusing};
+
+use egui::{Context, TextureId};
 
 use crate::render::Samples;
+
+/// Every player of `ctx` that would show nothing shows `picture` from now on, for a test that makes
+/// pictures people look at.
+pub fn show_still(ctx: &Context, picture: TextureId) {
+    crate::surface::still(ctx, picture);
+}
 
 /// Blocks until every player decode thread of this process has ended and dropped what it held.
 pub fn decoders_ended() {

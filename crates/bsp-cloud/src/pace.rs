@@ -85,7 +85,8 @@ impl Progress {
         self.tell();
     }
 
-    pub(crate) fn add(&self, bytes: u64) {
+    /// Bytes of the transfer crossed the line and are there.
+    pub fn add(&self, bytes: u64) {
         self.sent.fetch_add(bytes, Ordering::Relaxed);
         self.came(bytes);
     }

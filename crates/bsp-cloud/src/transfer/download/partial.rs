@@ -194,6 +194,11 @@ impl Partial {
         self.map.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether it lies on an SSD, written and read past the system's cache.
+    pub(super) const fn is_on_ssd(&self) -> bool {
+        self.is_direct
+    }
+
     pub(super) const fn pieces(&self) -> PartPlan {
         self.pieces
     }

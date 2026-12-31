@@ -12,10 +12,10 @@
 //!
 //! A measurement is a job like a clip: it waits for the gates, the game's first, and stops
 //! with them; it does not wait for the quiet line, whose threshold it finds
-//! (`super::gates`). It comes before the sweep and the clips and runs alone, on every
-//! lane the uploads use (`super::jobs`, Side by side), so it rates what the uploads can
-//! reach. One that failed is tried again after [`RETRY`]; one a gate stopped, with the next
-//! open gates.
+//! (`super::gates`). It comes before the sweep and the clips and runs alone. It has [`CONNECTIONS`] lanes of
+//! its own: more parts at once than a home line confirms in the time of the test would rate it by a guess,
+//! and take more of the space a service sells. One that failed is tried again after [`RETRY`]; one a gate
+//! stopped, with the next open gates.
 //!
 //! # The page
 //! The storage shows the measurement's life: `Measuring::shown` turns the running job's step
@@ -34,9 +34,11 @@ use bsp_cloud::LineCounters;
 use bsp_cloud::measure::{self, At, MeasureError, Probe, Step};
 use bsp_cloud::settings::{LineMeasurement, NetworkLimits};
 use bsp_cloud::target::Target;
+use bsp_cloud::transfer::CONNECTIONS;
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
+use super::count::lanes;
 use super::jobs::{Row, Seat, What};
 use super::line::Address;
 
@@ -176,7 +178,6 @@ pub struct Tools<'a> {
     /// (`super::line`).
     pub address: &'a Address,
     pub clock: &'a dyn Clock,
-    /// The job's place in the row: the speed test runs on all of its lanes.
     pub seat: &'a Seat,
     /// The target sells space (`Probe::one_part_each`).
     pub one_part_each: bool,
@@ -191,7 +192,7 @@ pub fn run(tools: &Tools<'_>) -> Result<LineMeasurement, MeasureError> {
         wait: &*seat.stop,
         progress: &seat.progress,
         steps: &seat.steps,
-        lanes: &seat.lanes,
+        lanes: &lanes(CONNECTIONS),
         one_part_each: tools.one_part_each,
     };
     let mut counters = LineCounters::to(tools.address.resolve()?);

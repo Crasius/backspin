@@ -17,7 +17,7 @@
 //! not there.
 //!
 //! # How many
-//! `super::count` finds the number of connections.
+//! `crate::uploads::count` finds the number of connections.
 //! Another clip starts while the rest of those under way would keep every connection busy for less than
 //! [`AHEAD`] parts each. So one large clip alone gets every connection, and of small ones as many are
 //! under way as it takes, up to what the place allows (`super::ends::End::at_once`).
@@ -449,15 +449,8 @@ impl Crew {
             let there = moving.done_bytes + moving.under_way().0;
             moving.tally.note(clock, (there, moving.done));
             let sent = moving.open.values().map(|seat| seat.progress.sent()).sum::<u64>();
-            let cap = self.lanes.cap();
-            // One or the other is between two parts at any moment.
-            let is_wanted = self.lanes.taken() + cap / 8 >= cap;
-            let part = moving.part(self.part_size.as_bytes());
-            moving.count.note(clock, moving.sent + sent, (part, is_wanted));
-            if moving.count.now() != cap {
-                tracing::debug!("The move goes on with {} connections.", moving.count.now());
-                self.lanes.set_cap(moving.count.now());
-            }
+            let carried = (moving.sent + sent, moving.part(self.part_size.as_bytes()));
+            moving.count.follow(&self.lanes, clock, carried);
             let goes = moving.wish == Wish::Goes && !is_gone;
             if goes {
                 while let Some((at, seat)) = self.admits(moving, way) {

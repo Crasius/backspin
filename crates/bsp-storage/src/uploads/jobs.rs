@@ -28,8 +28,9 @@
 //!
 //! [`CLIPS_AT_ONCE`] is our own: a clip below the part size is one request, so eight of them
 //! at once are eight connections, which carry 8 x 121 Mbit/s at the rate one connection had
-//! in a measurement against a real bucket; larger clips fill the sixteen lanes
-//! with their parts whatever their number.
+//! in a measurement against a real bucket; larger clips fill the lanes with their parts whatever their
+//! number. How many lanes there are follows the line (`super::count`), but on a network share: from
+//! sixteen on, until a clip went faster than those need.
 //!
 //! # Stopping
 //! [`Row::stop`] tells the jobs it names to stop, hangs up their connections and wakes the lanes,
@@ -45,11 +46,13 @@ use std::thread::JoinHandle;
 use bsp_cloud::measure::Steps;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::Target;
-use bsp_cloud::transfer::{Lanes, Transfer};
+use bsp_cloud::transfer::{CONNECTIONS, Lanes, PART_SIZE, Transfer};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
+
+use super::count::{Count, lanes, mean_part};
 
 /// Clips in flight at once, and asked clips in flight at once (module doc, Side by side).
 pub const CLIPS_AT_ONCE: usize = 8;
@@ -201,6 +204,7 @@ pub struct Row {
     places: Places,
     jobs: Vec<Running>,
     lanes: Arc<Lanes>,
+    count: Count,
     /// The id of the next job.
     next: u64,
     /// Bytes handed to the target by the jobs that ended.
@@ -209,12 +213,18 @@ pub struct Row {
 
 impl Row {
     pub fn new(places: Places) -> Self {
-        let lanes = Lanes::default().entering(|| {
-            if let Err(error) = crate::threads::lower_thread_priority() {
-                tracing::debug!("A part's thread keeps normal priority: {error}");
-            }
-        });
-        Self { places, jobs: Vec::new(), lanes: Arc::new(lanes), next: 0, sent_before: 0 }
+        let (lanes, count) = (Arc::new(lanes(CONNECTIONS)), Count::of_clips(CONNECTIONS));
+        Self { places, jobs: Vec::new(), lanes, count, next: 0, sent_before: 0 }
+    }
+
+    /// Has as many lanes from now on as the line carries (module doc, Side by side); told each round.
+    pub fn follow_the_line(&mut self, now: Timestamp) {
+        if self.places == Places::One {
+            return;
+        }
+        let clips = self.jobs.iter().filter_map(Running::clip).map(|(_, size)| size.as_bytes());
+        let carried = (self.own_sent(), mean_part(clips, PART_SIZE));
+        self.count.follow(&self.lanes, now, carried);
     }
 
     pub fn jobs(&self) -> &[Running] {
@@ -321,10 +331,14 @@ impl Row {
         let running = self.jobs.remove(at);
         let sent = running.progress().sent();
         self.sent_before += sent;
+        let took = now.since(running.since);
+        if running.clip().is_some() {
+            self.count.went(sent, took, PART_SIZE);
+        }
         if running.thread.join().is_err() {
             tracing::error!("The thread of an upload panicked.");
         }
-        Some(Ended { what: running.what, took: now.since(running.since), sent })
+        Some(Ended { what: running.what, took, sent })
     }
 
     /// The program ends: every job stops and is waited for.
@@ -380,6 +394,29 @@ mod tests {
         assert!(one.has_place(false));
         start(&mut one, 1, false, &target);
         assert!(!one.has_place(false) && !one.has_place(true));
+    }
+
+    /// A clip that went fast gets the next one more lanes. Lanes that are all taken while the line carries next
+    /// to nothing get fewer; those of a place that takes one job at a time stay.
+    #[test]
+    fn the_lanes_of_a_row_follow_the_line() {
+        let target: Arc<dyn Target> = target();
+        for (places, before, after) in [(Places::Several, 48, 36), (Places::One, 16, 16)] {
+            let mut row = Row::new(places);
+            assert_eq!(row.lanes.cap(), 16);
+            let job = start(&mut row, 1, false, &target);
+            row.jobs[0].progress().add(400_000_000);
+            row.ended(job, NOW + TimeSpan::from_secs(2)).unwrap();
+            row.follow_the_line(NOW);
+            let seat = row.seat(Timing::Speed(1), false);
+            let taken: Vec<_> =
+                (0..before).filter_map(|_| seat.lanes.take(&*seat.stop, false)).collect();
+            assert_eq!((seat.lanes.cap(), taken.len()), (before, before));
+            for second in 0..3 {
+                row.follow_the_line(NOW + TimeSpan::from_secs(second));
+            }
+            assert_eq!(seat.lanes.cap(), after);
+        }
     }
 
     /// The files beside two clips go next to a full row of clips and take no clip's place; the clip

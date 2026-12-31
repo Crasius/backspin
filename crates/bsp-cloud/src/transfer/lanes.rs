@@ -15,7 +15,8 @@
 //!   measured here\]; 1 Gbit/s then takes 14. Sixteen cover both.
 //! - One file alone may take every lane: its parts in flight are bounded by the lanes, not by
 //!   a number of their own.
-//! - Whoever sees how fast the line is may change the number ([`Lanes::set_cap`]).
+//! - Whoever sees how fast the line is may change the number ([`Lanes::set_cap`]), as the uploads to a bucket
+//!   and a move of many clips do.
 //!
 //! # First
 //! A taker that says `first` (an upload the user started by hand) gets the next free lane

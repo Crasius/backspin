@@ -21,8 +21,8 @@
 //! `target`) and its credential, so renaming a target keeps all three together.
 //!
 //! **Measured or set by hand** ([`NetworkLimits`]). The uploader measures the line
-//! ([`LineMeasurement`]; `docs/architecture.md`, Cloud, Measuring the line), on as many connections
-//! as the uploads use (one connection carried 121 Mbit/s on a line ten times as fast). The
+//! ([`LineMeasurement`]; `docs/architecture.md`, Cloud, Measuring the line), on 16 connections
+//! (one connection carried 121 Mbit/s on a line ten times as fast). The
 //! measurement is what the bucket took, so still a floor of the line's speed:
 //! - **The rate limit** is the user's alone; a limit not set by hand ([`HandSet`]) is none,
 //!   and `normalized` clears one an earlier version derived.

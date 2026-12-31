@@ -144,9 +144,19 @@ impl Bench {
         })
     }
 
-    /// Uploads `video` as a clip without picture, with a sidecar written beside it; the copy.
+    /// Uploads `video` as a clip with what lies beside it and a sidecar written there; the copy.
     pub fn upload_to(&self, target: &dyn Target, video: &Path) -> CloudCopy {
-        fs::write(video.with_extension("json"), Self::sidecar()).unwrap();
+        self.upload_clip(target, video).unwrap()
+    }
+
+    /// The same, or why it did not go.
+    pub fn upload_clip(
+        &self,
+        target: &dyn Target,
+        video: &Path,
+    ) -> Result<CloudCopy, TransferError> {
+        let wrote = fs::write(video.with_extension("json"), Self::sidecar());
+        assert!(wrote.is_ok(), "the sidecar: {wrote:?}");
         let (id, journal) = (Self::target_id(), self.journal());
         self.with(target, |transfer| {
             transfer.upload_clip(&ClipUpload {
@@ -158,7 +168,6 @@ impl Bench {
                 checksum: false,
             })
         })
-        .unwrap()
     }
 }
 

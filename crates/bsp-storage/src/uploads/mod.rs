@@ -7,11 +7,13 @@
 //! | [`gates`] | the facts of the gates, gathered cheapest first |
 //! | [`recorder`] | the recorder's word on games as the game gate needs it |
 //! | [`line`](mod@line) | the route to the place and the samples of its interface, for the quiet line |
+//! | `count` | how many connections carry them, found while they go |
 //! | [`jobs`] | the jobs on their worker threads: how many side by side, what a stop reaches |
 //! | [`measure`] | when the speed test runs, and what becomes of its result |
 //! | [`rates`] | the upload rate of each clip in flight |
 //! | [`overview`] | what the add-on's page shows of all of it, how far a run is (`stretch`) included |
 
+pub(crate) mod count;
 pub mod gates;
 pub mod jobs;
 pub mod line;

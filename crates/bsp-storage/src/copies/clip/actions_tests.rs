@@ -2,11 +2,12 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::settings::CloudPlayback;
 use bsp_cloud::target::fake::{Call, FakeTarget};
-use bsp_cloud::target::{Problem, RemoteRef, TargetError};
+use bsp_cloud::target::{Problem, RemoteRef, RemoteStat, TargetError};
 use bsp_cloud::wait::Timing;
 use bsp_cloud::{Objects, TargetId};
 use bsp_model::addon::AddonId;
@@ -241,6 +242,21 @@ fn bring_back_tells_its_progress_and_moves_the_clip_back() {
     let input = library::input::input_path(&away.entry.video_path);
     assert_eq!(std::fs::read(input).unwrap(), b"track", "all of it comes back");
     assert_eq!(away.state(), (true, 0, 0, true), "here, no copy named, none there, marked");
+}
+
+/// The next clip comes over as many connections as this one showed that the line carries.
+#[test]
+fn a_clip_after_a_fast_one_comes_over_more_connections() {
+    let away = Away::new("back-fast", true);
+    let video = vec![7; 8 << 20];
+    let RemoteStat { size, etag, .. } = away.bucket().put_object(OBJECT, &video).stat;
+    let copy = CloudCopy { size, etag, ..away.copy.clone() };
+    let next = || away.site.brings.load(Ordering::Relaxed);
+    assert_eq!(next(), 16);
+    let (dest, stop) = (away.entry.video_path.with_file_name("fast.mp4"), StopSignal::new());
+    let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
+    away.site.downloads(away.bucket(), bringing, (&stop, &|_, _| {})).unwrap();
+    assert_eq!(next(), 48, "all of it came at once");
 }
 
 /// The check before another copy goes: the bucket the target names now is asked. The settings of a

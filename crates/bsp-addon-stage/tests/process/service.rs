@@ -747,7 +747,8 @@ fn store(state: &mut State, call: &Call, path: &str) -> Reply {
                 return reply(416, &Value::Null);
             };
             let held = format!("bytes {from}-{}/{total}", to - 1);
-            Reply { status: 206, headers: vec![("content-range", held)], body: bytes.to_vec() }
+            let headers = vec![("etag", object.etag.clone()), ("content-range", held)];
+            Reply { status: 206, headers, body: bytes.to_vec() }
         }
         _ => missing(),
     }

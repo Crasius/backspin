@@ -3,7 +3,7 @@
 use backspin::prelude::*;
 
 #[derive(Default)]
-struct Discord;
+pub struct Discord;
 
 #[derive(Settings)]
 struct Prefs {

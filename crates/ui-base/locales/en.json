@@ -26,7 +26,7 @@
       "take": "Choose"
     },
     "package": {
-      "files": "Add-ons (*.bspaddon, addon.json)",
+      "files": "Add-ons (addon.json)",
       "title": "Install an add-on",
       "take": "Install"
     }

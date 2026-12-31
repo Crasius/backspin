@@ -30,9 +30,11 @@ pub struct Seams {
     pub storages: Option<Storages>,
     /// How the program behaves beside a game; a host in a test leaves its process alone.
     pub behave: Behave,
+    /// Has the recorder read the packages again ([`crate::recorder`]); a test has none.
+    pub rereads: Box<dyn Fn() + Send>,
     /// How long an add-on that is done waits for more before it rests; [`RESTS_AFTER`] for a user.
     pub rests_after: Duration,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub in_test: crate::testing::InTest,
 }
 
@@ -42,8 +44,9 @@ impl Default for Seams {
             media: Box::new(NoMedia),
             storages: None,
             behave: Box::new(|_| {}),
+            rereads: Box::new(|| {}),
             rests_after: Duration::ZERO,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             in_test: crate::testing::InTest::default(),
         }
     }

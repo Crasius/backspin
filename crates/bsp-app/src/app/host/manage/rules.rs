@@ -63,9 +63,8 @@ pub fn of(addon: &AddonState) -> Vec<Told> {
     lines
 }
 
-/// The lines of what a new version wants beyond the one before: each permission by itself, and what
-/// Backspin opens for its games.
-pub fn beyond(wishes: &[Wish], opens: &[Opening]) -> Vec<Told> {
+/// The lines of what a new version wants beyond the one before, each permission by itself.
+pub fn beyond(wishes: &[Wish]) -> Vec<Told> {
     let told = |wish: &Wish| match (wish.permission.matter(), &wish.permission) {
         (Some(Matter::Network), Permission::Internet(host)) => {
             let servers = vec![host.clone()];
@@ -75,7 +74,7 @@ pub fn beyond(wishes: &[Wish], opens: &[Opening]) -> Vec<Told> {
         (Some(about), _) => Told::new(kind(about).to_owned(), sentence(&wish.reason)),
         (None, _) => asks_for(wish),
     };
-    wishes.iter().map(told).chain(games(opens)).collect()
+    wishes.iter().map(told).collect()
 }
 
 fn asks_for(wish: &Wish) -> Told {
@@ -233,8 +232,7 @@ mod tests {
         assert_eq!(network(internet("example.com")), "Connects only to these servers.");
     }
 
-    /// What Backspin opens for the add-on's game stands there as what the add-on itself may do does,
-    /// and in the question about a new version only what that adds.
+    /// What Backspin opens for the add-on's game stands there as what the add-on itself may do does.
     #[test]
     fn what_backspin_opens_for_a_game_has_a_line_of_its_own() {
         let mut own = addon(&[]);
@@ -247,13 +245,11 @@ mod tests {
         assert!(told[0].servers.contains(&"Port 2999 on this PC".to_owned()));
 
         let wish = Wish { permission: internet("b.example"), reason: "to ask".to_owned() };
-        let what = Opens::Reads(r"AppData\Local\Game\log.txt".to_owned());
-        let told = beyond(&[wish], &[Opening { game: "no-such-game".to_owned(), what }]);
+        let told = beyond(&[wish]);
         assert_eq!(
             (told[0].rule.as_str(), &told[0].servers[..]),
             ("To ask.", &["b.example".to_owned()][..])
         );
-        assert_eq!(told[1].servers, [r"AppData\Local\Game\log.txt, to read"]);
     }
 
     #[test]

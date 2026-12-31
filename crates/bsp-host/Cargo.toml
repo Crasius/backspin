@@ -35,8 +35,6 @@ bsp-ipc.workspace = true
 # How the program behaves beside a game (src/manners.rs).
 bsp-process.workspace = true
 bsp-model.workspace = true
-# Our signature on a file with a package (src/install.rs).
-bsp-signed.workspace = true
 # The upload engine of the add-ons that keep clips elsewhere (src/core/storage.rs).
 bsp-storage.workspace = true
 bsp-store.workspace = true
@@ -45,8 +43,6 @@ bsp-studio.workspace = true
 bsp-wasm.workspace = true
 # Digests: the name of a compiled module, the fingerprint of where a clip was sent.
 ring.workspace = true
-# The file an add-on of ours comes in (src/install.rs).
-zip.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -60,11 +56,9 @@ bsp-i18n = { workspace = true, features = ["test-support"] }
 # A clip with a picture and sound for the export worker (tests/studio.rs).
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
-bsp-signed = { workspace = true, features = ["test-support"] }
 bsp-store = { workspace = true, features = ["test-support"] }
 # The tests compile their modules themselves.
 bsp-wasm = { workspace = true, features = ["compile"] }
-semver.workspace = true
 wat.workspace = true
 
 [build-dependencies]

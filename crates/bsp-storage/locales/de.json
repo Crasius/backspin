@@ -234,7 +234,8 @@
       "replaced": "wurde ersetzt",
       "ends_before": "endet vor dieser Stelle",
       "busy": "der Speicher kann das gerade nicht",
-      "refused": "der Speicher hat es abgelehnt"
+      "refused": "der Speicher hat es abgelehnt",
+      "no_etag": "der Speicher hat den Teil nicht bestätigt"
     },
     "not_written": "Der Clips-Ordner ließ sich nicht beschreiben ({error}).",
     "not_looked": "Die Suche nach Clips ließ sich nicht starten: {error}.",

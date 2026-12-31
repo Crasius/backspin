@@ -87,7 +87,7 @@ impl Core {
         let start = Run {
             package: Arc::clone(&own.package),
             folder: own.found.folder.clone(),
-            is_shipped: own.found.is_shipped,
+            is_ours: own.found.is_ours,
             code: Arc::clone(&own.code),
             keep: Arc::clone(&own.keep),
             refused: Arc::clone(&own.refused),
@@ -113,6 +113,7 @@ impl Core {
             has_clips,
             openings: VecDeque::new(),
             is_used: false,
+            is_held: false,
             rests: None,
         });
         if let Some(letter) = self.storage_letter(&storage) {

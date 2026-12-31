@@ -71,13 +71,23 @@ impl Line for Staged {
 /// The host of an app on `paths` at `now`, with the add-ons on and those `beside` them. It reads the
 /// clips when the app starts, so what a test wrote until then is there.
 pub fn host(paths: AppPaths, now: WallTime, beside: Beside) -> HostParts {
-    let line = move |wake| -> Box<dyn Line> {
-        let stage = filed(paths, now)
+    let overlays = |stage: Stage| {
+        stage
             .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse", "mouse")
             .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard")
-            .with::<beside::Beside>("beside", "Pictures", "image");
-        line_of(stage, beside, wake)
+            .with::<beside::Beside>("beside", "Pictures", "image")
     };
+    host_with(paths, now, beside, overlays)
+}
+
+/// [`host`] with the add-on for collections and tags and those `more` puts on the stage.
+pub fn host_with(
+    paths: AppPaths,
+    now: WallTime,
+    beside: Beside,
+    more: impl FnOnce(Stage) -> Stage + 'static,
+) -> HostParts {
+    let line = move |wake| -> Box<dyn Line> { line_of(more(filed(paths, now)), beside, wake) };
     HostParts { line: Box::new(line), kept: Box::new(kept::Nothing), starts: true, programs: None }
 }
 

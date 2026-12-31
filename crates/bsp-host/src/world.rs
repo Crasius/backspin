@@ -21,7 +21,7 @@ pub(crate) struct World {
     pacing: Pacing,
     /// The user's limits on the line: every connection of the host keeps them.
     pub(crate) limits: Limits,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub(crate) doors: crate::testing::Doors,
 }
 
@@ -31,7 +31,7 @@ impl Default for World {
             clock: Arc::new(QpcClock),
             pacing: Pacing::real(),
             limits: Limits::default(),
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             doors: crate::testing::Doors::default(),
         }
     }
@@ -96,11 +96,11 @@ impl World {
 
     /// Where a request to `address` is sent.
     #[cfg_attr(
-        not(any(test, feature = "test-support")),
+        not(feature = "test-support"),
         expect(clippy::unused_self, reason = "a test's world has doors")
     )]
     pub(crate) fn dialled(&self, address: &Uri) -> Uri {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         if let Some(door) = self.doors.of(address) {
             return door;
         }

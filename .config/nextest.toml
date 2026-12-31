@@ -20,6 +20,12 @@ slow-timeout = { period = "1s", terminate-after = 600 }
 filter = 'package(=bsp-decode) & test(=d3d11::every_frame_of_the_large_clips_matches_ffmpegs_hash_on_every_card)'
 slow-timeout = { period = "1s", terminate-after = 1800 }
 
+# The threads of a download wait for each other, so what goes wrong there stands still; the slowest
+# took 12 s on a full PC [measured on 31 December 2026].
+[[profile.default.overrides]]
+filter = 'package(=bsp-cloud) & test(/^transfer::download::/)'
+slow-timeout = { period = "1s", terminate-after = 60 }
+
 # The GitHub workflow (NEXTEST_PROFILE). No guard suspends its runner, whose slowest test takes six
 # seconds, so a test that hangs ends after two minutes there.
 [profile.ci]

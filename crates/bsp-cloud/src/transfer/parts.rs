@@ -11,6 +11,13 @@
 //! the count of parts, and [`PartPlan::of_object`] takes the whole number of mebibytes that gives as
 //! many: only one does, but for a file of so few parts that every build cuts it into the smallest.
 //!
+//! # What a later build may choose
+//! The record of a copy does not name the cut, and another PC that finds the clip at the storage knows
+//! nothing but the `ETag` and the length. So builds from 0.8.0 on bring back, and prove, what is cut as
+//! [`PartPlan::of_object`] finds it: for each count of parts that a file can have there is one such cut, the
+//! smallest whole number of mebibytes that gives that many, or [`PART_SIZE`] where that does. Any other cut
+//! is refused by them where the target keeps no checksum of the whole. Playing asks for no cut at all.
+//!
 //! The limits are the targets' own \[docs\]: parts 1 to 10,000 and 5 MiB to
 //! 5 GiB each. Nothing here enforces the 5 GiB: a file that would need a larger part is
 //! above 48 TiB, and the target says so itself.
@@ -155,6 +162,15 @@ mod tests {
                     let is_whole = found.count() == 1 && cut.count() == 1;
                     assert!(found == cut || is_whole, "{found:?} for {cut:?}");
                 }
+            }
+        }
+        // What a later build may choose: whatever count it wants, there is a cut that is found.
+        for size in [40 * MIB, 100 * MIB - 1, 341 * MIB + 7, 5 << 30].map(ByteSize::from_bytes) {
+            for each in 5..=64 {
+                let count = PartPlan::cut(size, each * MIB).count();
+                let found = PartPlan::of_object(size, PART_SIZE, &etag(count));
+                assert_eq!(found.count(), count, "{size} in parts of {each} MiB");
+                assert_eq!(PartPlan::of_object(size, PART_SIZE, &etag(found.count())), found);
             }
         }
         let size = ByteSize::from_bytes(100 * MIB);

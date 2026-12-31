@@ -129,12 +129,14 @@ impl Gallery {
         button("Filter").opens(&is_open, choices).on_click(is_open.flip())
     }
 
+    /// As the one above, at the side you say.
     fn opens_at(&self) -> View {
         let is_open = flag("result");
         let result = text("13 to 11 on Harbor");
         button("Result").opens_at(Side::Right, &is_open, result).on_click(is_open.flip())
     }
 
+    /// Entries that open with a right click.
     fn context_menu(&self) -> View {
         card("Right click").menu([
             entry("Open", Self::save).key("Enter"),

@@ -12,7 +12,8 @@
 //! - **The files are the host's own work** (`bsp_host::testing`): clips are read and changed as in
 //!   the host, what the add-on keeps lies where it does there, and what the user had before is
 //!   taken over.
-//! - **What only the app can do** (a question, a line, a sheet) goes to the app as in the host.
+//! - **What only the app can do** (a question, a line, a sheet) goes to the app as in the host, and so
+//!   does the work add-ons show there.
 //! - **A storage** is what the test says ([`Stage::set_storage`]): what the user has done there is
 //!   told to it ([`Stage::asked_storages`]) and ends when it says so ([`Stage::end_storage`]).
 //!   Secrets lie in memory.
@@ -22,27 +23,31 @@
 #![forbid(unsafe_code)]
 #![expect(clippy::panic, reason = "an add-on that logs an error ends the test with its words")]
 
+mod views;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use backspin::Addon;
 use backspin::test::Bare;
-use backspin_contract::clip::{ClipId, Time};
-use backspin_contract::link::{About, AddonState, Condition, FromHost, ShownWall, ToHost, Whose};
+use backspin_contract::clip::Time;
+use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost, Whose};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, ClipOp, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::package::{Fit, Package};
 use backspin_contract::place::{Content, Place, Subject};
 use backspin_contract::storage::{Plays, Storage, StorageOp, StorageState};
 use backspin_contract::view::Icon;
-use backspin_contract::{Blob, answer, decode, encode};
+use backspin_contract::{Blob, answer, decode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_host::testing::{Asked, Clips, Kept, Points, Step, guests, is_for_a_point};
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 use ui_view::{Link, Places};
+
+use views::Open;
 
 /// The host's side of the app's line; clones are the same one.
 #[derive(Clone)]
@@ -74,6 +79,10 @@ struct Inner {
     /// The points add-ons read, each by the add-on and its ticket.
     points: RefCell<Points<(String, Ticket)>>,
     went_out: RefCell<Vec<Op>>,
+    /// Who waits for an answer from there.
+    at_outside: RefCell<Vec<(String, Ticket)>>,
+    /// The work add-ons show, each with its ticket.
+    jobs: RefCell<Vec<(Ticket, JobState)>>,
     /// What add-ons answered a call of the host.
     returned: RefCell<Vec<Result<Blob, Fault>>>,
     to_app: RefCell<VecDeque<FromHost>>,
@@ -90,14 +99,6 @@ struct Own {
     state: RefCell<AddonState>,
     bare: Bare,
     kept: Rc<Kept>,
-}
-
-struct Open {
-    addon: String,
-    contribution: String,
-    about: About,
-    /// What it was shown with last.
-    subject: Option<Subject>,
 }
 
 struct Waits {
@@ -140,6 +141,8 @@ impl Stage {
             plays: RefCell::default(),
             points: RefCell::default(),
             went_out: RefCell::default(),
+            at_outside: RefCell::default(),
+            jobs: RefCell::default(),
             returned: RefCell::default(),
             to_app: RefCell::default(),
         }))
@@ -170,6 +173,16 @@ impl Stage {
             let subject = Subject::None;
             self.tell(id, ToAddon::Show { view: STORAGE, contribution, subject });
         }
+        self
+    }
+
+    /// The add-on that came last did not come with the app.
+    #[must_use]
+    pub fn by_somebody_else(self) -> Self {
+        if let Some(own) = self.0.addons.borrow().last() {
+            own.state.borrow_mut().is_ours = false;
+        }
+        self.list();
         self
     }
 
@@ -280,6 +293,14 @@ impl Stage {
     /// What add-ons asked of the world outside since the last call.
     pub fn went_out(&self) -> Vec<Op> {
         self.0.went_out.take()
+    }
+
+    /// What the world outside has not answered yet is this far, from 0 to 1.
+    pub fn outside_goes(&self, part: f32) {
+        let waits = self.0.at_outside.borrow().clone();
+        for (id, ticket) in waits {
+            self.tell(&id, ToAddon::Progress { ticket, data: answer::PART.write(&part) });
+        }
     }
 
     /// Calls `method` of an interface the add-on `id` provides, as the host does; what it returned
@@ -460,8 +481,10 @@ impl Stage {
                 self.0.at_storages.borrow_mut().push((id.to_owned(), ticket));
                 return;
             }
+            Op::Job { .. } | Op::JobProgress { .. } => return self.goes_on(id, ticket, op),
             Op::Tell { .. }
             | Op::Confirm { .. }
+            | Op::AskSecret { .. }
             | Op::Open(_)
             | Op::Copy(_)
             | Op::Sheet { .. }
@@ -476,7 +499,9 @@ impl Stage {
                 let outside = Rc::clone(&self.0.outside.borrow());
                 let answer = outside(&op);
                 self.0.went_out.borrow_mut().push(op.clone());
-                let Some(answer) = answer else { return };
+                let Some(answer) = answer else {
+                    return self.0.at_outside.borrow_mut().push((id.to_owned(), ticket));
+                };
                 match op {
                     Op::SignIn(own) if answer.is_ok() => {
                         self.set_secret(id, &own.secret, "signed in");
@@ -489,6 +514,36 @@ impl Stage {
             op => Err(refused(FaultKind::Failed, format!("The stage has nobody for {op:?}"))),
         };
         self.tell(id, ToAddon::Done { ticket, result });
+    }
+
+    /// Work begins, which ends with its ticket, or is further now.
+    fn goes_on(&self, id: &str, ticket: Ticket, op: Op) {
+        match op {
+            Op::Job { title } => {
+                let job = self.0.asks.get() + 1;
+                self.0.asks.set(job);
+                let state =
+                    JobState { id: job, addon: id.to_owned(), title, ..JobState::default() };
+                self.0.jobs.borrow_mut().push((ticket, state));
+            }
+            Op::JobProgress { job, part, text } => {
+                let mut jobs = self.0.jobs.borrow_mut();
+                let is_it = |own: &&mut (Ticket, JobState)| own.0 == job && own.1.addon == id;
+                if let Some((_, state)) = jobs.iter_mut().find(is_it) {
+                    state.part = part.or(state.part);
+                    state.text = text;
+                }
+                drop(jobs);
+                self.tell(id, ToAddon::Done { ticket, result: Ok(Blob::default()) });
+            }
+            _ => {}
+        }
+        self.list_jobs();
+    }
+
+    fn list_jobs(&self) {
+        let jobs = self.0.jobs.borrow().iter().map(|(_, own)| own.clone()).collect();
+        self.say(FromHost::Jobs(jobs));
     }
 
     fn ask(&self, id: &str, ticket: Ticket, op: Op) {
@@ -513,7 +568,17 @@ impl Stage {
         }
         drop(points);
         self.go(steps);
-        self.0.at_storages.borrow_mut().retain(|own| (own.0.as_str(), own.1) != (id, ticket));
+        for waits in [&self.0.at_storages, &self.0.at_outside] {
+            waits.borrow_mut().retain(|own| (own.0.as_str(), own.1) != (id, ticket));
+        }
+        let mut jobs = self.0.jobs.borrow_mut();
+        let shown = jobs.len();
+        jobs.retain(|(own, state)| *own != ticket || state.addon != id);
+        let has_ended = jobs.len() < shown;
+        drop(jobs);
+        if has_ended {
+            self.list_jobs();
+        }
         let mut asked = self.0.asked.borrow_mut();
         let gone = asked.extract_if(.., |_, own| own.addon == id && own.ticket == ticket);
         for (ask, _) in gone {
@@ -532,74 +597,6 @@ impl Stage {
             self.0.views.borrow_mut().retain(|_, open| open.contribution != *sheet);
         }
         self.tell(&own.addon, ToAddon::Done { ticket: own.ticket, result });
-    }
-
-    fn show(&self, view: ViewId, addon: String, contribution: String, about: About) {
-        let subject = self.0.clips.borrow().subject(&addon, about.clone());
-        let id = addon.clone();
-        let own =
-            Open { addon, contribution: contribution.clone(), about, subject: subject.clone() };
-        self.0.views.borrow_mut().insert(view, own);
-        if let Some(subject) = subject {
-            self.tell(&id, ToAddon::Show { view, contribution, subject });
-            return;
-        }
-        // Its clip is gone.
-        let content = Blob(encode(&Content::Nothing));
-        self.say(FromHost::Shown { view, revision: 0, content });
-    }
-
-    /// Every view about clips that are another now is shown again with the clips as they are now, and everybody hears
-    /// of it.
-    fn clips_changed(&self, clips: &[ClipId]) {
-        let views: Vec<_> = {
-            let views = self.0.views.borrow();
-            let own = views.iter().map(|(view, open)| {
-                (*view, open.addon.clone(), open.contribution.clone(), open.about.clone())
-            });
-            own.collect()
-        };
-        self.everybody_hears(&ToAddon::Changed(Changed::Clips(clips.to_vec())));
-        for (view, addon, contribution, about) in views {
-            // The input drawn on a frame is no part of what is said of the clip.
-            if matches!(about, About::Frames { clip, .. } if clips.contains(&clip))
-                && let Some(open) = self.0.views.borrow_mut().get_mut(&view)
-            {
-                open.subject = None;
-            }
-            let subject = self.0.clips.borrow().subject(&addon, about.clone());
-            let is_as_before = self
-                .0
-                .views
-                .borrow()
-                .get(&view)
-                .is_some_and(|open| open.subject.is_some() && open.subject == subject);
-            if !is_as_before {
-                self.show(view, addon, contribution, about);
-            }
-        }
-    }
-
-    fn wall_shows(&self, shown: ShownWall) {
-        self.0.clips.borrow_mut().wall_shows(shown);
-        let views = self.0.views.borrow();
-        let own = views.iter().filter(|(_, open)| open.about == About::Wall);
-        let own: Vec<_> = own
-            .map(|(view, open)| (*view, open.addon.clone(), open.contribution.clone()))
-            .collect();
-        drop(views);
-        for (view, addon, contribution) in own {
-            self.show(view, addon, contribution, About::Wall);
-        }
-    }
-
-    fn everybody_hears(&self, message: &ToAddon) {
-        let addons = self.0.addons.borrow();
-        let ids: Vec<_> = addons.iter().map(|own| own.state.borrow().package.id.clone()).collect();
-        drop(addons);
-        for id in ids {
-            self.tell(&id, message.clone());
-        }
     }
 }
 

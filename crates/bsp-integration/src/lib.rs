@@ -206,7 +206,7 @@ impl Game {
         serde_json::to_string(&Written { format: FORMAT, game: self })
     }
 
-    /// The game a package says, `is_ours` when the package is; an error when anything is
+    /// The game a package says, `is_ours` when that came with Backspin; an error when anything is
     /// wrong with it ([`Description::problems`]). `files` gives every file of a folder below the
     /// package's `game/` by its name: the HUD profiles, one folder per language. What is read holds
     /// for the rest of the process ([`bsp_model::kept`]).

@@ -43,7 +43,7 @@ If you have no storage of your own, Backspin Cloud will keep your clips on stora
 Backspin sees your game through the screen capture built into Windows and hears it through the audio capture built into Windows. It injects nothing, sets no hooks and never reads game memory. It never draws over the game; a short sound tells you that a clip is saved. [docs/product.md](docs/product.md) lists everything it does.
 
 - Backspin works without an account. Only the optional Backspin Cloud needs one.
-- It has no telemetry and no crash upload. It looks for newer versions of its add-ons only when you click for that.
+- It has no telemetry, no update check and no crash upload.
 - Your clips are files on your PC. They go nowhere unless you turn on an add-on that sends them to your own storage or to Backspin Cloud.
 
 ## Build from source

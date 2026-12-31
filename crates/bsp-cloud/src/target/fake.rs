@@ -502,7 +502,7 @@ impl Target for FakeTarget {
         let Some(upload_id) = &session.upload_id else {
             let only = pieces.first().ok_or_else(|| missing("object"))?;
             let (etag, version) = (Some(only.etag.clone()), only.version.clone());
-            return Ok(RemoteRef { object: session.object.clone(), etag, version });
+            return Ok(RemoteRef { etag, version, ..RemoteRef::named(session.object.clone()) });
         };
         let upload = state.uploads.get(upload_id).ok_or_else(|| missing("upload"))?;
         let (mut bytes, mut md5s) = (Vec::new(), Vec::new());
@@ -526,7 +526,7 @@ impl Target for FakeTarget {
         state.uploads.remove(upload_id);
         let version = state.store(&object, bytes, etag.clone());
         state.answers(Call::Finish)?;
-        Ok(RemoteRef { object, etag: Some(etag), version })
+        Ok(RemoteRef { etag: Some(etag), version, ..RemoteRef::named(object) })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {

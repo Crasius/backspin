@@ -1,7 +1,8 @@
 //! The programs at the other end of the pipe: the app, the recorder and the authors' tool, with the
 //! views they have open, and what they are told of how things stand.
 //!
-//! **The host ends** [`LINGER`] after its last client left, once what somebody started is done. An
+//! **The host ends** [`LINGER`] after its last client left, once what somebody started is done, an
+//! installation that waits for its add-on too (`packages::swap`). An
 //! add-on that works in the background does not hold it: the recorder has a line for those as long
 //! as it runs (`bsp_games::Needs`), so who quits Backspin leaves nothing behind.
 //!
@@ -154,9 +155,6 @@ impl Core {
             ToHost::CancelJob(job) => self.cancel_job(job),
             ToHost::Move(ask) => self.move_asked(client, ask),
             ToHost::Install { path, agreed } => self.install(client, path, agreed),
-            ToHost::LookForUpdates => self.look_for_updates(),
-            ToHost::Update { addon } => self.update(client, addon),
-            ToHost::GoBack { addon } => self.go_back(client, &addon),
             ToHost::Remove { addon } => self.remove(client, &addon),
             ToHost::Reload { addon } => self.reload(&addon),
             ToHost::Running(runs) => self.games_changed(runs),
@@ -173,24 +171,21 @@ impl Core {
                     self.finish(&key, result);
                 }
             }
-            ToHost::Language(language) => self.speak(language),
+            ToHost::Language(language) => {
+                let own = &self.parts.shared.language;
+                own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
+                self.parts.librarian.speak(language);
+                let events = self.parts.events.clone();
+                self.parts.librarian.after(move || {
+                    let _ending = events.send(Event::Spoken);
+                });
+                // Their names and titles are in it too.
+                self.untold = Untold::Packages;
+                self.tell();
+                self.everybody_hears(&ToAddon::Changed(Changed::Language));
+            }
             ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
         }
-    }
-
-    /// The user reads everything in this language from now on.
-    fn speak(&mut self, language: String) {
-        let own = &self.parts.shared.language;
-        own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
-        self.parts.librarian.speak(language);
-        let events = self.parts.events.clone();
-        self.parts.librarian.after(move || {
-            let _ending = events.send(Event::Spoken);
-        });
-        // The names and titles of the add-ons are in it too.
-        self.untold = Untold::Packages;
-        self.tell();
-        self.everybody_hears(&ToAddon::Changed(Changed::Language));
     }
 
     fn set_secrets(&mut self, id: &str, values: Vec<(String, String)>) {
@@ -310,7 +305,6 @@ impl Core {
             if peer.speaks >= MOVES {
                 self.send(client, &self.move_now());
             }
-            self.tell_updates(Some(client));
         }
         if peer.who == Who::App {
             self.ask_what_waits();
@@ -322,7 +316,6 @@ impl Core {
         if was.is_some_and(|own| own.who == Who::Recorder) && self.newest(Who::Recorder).is_none() {
             self.recorder_gone();
         }
-        self.forget_updates();
         self.behave();
         let views: Vec<ViewId> = self
             .views
@@ -372,7 +365,7 @@ impl Core {
         self.leaves = None;
         // Work somebody started goes on after the window was closed.
         if self.clients.is_empty() {
-            let is_done = self.jobs.is_empty() && !self.is_carrying();
+            let is_done = self.jobs.is_empty() && !self.is_carrying() && self.ready.is_empty();
             if is_done { self.is_over = true } else { self.leave_later() }
         }
     }
@@ -445,7 +438,6 @@ impl Core {
         if !std::mem::replace(&mut self.is_told_jobs, true) {
             self.windows_hear(&FromHost::Jobs(self.job_list()));
         }
-        self.tell_updates(None);
     }
 
     fn tell_addons(&mut self, is_whole: bool) {
@@ -512,8 +504,6 @@ impl Core {
             memory: own.usage.memory.load(Ordering::Relaxed),
             cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
             is_ours: own.found.is_ours,
-            is_loaded: own.found.is_ours && !own.found.is_shipped && own.found.came_with.is_none(),
-            came_with: own.found.came_with.clone(),
             storage: self.stores_as(&own.package.id),
         }
     }

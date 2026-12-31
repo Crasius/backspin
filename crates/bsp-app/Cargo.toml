@@ -76,6 +76,11 @@ bsp-addon-stage.workspace = true
 keyboard-overlay.workspace = true
 mouse-overlay.workspace = true
 organise.workspace = true
+# The add-on that stands at every place, for the map of the window (`map_walkthrough`).
+gallery.workspace = true
+# Those in the pictures of the documentation (`examples_walkthrough`).
+coach.workspace = true
+discord.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # A thread in place of the export worker.

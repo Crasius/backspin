@@ -4,15 +4,20 @@
 
 use std::fs;
 use std::io::Read;
+use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bsp_model::time::{Clock, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_SPARSE_FILE;
+
 use super::*;
 use crate::journal::MAX_AGE;
 use crate::limit::Limit;
+use crate::pages::PAGE;
+use crate::platform::room_of;
 use crate::target::Over;
 use crate::transfer::test_support::{Bench, PART, bytes};
 use crate::transfer::{TransferError, sweep_leftovers};
@@ -203,9 +208,71 @@ fn one_piece(len: u64, over: Option<Over>) -> ObjectPlan {
 
 /// Sends `data` as the one piece of `session`.
 fn send_whole(target: &ShareTarget, session: &Session, data: &[u8]) -> PieceDone {
+    send(target, session, (1, data))
+}
+
+fn send(target: &ShareTarget, session: &Session, (number, data): (u32, &[u8])) -> PieceDone {
     let (len, mut body) = (data.len() as u64, data);
-    let piece = Piece { number: 1, len, md5: None, crc64nvme: None, body: &mut body, cut: None };
+    let piece = Piece { number, len, md5: None, crc64nvme: None, body: &mut body, cut: None };
     target.send(session, piece).unwrap()
+}
+
+/// Regression: a piece that came before those in front of it made the drive write zeros up to it, so nearly
+/// all of a big file was written twice while its other pieces waited. The last one comes first here, and the
+/// file never takes more room than what was sent. Once it is whole it is a file like any other.
+#[test]
+fn a_piece_that_comes_early_is_written_once_and_nothing_before_it() {
+    const MIB: usize = 1 << 20;
+    let bench = Bench::new("share-gap");
+    let (folder, target) = share(&bench);
+    let all = bytes(4 * MIB - 100);
+    let part_size = ByteSize::from_bytes(MIB as u64);
+    let plan = ObjectPlan { part_size, ..one_piece(all.len() as u64, None) };
+    let session = target.begin(&plan, None).unwrap();
+    let temp = folder.join(&files_under(&folder)[0]);
+    let mut sent = Vec::new();
+    for (number, piece) in [4, 3, 2, 1].into_iter().zip(all.chunks(MIB).rev()) {
+        sent.push(send(&target, &session, (number, piece)));
+        let room = room_of(&fs::File::open(&temp).unwrap()).unwrap();
+        assert!(room <= (sent.len() * MIB) as u64, "piece {number}: {room} bytes on the drive");
+    }
+    sent.reverse();
+    target.finish(&session, &sent, None).unwrap();
+    let path = folder.join("cs2/clip.mp4");
+    assert_eq!(fs::read(&path).unwrap(), all);
+    let is_sparse = fs::metadata(&path).unwrap().file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE.0;
+    assert_eq!(is_sparse, 0, "it is a file like any other");
+}
+
+/// A file is as long as the whole clip from the moment its last piece came, so its length says nothing.
+/// Until every piece is there it has no name of a clip, it is not finished, and an upload that goes on finds
+/// none of the pieces it lacks in it.
+#[test]
+fn a_file_of_full_length_that_lacks_pieces_is_nowhere_a_whole_one() {
+    let bench = Bench::new("share-lacks");
+    let (folder, target) = share(&bench);
+    let size = 2 * PAGE;
+    let all = bytes(4 * size);
+    let part_size = ByteSize::from_bytes(size as u64);
+    let plan = ObjectPlan { part_size, ..one_piece(all.len() as u64, None) };
+    let session = target.begin(&plan, None).unwrap();
+    let last = send(&target, &session, (4, &all[3 * size..]));
+    let left = files_under(&folder);
+    assert!(left.len() == 1 && left[0].starts_with("cs2/clip.mp4.bsppart-"), "{left:?}");
+    assert_eq!(fs::metadata(folder.join(&left[0])).unwrap().len(), all.len() as u64);
+
+    let clip = RemoteRef::named("cs2/clip.mp4".to_owned());
+    assert_eq!(target.stat(&clip).unwrap_err().problem, Problem::Missing);
+    let refused = target.finish(&session, &[last], None).unwrap_err();
+    assert_eq!(refused.problem, Problem::Damaged);
+    assert_eq!(files_under(&folder), left);
+
+    let resume = Resume { upload_id: session.upload_id.unwrap() };
+    let held = target.begin(&plan, Some(&resume)).unwrap().held;
+    let marks: Vec<String> = all.chunks(size).map(|piece| mark_of(Crc64Nvme::of(piece))).collect();
+    let is_there: Vec<bool> =
+        held.iter().zip(&marks).map(|(own, mark)| own.etag == *mark).collect();
+    assert_eq!(is_there, [false, false, false, true]);
 }
 
 /// Regression: two copies in one piece under one name wrote into one temp file, and the second one's

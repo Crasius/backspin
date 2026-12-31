@@ -28,6 +28,8 @@ pub use credentials::KeyStore;
 #[cfg(any(test, feature = "test-support"))]
 pub use files::damage;
 pub(crate) use files::{changed, move_to_free, set_sparse};
+#[cfg(test)]
+pub(crate) use files::{room_of, written_on};
 pub use net::LineCounters;
 pub use net_cost::connection;
 pub(crate) use share::{connect_share, free_space, is_remote};

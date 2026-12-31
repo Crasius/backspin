@@ -8,9 +8,9 @@ paths:
 The window, data root and instance rules of rule `desktop` apply too. This rule covers the egui code.
 
 ## Crate and window
-- eframe without default features, with the glow renderer, AccessKit, the default fonts and the clipboard; egui
-  with the default fonts; `egui_kittest` as a dev-dependency. On Linux the app adds winit's Wayland and X11
-  backends as a target-specific eframe feature; both load their system libraries at run time.
+- The app's window is `ui-shell`: a window and a painter of our own on Direct3D 11, straight to Windows' composition
+  (its module doc says why). The setup and `tools/backspin` open theirs through eframe without default features, with
+  the glow renderer, AccessKit, the default fonts and the clipboard. `egui_kittest` is a dev-dependency.
 - `main` only opens the window. State and drawing live in an app type whose drawing function takes `&mut Ui`,
   so kittest drives it without a window. The window has a minimum size; outside tests the Windows build opens
   no console window.

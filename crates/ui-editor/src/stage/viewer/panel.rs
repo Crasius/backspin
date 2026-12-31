@@ -368,7 +368,6 @@ pub(super) fn foot_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     ui_widgets::within(ui, rect, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            ui.add_space(tokens::SPACE_S);
             let delete =
                 Button::icon(icons::TRASH, t!("viewer.delete_key")).bar().named(t!("menu.delete"));
             if delete.show(ui).clicked() {

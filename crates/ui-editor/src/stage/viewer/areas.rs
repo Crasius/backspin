@@ -180,6 +180,10 @@ impl Page for Own<'_> {
             DETAILS => pages::among_others(ui, rect, |ui, rect| {
                 panel::show(ui, stage, rect, super::aside);
             }),
+            // In the app's own card they begin where the lines above do.
+            ACTIONS if !self.stood.is_replaced => {
+                panel::foot_row(ui, stage, rect.with_min_x(rect.left() + tokens::SPACE_S));
+            }
             ACTIONS => panel::foot_row(ui, stage, rect),
             PLAYER => self.player(ui, stage, rect),
             _ => {}

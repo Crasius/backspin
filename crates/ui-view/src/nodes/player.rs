@@ -340,8 +340,8 @@ fn sound(ui: &mut Ui, level: Level, (has_mute, has_volume): (bool, bool)) -> Opt
 
 /// The clip's row of pictures with the playhead, which goes with the hand.
 fn strip(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect) {
-    // The playhead stands out above and below it.
-    let row = rect.shrink2(vec2(1.0, tokens::PLAYHEAD_OVERHANG + 1.0));
+    // As wide as its room, and the playhead stands out above and below it.
+    let row = rect.shrink2(vec2(0.0, tokens::PLAYHEAD_OVERHANG + 1.0));
     let length = seen.own.length.secs();
     let share = if length > 0.0 { ui_theme::narrow(seen.now.at / length) } else { 0.0 };
     let response = ui.interact(rect, seen.id.with("strip"), Sense::click_and_drag());

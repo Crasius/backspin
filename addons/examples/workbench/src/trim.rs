@@ -1,5 +1,5 @@
 //! Cuts a clip by hand and saves the kept part as a new clip: a stage with the clip's player.
-//! Shows `player` in parts, `with_time`, a strip with handles over it, and `media::compose`.
+//! Shows `player` in parts, `with_time`, a drawing with handles over its strip, and `media::compose`.
 #![expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -15,10 +15,11 @@ const SNAP_DISTANCE: Span = millis(500);
 const ZOOM_STEP: f32 = 0.5;
 const MOST_ZOOM: f32 = 6.0;
 
-/// How wide the timeline is without zoom, in points.
-const TIMELINE_WIDTH: f32 = 720.0;
 const RULER_HEIGHT: f32 = 24.0;
 const STRIP_HEIGHT: f32 = 48.0;
+/// The strip leaves this much room above and below its pictures, where the playhead stands out.
+const ROOM_FOR_PLAYHEAD: f32 = 7.0;
+const HANDLE_WIDTH: f32 = 8.0;
 
 /// The part of a clip that is kept, and what is heard in it.
 #[component]
@@ -81,35 +82,57 @@ impl TrimPlan {
             .tracks(&self.heard_tracks.get())
     }
 
-    /// The app's strip of pictures. What is cut away is dark, with a handle at each end.
+    /// The time, and below it the app's strip of pictures with the two handles.
     fn timeline(&self, player: &Player) -> View {
-        let start = self.share_of_clip(self.start.get());
-        let end = self.share_of_clip(self.end.get());
-        let strip = stack((
-            player.strip().width(share(1.0)).height(STRIP_HEIGHT),
-            cut_away(start).at(0.0, 0.0),
-            cut_away(1.0 - end).at(1.0, 0.0),
-            trim_handle("Start of the kept part", start).on(Drag, Self::drag_start),
-            trim_handle("End of the kept part", end).on(Drag, Self::drag_end),
-        ));
+        let strip = stack((player.strip().width(share(1.0)).height(share(1.0)), self.handles()));
         let zoomed = column((self.ruler(), strip.height(STRIP_HEIGHT)))
-            .width(self.timeline_width())
+            .width(share(self.zoom.get()))
             .named("Timeline")
             .on(Wheel.ctrl(), Self::zoom_by_wheel);
         scroll(zoomed).scrolls(Scrolls::across())
     }
 
-    /// The time every few seconds, and a mark at each of its moments.
+    /// A drawing as wide as the clip is long, so that a place in it is a time.
+    fn drawing_over_time(&self, height: f32) -> Drawing {
+        Drawing::new(place_of(self.clip.length), height)
+    }
+
+    /// The shade over what is cut away, and a handle at each end of what is kept.
+    fn handles(&self) -> View {
+        let start = place_of(self.start.get());
+        let end = place_of(self.end.get());
+        let length = place_of(self.clip.length);
+        // Each handle stands on the kept side of its time.
+        drawing(self.drawing_over_time(STRIP_HEIGHT))
+            .area("cut from the start", |area| {
+                cut_away(area, 0.0, start).corners(Corners::Points([6.0, 0.0, 0.0, 6.0]))
+            })
+            .area("cut from the end", |area| {
+                cut_away(area, end, length).corners(Corners::Points([0.0, 6.0, 6.0, 0.0]))
+            })
+            .area("start", |area| {
+                let handle = trim_handle(area, start).shift(HANDLE_WIDTH / 2.0, 0.0);
+                handle.named("Start of the kept part").on(Drag, Self::drag_start)
+            })
+            .area("end", |area| {
+                let handle = trim_handle(area, end).shift(-HANDLE_WIDTH / 2.0, 0.0);
+                handle.named("End of the kept part").on(Drag, Self::drag_end)
+            })
+            .spread_out()
+            .width(share(1.0))
+            .height(share(1.0))
+    }
+
+    /// The time every few seconds, and a mark at each of the clip's moments.
     fn ruler(&self) -> View {
-        let mut marks = Drawing::new(1.0, RULER_HEIGHT);
+        let mut marks = self.drawing_over_time(RULER_HEIGHT);
         let seconds = self.clip.length.millis() / 1000;
         let step = (seconds / 8).max(1);
         for time in (0..seconds).filter(|second| second % step == 0).map(secs) {
-            let left = self.share_of_clip(time);
-            marks = marks.text([left, 0.0], time.to_string(), 11.0, Color::Text);
+            marks = marks.text([place_of(time), 0.0], time.to_string(), 11.0, Color::Text);
         }
         for moment in &self.clip.moments {
-            let left = self.share_of_clip(moment.at);
+            let left = place_of(moment.at);
             marks = marks.line(vec![[left, 16.0], [left, RULER_HEIGHT]], 2.0, Tone::Accent);
         }
         drawing(marks).spread_out().width(share(1.0)).height(RULER_HEIGHT)
@@ -154,23 +177,21 @@ impl TrimPlan {
     }
 
     fn drag_start(&self, hand: HandAt) {
-        self.set_start(self.dragged_to(self.start.get(), &hand));
+        self.set_start(self.time_under(&hand));
     }
 
     fn drag_end(&self, hand: HandAt) {
-        self.set_end(self.dragged_to(self.end.get(), &hand));
+        self.set_end(self.time_under(&hand));
     }
 
     /// The time a handle is dragged to. Only a handle that is let go jumps to a moment.
-    fn dragged_to(&self, time: Span, hand: &HandAt) -> Span {
-        let [points_across, _] = hand.by;
-        let share_across = points_across / self.timeline_width();
-        let moved = share_across * self.clip.length.millis() as f32;
-        let dragged_to = time + millis(moved as i64);
+    fn time_under(&self, hand: &HandAt) -> Span {
+        let [place, _] = hand.at;
+        let time = millis(place as i64);
         if hand.phase == Phase::End && self.snaps.get() {
-            self.nearest_moment(dragged_to).unwrap_or(dragged_to)
+            self.nearest_moment(time).unwrap_or(time)
         } else {
-            dragged_to
+            time
         }
     }
 
@@ -185,15 +206,6 @@ impl TrimPlan {
         let [_, notches_down] = hand.by;
         let change = if notches_down < 0.0 { -ZOOM_STEP } else { ZOOM_STEP };
         self.zoom.update(|zoom| *zoom = (*zoom + change).clamp(1.0, MOST_ZOOM));
-    }
-
-    fn timeline_width(&self) -> f32 {
-        TIMELINE_WIDTH * self.zoom.get()
-    }
-
-    /// How far along the clip a time is, from 0 to 1.
-    fn share_of_clip(&self, time: Span) -> f32 {
-        time.millis() as f32 / self.clip.length.millis().max(1) as f32
     }
 
     fn keep_or_drop_track(&self, track: Track, is_kept: bool) {
@@ -220,22 +232,25 @@ impl TrimPlan {
     }
 }
 
-/// The shade over what is cut away.
-fn cut_away(width: f32) -> View {
-    column(()).width(share(width)).height(share(1.0)).fill(Color::Rgba(0, 0, 0, 150))
+/// Where a time is in a drawing as wide as the clip is long.
+fn place_of(time: Span) -> f32 {
+    time.millis() as f32
 }
 
-fn trim_handle(name: &str, share_across: f32) -> View {
-    column(())
-        .width(8.0)
-        .height(share(1.0))
-        .corners(3.0)
-        .fill(Tone::Accent)
-        .edge(1.0, Color::ON_ACCENT)
+/// The shade over the pictures of what is cut away.
+fn cut_away(area: Area, from: f32, to: f32) -> Area {
+    let height = STRIP_HEIGHT - 2.0 * ROOM_FOR_PLAYHEAD;
+    area.rect([from, ROOM_FOR_PLAYHEAD], [to - from, height]).fill(Color::Rgba(0, 0, 0, 150))
+}
+
+/// A thick line from the top of the strip to its foot.
+fn trim_handle(area: Area, place: f32) -> Area {
+    let round_end = HANDLE_WIDTH / 2.0;
+    area.path(path([place, round_end]).line([place, STRIP_HEIGHT - round_end]))
+        .edge(HANDLE_WIDTH, Tone::Accent)
+        .round_ends()
+        .found_within(HANDLE_WIDTH)
         .cursor(Cursor::SizeAcross)
-        .named(name)
-        .at(share_across, 0.0)
-        .by(0.5, 0.0)
 }
 
 fn track_name(track: Track) -> &'static str {
@@ -268,8 +283,8 @@ mod tests {
         Clip { title: "Old Mill".into(), moments: vec![ace], tracks, ..clip("cs2") }
     }
 
-    fn drag(stage: &mut Shown<'_, Workbench>, handle: &str, points_across: f32) {
-        let hand = HandAt { by: [points_across, 0.0], phase: Phase::End, ..HandAt::default() };
+    fn drag(stage: &mut Shown<'_, Workbench>, handle: &str, time: Span) {
+        let hand = HandAt { at: [place_of(time), 0.0], phase: Phase::End, ..HandAt::default() };
         stage.by_hand_at(handle, Drag, hand);
     }
 
@@ -297,10 +312,9 @@ mod tests {
         let old_mill = app.clip(old_mill());
         app.pick("Trim plan", [old_mill]);
         let mut stage = app.sheet();
-        // The timeline has 720 points for 30 seconds, so 24 points are a second.
-        drag(&mut stage, "Start of the kept part", 19.8 * 24.0);
+        drag(&mut stage, "Start of the kept part", millis(19_800));
         assert!(stage.sees("0:20.00"));
-        drag(&mut stage, "Start of the kept part", -24.0);
+        drag(&mut stage, "Start of the kept part", secs(19));
         assert!(stage.sees("0:19.00"));
     }
 

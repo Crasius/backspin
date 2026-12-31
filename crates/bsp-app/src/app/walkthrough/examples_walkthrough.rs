@@ -11,7 +11,7 @@ use std::rc::Rc;
 use backspin_contract::op::{HttpReply, Op};
 use backspin_contract::{Blob, area, encode};
 use egui::accesskit::Role;
-use egui::{Event, Key, Modifiers, PointerButton, Rect, Vec2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Rect, Vec2, pos2, vec2};
 use egui_kittest::kittest::Queryable;
 use gallery::place::GAME;
 use ui_library::logic::filter::Filter;
@@ -194,6 +194,9 @@ fn a_coach_writes_notes_beside_the_clip() {
         let name = format!("backspin/player/{name}");
         assert!(names.contains(&name.as_str()), "{name} is on none of {names:?}");
     }
+    let actions = areas.iter().find(|(own, _)| own.name.ends_with("actions")).expect("its buttons");
+    let delete = stage.harness.get_by_role_and_label(Role::Button, "Delete").rect();
+    assert_eq!(delete.left(), actions.1.left(), "they begin where their room does");
     let notes: &[&str] = &["Notes", "Wait for the smoke", "Good angle, hold it", "New note"];
     let part = Part { call: "ClipNotes::new(..)", title: "The notes", rect: around(&stage, notes) };
     let (id, title) = ("coach-player", "A player with notes beside the clip");
@@ -210,16 +213,33 @@ fn a_clip_is_cut_on_a_stage_with_its_player() {
     click(&mut stage, Role::MenuItem, "Trim plan");
     rest(&mut stage);
     stage.until("its row of pictures", |app| app.players.held_rows() > 0);
-    // An arrow goes a second on or back. The clip has 24 of them.
-    stage.harness.get_by_role_and_label(Role::Slider, "Position in the clip").focus();
-    stage.settle();
-    let steps = [(Key::ArrowRight, 6, Some(Key::I)), (Key::ArrowRight, 12, Some(Key::O))];
-    for (arrow, seconds, set) in steps.into_iter().chain([(Key::ArrowLeft, 6, None)]) {
-        for key in std::iter::repeat_n(arrow, seconds).chain(set) {
-            press(&mut stage, Modifiers::NONE, key);
-        }
+    let strip = stage.harness.get_by_role_and_label(Role::Slider, "Position in the clip").rect();
+    let film = stage.harness.get_by_role_and_label(Role::Button, "Play or pause").rect();
+    assert_eq!(strip.x_range(), film.x_range(), "both ends of the strip are the film's");
+    // The clip has 24 seconds. A click goes to a time through the drawing that lies over the strip.
+    let time = |seconds: f32| pos2(strip.left() + strip.width() * seconds / 24.0, strip.center().y);
+    stage.click_at(time(6.0), PointerButton::Primary);
+    press(&mut stage, Modifiers::NONE, Key::I);
+    // Also where it is dark now.
+    for (seconds, words) in [(3.0, "0:03.00"), (12.0, "0:12.00")] {
+        stage.click_at(time(seconds), PointerButton::Primary);
+        assert!(stage.harness.query_by_label_contains(words).is_some(), "{words}");
     }
+    // The handle at the end goes with the hand, and jumps to the moment at 17 seconds when it is
+    // let go. The playhead under it stays.
+    stage.move_to(time(23.9));
+    stage.harness.step();
+    stage.harness.drag_at(time(23.9));
+    stage.harness.step();
+    for seconds in [20.0, 17.2] {
+        stage.harness.hover_at(time(seconds));
+        stage.harness.step();
+    }
+    stage.harness.drop_at(time(17.2));
+    stage.harness.step();
+    stage.move_to(corner(&stage));
     stage.until("its picture", |app| app.players.player().shown().is_some());
+    assert!(stage.harness.query_by_label_contains("0:12.00").is_some(), "it stands where it stood");
     // Without the ring of the keyboard's focus.
     stage.harness.ctx.memory_mut(egui::Memory::stop_text_input);
     rest(&mut stage);
@@ -236,7 +256,7 @@ fn a_clip_is_cut_on_a_stage_with_its_player() {
             "The start and the end from the player",
             &["Set start", "Set end"],
         ),
-        ("self.kept_times()", "What is kept", &["Keep", "0:06.00", "0:18.00", "0:12.00"]),
+        ("self.kept_times()", "What is kept", &["Keep", "0:06.00", "0:17.00", "0:11.00"]),
         ("media::compose(..)", "The new clip", &["Save as new clip"]),
     ];
     let own = ("workbench", "workbench-trim", "A clip is cut on a stage of its own");

@@ -6,12 +6,15 @@
 //! - **The arrows** stand centred on the card: one click to the clip before or after in the library's
 //!   order (Left, Right). Each tooltip names the clip it opens and its key, which is also its spoken
 //!   name; at either end of the library it says why there is none.
+//! - **The second card's edge** towards the player is dragged to make the card wider or narrower
+//!   (`layout`).
 //! - **The hint line** shows navigation, playback and cut keys below the player.
 
 use bsp_i18n::t;
 use egui::{Id, Rect, Stroke, StrokeKind, Ui};
 use ui_theme::theme;
 use ui_theme::theme::tokens;
+use ui_widgets::controls::splitter::on_line;
 use ui_widgets::layout::stage::{self as frame, Hint, Way};
 
 use super::super::Stage;
@@ -47,6 +50,17 @@ pub(super) fn scrim(ui: &Ui, stage: &mut Stage<'_>, rect: Rect) {
 pub(super) fn cards(ui: &Ui, places: &Places) {
     for (rect, id) in [(places.around.card, "viewer card"), (places.aside, "viewer panel")] {
         frame::card(ui, rect, ui.scope_id().with(id));
+    }
+}
+
+/// The bar over the second card's edge (module doc).
+pub(super) fn panel_line(ui: &Ui, stage: &mut Stage<'_>, places: &Places) {
+    let Some(line) = places.panel_line() else { return };
+    let (response, to) = on_line(ui, line, t!("viewer.panel_width"));
+    // Focused, the arrows are its own.
+    stage.sliders.push(response.id);
+    if let Some(to) = to {
+        *stage.panel_width = places.around.panel_at(to);
     }
 }
 

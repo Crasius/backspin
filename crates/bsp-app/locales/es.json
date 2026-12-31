@@ -319,6 +319,7 @@
     "tip": "Ajustes (Ctrl+,)"
   },
   "sidebar": {
+    "width": "Ancho de la barra de ajustes",
     "back": "Volver a los clips",
     "none_found": "Ninguna sección coincide",
     "addons": "Add-ons",

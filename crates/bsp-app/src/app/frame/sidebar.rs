@@ -1,5 +1,6 @@
-//! The Settings page's frame: the 228 px sidebar at the left on the deep colour with the 1 px line
-//! at its right, and the section beside it.
+//! The Settings page's frame: the sidebar at the left on the deep colour with the 1 px line at its
+//! right, 228 px wide until the user drags that line below the head (the window's caption), and the
+//! section beside it.
 //!
 //! - **Sidebar**, from the top, 12 in: "Back to clips" (a 36 px item on the page head's middle
 //!   line, with the 16 px chevron in the secondary colour, 10 above the search), "Search settings"
@@ -29,12 +30,14 @@
 use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
-    CursorIcon, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    CursorIcon, Rangef, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons};
 use ui_widgets::controls::field::{self, SearchLook};
+use ui_widgets::controls::splitter::{Bounds, Line, on_line};
 use ui_widgets::layout::row;
 
 use crate::app::host::pages::Tab;
@@ -80,9 +83,38 @@ impl From<Move> for Asked {
     }
 }
 
-/// The rects of the sidebar and the section in `body`.
-pub fn split(body: Rect) -> (Rect, Rect) {
-    let edge = body.left() + tokens::SIDEBAR_WIDTH;
+/// The narrowest the user may drag the sidebar, and what a wider one leaves the section: about what
+/// it has in the smallest window (our own numbers).
+const LEAST: f32 = 180.0;
+const SECTION_LEAST: f32 = 480.0;
+
+/// The widths the sidebar may have in `body`.
+fn range(body: Rect) -> Rangef {
+    Rangef::new(LEAST, (body.width() - SECTION_LEAST).max(tokens::SIDEBAR_WIDTH))
+}
+
+/// The sidebar's line in `body`, which the user drags to make it `width` wide.
+pub fn line(ui: &Ui, body: Rect, width: &mut f32) {
+    let (left, range) = (body.left(), range(body));
+    let shown = range.clamp(*width);
+    let line = Line {
+        at: left + shown,
+        shown: left + shown,
+        along: Rangef::new(body.top() + tokens::HEADER_HEIGHT, body.bottom()),
+        bounds: Bounds {
+            range: Rangef::new(left + range.min, left + range.max),
+            default: left + tokens::SIDEBAR_WIDTH,
+        },
+        size: shown,
+    };
+    if let Some(to) = on_line(ui, line, t!("sidebar.width")).1 {
+        *width = to - left;
+    }
+}
+
+/// The rects of the sidebar, `width` wide where it can be, and the section in `body`.
+pub fn split(body: Rect, width: f32) -> (Rect, Rect) {
+    let edge = body.left() + range(body).clamp(width);
     (
         Rect::from_min_max(body.min, pos2(edge, body.bottom())),
         Rect::from_min_max(pos2(edge, body.top()), body.max),
@@ -268,9 +300,10 @@ fn item(
     }
     let room = (rect.right() - ITEM_PAD - left).max(0.0);
     let words = text::line(ui, label, TypeRole::Field.font(), ink, room);
+    let is_cut = words.elided;
     ui.painter().galley(pos2(left, rect.center().y - words.size().y / 2.0), words, ink);
     ui_widgets::focus::ring_inside(ui, &response, rect, tokens::RADIUS_CONTROL);
-    response
+    if is_cut { response.on_hover_text(label) } else { response }
 }
 
 /// The support link in `rect` (module doc, Support): quieter than the items, a smaller type role

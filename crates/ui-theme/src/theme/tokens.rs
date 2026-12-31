@@ -138,7 +138,7 @@ pub const TRACK_ROW: f32 = 40.0;
 /// lighter than a settings row.
 pub const LIST_ROW: f32 = 40.0;
 pub const NAV_ITEM: f32 = 36.0;
-/// The Settings sidebar and the library's clip details.
+/// The Settings sidebar and the library's clip details, until the user drags their edge.
 pub const SIDEBAR_WIDTH: f32 = 228.0;
 pub const DETAILS_WIDTH: f32 = 360.0;
 /// The context menu: width, item height, inner padding.
@@ -338,6 +338,8 @@ pub mod viewer {
     pub const CHEVRON: f32 = 58.0;
     pub const CHEVRON_ICON: f32 = 44.0;
     pub const PANEL: f32 = 348.0;
+    /// The narrowest the user may drag it.
+    pub const PANEL_LEAST: f32 = 280.0;
     pub const PANEL_HEAD: f32 = 56.0;
     pub const INFO_ROW: f32 = 22.0;
     pub const PANEL_FOOT: f32 = 64.0;

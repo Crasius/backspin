@@ -326,6 +326,7 @@
     "said": "Izquierda y Derecha cambian de clip. Espacio reproduce o pausa. I y O marcan el inicio y el fin. Esc vuelve a los clips."
   },
   "viewer": {
+    "panel_width": "Ancho del panel",
     "export": "Exportar",
     "mix": "Mezcla al escuchar",
     "keep": "Conservar en el clip guardado",

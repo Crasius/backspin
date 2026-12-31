@@ -62,7 +62,8 @@ pub(super) fn foot_height(width: f32) -> f32 {
 
 /// On the narrow card the pinned rows leave room to read a complete group of controls.
 fn inset(width: f32) -> f32 {
-    if width < viewer::PANEL { tokens::SPACE_S } else { 0.0 }
+    // Half a point: a width that went through paddings is not exact any more.
+    if width < viewer::PANEL_LEAST - 0.5 { tokens::SPACE_S } else { 0.0 }
 }
 
 /// The panel in `rect` (module doc): its head, its info rows, and the side panel's rows through

@@ -53,8 +53,8 @@
 //!   one of its fields.
 //! - The UI state (`app::ui_state`, `AppPaths::ui_state_file` through `bsp_store::json_file`):
 //!   the window's placement, the zoom, the frame statistics overlay, the library's Favourites
-//!   scope, and the editor's volume and mute per kind of track. No panel is resizable yet, so no
-//!   sizes are kept.
+//!   scope, how wide the user made the side panels, and the editor's volume and mute per kind of
+//!   track.
 //! - The editor's timeline strips in a disk tier (`ui_base::runtime::ColdTier` under
 //!   `AppPaths::strips_dir`), so a clip opened again after a restart reads its strip.
 //!

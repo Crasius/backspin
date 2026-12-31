@@ -72,6 +72,7 @@ mod organised;
 mod others_walkthrough;
 mod overlay_circle;
 mod overlay_walkthrough;
+mod panels_walkthrough;
 mod pictured;
 mod pictures_walkthrough;
 mod places_walkthrough;

@@ -175,6 +175,7 @@
     "loading": "Loading clips…"
   },
   "details": {
+    "width": "Width of the clip details",
     "title": "Clip details",
     "close": "Close details",
     "name_label": "Name",
@@ -248,6 +249,7 @@
     }
   },
   "rail": {
+    "width": "Width of the sidebar",
     "all_count": "All clips, {count}",
     "hide": "Hide the sidebar (Ctrl+B)",
     "back": "Back to today",

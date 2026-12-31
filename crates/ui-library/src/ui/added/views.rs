@@ -163,13 +163,14 @@ pub(in crate::ui) fn draw_lines(
     height.unwrap_or_default()
 }
 
-/// The keys of a view in the rail that work on the whole page ([`Painter::keys`]).
+/// The keys of a view in the rail, `width` wide, that work on the whole page ([`Painter::keys`]).
 pub(in crate::ui) fn keys(
     ui: &Ui,
     parts: (&mut Page<'_>, &mut View<'_>),
     (added, about): (&Added, &About),
+    width: f32,
 ) {
-    paint(parts, None, |painter| painter.keys(ui, added, about, super::rail::WIDTH));
+    paint(parts, None, |painter| painter.keys(ui, added, about, width));
 }
 
 /// Runs `work` with the painter of this page, and does what the view asked of the wall. `None` while

@@ -218,7 +218,7 @@ fn show_own(app: &mut App, ui: &mut Ui, rect: Rect, slot: host::Slot, out: &mut 
 /// Settings in `rect` at `current`: the sidebar and ui-settings' page, or what the
 /// sidebar's search finds on every page; the Add-ons page; or an add-on's page.
 fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mut PageOut) {
-    let (bar, content) = frame::sidebar::split(rect);
+    let (bar, content) = frame::sidebar::split(rect, app.ui_state.sidebar_width);
     let found = app.settings.finds(&app.settings_query);
     let items = host::pages::tabs(app, &Place::Settings);
     let moves = addons::ui::places::found_move(app);
@@ -255,6 +255,8 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
         }
         Page::Library | Page::Own(_) => {}
     }
+    // Over the section, whose padding it reaches into.
+    frame::sidebar::line(ui, rect, &mut app.ui_state.sidebar_width);
 }
 
 /// The Add-ons page.

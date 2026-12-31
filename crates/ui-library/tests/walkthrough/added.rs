@@ -843,6 +843,29 @@ fn ctrl_b_closes_and_opens_the_rail_only_while_an_add_on_has_a_place_in_it() {
 }
 
 #[test]
+fn the_rail_takes_the_width_the_user_drags_and_the_wall_the_rest() {
+    let (mut harness, ..) = stage_of(with_rail(host()), Filter::default(), Theme::Dark, BOARD);
+    let line = |harness: &Harness<'_, App>| {
+        harness.get_by_role_and_label(Role::Splitter, "Width of the sidebar").rect().center()
+    };
+    let (from, beside) = (line(&harness), card_rect(&harness, 1).left());
+    for by in [100.0, 40.0] {
+        let (from, to) = (line(&harness), from + vec2(by, 0.0));
+        harness.hover_at(from);
+        harness.drag_at(from);
+        harness.step();
+        harness.hover_at(to);
+        harness.step();
+        harness.drop_at(to);
+        settle(&mut harness);
+        assert!((line(&harness).x - to.x).abs() < 0.5, "under the pointer");
+        assert!((card_rect(&harness, 1).left() - beside - by).abs() < 1.0, "beside it");
+    }
+    let hide = harness.get_by_label("Hide the sidebar (Ctrl+B)").rect();
+    assert!(hide.right() < line(&harness).x, "its head follows");
+}
+
+#[test]
 fn headings_of_their_own_may_show_the_same_pictures_and_words() {
     let (host, addons) = host();
     let heading = || {

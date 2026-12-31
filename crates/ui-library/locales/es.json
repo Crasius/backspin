@@ -175,6 +175,7 @@
     "loading": "Cargando clips…"
   },
   "details": {
+    "width": "Ancho de los detalles del clip",
     "title": "Detalles del clip",
     "close": "Cerrar detalles",
     "name_label": "Nombre",
@@ -248,6 +249,7 @@
     }
   },
   "rail": {
+    "width": "Ancho de la barra lateral",
     "all_count": "Todos los clips, {count}",
     "hide": "Ocultar la barra lateral (Ctrl+B)",
     "back": "Volver a hoy",

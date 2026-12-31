@@ -15,6 +15,9 @@
 //!   frame in which somebody stands here.
 //! - **What is not drawn any more is closed at once** ([`Drawn`]): the details with their panel, the
 //!   bar with the selection, all of it as the user leaves the page ([`left`]).
+//! - **How wide** the list and the details stand beside the wall is the user's ([`widths`]).
+
+pub(super) mod widths;
 
 use std::rc::Rc;
 
@@ -71,7 +74,8 @@ pub(super) fn begin(ui: &Ui, (page, view): Parts<'_, '_, '_>, full: Rect) {
         return;
     }
     tell(page);
-    let rail = stood(ui, (page, view), RAIL, rail::WIDTH - room(RAIL).sum().x);
+    let rail = page.state.widths.rail_in(full.width(), page.state.details.is_open());
+    let rail = stood(ui, (page, view), RAIL, rail - room(RAIL).sum().x);
     page.state.added.is_rail_taken = rail.is_any();
     let library = stood(ui, (page, view), LIBRARY, full.width());
     page.state.added.is_replaced = library.is_replaced;
@@ -287,30 +291,29 @@ fn to_the_edges(drawn: &Drawn, area: &str, rect: Rect) -> Rect {
 
 /// The page as Backspin has it: the list, the wall under its rows, the details.
 fn library(ui: &mut Ui, (page, view): Parts<'_, '_, '_>, full: Rect) {
-    let (rail, rest) = rail::split(full, page);
-    if let Some(rail) = rail {
+    let columns = widths::columns(full, page);
+    if let Some(rail) = columns.rail {
         rail::show(ui, rail, page, view);
         // What was picked there is asked for, or stands on the wall, in this frame.
         page.derive();
     }
-    let (wall, panel) = details::split(rest, page.state.details.is_open());
-    let wall = scope::head(ui, wall, page, view);
+    let wall = scope::head(ui, columns.wall, page, view);
     let wall = filters::chips(ui, wall, page, view);
     if grid::has_clips(page) {
         show(ui, (page, view), CLIPS, wall);
     } else {
         areas::scoped(ui, CLIPS, wall, |ui| draw(ui, (page, view), CLIPS, wall));
     }
-    if let Some(panel) = panel {
+    if let Some(panel) = columns.details {
         details::show(ui, panel, page, view);
     }
+    widths::lines(ui, full, &columns, page);
 }
 
 /// The areas in the library, each as wide as it is where that is `width` wide.
 fn parts(page: &Page<'_>, width: f32) -> Vec<(&'static str, f32)> {
     let whole = Rect::from_min_size(Pos2::ZERO, vec2(width, 0.0));
-    let (rail, rest) = rail::split(whole, page);
-    let (wall, panel) = details::split(rest, page.state.details.is_open());
+    let widths::Columns { rail, wall, details: panel } = widths::columns(whole, page);
     let inner = wall.width() - 2.0 * PAGE_PADDING;
     let clips = if grid::has_clips(page) { CLIPS } else { EMPTY };
     let rail = rail.map(|rail| (RAIL, rail.width() - room(RAIL).sum().x));

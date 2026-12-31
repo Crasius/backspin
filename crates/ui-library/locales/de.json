@@ -175,6 +175,7 @@
     "loading": "Clips werden geladen…"
   },
   "details": {
+    "width": "Breite der Clip-Details",
     "title": "Clip-Details",
     "close": "Details schließen",
     "name_label": "Name",
@@ -248,6 +249,7 @@
     }
   },
   "rail": {
+    "width": "Breite der Seitenleiste",
     "all_count": "Alle Clips, {count}",
     "hide": "Seitenleiste ausblenden (Strg+B)",
     "back": "Zurück zu heute",

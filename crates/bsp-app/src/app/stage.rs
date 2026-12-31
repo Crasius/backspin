@@ -186,6 +186,7 @@ impl Stage {
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
         editor.set_panel(kept.player_panel.clone());
+        editor.set_panel_width(kept.panel_width);
         let game = Arc::new(AtomicBool::new(true));
         Self {
             editor,

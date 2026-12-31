@@ -11,7 +11,7 @@
 use bsp_i18n::{Text, text};
 
 /// Steam's API language names and their codes (Valve, "Languages Supported on Steam", the API
-/// and Web API language codes; `docs/games.md`, Game languages).
+/// and Web API language codes).
 const STEAM_LANGUAGES: &[(&str, &str)] = &[
     ("arabic", "ar"),
     ("bulgarian", "bg"),

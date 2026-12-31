@@ -1,10 +1,11 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bsp_media::RgbaImage;
 use bsp_model::clip::ClipKind;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{Clock, ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
@@ -18,16 +19,13 @@ use crate::logic::tests::clip;
 use crate::sources::{DiskWrites, PictureSource, Unplayable, Writes as _};
 use crate::thumbs::key::ThumbKey;
 
-/// A folder of this test's own, gone when the test ends.
-pub(in crate::thumbs) struct Scratch(pub(in crate::thumbs) PathBuf);
+/// A folder of a test's own that goes with it.
+pub(in crate::thumbs) struct Scratch(pub(in crate::thumbs) Folder);
 
 impl Scratch {
     pub(in crate::thumbs) fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("bsp-ui-library-{name}-{}", std::process::id()));
-        // A folder a crashed run left behind.
-        let _fresh = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("clips")).unwrap();
+        let dir = Folder::new(&format!("bsp-ui-library-{name}"));
+        fs::create_dir(dir.join("clips")).unwrap();
         Self(dir)
     }
 
@@ -54,13 +52,6 @@ pub(in crate::thumbs) fn writes(scratch: &Scratch) -> Arc<DiskWrites> {
     let own = |name| scratch.0.join(name);
     let library = Catalogue::of(&AppPaths::new(own("config"), own("local"), own("clips")));
     Arc::new(DiskWrites { library })
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A folder left behind in %TEMP% harms nothing.
-        let _left_behind = fs::remove_dir_all(&self.0);
-    }
 }
 
 /// A decoder that counts its calls and gives a blue picture of the asked width, kept beside the

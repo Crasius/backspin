@@ -13,7 +13,7 @@ use bsp_cloud::settings::S3Target as Place;
 use bsp_cloud::target::fake::{Call, ROOT};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::verify::Md5;
-use bsp_model::scratch;
+use bsp_model::scratch::{self, Folder};
 use bsp_store::AppPaths;
 use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{cut_video, read_listed, rename, update_sidecar};
@@ -215,7 +215,7 @@ pub(super) fn uploader<'a>(paths: &'a AppPaths, target: &Arc<S3Target>) -> Uploa
 #[test]
 fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     scratch::declare();
-    let dir = std::env::temp_dir().join(format!("bsp-s3-restore-{}", std::process::id()));
+    let dir = Folder::new("bsp-s3-restore");
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let objects = Objects::default();
     let put = |name: &str, bytes: &[u8]| {
@@ -268,7 +268,6 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     let steps = click();
     assert_eq!(added(&steps), Some(0), "{steps:?}");
     assert_eq!(library::scan(&Catalogue::of(&paths)).remote_only.len(), 3);
-    drop(fs::remove_dir_all(&dir));
 }
 
 /// A clip joins the library under the name it had, whatever mark its name in the bucket has, of this build or
@@ -276,7 +275,7 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
 #[test]
 fn a_clip_from_the_bucket_is_called_as_it_was() {
     scratch::declare();
-    let dir = std::env::temp_dir().join(format!("bsp-s3-named-{}", std::process::id()));
+    let dir = Folder::new("bsp-s3-named");
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let objects = Objects::default();
     let marks =
@@ -296,7 +295,6 @@ fn a_clip_from_the_bucket_is_called_as_it_was() {
         let copy = CloudCopy::on(&entry.sidecar, &main_target()).unwrap();
         assert_eq!(copy.object, format!("my/test/{name}.mp4"));
     }
-    drop(fs::remove_dir_all(&dir));
 }
 
 /// Regression: every clip found in a bucket joined the library as a proven copy, also one whose
@@ -305,7 +303,7 @@ fn a_clip_from_the_bucket_is_called_as_it_was() {
 #[test]
 fn a_clip_whose_etag_proves_nothing_stays_in_the_bucket_and_is_told() {
     scratch::declare();
-    let dir = std::env::temp_dir().join(format!("bsp-s3-opaque-{}", std::process::id()));
+    let dir = Folder::new("bsp-s3-opaque");
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let objects = Objects::default();
     for (name, bytes) in [
@@ -326,7 +324,6 @@ fn a_clip_whose_etag_proves_nothing_stays_in_the_bucket_and_is_told() {
         [ClipId::from_u128(1)]
     );
     assert!(CloudCopy::on(&found.remote_only[0].sidecar, &main_target()).unwrap().verified);
-    drop(fs::remove_dir_all(&dir));
 }
 
 /// Regression: the recorded input stayed on this PC, and a title or a tag set after the upload never
@@ -336,7 +333,7 @@ fn a_clip_whose_etag_proves_nothing_stays_in_the_bucket_and_is_told() {
 #[test]
 fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     scratch::declare();
-    let dir = std::env::temp_dir().join(format!("bsp-s3-whole-{}", std::process::id()));
+    let dir = Folder::new("bsp-s3-whole");
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let objects = Objects::default();
     let names = || bare_names(&objects);
@@ -417,7 +414,6 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     let copy = CloudCopy::on(&read_listed(&back.video_path).unwrap().sidecar, &main_target());
     delete_copy(target.as_ref(), back.id, &copy.unwrap()).unwrap();
     assert_eq!(names(), ["my/test/Old.bspinput", "my/test/Old.json", "my/test/Old.mp4"]);
-    drop(fs::remove_dir_all(&dir));
 }
 
 /// A video replaced by one without an input track gets none of the old one's from the bucket: not
@@ -425,7 +421,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
 #[test]
 fn a_new_video_never_gets_the_track_of_the_old_one() {
     scratch::declare();
-    let dir = std::env::temp_dir().join(format!("bsp-s3-trim-{}", std::process::id()));
+    let dir = Folder::new("bsp-s3-trim");
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let objects = Objects::default();
     let video = paths.clips_dir().join("test").join("Ace.mp4");
@@ -458,7 +454,6 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
         objects.lock().unwrap().insert(video.replace(".mp4", ".bspinput"), b"track".to_vec());
     }
     looks();
-    drop(fs::remove_dir_all(&dir));
 }
 
 /// A library that was moved is whole at the new place alone, also when the program ended in the middle: a PC

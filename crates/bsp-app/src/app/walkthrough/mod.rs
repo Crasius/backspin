@@ -95,14 +95,13 @@ mod upload_walkthrough;
 mod viewer_walkthrough;
 mod wall_size_walkthrough;
 
-use std::fs;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bsp_i18n::t;
+use bsp_model::scratch::Folder;
 use bsp_model::settings::Settings;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::library::catalogue::Catalogue;
@@ -136,34 +135,20 @@ pub fn shots_on() -> bool {
     std::env::var_os(shots::VAR).is_some()
 }
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-/// A temp folder with the app's three data folders, removed at the end of the walkthrough.
+/// A folder of a walkthrough's own with the app's three data folders, which goes with it.
 pub struct Scratch {
-    root: PathBuf,
+    root: Folder,
 }
 
 impl Scratch {
     fn new(name: &str) -> Self {
         // The folder goes at the walkthrough's end: no flush to the disk.
         bsp_model::scratch::declare();
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("bsp-app-{name}-{}-{n}", std::process::id()));
-        // A leftover of an earlier run would add its clips.
-        let _absent = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        Self { root }
+        Self { root: Folder::new(&format!("bsp-app-{name}")) }
     }
 
     pub fn paths(&self) -> AppPaths {
         AppPaths::new(self.root.join("config"), self.root.join("local"), self.root.join("clips"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A file a failed walkthrough left open keeps the folder; the next run picks a new name.
-        let _left_behind = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -273,6 +258,7 @@ impl World {
             buffer_drive: |_| Ok(()),
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
+            exit_wait: None,
         }
     }
 

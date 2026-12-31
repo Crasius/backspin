@@ -283,7 +283,7 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
             fell_back.fallback_dir.display()
         );
     }
-    let on_record = paths.clip_state_file();
+    let on_record = paths.clip_state_file(sidecar.id);
     let under_way = UnderWay { video_path: path.to_owned(), sidecar: sidecar.clone() };
     state::begin(&on_record, &under_way);
     let specs = job.tracks.all();
@@ -294,7 +294,7 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
     steps.step();
     if let Err(flaw) = check::check(path, summary.duration) {
         tracing::warn!("{} failed its check: {flaw:?}; the file stays", path.display());
-        state::over(&on_record, path);
+        state::over(&on_record);
         return Err(t!(
             "clip.failed_check",
             flaw = flaw.to_string(),
@@ -311,7 +311,7 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
     let written = Written { duration: summary.duration, bytes: summary.bytes, samples: &counts };
     sidecar::complete(&mut sidecar, &job.tracks, &written, job.draft.bitrate.is_none());
     let entry = library::write_new(&job.library, &sidecar, path).map_err(|e| e.to_string())?;
-    state::over(&on_record, path);
+    state::over(&on_record);
     Ok(SavedClip { entry, fell_back, end_missing: job.end_missing })
 }
 

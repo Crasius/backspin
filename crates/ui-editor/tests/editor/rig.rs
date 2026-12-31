@@ -196,7 +196,7 @@ impl Rig {
         let surface =
             setup.surface.unwrap_or_else(|| Box::new(RecordingSurface(Arc::clone(&painted))));
         let player = Player::with_surface(env, surface);
-        let background = Background::new(harness.ctx.clone());
+        let background = Background::with_exit_wait(harness.ctx.clone(), None);
         let picks = Rc::<RefCell<VecDeque<PickedPicture>>>::default();
         let answers = Rc::clone(&picks);
         let of_looks = fixture::shelf(dir.path());

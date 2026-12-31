@@ -113,7 +113,7 @@ foreach ($program in $programs) {
 Step 'Building the add-ons'
 $addons = Join-Path $repo 'addons'
 $packed = Join-Path $dist 'addons2'
-$pack = ("$built\cargo-backspin.exe", 'pack', '--all', '--to', $packed) -replace '\\', '/'
+$pack = ("$built\cargo-backspin.exe", 'pack', '--all', '--folders', '--to', $packed) -replace '\\', '/'
 if (-not (Invoke-Build $addons $pack)) {
     # The others are there, and so is the last good package of the one that did not build.
     Write-Host '  An add-on was left as it was; the reason stands above.' -ForegroundColor Yellow

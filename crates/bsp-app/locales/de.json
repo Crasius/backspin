@@ -34,6 +34,8 @@
     "none": "Keine Add-ons installiert. Jedes Add-on ist ein eigener Ordner im Ordner „addons“ neben Backspin.",
     "version": "Version {version}",
     "version_by": "Version {version} von {author}",
+    "by": "Von {author}.",
+    "not_ours": "Nicht von Backspin.",
     "open": "Öffnen",
     "idle": "Läuft nicht.",
     "stopped_why": "Es wurde beendet: {why}",
@@ -573,6 +575,9 @@
     "update": "Aktualisieren",
     "install": "Installieren",
     "wants_more": "Es will mehr dürfen als Version {before}:",
-    "wants": "Es ist eingeschaltet und will das dürfen:"
+    "by": "Von {author}. Nicht von Backspin gemacht oder geprüft.",
+    "not_ours": "Nicht von Backspin gemacht oder geprüft.",
+    "may": "Nach dem Installieren ist es an und darf das hier:",
+    "is_on": "Nach dem Installieren ist es an. Es verlangt keine Rechte."
   }
 }

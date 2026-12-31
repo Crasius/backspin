@@ -331,7 +331,7 @@ impl Core {
         choices.addons.remove(id).unwrap_or_default()
     }
 
-    fn asks_for_more(
+    fn asks_first(
         &self,
         (client, path): (ClientId, String),
         package: &Package,
@@ -340,14 +340,14 @@ impl Core {
     ) {
         let language = &self.parts.shared.language;
         let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
-        let Package { id: addon, name, version, setup, .. } = package.in_language(&language);
+        let package = Box::new(package.in_language(&language));
         if self.clients.get(&client).is_some_and(|own| own.speaks < WANTS_MORE) {
-            let text = t!("install.wants_more", name);
+            let text = t!("install.asks_first", name = package.name.as_str());
             return self.says_not_installed(client, text);
         }
-        let mut wishes = setup.permissions;
+        let mut wishes = package.setup.permissions.clone();
         wishes.retain(|own| more.contains(&own.permission));
-        self.send(client, &FromHost::WantsMore { path, addon, name, version, sum, wishes });
+        self.send(client, &FromHost::WantsMore { path, package, sum, wishes });
     }
 
     fn says_not_installed(&self, client: ClientId, text: String) {

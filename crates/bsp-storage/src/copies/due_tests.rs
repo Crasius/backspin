@@ -4,6 +4,7 @@ use bsp_cloud::{CloudCopy, Objects};
 use bsp_ipc::storage::message::status::MAX_FAILED_LISTED;
 use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
+use bsp_model::scratch::Folder;
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipFiles;
@@ -239,8 +240,7 @@ fn a_clip_brought_back_is_not_due_by_its_age() {
 /// retention again. A clip brought back that nobody asked for keeps its mark.
 #[test]
 fn the_owners_upload_clears_the_mark_of_a_clip_brought_back() {
-    let dir = std::env::temp_dir().join(format!("bsp-copies-due-mark-{}", std::process::id()));
-    let _absent = std::fs::remove_dir_all(&dir);
+    let dir = Folder::new("bsp-copies-due-mark");
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     std::fs::create_dir_all(paths.clips_dir()).unwrap();
     let written = |id: u128| {
@@ -265,14 +265,12 @@ fn the_owners_upload_clears_the_mark_of_a_clip_brought_back() {
     );
     assert!(!marked(&asked), "the user's upload cleared the mark on the disk");
     assert!(marked(&left), "the clip nobody asked for keeps it");
-    let _cleaned = std::fs::remove_dir_all(&dir);
 }
 
 /// A clip that is moved between two places is the move's: its age does not send it, an ask does.
 #[test]
 fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
-    let dir = std::env::temp_dir().join(format!("bsp-copies-due-move-{}", std::process::id()));
-    let _absent = std::fs::remove_dir_all(&dir);
+    let dir = Folder::new("bsp-copies-due-move");
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     for folder in [paths.clips_dir(), paths.local_dir()] {
         std::fs::create_dir_all(folder).unwrap();
@@ -300,5 +298,4 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     assert_eq!(planned(&mut due), [(moved, true), (other, false)]);
     let marked = library::read_entry(&video).unwrap().sidecar.brought_back;
     assert!(marked, "the move goes on: the video they brought back stays");
-    let _cleaned = std::fs::remove_dir_all(&dir);
 }

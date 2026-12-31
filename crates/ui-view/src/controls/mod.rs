@@ -177,11 +177,11 @@ pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
     }
 }
 
-/// The name of a control that shows none, for a screen reader: its own, its settings row's, or its
-/// hint.
+/// The name of a control that shows none, for a screen reader: its own, that of its row in the settings
+/// or in the app, or its hint.
 pub(crate) fn name<'n>(d: &Drawer<'n, '_>, node: &'n Node) -> &'n str {
     if node.look.name.is_empty() {
-        d.stage.setting.unwrap_or(&node.look.hint)
+        d.stage.setting.or(d.stage.row).unwrap_or(&node.look.hint)
     } else {
         &node.look.name
     }

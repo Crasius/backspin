@@ -16,6 +16,8 @@
 //! - **Nobody waits for work that nobody wants**: when the add-on drops the ticket, stops or is
 //!   switched off, [`Work::is_cancelled`] turns true and the functions of [`Work::on_cancel`]
 //!   run, which is where a blocked read is torn down. What it answers then is thrown away.
+//! - **A host that is dropped waits for all of it** ([`Alive`]): a piece may have a clip open, or
+//!   the library.
 
 pub(crate) mod studio;
 
@@ -31,6 +33,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::message::Ticket;
 use backspin_contract::op::{Fault, FaultKind, MediaOp, Op};
 
+use crate::Alive;
 use crate::core::Event;
 use crate::library::{Library, fault};
 
@@ -178,13 +181,12 @@ pub(crate) struct Lanes {
     videos: Pool,
 }
 
-impl Default for Lanes {
-    fn default() -> Self {
-        Self { quick: Pool::of(MOST, EACH), pictures: Pool::of(1, 1), videos: Pool::of(1, 1) }
-    }
-}
-
 impl Lanes {
+    pub(crate) fn new(alive: &Alive) -> Self {
+        let pool = |most, each| Pool::of(most, each, Alive::clone(alive));
+        Self { quick: pool(MOST, EACH), pictures: pool(1, 1), videos: pool(1, 1) }
+    }
+
     pub(crate) const fn of_media(&self, op: &MediaOp) -> &Pool {
         match op {
             MediaOp::Compose(_) | MediaOp::Portable { .. } | MediaOp::CopyWithSound { .. } => {
@@ -263,18 +265,29 @@ impl Queue {
     }
 }
 
+type Waiting = (Mutex<Queue>, Condvar);
+
 /// Threads for work, and the work that waits for them (module doc).
-#[derive(Clone)]
-pub(crate) struct Pool(Arc<(Mutex<Queue>, Condvar)>);
+pub(crate) struct Pool {
+    waiting: Arc<Waiting>,
+    /// Goes along with every piece, and with no thread: one without work holds up nobody.
+    alive: Alive,
+}
 
 impl Pool {
-    fn of(most: usize, each: usize) -> Self {
-        Self(Arc::new((Mutex::new(Queue::new(most, each)), Condvar::new())))
+    fn of(most: usize, each: usize, alive: Alive) -> Self {
+        Self { waiting: Arc::new((Mutex::new(Queue::new(most, each)), Condvar::new())), alive }
     }
 
     /// Runs `job` for the add-on `own` when it is its turn.
     pub(crate) fn run(&self, own: &str, job: impl FnOnce() + Send + 'static) {
-        let (queue, arrived) = &*self.0;
+        let alive = Alive::clone(&self.alive);
+        let job = move || {
+            job();
+            // Only now: what the piece had is gone.
+            drop(alive);
+        };
+        let (queue, arrived) = &*self.waiting;
         let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
         queue.jobs.push_back((own.to_owned(), Box::new(job)));
         if !queue.needs_thread() {
@@ -283,8 +296,8 @@ impl Pool {
             arrived.notify_one();
             return;
         }
-        let own = self.clone();
-        let started = thread::Builder::new().name("bsp-host-work".into()).spawn(move || own.work());
+        let own = Arc::clone(&self.waiting);
+        let started = thread::Builder::new().name("bsp-host-work".into()).spawn(move || work(&own));
         match started {
             Ok(_) => queue.threads += 1,
             // The job waits for a thread that is there; without any it is dropped, and whoever
@@ -297,38 +310,59 @@ impl Pool {
             }
         }
     }
+}
 
-    fn work(&self) {
-        let (queue, arrived) = &*self.0;
-        let mut own = queue.lock().unwrap_or_else(PoisonError::into_inner);
-        loop {
-            if let Some((addon, job)) = own.take() {
-                drop(own);
-                job();
-                own = queue.lock().unwrap_or_else(PoisonError::into_inner);
-                own.done(&addon);
-                continue;
-            }
-            own.idle += 1;
-            let waited = arrived.wait_timeout_while(own, IDLE, |own| own.next().is_none());
-            let (back, ended) = waited.unwrap_or_else(PoisonError::into_inner);
-            own = back;
-            own.idle -= 1;
-            if ended.timed_out() && own.next().is_none() {
-                own.threads -= 1;
-                return;
-            }
+/// What a thread of a [`Pool`] does.
+fn work((queue, arrived): &Waiting) {
+    let mut own = queue.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if let Some((addon, job)) = own.take() {
+            drop(own);
+            job();
+            own = queue.lock().unwrap_or_else(PoisonError::into_inner);
+            own.done(&addon);
+            continue;
+        }
+        own.idle += 1;
+        let waited = arrived.wait_timeout_while(own, IDLE, |own| own.next().is_none());
+        let (back, ended) = waited.unwrap_or_else(PoisonError::into_inner);
+        own = back;
+        own.idle -= 1;
+        if ended.timed_out() && own.next().is_none() {
+            own.threads -= 1;
+            return;
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::TryRecvError;
+
     use super::*;
 
     #[test]
+    fn a_host_that_goes_waits_for_a_piece_that_still_runs() {
+        let (alive, gone) = channel();
+        let pool = Pool::of(1, 1, alive);
+        let (began, begins) = channel();
+        let (ends, may_end) = channel::<()>();
+        pool.run("own", move || {
+            began.send(()).unwrap();
+            may_end.recv().unwrap();
+        });
+        begins.recv().unwrap();
+
+        drop(pool);
+
+        assert_eq!(gone.try_recv(), Err(TryRecvError::Empty), "it runs");
+        ends.send(()).unwrap();
+        gone.recv().expect_err("nobody is left");
+    }
+
+    #[test]
     fn what_one_add_on_asks_for_too_much_waits_for_its_own_and_all_of_it_is_done() {
-        let pool = Pool::of(MOST, EACH);
+        let pool = Pool::of(MOST, EACH, channel().0);
         let (began, begins) = channel();
         let (ends, may_end) = channel::<()>();
         let may_end = Arc::new(Mutex::new(may_end));
@@ -357,7 +391,7 @@ mod tests {
 
     #[test]
     fn a_queue_of_films_of_one_add_on_is_not_before_the_film_of_another() {
-        let pool = Pool::of(1, 1);
+        let pool = Pool::of(1, 1, channel().0);
         let (does, did) = channel();
         let (ends, may_end) = channel::<()>();
         pool.run("many", move || may_end.recv().unwrap());

@@ -392,8 +392,9 @@ fn a_clip_whose_program_dies_before_its_sidecar_is_one_at_the_next_start() {
     super::save_manual(&mut harness.control, None, at(30)).unwrap();
     drive.await_read();
     let paths = harness.control.paths.clone();
-    let on_record = paths.clip_state_file();
-    let left = fs::read(&on_record).expect("a clip that is being written is on record");
+    let mut on_record = state::on_record(paths.local_dir()).unwrap();
+    let on_record = on_record.pop().expect("a clip that is being written is on record");
+    let left = fs::read(&on_record).unwrap();
     drive.let_go(false);
     let saved = harness.clips(ClipKind::Manual, 1).remove(0);
     let video = harness.saved_files().remove(0);

@@ -587,7 +587,8 @@ fn draw_view(ui: &mut Ui, painter: &mut Painter<'_>, (level, at): (&Level, &At<'
     let id = at.id_of(level);
     ui_widgets::within(ui, rect, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let own = OneView { added, about, node, nest, id, room: Room::Given, is_resting };
+        let own =
+            OneView { added, about, node, row: None, nest, id, room: Room::Given, is_resting };
         painter.nested(ui, own);
     });
 }

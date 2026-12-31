@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bsp_cloud::target::names::is_once;
 use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::s3::store::{Act, Asked, Reply, Store, Ways};
+use bsp_cloud::target::s3::store::{Act, Reply, Store, Ways};
 use bsp_cloud::target::{RemoteRef, Target as _};
 use bsp_cloud::verify::Md5;
-use bsp_model::scratch;
+use bsp_model::scratch::{self, Folder};
 use bsp_store::AppPaths;
 use bsp_store::library::input::remove_input;
 use bsp_store::library::{
@@ -27,7 +27,7 @@ const WHOLE: &[u8] = b"the whole video";
 
 /// The library of one PC, in a folder of its own that goes with it.
 struct Pc {
-    dir: PathBuf,
+    dir: Folder,
     paths: AppPaths,
     library: Arc<Catalogue>,
     target: Arc<S3Target>,
@@ -36,7 +36,7 @@ struct Pc {
 impl Pc {
     fn new(name: &str, store: &Store) -> Self {
         scratch::declare();
-        let dir = std::env::temp_dir().join(format!("bsp-two-{name}-{}", std::process::id()));
+        let dir = Folder::new(&format!("bsp-two-{name}"));
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         let library = Catalogue::of(&paths);
         Self { dir, paths, library, target: target_of(&store.endpoint(), "my") }
@@ -77,13 +77,6 @@ impl Pc {
     }
 }
 
-impl Drop for Pc {
-    fn drop(&mut self) {
-        // What stays lies in the temp folder.
-        drop(fs::remove_dir_all(&self.dir));
-    }
-}
-
 /// Cuts the clip at `video` in its place, over a file in `dir`.
 fn cut(library: &Catalogue, video: &Path, dir: &Path) {
     let part = dir.join("part.tmp");
@@ -114,21 +107,6 @@ fn files_in(store: &Store) -> usize {
 fn passes_its_name_on(library: &Catalogue, video: &Path) {
     rename(library, &read_entry(video).unwrap(), "Clutch").unwrap();
     rename(library, &read_entry(&video.with_file_name("Other.mp4")).unwrap(), "Ace").unwrap();
-}
-
-/// Has `does` done once, when `store` is asked for the first time what `is_meant` means.
-fn at_first(
-    store: &Store,
-    is_meant: impl Fn(&Asked) -> bool + Send + Sync + 'static,
-    does: impl Fn() + Send + Sync + 'static,
-) {
-    let is_first = AtomicBool::new(true);
-    store.meets(move |asked| {
-        if is_meant(asked) && is_first.swap(false, Ordering::SeqCst) {
-            does();
-        }
-        Act::Serve
-    });
 }
 
 /// The key may not list `store`, which then says of nothing that it is not there. Nothing whose name ends
@@ -358,7 +336,7 @@ fn a_video_that_goes_while_the_bucket_is_read_leaves_no_entry() {
         let (store, whole) = (store.clone(), whole.object.clone());
         move || drop(store.put(&whole, WHOLE.to_vec()))
     };
-    at_first(&store, |asked| asked.method == "HEAD", puts_it_back);
+    store.at_first(|asked| asked.method == "HEAD", puts_it_back);
     assert_eq!((first.restores(), &copy_at(&found).object), (Some(0), &whole.object));
     store.remove(&whole.object);
     assert_eq!(first.restores(), Some(1));
@@ -388,7 +366,7 @@ fn nothing_goes_beside_a_video_that_is_the_clips_no_more() {
             let (own, video, part) = (Arc::clone(&pc.library), video.clone(), pc.dir.clone());
             move || if is_cut { cut(&own, &video, &part) } else { passes_its_name_on(&own, &video) }
         };
-        at_first(&store, |asked| asked.method == "PUT", does);
+        store.at_first(|asked| asked.method == "PUT", does);
         let sent = uploader(&pc.paths, &pc.target).try_to_send(&video);
         assert!(sent.is_err() && files_in(&store) == 1, "{sent:?}");
 
@@ -427,7 +405,7 @@ fn nothing_follows_a_video_from_a_clip_that_took_its_name() {
         let (own, video) = (Arc::clone(&pc.library), video.clone());
         move || passes_its_name_on(&own, &video)
     };
-    at_first(&store, |asked| asked.method == "DELETE", does);
+    store.at_first(|asked| asked.method == "DELETE", does);
     let went = uploader(&pc.paths, &pc.target).try_to_follow();
     assert!(went.len() == 1 && went[0].is_err(), "{went:?}");
     let there = || {
@@ -578,7 +556,7 @@ fn a_look_takes_room_for_a_file_before_it_reads_it() {
     let copy = first.sends(&video);
     let look = look_at(&second.paths, &second.target);
     let stop = Arc::clone(&look.stop);
-    at_first(&store, |asked| asked.object.ends_with(SIDECAR), move || stop.stop());
+    store.at_first(|asked| asked.object.ends_with(SIDECAR), move || stop.stop());
     let reads = |extension: &str| {
         let object = copy.sibling(extension).unwrap();
         store.asked().iter().filter(|own| own.method == "GET" && own.object == object).count()

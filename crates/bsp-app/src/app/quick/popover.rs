@@ -505,18 +505,19 @@ fn body_ui(
         let title = &added.contribution.title;
         let label = if title.is_empty() { &added.addon_name } else { title };
         let (label_end, _) = lead(ui, row, label, None, &palette);
-        added_control(&mut control_room(ui, row, label_end), painter, added, inside.about);
+        let mut room = control_room(ui, row, label_end);
+        added_control(&mut room, painter, (added, inside.about), label);
     }
     asked
 }
 
-/// What an add-on has in its row, no wider than it is: a view fills the room it gets.
-fn added_control(room: &mut Ui, painter: &mut Painter<'_>, added: &Added, about: &About) {
-    let Some(content) = painter.places.show(added, about.clone()) else { return };
+/// What an add-on has in its row called `label`, no wider than it is: a view fills the room it gets.
+fn added_control(ui: &mut Ui, painter: &mut Painter<'_>, own: (&Added, &About), label: &str) {
+    let Some(content) = painter.places.show(own.0, own.1.clone()) else { return };
     let Content::View(node) = &*content else { return };
-    let width = painter.width(room, added, about, node).min(room.available_width());
+    let width = painter.width(ui, own.0, own.1, node).min(ui.available_width());
     let (size, layout) = (vec2(width, ROW), Layout::left_to_right(Align::Center));
-    room.allocate_ui_with_layout(size, layout, |ui| painter.node(ui, added, about, node));
+    ui.allocate_ui_with_layout(size, layout, |ui| painter.control(ui, own, node, label));
 }
 
 /// The room of a row's control: right of its label, laid out from the right end.

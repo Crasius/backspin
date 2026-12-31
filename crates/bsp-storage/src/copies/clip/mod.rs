@@ -123,6 +123,7 @@ mod tests {
     use bsp_cloud::wait::Timing;
     use bsp_model::addon::AddonId;
     use bsp_model::clip::ClipCopy;
+    use bsp_model::scratch::Folder;
     use bsp_model::time::{ManualClock, Timestamp, WallTime};
     use bsp_store::AppPaths;
     use bsp_store::library;
@@ -138,8 +139,7 @@ mod tests {
     /// path finds it.
     #[test]
     fn a_known_clip_only_on_its_copy_is_read_without_a_scan() {
-        let dir = std::env::temp_dir().join(format!("bsp-copies-known-{}", std::process::id()));
-        let _absent = std::fs::remove_dir_all(&dir);
+        let dir = Folder::new("bsp-copies-known");
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         let library = Catalogue::of(&paths);
         let elsewhere = dir.join("not-scanned");
@@ -178,6 +178,5 @@ mod tests {
         let found = site.entry(&entry.id.to_string()).expect("read by its known path");
         assert_eq!((found.id, found.video_path), (entry.id, video), "where its video was");
         assert_eq!((found.size, found.modified), (entry.size, entry.modified), "the copy's");
-        let _cleaned = std::fs::remove_dir_all(&dir);
     }
 }

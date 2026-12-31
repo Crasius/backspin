@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use backspin_contract::link::{About, AddonState, Condition, FromHost, SPEAKS, ToHost, Who};
+use backspin_contract::link::{
+    About, AddonState, Agreed, Condition, FromHost, SPEAKS, ToHost, Who,
+};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::Content;
@@ -255,6 +257,27 @@ impl App {
             }
             other => other,
         }
+    }
+
+    /// Has the package at `from` installed, whose add-on nobody has: with the yes it takes.
+    pub fn install_new(&self, from: &Path) {
+        let path = from.display().to_string();
+        self.send(ToHost::Install { path: path.clone(), agreed: None });
+        let agreed = Some(self.asked(from));
+        self.send(ToHost::Install { path, agreed });
+    }
+
+    /// Waits for the question about the package at `from`; the yes to it.
+    pub fn asked(&self, from: &Path) -> Agreed {
+        self.until(|notice| match notice {
+            FromHost::WantsMore { path, package, sum, wishes } => {
+                assert_eq!(path, from.display().to_string());
+                let permissions = wishes.into_iter().map(|own| own.permission).collect();
+                let Package { id: addon, version, .. } = *package;
+                Some(Agreed { addon, version, sum, permissions })
+            }
+            _ => None,
+        })
     }
 
     pub fn switch(&self, addon: &str, is_on: bool) {

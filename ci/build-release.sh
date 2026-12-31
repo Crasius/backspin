@@ -93,7 +93,7 @@ pack_addons() {
     cargo build --locked --release -p backspin-tool
     tool="$(cd "${CARGO_TARGET_DIR:-target}/release" && pwd)/cargo-backspin"
     to="$(cd "$out" && pwd)"
-    (cd addons && CARGO_TARGET_DIR=target "$tool" pack --all --to "$to")
+    (cd addons && CARGO_TARGET_DIR=target "$tool" pack --all --folders --to "$to")
 }
 
 for part in "$@"; do

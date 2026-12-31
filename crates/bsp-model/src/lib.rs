@@ -18,8 +18,8 @@
 //!   A clip's copies on an add-on's targets are in [`clip::copy`].
 //! - [`media_job`]: what is made from clips for an add-on, as the export worker's job.
 //! - [`unfinished`]: a file that is written goes with its program until it is whole.
-//! - `scratch` (feature `test-support`): a test process's word that its files are scratch, which
-//!   the writers that flush to the disk read.
+//! - `scratch` (feature `test-support`): a test's folder, and a test process's word that its files
+//!   are scratch, which the writers that flush to the disk read.
 //!
 //! The crate is platform-neutral except the QPC clock and [`unfinished`] with their calls in
 //! `platform/`, so its logic tests run anywhere without a GPU or a display.

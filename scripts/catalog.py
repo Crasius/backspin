@@ -214,8 +214,8 @@ def own_functions(lines, addon):
 
 
 def made_of(code, lines, here, structs, seen):
-    """What of the same file some code is made of besides, in the order it is met: a look, a part of
-    the view, a handler with something in it, a component."""
+    """What of the same file some code is made of besides, from the outside in: first the functions
+    some code names (a look, a part of the view, a handler with something in it), then the structs."""
     parts, waiting = [], [code]
 
     def meet(part):
@@ -225,15 +225,15 @@ def made_of(code, lines, here, structs, seen):
     while waiting:
         text = waiting.pop(0)
         for name in re.findall(r"(?:Self::|self\.)?\b(\w+)\b", text):
-            if name in seen:
-                continue
-            is_free = name in here and not lines[here[name][0]].startswith(" ")
-            if name in here and is_called(name, text, is_free):
+            if name in here and name not in seen:
+                is_free = not lines[here[name][0]].startswith(" ")
+                if is_called(name, text, is_free):
+                    seen.add(name)
+                    meet(dedent(lines[here[name][0]:here[name][1] + 1]))
+        for name, blocks in structs.items():
+            if name not in seen and re.search(rf"\b{name}\b", text):
                 seen.add(name)
-                meet(dedent(lines[here[name][0]:here[name][1] + 1]))
-            elif name in structs:
-                seen.add(name)
-                meet("\n\n".join("\n".join(lines[first:last + 1]) for first, last in structs[name]))
+                meet("\n\n".join("\n".join(lines[first:last + 1]) for first, last in blocks))
     return parts
 
 

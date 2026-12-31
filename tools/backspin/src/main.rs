@@ -7,7 +7,7 @@
 //! backspin preview             the views its tests look at, in a window, new on every save
 //! backspin shot                pictures of them
 //! backspin check               what is wrong with it, and what it adds
-//! backspin pack                the package others can install
+//! backspin pack                the file others can install
 //! ```
 //!
 //! Every command works on the add-on whose folder it is started in, or on the ones named behind
@@ -61,7 +61,8 @@ backspin: make add-ons for Backspin
                                                   pictures of the views its tests show; `--states all`
                                                   for every state that changes one
   backspin check [name..] [--all]                 say what is wrong and what it adds, make nothing
-  backspin pack [name..] [--all] [--to <folder>]  make its package
+  backspin pack [name..] [--all] [--to <folder>]  make the file others install; `--folders` makes
+                                                  folders, as they lie beside Backspin's programs
 
 Without a name it is the add-on whose folder you are in.
 ";
@@ -107,7 +108,10 @@ fn run(args: &[String]) -> Result {
         #[cfg(windows)]
         "shot" => shot::shot(&project::find(&asked.names, asked.all)?, &asked.pictures),
         "check" => pack::check(&project::find(&asked.names, asked.all)?),
-        "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),
+        "pack" => {
+            let how = if asked.is_folders { pack::As::Folder } else { pack::As::File };
+            pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref(), how)
+        }
         "help" | "--help" | "-h" => {
             say(HELP);
             Ok(())
@@ -122,6 +126,7 @@ struct Asked {
     names: Vec<String>,
     all: bool,
     to: Option<PathBuf>,
+    is_folders: bool,
     #[cfg(windows)]
     pictures: shot::Wanted,
 }
@@ -133,6 +138,7 @@ impl Asked {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--all" => asked.all = true,
+                "--folders" => asked.is_folders = true,
                 #[cfg(windows)]
                 "--light" => asked.pictures.is_light = true,
                 #[cfg(windows)]

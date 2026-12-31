@@ -1,13 +1,11 @@
 //! The page of an add-on in a window, with others at work beside it.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
-
 use backspin::contract::clip::{ClipId, Time};
 use backspin::contract::link::About;
 use backspin::contract::place::Place;
 use backspin::contract::view::{Picture, Shows};
 use bsp_addon_stage::Stage;
+use bsp_model::scratch::Folder;
 use bsp_model::settings::Theme;
 use bsp_store::AppPaths;
 use egui::{Context, Rect, Response, Ui, Vec2, vec2};
@@ -18,15 +16,12 @@ use ui_view::{Own, Painter, Parts, Pictures, Places, Shown};
 /// The test's result: 12 Nov 2026, 21:30 UTC.
 const AT: Time = Time(1_794_519_000_000);
 
-/// A folder of one test, gone with it.
-pub struct Scratch(pub PathBuf);
+/// A folder of a test's own that goes with it.
+pub struct Scratch(pub Folder);
 
 impl Scratch {
     pub fn new() -> Self {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("backspin-together-{}-{count}", std::process::id());
-        Self(std::env::temp_dir().join(name))
+        Self(Folder::new("backspin-together"))
     }
 
     /// Its own name, which no other test has.
@@ -37,12 +32,6 @@ impl Scratch {
     pub fn paths(&self) -> AppPaths {
         let at = |name: &str| self.0.join(name);
         AppPaths::new(at("config"), at("local"), at("clips"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _gone = std::fs::remove_dir_all(&self.0);
     }
 }
 

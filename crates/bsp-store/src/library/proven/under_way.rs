@@ -39,7 +39,9 @@
 //! **A video that never got its name** ([`end_parts`]) goes when it was not written to its end and nobody has
 //! it open: nothing plays it, and it never was a clip's. One that was written to its end may be all there is of
 //! a moment, so it gets a name the user sees. The recorder has its own on record and makes clips of them at
-//! its next start (`bsp-engine`, module `recording::state`).
+//! its next start (`bsp-engine`, module `recording::state`). It asks for each by itself
+//! ([`end_nameless`]): a look may not come to its end, and leaves what somebody has open to the next one
+//! without a word, but a record may go only when its video is known to be nowhere.
 //!
 //! **What 0.8.0 left** is ended as it would have ended it. It wrote its renames into its catalogue
 //! ([`end_rename_of`]) and nothing of a track or of another video.
@@ -493,6 +495,22 @@ fn end_parts(paths: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(videos)
+}
+
+/// Ends the video that was to be at `video` and never got its name (module doc); whether one is there
+/// then. An error while nobody can tell: somebody has it open, or its folder does not list.
+pub fn end_nameless(video: &Path) -> io::Result<bool> {
+    let (folder, stem) = (video.parent().unwrap_or(video), stem_of(video)?);
+    for item in fs::read_dir(folder).map_err(|error| at_path(error, folder))? {
+        let item = item.map_err(|error| at_path(error, folder))?;
+        // One that is no Unicode is none of ours.
+        let Ok(name) = item.file_name().into_string() else { continue };
+        let is_its = unfinished::is_one(&name) && unfinished::clip_of(&name) == stem;
+        if is_its && let Some(own) = held(&item.path())? {
+            end_video(own, folder, &name)?;
+        }
+    }
+    video.try_exists().map_err(|error| at_path(error, video))
 }
 
 /// Ends the video `own` in `folder` that never got its name; `name` is its hidden one. One that was written to its

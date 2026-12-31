@@ -4,7 +4,7 @@
 
 use backspin_contract::view::{Axis, Kind, Look, Node};
 
-use super::{Gives, Here, Nature, Widget, column, least_of_widest, widest};
+use super::{Gives, Here, Nature, Widget, column, least_of_widest, nature, widest};
 use crate::geometry::{Pos, Rect, Size};
 use crate::id::Id;
 use crate::look::LEAST_BLOCK;
@@ -44,6 +44,44 @@ fn whole<'d, S: Stage<'d>>(
     let all = view.children(node, id);
     let gaps = gaps(all.len(), gap);
     all.into_iter().map(|at| child_wide(view, on, at, room)).sum::<f32>() + gaps
+}
+
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "what it means for a page that something scrolls"
+)]
+impl<'d, S: Stage<'d>> View<'d, S> {
+    /// Whether all of `node` that fills a room ([`Self::gives_way`]) scrolls at the end of it. What
+    /// scrolls goes on below the edge of a window; a button that ends a page would stick to it.
+    pub fn runs_out(&mut self, on: &S::Floor, node: &'d Node) -> bool {
+        match nature(node).gives {
+            Gives::Way | Gives::AsItIs => true,
+            Gives::Size => false,
+            Gives::WithParts => {
+                let mut parts = node.children.iter().filter(|own| !own.kind.is_nothing());
+                if is_down(node) {
+                    let last = parts.next_back();
+                    last.is_some_and(|own| self.gives_way(on, own) && self.runs_out(on, own))
+                } else {
+                    parts.all(|own| !self.gives_way(on, own) || self.runs_out(on, own))
+                }
+            }
+        }
+    }
+}
+
+/// Whether the children of `node` stand below each other.
+fn is_down(node: &Node) -> bool {
+    !matches!(
+        node.kind,
+        Kind::Row
+            | Kind::Wrap
+            | Kind::Stack
+            | Kind::Grid { .. }
+            | Kind::Table
+            | Kind::Columns { .. }
+            | Kind::Split { is_down: false, .. }
+    )
 }
 
 impl Widget for Scroll {

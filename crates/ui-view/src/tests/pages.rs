@@ -1,8 +1,9 @@
 //! A page of settings an add-on draws itself: its two halves, what stands between the rows of a
 //! card, and the controls that hold a value of their own kind.
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::link::{Cause, ToHost};
-use backspin_contract::view::{Figure, Gesture, Hand, Kind, Node, On, Tone, Value};
+use backspin_contract::view::{Figure, Gesture, Hand, Kind, Node, On, PlayerPart, Tone, Value};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::vec2;
@@ -10,7 +11,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
-use super::{bench, button, done, hinted};
+use super::{bench, button, done, hinted, rows};
 use crate::tests::bench::{Bench, node, on};
 use backspin_contract::place::Place;
 use backspin_contract::view::Weight;
@@ -228,4 +229,29 @@ fn a_page_of_settings_stands_in_halves_and_below_each_other_where_it_is_narrow()
             shots::save(&harness, &format!("{half}-{suffix}")).expect("the shot is written");
         }
     }
+}
+
+/// Regression: a page with a film fills its window, and the button below the film stuck to the edge.
+#[test]
+fn a_page_keeps_its_space_below_a_button_and_none_below_a_list() {
+    let shows = |page| Bench::harness(page, Place::Page, Theme::Dark, vec2(600.0, 420.0));
+    // Kittest leaves 8 points free around what it draws.
+    let edge = 412.0;
+    let film = || {
+        let part = PlayerPart::Picture;
+        node(Kind::Player { clip: ClipId(1), key: "film".into(), part }, Vec::new())
+    };
+    let save = || button("Save", Weight::Normal);
+    let column = |parts| node(Kind::Column, parts);
+    let beside = node(Kind::Row, vec![rows(0, 40), column(vec![film(), save()])]);
+    for page in [column(vec![film(), save()]), column(vec![rows(0, 40), save()]), beside] {
+        let harness = shows(page);
+        let foot = harness.get_by_role_and_label(Role::Button, "Save").rect().bottom();
+        assert_eq!(edge - foot, f32::from(ui_widgets::layout::page::PAD_TOP));
+    }
+    let harness = shows(column(vec![save(), rows(0, 40)]));
+    let names = (0..40).map(|row| format!("Row {row}")).collect::<Vec<_>>();
+    let seen = names.iter().filter_map(|name| harness.query_by_label(name));
+    let lowest = seen.map(|row| row.rect().bottom()).fold(0.0, f32::max);
+    assert!(lowest >= edge, "the rows go on below the window, not {lowest}");
 }

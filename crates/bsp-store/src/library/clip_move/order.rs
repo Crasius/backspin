@@ -8,7 +8,7 @@
 //!   another bucket, folder or account before the move is over, and a clip that went to the first one is
 //!   not in the second.
 //! - **The book gets one line for each clip** that ended, at its end, so a thousand clips cost a
-//!   thousand short writes, and every [`FLUSHED`] of them go to the disk. A line that a power cut takes
+//!   thousand short writes, and every `FLUSHED` of them go to the disk. A line that a power cut takes
 //!   with it costs one look at that clip's own files, which say how far it is ([`super::step`]), and
 //!   nothing else.
 //! - **A move of a version up to 0.8.0**, whose app moved one clip after another, is taken over: what

@@ -45,6 +45,7 @@ bsp-wasm.workspace = true
 ring.workspace = true
 # An add-on in one file (src/install/unpack.rs).
 zip.workspace = true
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

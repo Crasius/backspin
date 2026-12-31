@@ -222,7 +222,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
 # Which versions of another add-on one works with (backspin-contract).
 semver = { version = "1", features = ["serde"] }
-# An add-on in one file (tools/backspin, bsp-host): its deflate is flate2's.
+# An add-on in one file (tools/backspin, bsp-host): its deflate is flate2's, whose own part each of them
+# names beside it, since zip chooses none.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Certificates made at test time for the poll client's loopback TLS tests (dev-dependency only).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }

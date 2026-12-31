@@ -7,7 +7,7 @@ use super::*;
 
 /// A film whose pictures last alike, their numbers for pictures; its decoder is as slow as the test says.
 #[derive(Clone)]
-struct Tape {
+pub(in crate::player::beside) struct Tape {
     fps: i64,
     pictures: usize,
     gop: usize,
@@ -21,7 +21,7 @@ struct Tape {
 }
 
 impl Tape {
-    fn new(fps: i64, pictures: usize) -> Self {
+    pub(in crate::player::beside) fn new(fps: i64, pictures: usize) -> Self {
         let (decoded, broken, is_open) = Default::default();
         Self { fps, pictures, gop: 30, next: None, decoded, broken, is_open }
     }

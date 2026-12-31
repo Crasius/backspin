@@ -5,7 +5,7 @@
 //! whose storage is missing says so. The engine behind the pipe has tests of its own
 //! (`bsp_storage`), and the host that runs it too.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -15,6 +15,7 @@ use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_media::held::HeldState;
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
@@ -34,26 +35,16 @@ mod two_tracks_measure;
 
 const ID: &str = "cloud-s3";
 
-/// A temp folder for one test's clips, removed at its end.
-struct Temp(PathBuf);
+/// A folder of a test's own that goes with it.
+struct Temp(Folder);
 
 impl Temp {
     fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("bsp-app-addons-{name}-{}", std::process::id()));
-        let _absent = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        Self(root)
+        Self(Folder::new(&format!("bsp-app-addons-{name}")))
     }
 
     fn paths(&self) -> AppPaths {
         AppPaths::new(self.0.join("config"), self.0.join("local"), self.0.join("clips"))
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _left_behind = std::fs::remove_dir_all(&self.0);
     }
 }
 

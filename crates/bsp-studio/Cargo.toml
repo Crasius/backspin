@@ -30,3 +30,4 @@ tracing.workspace = true
 bsp-ipc = { workspace = true, features = ["test-support"] }
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }

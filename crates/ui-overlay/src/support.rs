@@ -2,10 +2,8 @@
 //! and an overlay to change.
 
 use std::io::Cursor;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use backspin_contract::clip::Time;
 use backspin_contract::input::About;
@@ -16,6 +14,7 @@ use bsp_addon_stage::Stage;
 use bsp_input::shared::Recorded;
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::KeyPos;
+use bsp_model::scratch::Folder;
 use bsp_store::AppPaths;
 use ui_view::{Added, Places};
 
@@ -52,35 +51,9 @@ pub fn layers() -> Layers {
     ])
 }
 
-/// A folder of a test's own that goes with it.
-pub struct Folder(PathBuf);
-
-impl Folder {
-    pub fn new(name: &str) -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let nr = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = format!("bsp-ui-overlay-{name}-{}-{nr}", std::process::id());
-        let root = std::env::temp_dir().join(root);
-        std::fs::create_dir_all(&root).expect("a folder of its own");
-        Self(root)
-    }
-
-    pub fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        // A file still open keeps the folder; the next run picks a new name.
-        let _left_behind = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// An app with the two add-ons at work.
 pub struct Desk {
     pub places: Places,
-    /// Goes after the add-ons.
     _root: Folder,
 }
 
@@ -88,7 +61,7 @@ impl Desk {
     pub fn new() -> Self {
         // The folder goes at the test's end: no flush to the disk.
         bsp_model::scratch::declare();
-        let root = Folder::new("desk");
+        let root = Folder::new("bsp-ui-overlay-desk");
         let of = |folder: &str| root.join(folder);
         let paths = AppPaths::new(of("config"), of("local"), of("clips"));
         let stage = Stage::new(paths, Time(0))

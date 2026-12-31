@@ -61,7 +61,7 @@ struct Rig {
 impl Rig {
     fn new(name: &str) -> Self {
         let unique = format!("{name}-{}", std::process::id());
-        let dir = std::env::temp_dir().join("bsp-cloud-e2e").join(&unique);
+        let dir = std::env::temp_dir().join(format!("bsp-cloud-e2e-{unique}"));
         fs::create_dir_all(&dir).expect("the test's own files and names are sound");
         Self::at(dir, format!("e2e/{unique}"), true)
     }

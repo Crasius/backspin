@@ -162,16 +162,16 @@ mod tests {
 
     use bsp_model::clip::overlay::films::Entry;
     use bsp_model::clip::overlay::films::test_support::picture;
+    use bsp_model::scratch::Folder;
     use image::Rgba;
 
     use super::*;
-    use crate::support::Folder;
 
     /// The own copy goes before the one many clips share, a missing file is said and not asked for again, and
     /// a large picture is no larger in the window's memory than the box.
     #[test]
     fn a_picture_is_read_once_from_the_first_place_that_has_it() {
-        let root = Folder::new("stills");
+        let root = Folder::new("bsp-ui-overlay-stills");
         let [own, shared] = ["own", "shared"].map(|name| root.join(name));
         let of = |width, height| RgbaImage::from_pixel(width, height, Rgba([9, 9, 9, 255]));
         of(2048, 512).save_with_format(&own, image::ImageFormat::Png).unwrap();

@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::settings::CloudPlayback;
@@ -13,6 +12,7 @@ use bsp_cloud::{Objects, TargetId};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library;
@@ -107,13 +107,12 @@ struct Away {
     place: Arc<Bucket>,
     entry: ClipEntry,
     copy: CloudCopy,
-    dir: PathBuf,
+    _dir: Folder,
 }
 
 /// A library of one clip whose video is here, and a bucket.
-fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("bsp-bucket-{name}-{}", std::process::id()));
-    let _absent = std::fs::remove_dir_all(&dir);
+fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, Folder) {
+    let dir = Folder::new(&format!("bsp-bucket-{name}"));
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     std::fs::create_dir_all(paths.clips_dir()).unwrap();
     let video = paths.clips_dir().join("clip.mp4");
@@ -195,7 +194,7 @@ impl Away {
         let entry = with_copy_as(&site, &entry, (&etag, objects), verified);
         std::fs::remove_file(&entry.video_path).unwrap();
         let copy = place.copy_of(&entry).unwrap();
-        Self { site, place, entry, copy, dir }
+        Self { site, place, entry, copy, _dir: dir }
     }
 
     fn bucket(&self) -> &FakeTarget {
@@ -219,12 +218,6 @@ impl Away {
         let found = self.site.entry(&self.entry.id.to_string()).unwrap();
         let (copies, marked) = (found.sidecar.copies.len(), found.sidecar.brought_back);
         (here, copies, self.bucket().objects().len(), marked)
-    }
-}
-
-impl Drop for Away {
-    fn drop(&mut self) {
-        let _cleaned = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -593,7 +586,7 @@ fn what_stays_at_the_place_is_said() {
 /// knows it without a scan once the control thread read the library.
 #[test]
 fn a_bring_back_of_a_clip_that_is_here_is_done_with_nothing_to_say() {
-    let (site, place, entry, dir) = site_with_clip("back-here");
+    let (site, place, entry, _dir) = site_with_clip("back-here");
     place.settings().has_keys = false;
     let clip = entry.id.to_string();
     let stop = StopSignal::new();
@@ -606,5 +599,4 @@ fn a_bring_back_of_a_clip_that_is_here_is_done_with_nothing_to_say() {
     assert!(is_here(&site, &clip));
     std::fs::remove_file(&entry.video_path).unwrap();
     assert!(!is_here(&site, &clip), "the video left: a Bring back has its download to make");
-    let _cleaned = std::fs::remove_dir_all(&dir);
 }

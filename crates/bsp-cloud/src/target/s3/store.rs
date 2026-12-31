@@ -245,6 +245,23 @@ impl Store {
         self.inside().meets = Some(Arc::new(Box::new(act)));
     }
 
+    /// Has `does` done once, when it is asked for the first time what `is_meant` means. The store stays until
+    /// the program ends, and what `does` has goes with it once it is done.
+    pub fn at_first(
+        &self,
+        is_meant: impl Fn(&Asked) -> bool + Send + Sync + 'static,
+        does: impl FnOnce() + Send + 'static,
+    ) {
+        let does = Mutex::new(Some(does));
+        self.meets(move |asked| {
+            let first = if is_meant(asked) { does.lock().expect(OWN).take() } else { None };
+            if let Some(does) = first {
+                does();
+            }
+            Act::Serve
+        });
+    }
+
     /// The connections it accepted, and how many of them resumed a session.
     pub fn connections(&self) -> (usize, usize) {
         (self.0.accepted.load(Ordering::SeqCst), self.0.resumed.load(Ordering::SeqCst))

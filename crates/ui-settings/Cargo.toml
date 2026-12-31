@@ -45,6 +45,7 @@ bsp-addon-stage.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 # The two layers the app ships, as their add-ons describe and draw them.
 keyboard-overlay.workspace = true

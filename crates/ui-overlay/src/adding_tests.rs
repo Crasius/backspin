@@ -6,10 +6,11 @@ use backspin_contract::layer::{self, Layer, Spot};
 use backspin_contract::place::{Contribution, Place as At};
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::films::test_support::picture;
+use bsp_model::scratch::Folder;
 use image::{Rgba, RgbaImage};
 
 use super::*;
-use crate::support::{Folder, One};
+use crate::support::One;
 
 const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
 
@@ -77,7 +78,7 @@ fn file(folder: &Folder, name: &str, [width, height]: [u32; 2]) -> PathBuf {
 /// takes over all the user set, but for the shape.
 #[test]
 fn a_picked_picture_is_kept_and_then_lies_in_the_look_that_asked() {
-    let folder = Folder::new("adding");
+    let folder = Folder::new("bsp-ui-overlay-adding");
     let mut bench = Bench { has_room: true, ..Bench::default() };
     let mut target = One(InputOverlay::default());
     target.0.films.add(picture(FilmId::from_u32(900), "Below"));
@@ -127,7 +128,7 @@ fn a_picked_picture_is_kept_and_then_lies_in_the_look_that_asked() {
 /// Whatever stops it is said to the one who asked, and nothing is laid.
 #[test]
 fn what_went_wrong_is_said_where_it_was_asked_for() {
-    let folder = Folder::new("adding-wrong");
+    let folder = Folder::new("bsp-ui-overlay-adding-wrong");
     let mut bench = Bench::default();
     let own = FilmId::from_u32(900);
     let words = folder.join("words.png");

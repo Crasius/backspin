@@ -24,16 +24,16 @@ The app is egui, but it must feel like a fluid modern media app, not like a "nat
 - Motion respects the system's reduced-motion setting and never forces continuous repaints (rule `crates`, RS-PERF-03).
 
 ## Player and editor
-- The player decodes on its own thread and hands frames to a YUV renderer; the audio output is the clock. The UI thread never decodes.
+- The player decodes on its own thread and shows each picture from a second one when it is due; the audio output is the clock. The UI thread never decodes.
 - Scrubbing shows the nearest keyframe at once and the exact frame when the pointer rests.
-- Keys (the map is `ui_editor::logic::keys`): Space and a click on the picture play and pause; J and L go to the previous and next moment; Left and Right the previous and next clip, Shift with them seconds (5 in the Viewer, 1 in Trim); "," and "." one frame; Up, Down and M the listening volume, "<" and ">" the speed; F the favourite; in the Viewer E opens Trim, F2 the Name field, and Delete removes the clip after a confirmation that names it; in Trim I and O set in and out and Enter saves the kept part as a new clip; "Trim this clip" cuts the clip's own file after a confirmation. "?" opens the keys sheet in full screen (Escape, "?" or its close button close it); in full screen E, I and O go to Trim and stay in full screen, I and O also set their point; Escape steps back: the delete question, the sheet, a popup or preview, a drag, Trim to the Viewer, full screen, then the Viewer to the library, as its Close and a click on its scrim do. Every key shows in the tooltip of its button.
+- Keys (the map is `ui_editor::logic::keys`): Space and a click on the picture play and pause; J and L go to the previous and next moment; Left and Right the previous and next clip, Shift with them seconds (5 in the Viewer, 1 in Trim); "," and "." one frame; Up, Down and M the listening volume, "<" and ">" the speed; F the favourite; T the input overlay; X the Export list; in the Viewer E opens Trim, F2 the Name field, and Delete removes the clip after a confirmation that names it; in Trim I and O set in and out and Enter saves the kept part as a new clip; "Trim this clip" cuts the clip's own file after a confirmation. "?" opens the keys sheet in full screen (Escape, "?" or its close button close it); in full screen E, I and O go to Trim and stay in full screen, I and O also set their point; Escape steps back: the delete question, the sheet, a popup or preview, a drag, Trim to the Viewer, full screen, then the Viewer to the library, as its Close and a click on its scrim do. Every key shows in the tooltip of its button.
 - Trimming is exact to the frame and lossless: the export starts at the keyframe before the in point with an edit list that hides the frames before it, and ends after the out frame. A re-encoding export (the smaller share preset) says so before it runs.
 - In Trim each audio track (game, microphone) has a keep switch for both saves; the listening volume and mute per track live in the viewer.
 
 ## Messages and states
 - No dead ends. Every hint, error and empty state carries the direct action: Retry, "Open folder" with the exact path, or the setup step that fixes it (choose a GPU, allow microphone access, enable GSI for CS2).
 - Loading shows the final layout (skeletons) so nothing jumps when data arrives.
-- No word a user reads stands in the code: it is a message in the crate's `locales/en.json` and `de.json`, said with `t!` or `text!` (`docs/localization.md`). A layout holds the German words too, which run longer.
+- No word a user reads stands in the code: it is a message in the crate's `locales/en.json`, `de.json` and `es.json`, said with `t!` or `text!` (`docs/localization.md`). A layout holds the German and Spanish words too, which run longer.
 - The same rule holds for reports to the maintainer: give the exact path.
 
 ## Settings pages
@@ -67,8 +67,8 @@ Layout:
 - UL-14: Toasts and transient bubbles are drawn in a free rect the caller passes; they never cover the timeline, the transport or the title row. [kittest: toast rect disjoint from transport rects]
 - UL-15: Tooltips of tall or wide targets (splitters, the timeline) open at the pointer; tooltip text never wraps per character near the window edge. [kittest]
 - UL-16: Icons are centred on their slot by their grid (each drawing sits centred on its 24 by 24 box) and drawn on the physical pixel grid; text in pills centres optically on its capitals. [unit test per icon: drawn inside its box]
-- UL-17: The page area starts directly under the caption strip; no fixed band between them.
-- UL-18: The top row is the Windows caption: a 32 px strip with only the drag area and the app's own caption buttons (`WM_NCHITTEST` from the rects the strip published last frame, native frame kept, Snap Layouts on maximize); each page's 56 px head sits below it. [unit tests of the pure hit test]
+- UL-17: What stands under a page's head starts directly under it; no fixed band between them.
+- UL-18: The top row is the Windows caption: each page's 56 px head is the title bar, its free space drags the window, its widgets are holes in the drag area, and the app's own caption buttons stand at its right end (`ui_base::platform::title_bar`: `WM_NCHITTEST` from the rects published last frame, native frame kept, Snap Layouts on maximize). [unit tests of the pure hit test]
 - UL-19: Clip cards have one shape (16:9 in the library) and keep their geometry on hover; only the thumbnail zooms, the hover preview plays inside the frame, or the hover overlay grows over the wall without moving the card's rect. [kittest: card rect equal hovered and not]
 - UL-20: Auto-hiding chrome never moves a control: it only fades. In windowed views it returns only after a dwell at its edge; in the full-screen player any pointer move over the stage brings it back.
 - UL-21: When the maintainer asks to move a whole panel (side, position), build a persisted option with an in-place toggle and keep the old default; a small placement fix of one control is a plain change.
@@ -82,7 +82,7 @@ Speed:
 - US-05: A texture cache never evicts what the last frame drew, never swaps a shown thumbnail for its placeholder while a better size loads, and loads in drawing order with a few just-off-screen extras only while nothing on screen waits.
 - US-06: A slow side job (counting, peaks, detector labels) never gates visible content; it streams partial results and every wait on it has a stated bound.
 - US-07: CPU-heavy derived data (timeline strips, waveform peaks) is split across a bounded pool, first visible part first.
-- US-08: The editor's audio output runs on a realtime callback with an adaptive ring that grows after an underrun, so parallel builds on the same machine never make it drop out. [`examples/latency`-style probe numbers in the change]
+- US-08: The editor's audio output runs on a realtime callback with an adaptive ring that grows after an underrun, so parallel builds on the same machine never make it drop out. [underrun numbers in the change]
 - US-09: Cache and view keys name the item's own content (clip id plus file size and mtime, track index, in/out), never a container that changes for other reasons; a change elsewhere reloads nothing on screen. [unit test of the key]
 
 Memory:
@@ -102,7 +102,7 @@ States and wording:
 - UW-08: A clip that cannot play (file missing, codec unsupported, still being written) is greyed with the reason in its tooltip and its direct action.
 
 Interaction:
-- UI-01: Single-key shortcuts (Space, J, K, L, I, O, Delete) fire only with no modifier held (`consume_plain`) and only while no text field (including custom editors that register a `TextEditState`) has focus. [kittest: typing "j" in rename changes nothing]
+- UI-01: Single-key shortcuts (Space, J, L, I, O, Delete) fire only with no modifier held (`consume_plain`) and only while no text field (including custom editors that register a `TextEditState`) has focus. [kittest: typing "j" in rename changes nothing]
 - UI-02: Space presses a focused button; with nothing focused it plays and pauses.
 - UI-03: Hover prefetch never counts as a choice; only click or Enter picks.
 - UI-04: A field created by a click is drawn and focused from the next frame, so its first keystroke lands.
@@ -133,7 +133,7 @@ Tests and process:
 - UT-04: Walkthroughs assert repaint causes by source file and the shape count of long lists, and wait for stable rects with a `settle` step before clicking a popup.
 - UP-01: A closed reported bug is reopened only on a new report, never from a trace line alone.
 - UP-02: A question about the current state is answered from the code; a build follows only for a problem actually shown.
-- UP-03: Design direction: the theme's tokens and the designs the maintainer accepted, exactly; character from the clips' own imagery and the typography; never playful; one identical caption strip in every state.
+- UP-03: Design direction: the theme's tokens and the designs the maintainer accepted, exactly; character from the clips' own imagery and the typography; never playful; the same caption buttons in every state.
 
 ## Maintainer preferences
 The maintainer's standing UI preferences. They apply without being asked again.

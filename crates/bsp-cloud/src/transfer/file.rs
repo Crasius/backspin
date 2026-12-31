@@ -9,7 +9,8 @@
 //! On an SSD a part is read without the system's cache right into the buffer it is encrypted from
 //! (`crate::http::connection`), [`BLOCK`] at a time: no copy, and the files a game reads stay in the
 //! cache. A hard disk, and a drive that does not say what it is, is read [`FAR_BLOCK`] at a time
-//! through the cache, because each part that is read beside another costs it a seek.
+//! through the cache, because each part that is read beside another costs it a seek. Whoever wants less
+//! than that at once gets it from a copy of its own, the sums of a file get it right away.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
@@ -125,7 +126,12 @@ impl Body<'_> {
         if left == 0 || into.is_empty() {
             return Ok(0);
         }
-        if self.source.is_direct && is_direct(into, self.at) {
+        let is_right = if self.source.is_direct {
+            is_direct(into, self.at)
+        } else {
+            into.len() >= self.source.block()
+        };
+        if is_right {
             let whole = into.len() - into.len() % PAGE;
             let read = self.source.read(into.get_mut(..whole).unwrap_or_default(), self.at)?;
             return Ok(read.min(left));
@@ -212,6 +218,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Regression: what was read through the cache lay in memory twice, so the sums of a file on a hard disk
+    /// took twice the memory they had been given.
+    #[test]
+    fn a_whole_read_goes_right_into_the_readers_memory() {
+        let len = FAR_BLOCK + 77;
+        let bench = Bench::new("body-once");
+        let source = Source::beside(&bench.file("clip.mp4", len), false).unwrap();
+        let mut body = source.body((0, u64::try_from(len).unwrap()), false);
+        assert!(all_of(&mut body, &mut vec![0; source.block()]) == bytes(len));
+        assert!(body.held.first(1).is_empty(), "nothing is held besides");
     }
 
     #[test]

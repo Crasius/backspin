@@ -8,12 +8,14 @@
 //!   with [`DecodeError::Failed`] and logs it.
 //! - **It answers each sample with a picture drawn from its pts** ([`picture`]), so every frame
 //!   names its sample: the luma is a ramp offset by the pts, the chroma two flat values of it.
-//!   The picture has the clip's size, chroma format and bit depth.
+//!   The picture has the clip's size, chroma format and bit depth. For pictures that people look at a
+//!   test puts a [`Scene`] in the pattern's place.
 //! - **Its plan** says how it answers: with a refusal at the open (each [`DecodeError`]), a card that
 //!   is gone for a few opens, or a failure at the frames a test names.
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{PoisonError, RwLock};
 
 use bsp_media::codec::av1::{Chroma, is_sync_sample};
 use bsp_media::codec::nal::sample_units;
@@ -50,6 +52,45 @@ pub(crate) fn hardware_held() -> bool {
 
 pub(crate) fn hold_hardware(held: bool) {
     HARDWARE.store(held, Ordering::Release);
+}
+
+/// Something drawn: the colour, red, green and blue, at a place of a frame, across and down from 0
+/// to 1.
+pub type Scene = fn(place: [f32; 2], frame: usize) -> [u8; 3];
+
+static SCENE: RwLock<Option<Scene>> = RwLock::new(None);
+
+/// Draws `scene` instead of the pattern from now on, in the whole process.
+pub(crate) fn draw(scene: Scene) {
+    *SCENE.write().unwrap_or_else(PoisonError::into_inner) = Some(scene);
+}
+
+/// Frame `frame` of `scene` in 8 bits and 4:2:0, as BT.709 has it.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "places in a small picture, and code values of 8 bits"
+)]
+fn drawn(scene: Scene, (width, height): (usize, usize), frame: usize) -> HostPicture {
+    let pts = i64::try_from(frame).unwrap_or(i64::MAX);
+    let mut picture =
+        HostPicture { width, height, bit_depth: 8, full_chroma: false, pts, data: Vec::new() };
+    let mut plane = |(across, down): (usize, usize), base: f32, weights: [f32; 3]| {
+        for y in 0..down {
+            for x in 0..across {
+                let place = [(x as f32 + 0.5) / across as f32, (y as f32 + 0.5) / down as f32];
+                let color = scene(place, frame).map(f32::from);
+                let own = color.iter().zip(weights).map(|(part, weight)| part * weight);
+                picture.data.push((base + own.sum::<f32>()).round() as u8);
+            }
+        }
+    };
+    let half = (width.div_ceil(2), height.div_ceil(2));
+    plane((width, height), 16.0, [0.1826, 0.6142, 0.0620]);
+    plane(half, 128.0, [-0.1006, -0.3386, 0.4392]);
+    plane(half, 128.0, [0.4392, -0.3989, -0.0403]);
+    picture
 }
 
 /// The picture the pattern backend gives for sample `pts` of a `width` x `height` stream at
@@ -155,9 +196,15 @@ impl PatternSession {
         if let Some(drawn) = self.drawn {
             drawn.fetch_add(1, Ordering::Relaxed);
         }
-        let pts = i64::try_from(frame).unwrap_or(i64::MAX);
         let (width, height) = (self.width, self.height);
-        picture(width, height, self.bit_depth, self.full_chroma, pts)
+        let scene = *SCENE.read().unwrap_or_else(PoisonError::into_inner);
+        let picture = if let Some(scene) = scene.filter(|_| self.bit_depth == 8) {
+            drawn(scene, (width, height), frame)
+        } else {
+            let pts = i64::try_from(frame).unwrap_or(i64::MAX);
+            picture(width, height, self.bit_depth, self.full_chroma, pts)
+        };
+        picture
             .into_frame()
             .map(Decoded::Host)
             .ok_or_else(|| Self::broken("a picture of the stream's size"))

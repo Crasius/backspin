@@ -182,11 +182,7 @@ fn put(place: &Place, target: &S3Target, name: &str, bytes: &[u8]) -> Recorded {
 
 /// The whole object, read back.
 fn read(place: &Place, target: &S3Target, own: &Recorded) -> Vec<u8> {
-    let remote = RemoteRef {
-        object: own.object.clone(),
-        etag: Some(own.stat.etag.clone()),
-        version: own.stat.version.clone(),
-    };
+    let remote = RemoteRef::of(own);
     let len = own.stat.size.as_bytes();
     let mut whole = vec![0; usize::try_from(len).unwrap()];
     let mut at = 0;

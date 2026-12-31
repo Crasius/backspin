@@ -234,7 +234,8 @@
       "replaced": "it was replaced",
       "ends_before": "it ends before that",
       "busy": "the storage cannot do it now",
-      "refused": "the storage refused it"
+      "refused": "the storage refused it",
+      "no_etag": "the storage did not say that it has the part"
     },
     "not_written": "The clips folder could not be written ({error}).",
     "not_looked": "The look for clips did not start: {error}.",

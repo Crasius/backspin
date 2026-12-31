@@ -70,8 +70,13 @@ pub(super) struct Speed {
 }
 
 impl Speed {
-    /// The speed of a connection that did `own`, for pieces of `len` bytes; none when nothing came.
+    /// The speed of a connection that did `own`, for pieces of `len` bytes; none when less than one came,
+    /// which may have been there with the first bytes, or when it took no time that shows: one that is held
+    /// for faster than any other takes pieces from connections that just began.
     pub(super) fn of(own: Pace, len: u64) -> Option<Self> {
+        if own.came < len || hns(own.span) == 0 {
+            return None;
+        }
         let (span, waits, len) = (hns(own.span), hns(own.waited?), u128::from(len.max(1)));
         let piece = span.saturating_sub(waits) * len / u128::from(own.came.max(1));
         Some(Self { waits, piece, len })
@@ -84,10 +89,12 @@ impl Speed {
     /// Our own bound: a fifth of that time has to be won.
     pub(super) fn takes(self, other: Pace, left: Left) -> Option<(u128, u32)> {
         // As if the other one had brought one more piece, at this one's speed: one that just began says
-        // little yet.
-        let took = hns(other.span).saturating_sub(self.waits) + self.piece;
-        let theirs = (took * self.len / (u128::from(other.came) + self.len)).max(1);
-        let alone = theirs * (u128::from(left.now) + u128::from(left.behind) * self.len) / self.len;
+        // little yet. What is left may be less than a piece, at the end of the file.
+        let rest = u128::from(left.now) + u128::from(left.behind) * self.len;
+        let more = rest.clamp(1, self.len);
+        let took = hns(other.span).saturating_sub(self.waits) + self.piece * more / self.len;
+        let theirs = (took * self.len / (u128::from(other.came) + more)).max(1);
+        let alone = theirs * rest / self.len;
         let pair = theirs + self.piece;
         let both = (alone.saturating_sub(self.waits) + pair / 2) / pair;
         let pieces = u32::try_from(both).unwrap_or(u32::MAX).min(left.behind);
@@ -97,7 +104,7 @@ impl Speed {
         } else {
             (pieces, own(pieces).max(alone - u128::from(pieces) * theirs))
         };
-        (then * 5 <= alone * 4).then_some((alone, pieces))
+        (then * 5 < alone * 4).then_some((alone, pieces))
     }
 }
 
@@ -148,12 +155,34 @@ mod tests {
         assert_eq!(takes(pace(8100, 4 * LEN), LEN / 2, 0), None);
     }
 
+    /// Regression: the last piece of a file may be a few bytes long. One that stood still was not taken for two
+    /// minutes, because it was held for as good as done.
+    #[test]
+    fn a_short_end_that_stands_still_is_taken_too() {
+        let own = Speed::of(pace(4100, 4 * LEN), LEN).unwrap();
+        let end = |millis| {
+            let still = Pace { waited: None, ..pace(millis, 0) };
+            own.takes(still, Left { now: 1, behind: 0 }).map(|(_, pieces)| pieces)
+        };
+        assert_eq!((end(100), end(1000), end(2000)), (None, None, Some(1)));
+    }
+
     #[test]
     fn a_connection_that_brought_nothing_is_good_for_nothing() {
         assert!(Speed::of(Pace { waited: None, ..pace(5000, 0) }, LEN).is_none());
+        assert!(Speed::of(pace(200, LEN - 1), LEN).is_none(), "the short end of a file");
         // All of it came at once: nothing divides by its time.
         let own = Speed::of(pace(100, LEN), LEN).unwrap();
         let other = Pace { waited: None, ..pace(0, 0) };
         assert_eq!(own.takes(other, Left { now: LEN, behind: 3 }), None);
+        assert_eq!(own.takes(pace(100, LEN), Left { now: 0, behind: 0 }), None, "it is there");
+    }
+
+    /// Regression: on a clock that stood still each connection was faster than any other, and took the piece of
+    /// one that had just asked for it.
+    #[test]
+    fn a_connection_whose_time_does_not_show_takes_nothing() {
+        let at_once = Pace { span: TimeSpan::ZERO, waited: Some(TimeSpan::ZERO), came: LEN };
+        assert!(Speed::of(at_once, LEN).is_none());
     }
 }

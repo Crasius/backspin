@@ -8,11 +8,12 @@ use bsp_media::test_support::{TempDir, write_clip};
 
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
+use super::follower::tests::Tape;
 use super::*;
 use crate::audio::shared::Shared as Sound;
 use crate::decode::{DecodeThread, Delivered, Role};
-use crate::player::turn::turn;
-use crate::player::{inbox, rest, tests};
+use crate::player::turn::{head, turn};
+use crate::player::{Marks, inbox, rest, tests};
 use crate::rate::{Rate, Speed};
 use crate::render::{Colour, Picture as Shown};
 
@@ -125,6 +126,64 @@ fn a_follower_hears_when_the_pictures_go_and_when_the_clip_does() {
     rig.core.close();
     assert_eq!(rig.rung.load(Ordering::SeqCst), 1, "it looks whether its clip is there");
     assert!(!rig.core.holds(number) && Arc::weak_count(&rig.bell) == 0);
+}
+
+/// The film's thread until it rests; whether it had the window draw.
+fn draws(film: &mut Follower<Tape>, core: &mut Core) -> bool {
+    let mut is_drawn = false;
+    loop {
+        let course = course(core);
+        match film.turn(&course) {
+            Next::Show(_) => draw_playhead(core, film.next_at(&course)),
+            Next::Clear => core.look(),
+            Next::Fail(why) => unreachable!("{why:?}"),
+            Next::Again => continue,
+            Next::Rest(_) => return is_drawn,
+        }
+        is_drawn = true;
+    }
+}
+
+/// The playhead moves a step every 40 ms. Whatever film lies over the clip, each step is drawn while it
+/// lasts; the playhead asks for none of them where the film's pictures do that.
+#[test]
+fn the_playhead_goes_along_with_a_film_only_where_that_draws_each_of_its_steps() {
+    // Whole ones: a film's picture may come at the very end of a step.
+    const STEPS: i64 = 73;
+    // The film's pictures a second and their number, when it begins and how often its thread comes to turn.
+    let cases = [
+        ("60 a second", (60, 180), 0, 1, true),
+        ("30 a second", (30, 90), 0, 1, true),
+        ("10 a second", (10, 30), 0, 1, false),
+        ("a single picture", (1, 1), 0, 1, false),
+        ("it ends before the clip", (60, 60), 0, 1, false),
+        ("it begins after the clip", (60, 60), 1_500, 1, false),
+        ("its pictures are late", (60, 180), 0, 90, false),
+    ];
+    for (name, (fps, pictures), start, comes_every, is_enough) in cases {
+        let Rig { clock, mut core, .. } = Rig::new();
+        let every = TimeSpan::from_secs(60);
+        core.watch(Some(Marks { every, at: Vec::new(), head: ms(40) }));
+        core.set_rate(Rate::Forward2);
+        bring(&mut core, 0, Role::Play);
+        core.look();
+        let mut film = Follower::new(Tape::new(fps, pictures), ms(start), None);
+        let (mut drawn, mut asked) = (vec![0], 0);
+        for at in 0..STEPS * 40 {
+            // The player comes first: the film's thread has yet to say that its picture is due.
+            let turned = turn(&mut core);
+            asked += usize::from(turned.has_moved);
+            let by_film = at % comes_every == 0 && draws(&mut film, &mut core);
+            let step = head(&core).expect("it plays");
+            if (turned.has_moved || by_film) && drawn.last() != Some(&step) {
+                drawn.push(step);
+            }
+            // At twice the speed: a millisecond of the clip.
+            clock.advance(TimeSpan::from_hns(5_000));
+        }
+        assert_eq!(drawn, (0..STEPS).collect::<Vec<_>>(), "{name}: every step");
+        assert_eq!(asked == 0, is_enough, "{name}: the playhead asked {asked} times");
+    }
 }
 
 #[test]

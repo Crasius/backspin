@@ -101,7 +101,7 @@ impl Here {
     /// Draws it at the cursor of `ui`, which scrolls, with everybody who stands in it.
     pub fn show(&self, ui: &mut Ui, page: &mut SettingsPage, painter: &mut Painter<'_>, now: f64) {
         if !self.is_taken {
-            let used = areas::scoped(ui, self.area(), |ui| own(ui, page, self.which, now));
+            let used = areas::scoped_as_drawn(ui, self.area(), |ui| own(ui, page, self.which, now));
             ui.advance_cursor_after_rect(used);
             return;
         }

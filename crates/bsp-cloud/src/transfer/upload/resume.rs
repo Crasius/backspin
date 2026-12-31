@@ -192,7 +192,7 @@ fn stuck(journal: &Journal) -> Option<String> {
         return Some("none of its parts landed".to_owned());
     }
     let is_stuck = journal.stalled >= MAX_STALLED;
-    is_stuck.then(|| format!("{} rounds in a row landed no part", journal.stalled))
+    is_stuck.then(|| format!("it got no further {} rounds in a row", journal.stalled))
 }
 
 /// What the parts of `journal` make, when all of them went.

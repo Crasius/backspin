@@ -43,20 +43,21 @@ fn brings(bench: &Bench, worker: &Worker<'_, '_>) {
 fn a_piece_that_is_taken_in_its_middle_counts_once_and_ends_its_call() {
     on_a_file("taken", 4, |bench, partial| {
         let board = Board::new(partial, (&bench.progress, &bench.clock), (2, 2 * LEN));
-        let workers = board.workers();
-        let (slow, quick) = (&workers[0], &workers[1]);
-        assert!(slow.takes_next() && quick.takes_next());
+        let slow = board.joins().unwrap();
+        assert!(slow.takes_next());
+        let quick = board.joins().unwrap();
+        assert!(quick.takes_next());
         let (tell, ended) = mpsc::channel();
         slow.asks().holds(move || tell.send(()).unwrap());
         assert!(slow.came(400));
         bench.clock.advance(TimeSpan::from_secs(20));
-        brings(bench, quick);
+        brings(bench, &quick);
 
         assert!(quick.helps());
         assert_eq!(quick.rest(), Some(ByteRange { start: LEN, len: LEN }));
         assert_eq!(slow.rest(), Some(ByteRange { start: 400, len: 600 }));
         assert!(ended.try_recv().is_err(), "it goes on with the piece it has");
-        brings(bench, quick);
+        brings(bench, &quick);
 
         assert!(quick.helps());
         ended.try_recv().unwrap();
@@ -64,10 +65,10 @@ fn a_piece_that_is_taken_in_its_middle_counts_once_and_ends_its_call() {
         // The rest of it was on its way.
         assert_eq!((slow.came(600), slow.records(0), slow.rest()), (false, None, None));
         assert_eq!(partial.missing(), [1]);
-        brings(bench, quick);
+        brings(bench, &quick);
         assert!(!quick.helps(), "nothing is left");
 
-        drop(workers);
+        drop((slow, quick));
         let told = Cell::new(0);
         board.watch(&|came| told.set(came));
         assert_eq!((told.get(), bench.progress.bytes().0), (4 * LEN, 4 * LEN));
@@ -80,16 +81,19 @@ fn a_piece_that_is_taken_in_its_middle_counts_once_and_ends_its_call() {
 fn a_connection_that_is_done_helps_nobody_while_a_run_is_left() {
     on_a_file("left", 3, |bench, partial| {
         let board = Board::new(partial, (&bench.progress, &bench.clock), (2, LEN));
-        let workers = board.workers();
-        let (slow, quick) = (&workers[0], &workers[1]);
-        assert!(slow.takes_next() && quick.takes_next());
+        let slow = board.joins().unwrap();
+        assert!(board.joins().is_none(), "one waits for a lane at a time");
+        assert!(slow.takes_next());
+        let quick = board.joins().unwrap();
+        assert!(quick.takes_next());
         slow.asks();
         bench.clock.advance(TimeSpan::from_secs(20));
-        brings(bench, quick);
+        brings(bench, &quick);
         assert!(!quick.helps());
-        assert!(quick.takes_next());
-        brings(bench, quick);
-        assert!(quick.helps() && !quick.takes_next());
+        let last = board.joins().unwrap();
+        assert!(last.takes_next() && board.joins().is_none());
+        brings(bench, &last);
+        assert!(last.helps());
     });
 }
 
@@ -103,5 +107,22 @@ fn a_piece_the_file_does_not_hold_is_waited_for_again() {
         assert!(partial.has_all_before(2 * LEN));
         assert_eq!(partial.look_again(&|| false).unwrap(), 1);
         assert!(partial.has_all_before(LEN) && !partial.has_all_before(2 * LEN));
+    });
+}
+
+/// A failure ends the calls of the other connections, and what still comes over them is not taken.
+#[test]
+fn a_failure_ends_every_call() {
+    on_a_file("fails", 2, |bench, partial| {
+        let board = Board::new(partial, (&bench.progress, &bench.clock), (2, LEN));
+        let own = board.joins().unwrap();
+        assert!(own.takes_next());
+        let (tell, ended) = mpsc::channel();
+        own.asks().holds(move || tell.send(()).unwrap());
+        assert!(own.came(400));
+        board.fail(TransferError::Stopped);
+        ended.try_recv().unwrap();
+        assert!(!own.came(100));
+        assert_eq!(bench.progress.bytes().0, 400);
     });
 }

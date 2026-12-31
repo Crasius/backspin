@@ -8,7 +8,10 @@
 //!   jump, another picture while it stands, a rest, its end ([`tell`]).
 //! - **What to do next** says `follower`, one sample or one picture at a time, asked anew after each. So
 //!   nothing that was meant for the time before a jump is ever shown after it.
-//! - **It never holds the player** but for the question where it is, and never waits for another thread.
+//! - **It never holds the player** but for the question where it is and the word that a picture comes, and
+//!   never waits for another thread.
+//! - **The playhead goes along.** The window draws it with each picture of the film, so the player hears of
+//!   each and of when the next one comes ([`draw_playhead`]; `super::turn`, The playhead).
 //! - **Closing** joins nothing: the thread finds that the clip or its [`Beside`] is gone and ends, with its
 //!   file, its decoder and its pictures.
 
@@ -26,7 +29,7 @@ use ui_shell::over::{Laid, Over, Picture};
 
 use self::follower::{Follower, Next, Source};
 use super::core::Core;
-use super::lock;
+use super::{lock, turn};
 use crate::clock::span_to_duration;
 use crate::decode::Wake;
 use crate::decode::reel::{Reel, Shot};
@@ -114,8 +117,16 @@ pub(super) fn tell(core: &mut Core) {
     }
 }
 
+/// The window is about to draw a film's picture and the playhead of `core` with it; the film's next one comes
+/// when the clip is at `next`.
+fn draw_playhead(core: &mut Core, next: Option<TimeSpan>) {
+    let head = turn::head(core);
+    core.news.draw_with_film(head, next);
+}
+
 /// The clip of `core` closed: nobody follows it any more.
 pub(super) fn part(core: &mut Core) {
+    draw_playhead(core, None);
     let Followers { bells, .. } = std::mem::take(&mut core.followers);
     bells.iter().filter_map(Weak::upgrade).for_each(|bell| bell());
 }
@@ -240,6 +251,13 @@ fn run(
         match follower.turn(&course) {
             Next::Show(shot) => {
                 shared.set_failure(None);
+                {
+                    // Before the window hears of the picture: it draws the playhead where that is then.
+                    let mut core = lock(core);
+                    if core.holds(clip) {
+                        draw_playhead(&mut core, follower.next_at(&course));
+                    }
+                }
                 screen.show(shot);
             }
             Next::Clear => screen.clear(),

@@ -82,7 +82,8 @@ fn store_with_a_clip() -> (Store, Lines, Vec<u8>, RemoteRef) {
     let store = Store::over(Ways::Md5, Some(server), None);
     let clip = bytes((3 << 20) | 7);
     let etag = store.put("clips/a.mp4", clip.clone());
-    let remote = RemoteRef { etag: Some(etag), ..RemoteRef::named("clips/a.mp4".to_owned()) };
+    let size = Some(ByteSize::from_bytes(u64::try_from(clip.len()).unwrap()));
+    let remote = RemoteRef { etag: Some(etag), size, ..RemoteRef::named("clips/a.mp4".to_owned()) };
     (store, lines_with(&trusting(certificate), LINES), clip, remote)
 }
 
@@ -227,15 +228,6 @@ fn every_answer_that_holds_the_bytes_from_the_asked_place_on_is_read() {
         let start = usize::try_from(start).unwrap();
         assert_eq!(into[..count], clip[start..start + count], "{name}");
     }
-    // The whole object, whose length it does not say.
-    let (etag, mut chunked) = (remote.etag.clone().unwrap(), format!("{whole:x}\r\n").into_bytes());
-    chunked.extend_from_slice(&clip);
-    chunked.extend_from_slice(b"\r\n0\r\n\r\n");
-    store.meets(move |_| {
-        let reply = Reply::new("200 OK").header("etag", etag.clone());
-        Act::Answer(reply.header("transfer-encoding", "chunked").with(chunked.clone()))
-    });
-    assert_eq!(read(&target, &remote, 0, 10), clip[..10]);
     store.meets(|_| Act::Serve);
     // The server's own answers at the object's end.
     let mut into = [0; 10];
@@ -304,6 +296,54 @@ fn a_range_handed_on_as_it_comes_holds_only_the_bytes_that_were_asked_for() {
         assert_eq!(ended.map_err(|error| error.problem), ends, "{name}");
         assert!(came == clip[100..100 + count], "{name}: {} bytes", came.len());
     }
+}
+
+/// Regression: a `200` with the text of an error in the place of the object was read as its first bytes. An
+/// answer that does not say itself that it is of the object is a fault of the storage, however it is read, and
+/// none of its bytes are handed on.
+#[test]
+fn an_answer_that_does_not_prove_itself_hands_nothing_on() {
+    let (store, lines, clip, remote) = store_with_a_clip();
+    let target = job(&store, &lines);
+    let text = b"<Error><Code>InternalError</Code></Error>".to_vec();
+    let whole = || Reply::new("200 OK").with(clip.clone());
+    let etag = || remote.etag.clone().unwrap();
+    let part = Reply::new("206 Partial Content").header("content-range", "bytes 0-9/3145735");
+    let by_size = RemoteRef { etag: None, ..remote.clone() };
+    let by_name = RemoteRef::named(remote.object.clone());
+    let chunked = [format!("{:x}\r\n", text.len()).as_bytes(), &text, b"\r\n0\r\n\r\n"].concat();
+    let chunked = Reply::new("200 OK").header("transfer-encoding", "chunked").with(chunked);
+    let cases = [
+        ("the text of an error", &remote, Reply::new("200 OK").with(text.clone())),
+        (
+            "the same, of an object known by its length",
+            &by_size,
+            Reply::new("200 OK").with(text.clone()),
+        ),
+        ("the same, of one known by its name", &by_name, Reply::new("200 OK").with(text.clone())),
+        (
+            "the same under the ETag",
+            &remote,
+            Reply::new("200 OK").header("etag", etag()).with(text),
+        ),
+        ("no length", &remote, chunked.header("etag", etag())),
+        ("the whole object without its ETag", &remote, whole()),
+        ("a part without the ETag", &remote, part.with(clip[..10].to_vec())),
+    ];
+    for (name, remote, reply) in cases {
+        store.meets(move |_| Act::Answer(reply.clone()));
+        let range = ByteRange { start: 0, len: 10 };
+        let (mut read, mut fetched) = ([0; 10], Gathered::default());
+        let refused = [
+            target.read(remote, range, &mut read).unwrap_err(),
+            target.fetch(remote, range, &mut fetched).unwrap_err(),
+            target.open(remote, range).map(drop).unwrap_err(),
+        ];
+        assert!(refused.iter().all(|error| error.is(Problem::Busy)), "{name}: {refused:?}");
+        assert_eq!((read, fetched.all.len()), ([0; 10], 0), "{name}");
+    }
+    store.meets(|_| Act::Serve);
+    assert_eq!(read(&target, &remote, 0, 10), clip[..10]);
 }
 
 /// Another connection brought the range: the call ends in the middle, and the next one is whole.

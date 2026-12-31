@@ -16,7 +16,7 @@ use crate::target::s3::store::{Act, Asked, Reply, Store, Ways};
 use crate::target::{Piece, Recorded, Target as _};
 use crate::transfer::file::Source;
 use crate::transfer::test_support::{Bench, bytes};
-use crate::transfer::{BesideUpload, sweep_leftovers};
+use crate::transfer::{BesideUpload, Bringing, sweep_leftovers};
 use crate::verify::Md5;
 
 /// The name every build before this one gave the clip.
@@ -293,6 +293,27 @@ fn a_changed_file_goes_over_the_one_before_without_a_look() {
         assert_eq!(*store.object(&object).unwrap(), fs::read(file).unwrap());
         assert_eq!(stat.version.as_ref(), store.versions(&object).last());
     }
+}
+
+/// Regression: a `200` with the text of an error in the place of the video, as a service or a proxy before it
+/// may answer, became the first bytes of a clip that nothing else proves. The read is tried again.
+#[test]
+fn an_error_in_the_place_of_the_video_never_becomes_a_file() {
+    let store = bucket(false);
+    let (bench, video) = pc("read-error", 3500);
+    let target = way(&store);
+    let copy = CloudCopy { verified: false, ..bench.upload_to(&target, &video) };
+    let is_first = AtomicBool::new(true);
+    store.meets(move |asked| {
+        if asked.method == "GET" && is_first.swap(false, Ordering::SeqCst) {
+            return Act::Answer(Reply::error("200 OK", "InternalError"));
+        }
+        Act::Serve
+    });
+    let back = bench.path("back/Ace.mp4");
+    let bringing = Bringing { copy: &copy, dest: &back, map: None, held: None };
+    bench.with(&target, |transfer| transfer.download(bringing, &|_, _| {})).unwrap();
+    assert_eq!(fs::read(&back).unwrap(), bytes(3500));
 }
 
 /// The sweep leaves an upload under a name of this build alone that another PC has on its way.

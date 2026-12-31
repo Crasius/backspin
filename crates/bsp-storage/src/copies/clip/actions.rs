@@ -40,11 +40,10 @@
 //! on a copy keeps the copy there when the clip comes back, and ends with the copy.
 
 use bsp_cloud::CloudCopy;
-use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::source::HeldParts;
 use bsp_cloud::target::{ErrorClass, Target, there};
-use bsp_cloud::transfer::{Bringing, Transfer, TransferError, release_copy};
+use bsp_cloud::transfer::{Bringing, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_ipc::storage::message::action::{
@@ -209,11 +208,9 @@ fn download(
 ) -> Result<bool, TransferError> {
     // A courtesy to a game that runs now (module doc, While a game runs).
     site.facts.threads.place_current();
-    let (pace, progress) = (Pace::new(site.clock.as_ref(), stop), Progress::new());
-    let transfer = Transfer::new(line, &pace, &progress);
     let (map, held) = (site.download_file(entry.id), HeldParts::of(site.cache(), entry.id, copy));
     let bringing = Bringing { copy, dest: &entry.video_path, map: Some(&map), held: held.as_ref() };
-    let proven = transfer.download(bringing, told)?.proven;
+    let proven = site.downloads(line, bringing, (stop, told))?.proven;
     site.cache().forget(entry.id);
     Ok(proven)
 }

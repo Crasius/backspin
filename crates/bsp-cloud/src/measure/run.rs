@@ -8,8 +8,8 @@
 //!    counter sample names the interface that routes to
 //!    the target; another interface there later makes the uploader test again.
 //! 2. **The upload rate**: a multipart upload of made-up bytes to [`OBJECT`] under the
-//!    target's root, parts of [`PART`], on as many connections at once as the uploads use
-//!    (the probe's lanes, `crate::transfer::lanes`), each until [`UPLOAD_FOR`] passed
+//!    target's root, parts of [`PART`], on all of the probe's lanes at once
+//!    (`crate::transfer::lanes`), each until [`UPLOAD_FOR`] passed
 //!    or its [`UPLOAD_MAX`] went, then aborted, so nothing stays in the bucket. The rate is
 //!    the bytes handed to the target up to the last part it confirmed, over the time to that
 //!    confirmation: with one connection those are the confirmed parts' bytes, with several
@@ -60,7 +60,7 @@ use crate::wait::Wait;
 /// The upload runs for at most this long (our own: a few seconds the user waits for).
 pub const UPLOAD_FOR: TimeSpan = TimeSpan::from_secs(8);
 /// A connection of the upload sends at most this much (`docs/architecture.md`: 64 MiB a
-/// connection, 1 GiB over the uploads' 16).
+/// connection, 1 GiB over 16).
 pub const UPLOAD_MAX: ByteSize = ByteSize::from_mib(64);
 /// The size of one part (our own): above the 5 MiB S3 asks of every part but the last
 /// \[docs\], and a whole divisor of [`UPLOAD_MAX`].
@@ -92,8 +92,7 @@ pub struct Probe<'a> {
     pub progress: &'a Progress,
     /// Hears each step as it begins (module doc, The steps as they happen).
     pub steps: &'a Steps,
-    /// The lanes the uploads use: the upload runs on every one of them at once (module doc,
-    /// The steps, 2).
+    /// The upload runs on every one of them at once (module doc, The steps, 2).
     pub lanes: &'a Lanes,
     /// Every connection sends one part of its own again and again (module doc, One part each).
     pub one_part_each: bool,

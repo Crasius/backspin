@@ -13,12 +13,17 @@
 pub(super) mod actions;
 pub(super) mod stream;
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::source::Cache;
-use bsp_cloud::transfer::forget_download;
-use bsp_cloud::wait::Timing;
+use bsp_cloud::target::Target;
+use bsp_cloud::transfer::{
+    Bringing, CONNECTIONS, Downloaded, PART_SIZE, Transfer, TransferError, forget_download,
+};
+use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::Kept;
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
@@ -27,8 +32,9 @@ use bsp_store::library::ClipEntry;
 use bsp_store::library::catalogue::Catalogue;
 
 use super::front::Facts;
-use super::{Files, Place};
+use super::{Files, Kind, Place};
 use crate::library;
+use crate::uploads::count::{Count, FIRST, lanes};
 
 /// What the clip's threads share (module doc).
 pub struct Site {
@@ -72,6 +78,27 @@ impl Site {
         if let Ok(clip) = clip.parse() {
             forget_download(&self.files.download_file(clip));
         }
+    }
+
+    /// Downloads a video from `line`, over as many connections as that carries unless it is a folder's
+    /// (`crate::uploads::count`); `told` hears the bytes done of the copy's size.
+    pub(super) fn downloads(
+        &self,
+        line: &dyn Target,
+        bringing: Bringing<'_>,
+        (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
+    ) -> Result<Downloaded, TransferError> {
+        let (pace, progress) = (Pace::new(self.clock.as_ref(), stop), Progress::new());
+        let is_folder = self.place.words().kind() == Kind::Folder;
+        let lanes = Arc::new(lanes(if is_folder { CONNECTIONS } else { FIRST }));
+        let count = RefCell::new(Count::default());
+        let transfer = Transfer::new(line, &pace, &progress).sharing(Arc::clone(&lanes), false);
+        transfer.download(bringing, &|done, size| {
+            if !is_folder {
+                count.borrow_mut().follow(&lanes, self.clock.now(), (done, PART_SIZE));
+            }
+            told(done, size);
+        })
     }
 
     /// The clip `clip` as its sidecar says now (module doc), or why not in the user's words.

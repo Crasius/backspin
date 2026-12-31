@@ -1,6 +1,5 @@
 //! The speed test (`docs/architecture.md`, Cloud, Measuring the line): how fast the target takes an
-//! upload. It runs on as many
-//! connections at once as the uploads use, so its rate is what the uploads can reach, not one
+//! upload. It runs on 16 connections at once, so its rate is not one
 //! connection's (one connection carried 121 Mbit/s on a line ten times as fast). It still sets no
 //! rate limit, which is the user's alone, and it stands for the line's speed in the busy level
 //! until the user types the line's own (`crate::settings`, Busy). It watches no other traffic: the

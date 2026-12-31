@@ -390,7 +390,7 @@ fn a_failure_at_the_target_is_told_and_leaves_nothing_there() {
     assert_eq!(bench.unfinished(), 0);
 }
 
-/// The test runs on as many connections as the uploads use: with two lanes, two
+/// The test runs on as many connections as it has lanes: with two of them, two
 /// connections send 64 MiB each at the same time, and the rate is the line's, not half of it.
 #[test]
 fn the_upload_runs_on_every_lane_at_once_and_rates_the_whole_line() {

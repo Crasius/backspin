@@ -257,6 +257,7 @@ impl<D: Desk> Control<D> {
     /// status.
     fn round(&mut self) {
         let now = self.moves.clock.now();
+        self.moves.row.follow_the_line(now);
         self.gates.recorder.connect(now);
         let module = self.closed();
         let no_game = self.gates.recorder.no_game();

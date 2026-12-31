@@ -8,7 +8,6 @@
 //! - `crew`: how many clips are under way, and what the app is told.
 //! - `moving`: how the clips went, and what follows a failure.
 //! - `tally`: the speed and the time left.
-//! - `count`: how many connections carry the parts.
 //! - `index`: a clip's files as they are now.
 //! - `room`: the room on the drive the clips come to.
 //!
@@ -29,7 +28,6 @@
 
 #[cfg(test)]
 mod carry_measure;
-mod count;
 #[cfg(test)]
 mod crash_tests;
 mod crew;
@@ -59,7 +57,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use bsp_cloud::transfer::{Lanes, PART_SIZE};
+use bsp_cloud::transfer::PART_SIZE;
 use bsp_cloud::wait::Timing;
 use bsp_i18n::Kept;
 use bsp_model::addon::AddonId;
@@ -71,6 +69,7 @@ use bsp_store::library::clip_move::order::{Goes, Order, Stand};
 
 use self::crew::Crew;
 pub use self::ends::Board;
+use crate::uploads::count::{FIRST, lanes};
 
 /// How a move stands, for the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,12 +147,7 @@ impl Carrier {
 
     /// The same with parts of this size.
     fn cut_in(tools: Tools, part_size: ByteSize) -> Self {
-        let lanes = Lanes::new(count::FIRST).entering(|| {
-            if let Err(error) = crate::threads::lower_thread_priority() {
-                tracing::debug!("A part's thread keeps normal priority: {error}");
-            }
-        });
-        let crew = Arc::new(Crew::new(tools, Arc::new(lanes), part_size));
+        let crew = Arc::new(Crew::new(tools, Arc::new(lanes(FIRST)), part_size));
         let hears = Arc::downgrade(&crew);
         crew.board().tells(Arc::new(move || {
             if let Some(crew) = hears.upgrade() {

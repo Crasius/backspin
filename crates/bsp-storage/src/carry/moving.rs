@@ -29,10 +29,10 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::clip_move::order::{Book, Goes, Line, Order, Pins, Stand};
 
-use super::count::Count;
 use super::tally::Tally;
 use super::way::{Arrived, Seat, Unable};
 use super::{Shown, UnderWay};
+use crate::uploads::count::{Count, mean_part};
 
 /// Failed clips in a row that stop a move (our own).
 const IN_A_ROW: u32 = 3;
@@ -294,11 +294,7 @@ impl Moving {
     /// The mean of the parts of the clips under way, which are cut into ones of `size`.
     pub(super) fn part(&self, size: u64) -> u64 {
         let each = self.open.keys().filter_map(|at| self.order.list.get(*at));
-        let sum = |sum: (u64, u64), own: &(ClipId, u64)| {
-            (sum.0 + own.1, sum.1 + own.1.div_ceil(size.max(1)))
-        };
-        let (bytes, parts) = each.fold((0, 0), sum);
-        bytes.checked_div(parts).unwrap_or(size)
+        mean_part(each.map(|own| own.1), size)
     }
 
     pub(super) fn shown(&self) -> Shown {

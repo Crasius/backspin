@@ -208,7 +208,8 @@ impl Away {
         let told = |done: u64, total: u64| heard.borrow_mut().push((done, total));
         let stop = StopSignal::new();
         let of = (&self.entry, &self.copy);
-        let ran = bring_back(&self.site, of, self.bucket(), (&stop, &told));
+        let line = Arc::clone(&self.place.target) as Arc<dyn Target>;
+        let ran = bring_back(&self.site, of, &line, (&stop, &told));
         (ran, heard.into_inner())
     }
 
@@ -308,9 +309,47 @@ fn a_failed_or_stopped_bring_back_changes_nothing_anywhere() {
     let away = Away::new("back-stopped", true);
     let stop = StopSignal::new();
     stop.stop();
-    let ran = bring_back(&away.site, (&away.entry, &away.copy), away.bucket(), (&stop, &|_, _| {}));
+    let ran = run(&away.site, OnCopy::BringBack, &away.entry.id.to_string(), (&stop, &|_, _| {}));
     assert_eq!(ran, Err(STOPPED.into()));
     assert_eq!((away.state(), away.bucket().deleted()), ((false, 1, 4, false), 0));
+}
+
+/// Regression: a stop once the last byte had come was not heard, and the copy went. Nor did a stop end the
+/// call that was on its way: a storage that does not answer held the job until its time ran out.
+#[test]
+fn a_stop_is_heard_until_the_copy_goes() {
+    let stopped = |away: &Away, stop: &StopSignal, told: &dyn Fn(u64, u64)| {
+        let ran = run(&away.site, OnCopy::BringBack, &away.entry.id.to_string(), (stop, told));
+        assert_eq!(ran, Err(STOPPED.into()));
+        assert_eq!((away.state(), away.bucket().deleted()), ((false, 1, 4, false), 0));
+        assert_eq!(away.bucket().hang_ups(), 1, "what is on its way ends");
+    };
+    let (away, stop) = (Away::new("stop-late", true), StopSignal::new());
+    let told = |done, all| {
+        if done == all {
+            stop.stop();
+        }
+    };
+    stopped(&away, &stop, &told);
+
+    // While the picture comes.
+    let (away, stop) = (Away::new("stop-early", true), Arc::new(StopSignal::new()));
+    let stops = Arc::clone(&stop);
+    away.bucket().meanwhile(Call::Read, move |_| stops.stop());
+    away.bucket().fail_next(Call::Read, 1, &TargetError::new(Problem::Unreachable, "hung up"));
+    stopped(&away, &stop, &|_, _| {});
+
+    // The video is in its place, and the copy goes next: no call is on its way that may end.
+    let (away, stop) = (Away::new("stop-last", true), StopSignal::new());
+    restore(&away);
+    stop.stop();
+    let of = (&away.entry, &away.copy);
+    let settled = settle(&away.site, of, away.bucket(), (true, None), &stop);
+    let (outcome, sentence, _) = settled.expect("the video came back");
+    let said = "The clip is on this PC again. Its copy stays in the cloud storage: the download was \
+                stopped.";
+    assert_eq!((outcome, sentence.unwrap().source().as_str()), (Outcome::ChangedInPart, said));
+    assert_eq!((away.state(), away.bucket().deleted()), ((true, 1, 4, true), 0));
 }
 
 /// Where the copy cannot go, the video still comes back, the copy and its entry stay and the toast
@@ -360,7 +399,8 @@ fn a_copy_that_cannot_be_deleted_stays_with_its_entry_and_the_toast_says_why() {
 #[test]
 fn a_copy_stays_when_the_video_that_came_back_is_gone_again() {
     let away = Away::new("back-gone", true);
-    let settled = || settle(&away.site, (&away.entry, &away.copy), away.bucket(), (true, None));
+    let (of, stop) = ((&away.entry, &away.copy), StopSignal::new());
+    let settled = || settle(&away.site, of, away.bucket(), (true, None), &stop);
     let said = settled().expect_err("no video is here").source();
     assert_eq!(said, "The clip was not brought back: its video did not stay on this PC.");
     assert_eq!((away.state(), away.bucket().deleted()), ((false, 1, 4, false), 0));

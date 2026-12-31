@@ -719,15 +719,26 @@ fn a_failed_read_is_tried_again_and_a_missing_object_is_not() {
     assert_eq!(bench.wait.waits().len(), 2, "no retry for an object that is not there");
 }
 
+/// Regression: a stop once the last byte had come was not heard, and the file took its place. Until then what
+/// came is still summed up and held against the copy.
 #[test]
 fn a_download_that_is_stopped_leaves_no_file() {
-    let bench = Bench::new("stopped-download");
-    let target = FakeTarget::new();
-    let video = bench.file(VIDEO, 3500);
-    let copy = bench.upload_to(&target, &video);
-    let back = bench.path(BACK);
-    bench.wait.stop();
-    let stopped = download(&bench, &target, &copy);
-    assert!(matches!(stopped, Err(TransferError::Stopped)), "{stopped:?}");
-    assert!(beside(&back).is_empty(), "no temp file stays");
+    for has_checksum in [false, true] {
+        for after in [0, 3500] {
+            let bench = Bench::new("stopped-download");
+            let target = FakeTarget::new();
+            let mut copy = bench.upload_to(&target, &bench.file(VIDEO, 3500));
+            copy.crc64nvme = has_checksum.then(|| Crc64Nvme::of(&bytes(3500)));
+            let dest = &bench.path(BACK);
+            let told = |done, _| {
+                if done == after {
+                    bench.wait.stop();
+                }
+            };
+            let bringing = Bringing { copy: &copy, dest, map: None, held: None };
+            let stopped = bench.with(&target, |own| own.download(bringing, &told));
+            assert!(matches!(stopped, Err(TransferError::Stopped)), "after {after}: {stopped:?}");
+            assert!(beside(dest).is_empty(), "no temp file stays");
+        }
+    }
 }

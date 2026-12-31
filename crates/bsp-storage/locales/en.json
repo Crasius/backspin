@@ -112,6 +112,7 @@
   },
   "stays": {
     "not_proven": "the download could not be checked against it",
+    "stopped": "the download was stopped",
     "no_input": "its input data could not be brought back ({error})",
     "no_picture": "its preview picture could not be brought back ({error})",
     "no_delete": "nothing there can be deleted",

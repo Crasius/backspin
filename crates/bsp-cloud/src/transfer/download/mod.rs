@@ -169,7 +169,8 @@ impl Downloading<'_, '_> {
             for numbers in shares {
                 let sums = move || {
                     self.lanes.entered();
-                    if let Err(error) = sum_up(board, (parts, &numbers), md5s) {
+                    let is_over = || board.failed() || self.pace.wait.stopped();
+                    if let Err(error) = sum_up(board, (parts, &numbers), md5s, &is_over) {
                         board.fail(error);
                     }
                 };
@@ -178,6 +179,10 @@ impl Downloading<'_, '_> {
             board.watch(&|done| told(done.min(total), total));
         });
         board.ended()?;
+        // Then not every part was summed up.
+        if self.pace.wait.stopped() {
+            return Err(TransferError::Stopped);
+        }
         let md5s = md5s.into_inner().unwrap_or_else(PoisonError::into_inner);
         let md5s: Vec<Md5> = md5s.into_values().collect();
         let is_proven = proves(copy, partial, (&md5s, parts))?;
@@ -294,16 +299,15 @@ fn shared(parts: PartPlan, threads: usize) -> Vec<Vec<u32>> {
 }
 
 /// Makes the MD5s of the parts `numbers` of a cut, each once its bytes are in the file, and puts them into
-/// `md5s` by their numbers.
+/// `md5s` by their numbers; not all of them when it `is_over` before.
 fn sum_up(
     board: &Board<'_>,
     (parts, numbers): (PartPlan, &[u32]),
     md5s: &Mutex<BTreeMap<u32, Md5>>,
+    is_over: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), TransferError> {
     let source = board.source()?;
-    let is_over = || board.failed();
-    let summing =
-        Summing { source: &source, plan: parts, is_md5: true, is_crc: false, is_over: &is_over };
+    let summing = Summing { source: &source, plan: parts, is_md5: true, is_crc: false, is_over };
     summing.run(
         numbers,
         &|group| {

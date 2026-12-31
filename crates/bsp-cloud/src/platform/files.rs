@@ -8,6 +8,8 @@ use std::os::windows::io::AsRawHandle as _;
 use std::path::Path;
 
 use windows::Win32::Foundation::HANDLE;
+#[cfg(any(test, feature = "test-support"))]
+use windows::Win32::Storage::FileSystem::SetFileInformationByHandle;
 use windows::Win32::Storage::FileSystem::{
     FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MoveFileExW,
 };
@@ -41,6 +43,11 @@ pub(crate) fn set_sparse(file: &File, is_sparse: bool) -> io::Result<()> {
 /// When the open `file` was written last, and when anything of it was changed last, its name and its
 /// times included: a number each, which no program sets by the way.
 pub(crate) fn changed(file: &File) -> io::Result<(i64, i64)> {
+    let own = basic_of(file)?;
+    Ok((own.LastWriteTime, own.ChangeTime))
+}
+
+fn basic_of(file: &File) -> io::Result<FILE_BASIC_INFO> {
     let mut own = FILE_BASIC_INFO::default();
     let len = u32::try_from(size_of_val(&own)).unwrap_or(0);
     // SAFETY: the handle is of a file that outlives the call, which fills `own`, a live local of the
@@ -50,7 +57,29 @@ pub(crate) fn changed(file: &File) -> io::Result<(i64, i64)> {
         GetFileInformationByHandleEx(handle, FileBasicInfo, (&raw mut own).cast(), len)
     };
     asked.map_err(|error| to_io(&error))?;
-    Ok((own.LastWriteTime, own.ChangeTime))
+    Ok(own)
+}
+
+/// Turns the byte `at` of the file at `path` into another one as a failing disk does: neither the file's
+/// times nor its number tell.
+#[cfg(any(test, feature = "test-support"))]
+pub fn damage(path: &Path, at: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt as _;
+
+    let file = File::options().read(true).write(true).open(path)?;
+    let before = basic_of(&file)?;
+    let mut own = [0];
+    file.seek_read(&mut own, at)?;
+    file.seek_write(&own.map(|byte| byte ^ 1), at)?;
+    file.sync_all()?;
+    let len = u32::try_from(size_of_val(&before)).unwrap_or(0);
+    // SAFETY: the handle is of a file that outlives the call, which reads `before`, a live local of the
+    // stated length and of the kind that is set.
+    let set = unsafe {
+        let handle = HANDLE(file.as_raw_handle());
+        SetFileInformationByHandle(handle, FileBasicInfo, (&raw const before).cast(), len)
+    };
+    set.map_err(|error| to_io(&error))
 }
 
 /// Renames `from` to `to` in the same folder; a file that has the name already keeps it, and the call

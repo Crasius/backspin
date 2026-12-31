@@ -92,7 +92,7 @@ pub(crate) struct Shared {
     pub(crate) guests: RwLock<Arc<Guests>>,
     /// The version of each add-on that works, by its id.
     pub(crate) working: RwLock<BTreeMap<String, String>>,
-    pub(crate) language: RwLock<String>,
+    pub(crate) language: Arc<RwLock<String>>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
     pub(crate) pictures: Pictures,

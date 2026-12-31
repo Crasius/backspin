@@ -46,6 +46,7 @@ fn a_full_status() -> Status {
         last_problem: Some(Problem { at: 5, message: "The connection broke.".to_owned() }),
         space: Some(Space { used: 120, limit: 250, full: false }),
         can_delete: Some(true),
+        target: Some("main".to_owned()),
     }
 }
 

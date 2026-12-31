@@ -82,8 +82,8 @@ enum Work {
     Made(PathBuf, Sender<()>),
     /// Runs when everything before it is done.
     After(Box<dyn FnOnce() + Send>),
-    /// The host itself changed this one.
-    Touched(ClipId),
+    /// The host itself changed these.
+    Touched(Vec<ClipId>),
     /// The user reads this language now, by its tag.
     Speak(String),
     /// There are other packages of games.
@@ -158,9 +158,9 @@ impl Librarian {
         let _ending = is_done.recv();
     }
 
-    /// The host changed something of a clip: the app hears of it.
-    pub(crate) fn touched(&self, clip: ClipId) {
-        self.send(Work::Touched(clip));
+    /// The host changed something of these clips: the app hears of it.
+    pub(crate) fn touched(&self, clips: Vec<ClipId>) {
+        self.send(Work::Touched(clips));
     }
 
     pub(crate) fn change(
@@ -257,9 +257,9 @@ impl Desk {
                     }
                     let _nobody_waits = done.send(());
                 }
-                Work::Touched(clip) => {
-                    self.tell_news(&[clip]);
-                    self.tell(vec![clip], true);
+                Work::Touched(clips) => {
+                    self.tell_news(&clips);
+                    self.tell(clips, true);
                 }
                 Work::Speak(tag) => {
                     let own = Language::of_tag(&tag).unwrap_or(&bsp_i18n::LANGUAGES[0]);
@@ -788,7 +788,7 @@ mod tests {
 
         librarian.look(vec![ClipId(1)]);
         librarian.learn_games();
-        librarian.touched(ClipId(1));
+        librarian.touched(vec![ClipId(1)]);
         librarian.saved(word_of(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
         all_is_done(&librarian);
         assert!(library.known().is_none(), "nobody asked");

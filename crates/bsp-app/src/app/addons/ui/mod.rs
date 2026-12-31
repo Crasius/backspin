@@ -14,11 +14,14 @@
 //!   toast's sentence and the clip the library reads again.
 //! - `places`: the storages as the places Storage's "Where clips go" lists, and its picks.
 //! - `storage`: what the clips use on a storage's targets; `move_card` shows it at the top of the
-//!   storage's page, or the move of its clips; `move_window` is where a move starts, and
-//!   `move_rows` has the rows of both.
+//!   storage's page, or the move of its clips with the clips on their way (`move_pictures`);
+//!   `move_window` is where a move starts, `move_list` has the clips there is something to say of, and
+//!   `move_rows` the rows of the card and the first window.
 //! - [`copy_line`]: the Viewer's line of what the open clip's copies do, in the card's words.
 
 pub mod move_card;
+pub mod move_list;
+pub mod move_pictures;
 mod move_rows;
 pub mod move_window;
 pub mod places;

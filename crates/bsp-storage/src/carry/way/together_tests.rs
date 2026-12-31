@@ -1,0 +1,103 @@
+use std::sync::Arc;
+use std::sync::mpsc::channel;
+
+use bsp_cloud::target::fake::{Call, FakeTarget};
+use bsp_cloud::target::{Problem, Recorded};
+use bsp_cloud::{Objects, TargetId};
+use bsp_model::time::WallTime;
+
+use super::*;
+use crate::deletes::Deleted;
+
+/// A copy of the clip `at` that records its video and its sidecar.
+fn copy_at(place: &FakeTarget, at: u128) -> (ClipId, CloudCopy) {
+    let put = |extension: &str| place.put_object(&format!("clips/{at}.{extension}"), b"bytes");
+    let Recorded { object, stat } = put("mp4");
+    let beside = BTreeMap::from([("json".to_owned(), put("json"))]);
+    let copy = CloudCopy {
+        target: TargetId::new("main").unwrap(),
+        object,
+        beside: BTreeMap::new(),
+        sent: BTreeMap::new(),
+        objects: Objects { version: stat.version, beside, ..Objects::default() },
+        size: stat.size,
+        file_modified: WallTime::from_unix_millis(1),
+        etag: stat.etag,
+        crc64nvme: stat.crc64nvme,
+        uploaded: WallTime::from_unix_millis(1),
+        verified: true,
+        left: Vec::new(),
+    };
+    (ClipId::from_u128(at), copy)
+}
+
+/// What `count` clips come to that leave `place` at once, while the call of the first of them is held
+/// until all others wait and `meanwhile` happened.
+fn leave(
+    place: &Arc<FakeTarget>,
+    count: u128,
+    (stop, meanwhile): (&Arc<StopSignal>, impl FnOnce()),
+) -> Vec<CameTo> {
+    let together = Arc::new(Together::default());
+    let ((begun, begins), (go, goes)) = (channel(), channel());
+    place.meanwhile(Call::Delete, move |_place| {
+        begun.send(()).unwrap();
+        goes.recv().unwrap();
+    });
+    let leaves = |at: u128| {
+        let (place, together, stop) = (Arc::clone(place), Arc::clone(&together), Arc::clone(stop));
+        let (clip, copy) = copy_at(&place, at);
+        std::thread::spawn(move || together.delete(place.as_ref(), (clip, &copy), &stop))
+    };
+    let first = leaves(0);
+    begins.recv().unwrap();
+    let others: Vec<_> = (1..count).map(leaves).collect();
+    let all = usize::try_from(count).unwrap() - 1;
+    let state = together.state.lock().unwrap();
+    drop(together.came.wait_while(state, |state| state.waits.len() < all).unwrap());
+    meanwhile();
+    go.send(()).unwrap();
+    std::iter::once(first).chain(others).map(|own| own.join().unwrap()).collect()
+}
+
+/// All of the copy went.
+const WHOLE: CameTo = Ok(Answer { came_to: Deleted::Whole, left: Vec::new() });
+
+/// The first asks at once and for itself, the others that came meanwhile with one call after it, and what
+/// went wrong with one of them is told to that one alone.
+#[test]
+fn clips_that_end_while_a_call_is_under_way_go_with_the_next_one() {
+    let place = Arc::new(FakeTarget::new());
+    place.takes_many();
+    let refused = TargetError::new(Problem::KeysRefused, "locked");
+    let fails = {
+        let (place, refused) = (Arc::clone(&place), refused.clone());
+        // Behind the held one and its sidecar: one video of the others.
+        move || {
+            place.meanwhile(Call::Delete, |_held| {});
+            place.meanwhile(Call::Delete, |_its_sidecar| {});
+            place.meanwhile(Call::Delete, move |place| place.fail_next(Call::Delete, 1, &refused));
+        }
+    };
+    let came = leave(&place, 5, (&Arc::new(StopSignal::new()), fails));
+    assert_eq!(place.many(), [1, 1, 4, 3], "videos, what lies beside them, and the same again");
+    assert_eq!(came[0], WHOLE);
+    let whole = came.iter().filter(|own| **own == WHOLE).count();
+    let failed: Vec<_> = came.iter().filter_map(|own| own.as_ref().err()).collect();
+    assert_eq!((whole, failed), (4, vec![&refused]));
+    assert_eq!(place.objects().len(), 2, "that clip's video and its sidecar");
+}
+
+/// A stop while a call is under way: that call says what it did, and nothing else is asked for.
+#[test]
+fn a_stop_lets_the_clips_that_wait_go_without_a_delete() {
+    let place = Arc::new(FakeTarget::new());
+    place.takes_many();
+    let stop = Arc::new(StopSignal::new());
+    let came = leave(&place, 4, (&stop, || stop.stop()));
+    assert_eq!(came[0], WHOLE);
+    for own in &came[1..] {
+        assert!(own.as_ref().is_err_and(|error| error.is(Problem::Stopped)), "{own:?}");
+    }
+    assert_eq!((place.many(), place.objects().len()), (vec![1, 1], 6));
+}

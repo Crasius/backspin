@@ -37,12 +37,14 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 use self::looks::{Looks, by_itself};
+use super::end::PlaceEnd;
 use super::links::{self, LinkFiles};
 use super::memory::rules;
 use super::missing::Step;
 use super::place::{Found, Way, words_of};
 use super::{Answer, Asked, DrawsLayers, fault, signed};
 use crate::beside::StaysInUse;
+use crate::carry::Board;
 use crate::copies::clip::Site;
 use crate::copies::control::Moves;
 use crate::copies::hands::FilmStrip;
@@ -130,6 +132,8 @@ pub(super) struct PlaceDesk {
     is_shown: bool,
     looks: Looks,
     links: Links,
+    /// Where a move finds this place, from [`Desk::begin`] to the end.
+    board: Arc<Board>,
 }
 
 impl PlaceDesk {
@@ -175,6 +179,7 @@ impl PlaceDesk {
             is_shown: false,
             looks,
             links,
+            board: Arc::clone(&ground.board),
         }
     }
 
@@ -223,6 +228,7 @@ impl PlaceDesk {
             moves.look_again();
             moves.show_figures();
         }
+        self.board.changed();
     }
 
     fn ask(&mut self, op: StorageOp, asker: Asked, moves: &mut Moves<Mail>) {
@@ -319,6 +325,7 @@ impl PlaceDesk {
                     stores_crc64nvme: found.stores_crc64nvme,
                     proof: found.proof,
                 });
+                self.board.changed();
                 moves.go_on();
                 moves.sweep_again();
                 moves.look_again();
@@ -363,6 +370,7 @@ impl Drop for PlaceDesk {
             look.stop();
         }
         self.links.making.iter().filter_map(Weak::upgrade).for_each(|making| making.stop());
+        self.board.goes(&self.way.id);
         // The user's limit on this place's uploads ends with the place.
         self.way.limits.holds_uploads(self.way.id.as_str(), None);
     }
@@ -444,20 +452,12 @@ impl Desk for PlaceDesk {
 
     fn begin(&mut self, site: &Arc<Site>) {
         self.links.site = Some(Arc::clone(site));
+        let links = Arc::clone(&self.links.files);
+        self.board.comes(Arc::new(PlaceEnd::new(self.way.clone(), Arc::clone(site), links)));
     }
 
-    /// A clip that gets another picture leaves the one a link shows, which exists for that link alone
-    /// from then on.
     fn stays_in_use(&self) -> Arc<StaysInUse> {
-        let keeps = self.way.standing().said.keeps.clone();
-        let (files, place) = (Arc::clone(&self.links.files), self.target_id());
-        Arc::new(move |object| {
-            let is_kept = keeps.iter().any(|own| own == object);
-            if is_kept {
-                files.made(&place, object);
-            }
-            is_kept
-        })
+        links::stays_in_use(&self.way, &self.links.files)
     }
 
     fn on(&mut self, mail: Mail, moves: &mut Moves<Mail>) {
@@ -474,6 +474,7 @@ impl Desk for PlaceDesk {
                 }
                 drop(standing);
                 moves.go_on();
+                self.board.changed();
             }
             Mail::Ask(op, asker) => self.ask(op, asker, moves),
             Mail::Gone => self.looks.is_recheck_due = true,

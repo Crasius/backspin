@@ -96,6 +96,7 @@ impl Rig {
         let starts: Starts = Box::new(move |clock, tell, alive| {
             let ground = Ground {
                 id: id_of.clone(),
+                title: Arc::new(|| "Storage".to_owned()),
                 paths: paths.clone(),
                 library: Catalogue::of(&paths),
                 clock: Arc::clone(clock) as Arc<dyn Clock>,
@@ -113,6 +114,7 @@ impl Rig {
                     std::fs::write(file, b"layers").unwrap();
                     Ok(true)
                 }),
+                board: Arc::default(),
                 tell: Arc::new(move |start, state| {
                     let _test_gone = tell.send((start, state.unwrap_or_default()));
                 }),

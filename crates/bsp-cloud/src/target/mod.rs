@@ -72,13 +72,16 @@
 //! lies there, and nobody is there to ask: it stays until the user deletes it. A folder on a share tells
 //! the very file ([`share`]).
 
+mod blocks;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
 pub mod names;
 pub mod s3;
 pub mod share;
+pub mod word;
 
 use std::io::{self, Read};
+use std::path::Path;
 
 use bsp_i18n::{Kept, kept, text};
 use serde::{Deserialize, Serialize};
@@ -90,7 +93,9 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use bsp_store::library::HeldFile;
 
+pub use self::blocks::failure_of;
 pub use self::names::{Whose, whose};
+use self::word::Word;
 use crate::verify::{Md5, bare_etag};
 
 /// Bytes of one ranged read of [`read_whole`] (our own).
@@ -155,6 +160,15 @@ pub trait Target: Send + Sync {
         into.came(read).map_err(|_told_by_the_sink| TargetError::stopped(text!("call.read")))?;
         Ok(u64::try_from(read).unwrap_or(0))
     }
+    /// The same for whoever reads them at a pace of their own: another target's upload. They end early
+    /// only with an error ([`failure_of`]).
+    fn open<'a>(
+        &'a self,
+        remote: &'a RemoteRef,
+        range: ByteRange,
+    ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
+        Ok(Box::new(blocks::Blocks::new(self, remote, range)))
+    }
     /// The full name for a new object that is to be called `name` under the root (module doc, A name that
     /// is given once; A name that is taken).
     fn free_name(&self, name: &str) -> Result<String, TargetError>;
@@ -185,13 +199,44 @@ pub trait Target: Send + Sync {
     /// `None` when it is gone or another one is in its place; every other failure is no answer.
     fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
         match self.stat(&RemoteRef::of(own)) {
-            Ok(now) => Ok(own.stat.matches(&now).then(Hold::default)),
+            Ok(now) => Ok(own.is(&now).then(Hold::default)),
             Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
             Err(error) => Err(error),
         }
     }
+    /// The same with its bytes looked at once more, where all that is known of them is what was sent:
+    /// what another copy's delete rests on.
+    fn prove(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
+        self.hold(own)
+    }
+    /// Whether [`Target::prove`] reads all of the object.
+    fn reads_to_prove(&self) -> bool {
+        false
+    }
+    /// Whether the file at `path` is the very one that is stored as `own` here.
+    fn is_at(&self, _own: &str, _path: &Path) -> Result<bool, TargetError> {
+        Ok(false)
+    }
+    /// Whether `folder` is where the objects lie, or in it, or holds it.
+    fn meets(&self, _folder: &Path) -> Result<bool, TargetError> {
+        Ok(false)
+    }
+    /// The words that lie right under the target's folder and whose names begin with `start`
+    /// ([`word`]); none where it has none to show.
+    fn words(&self, _start: &str) -> Result<Vec<Word>, TargetError> {
+        Ok(Vec::new())
+    }
     /// Deletes the object that was recorded and no other one (module doc, Deleting).
     fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
+    /// Whether it deletes many objects with one call ([`Target::delete_many`]).
+    fn deletes_many(&self) -> bool {
+        false
+    }
+    /// [`Target::delete`] of each of `own`, in as few calls as the target has for them; what became of
+    /// each, in their order.
+    fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+        own.iter().map(|own| self.delete(own)).collect()
+    }
     /// Whether an object of the name `object` that was sent from here may go by itself (module doc,
     /// Deleting).
     fn retires(&self, object: &str) -> bool {
@@ -211,7 +256,14 @@ pub trait Target: Send + Sync {
 /// name while this lives; elsewhere nothing can be held.
 #[derive(Debug, Default)]
 pub struct Hold {
-    _file: Option<HeldFile>,
+    file: Option<HeldFile>,
+}
+
+impl Hold {
+    /// Whether a file is held: it is there as long as this lives.
+    pub const fn is_of_a_file(&self) -> bool {
+        self.file.is_some()
+    }
 }
 
 /// What a kind of target can do.
@@ -265,6 +317,9 @@ pub enum Proof {
     /// The target keeps a CRC64NVME of every object by itself. It is held against ours once the
     /// object is made.
     Checksum,
+    /// The target answers each part with its MD5 as the `ETag`, which is held against that of the bytes
+    /// that went: for bytes nobody can sum up before they go (`crate::transfer`, Stored).
+    Passing,
 }
 
 /// The object an upload makes.
@@ -386,7 +441,7 @@ impl RemoteRef {
     /// An object as it was recorded.
     pub fn of(own: &Recorded) -> Self {
         let RemoteStat { etag, version, .. } = own.stat.clone();
-        Self { object: own.object.clone(), etag: Some(etag), version }
+        Self { object: own.object.clone(), etag: Some(etag).filter(|own| !own.is_empty()), version }
     }
 
     /// An object by its name alone, whatever it holds now.
@@ -425,6 +480,14 @@ pub struct Recorded {
     pub object: String,
     #[serde(flatten)]
     pub stat: RemoteStat,
+}
+
+impl Recorded {
+    /// Whether it is what lies under its name `now`. A target that names its objects by itself gives a name
+    /// to one alone, and none of the rest is recorded ([`CloudCopy::stored`]).
+    pub fn is(&self, now: &RemoteStat) -> bool {
+        self.stat.etag.is_empty() || self.stat.matches(now)
+    }
 }
 
 /// Takes the bytes of a range as they come ([`Target::fetch`]).
@@ -567,6 +630,17 @@ pub fn there(target: &dyn Target, object: &str) -> Result<Option<RemoteStat>, Ta
         Err(error) if error.is(Problem::Missing) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The bytes of an object as it was recorded, at most `largest`; `None` when it is longer, or not there any
+/// more under its name.
+pub fn read_recorded(
+    target: &dyn Target,
+    own: &Recorded,
+    largest: u64,
+) -> Result<Option<Vec<u8>>, TargetError> {
+    let read = read_named(target, &own.object, largest)?;
+    Ok(read.filter(|(now, _)| own.is(now)).map(|(_, bytes)| bytes))
 }
 
 /// The bytes of the stored object `object` of at most `largest` bytes; `None` when it is not there or

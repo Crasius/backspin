@@ -11,6 +11,7 @@ mod asks;
 mod clients;
 mod guests;
 mod interfaces;
+mod moving;
 mod operations;
 mod outside;
 mod packages;
@@ -34,6 +35,7 @@ use backspin_contract::op::{Fault, Op};
 use backspin_contract::package::{Package, Permission, Rests};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_model::time::Timestamp;
+use bsp_storage::carry::{Board, Carrier, Shown};
 use bsp_storage::storage::Start;
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
@@ -150,6 +152,10 @@ pub(crate) enum Event {
     },
     /// The storage of a removed add-on ended.
     StorageGone(String),
+    /// The move of clips stands like this now (`moving`).
+    Moves(Option<Box<Shown>>),
+    /// The library's thread speaks the language the user reads now.
+    Spoken,
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -316,6 +322,9 @@ pub(crate) struct Core {
     orders: HashMap<String, Key>,
     /// The storages of add-ons, by the add-on.
     storages: HashMap<String, storage::Kept>,
+    /// Where a move of clips between two storages finds them, and the move (`moving`).
+    board: Arc<Board>,
+    carrier: Option<Carrier>,
     /// The storages of removed add-ons that have not ended yet.
     going: HashSet<String>,
     /// The storages that were looked at for what a program before them knew.
@@ -377,6 +386,8 @@ impl Core {
             taken: BTreeSet::new(),
             signing: HashMap::new(),
             is_ending: Arc::default(),
+            board: Arc::default(),
+            carrier: None,
             times: Times::default(),
             leaves: None,
             clips_rest: None,
@@ -399,6 +410,7 @@ impl Core {
     pub(crate) fn run(mut self, events: &Receiver<Event>) {
         self.find_addons();
         self.start_background();
+        self.carry();
         self.leave_later();
         while !self.is_over {
             let Some(event) = self.next(events) else { continue };
@@ -522,6 +534,8 @@ impl Core {
             }
             Event::Stored { addon, start, is_up } => self.stored(&addon, start, is_up),
             Event::StorageGone(addon) => self.storage_gone(&addon),
+            Event::Moves(shown) => self.moves(shown.map(|shown| *shown)),
+            Event::Spoken => self.move_speaks(),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }

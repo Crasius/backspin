@@ -37,6 +37,7 @@ use super::parts::AppParts;
 use super::{Host, Slot};
 use crate::app::App;
 use crate::app::addons::ui::move_card::{self, Card};
+use crate::app::addons::ui::move_pictures::Sources;
 use crate::app::nav::Page;
 
 /// The width a word in the head takes at most; the state line needs its own.
@@ -353,7 +354,9 @@ pub fn settings_page(
     let added = added(&app.host, slot);
     let mut moves = None;
     if let Some(card) = card {
-        (below, moves) = move_card::show(ui, below, card);
+        let sources = Sources { library: &app.library, shelf: &mut app.pictures };
+        let pictures = (&mut app.moves.pictures, sources);
+        (below, moves) = move_card::show(ui, below, card, pictures);
     }
     let Some(added) = added else {
         say(ui, below, t!("addons.page_off"));

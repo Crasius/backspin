@@ -76,6 +76,7 @@ pub use delete::{
     DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
     delete_clips_if, delete_files, log_delete_summary,
 };
+pub use lock::of_today;
 pub use ops::{
     Beside, ClipName, FellBack, NewClipPath, add_remote, films, new_clip_path,
     new_clip_path_or_fallback, rename, set_tags, update_sidecar, write_new,

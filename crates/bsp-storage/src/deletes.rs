@@ -23,8 +23,20 @@
 //!   may be the last that is left. And only as the very objects that were recorded ([`Target::retire`]): the
 //!   place may be a copy of the one they were sent to. A sidecar without a record goes then only right after
 //!   its video.
+//! - **A copy that leaves in a move** goes by its records alone ([`delete_recorded`]), the sidecar too, also
+//!   beside a name that was given once: nobody asked for the files of another PC, and what that one wrote is
+//!   not at the other place yet. It goes though it may be another PC's only one: the user asked for the
+//!   move, and the clip is at the other place. What it came in the place of never went there, so of those
+//!   only the ones go that would go by themselves, and whatever comes of the copy, whoever deletes hears which
+//!   of them are still there ([`Answer`]). Many copies go in three steps ([`delete_copies`]): the
+//!   videos, then what lies beside those the place says are gone, then the sidecars of those that left
+//!   nothing else.
+//! - **An upload that nobody recorded** is taken back ([`take_back`]) as the very objects it made. What it only
+//!   found there and counted as sent (`bsp_cloud::transfer`, `small`) is somebody else's.
 //! - **What nobody can tell stays**, and the user hears it ([`Deleted::Video`]). So does what the place
 //!   did not delete once the video was gone, after a second try.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use bsp_cloud::CloudCopy;
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR};
@@ -32,6 +44,9 @@ use bsp_cloud::source::LAYOUT_EXTENSION;
 use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target, TargetError, Whose, there, whose};
 use bsp_i18n::{Kept, text};
 use bsp_model::ids::ClipId;
+
+/// What lies beside a video, in the order it goes.
+const BESIDE: [&str; 4] = [PICTURE, INPUT, LAYOUT_EXTENSION, SIDECAR];
 
 /// What a delete of a copy came to (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +60,34 @@ pub enum Deleted {
     Video(Option<Kept>),
 }
 
+/// What the delete of a copy that left in a move came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub came_to: Deleted,
+    /// The copies it came in the place of that are still there.
+    pub left: Vec<CloudCopy>,
+}
+
+/// Who wants a copy gone (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// The user, who asked for this very delete.
+    User,
+    /// A move, after the clip went to another place.
+    Move,
+    /// Nobody: another one came in its place.
+    Itself,
+    /// Whoever sent it a moment ago and could not record it.
+    Sender,
+}
+
+impl By {
+    /// Whether nothing goes but what the copy records.
+    const fn goes_by_records(self) -> bool {
+        matches!(self, Self::Move | Self::Sender)
+    }
+}
+
 /// Deletes `copy` of `clip` at the place `line`, and first the copies it came in the place of (module
 /// doc). An error is one before anything of the copy itself was deleted.
 pub fn delete_copy(
@@ -52,16 +95,127 @@ pub fn delete_copy(
     clip: ClipId,
     copy: &CloudCopy,
 ) -> Result<Deleted, TargetError> {
+    delete_all(line, (clip, copy), By::User).map(|answer| answer.came_to)
+}
+
+/// The same for a clip that left in a move: nothing goes but the objects `copy` records (module doc).
+pub fn delete_recorded(
+    line: &dyn Target,
+    clip: ClipId,
+    copy: &CloudCopy,
+) -> Result<Answer, TargetError> {
+    delete_all(line, (clip, copy), By::Move)
+}
+
+/// Deletes what an upload of `clip` just made of `copy`, which nobody recorded (module doc). What `copy`
+/// came in the place of stays.
+pub fn take_back(
+    line: &dyn Target,
+    clip: ClipId,
+    copy: &CloudCopy,
+) -> Result<Deleted, TargetError> {
+    delete_one(line, clip, copy, By::Sender)
+}
+
+fn delete_all(
+    line: &dyn Target,
+    (clip, copy): (ClipId, &CloudCopy),
+    by: By,
+) -> Result<Answer, TargetError> {
     let mut all_of_it = copy.clone();
     // The new one goes too, so nobody has to ask for it.
-    let is_whole = match delete_before(line, clip, &mut all_of_it, None) {
+    let is_whole = match delete_before(line, clip, &mut all_of_it, (by, None)) {
         Err(error) if !all_of_it.left.is_empty() => return Err(error),
         left => left.is_ok(),
     };
-    match delete_one(line, clip, copy, true)? {
-        Deleted::Whole if !is_whole => Ok(Deleted::Video(None)),
-        came_to => Ok(came_to),
+    let came_to = match delete_one(line, clip, copy, by)? {
+        // The copy names them for the day the user deletes the clip there.
+        Deleted::Whole if !all_of_it.left.is_empty() => {
+            Deleted::Video(Some(text!("deletes.left_stays").into()))
+        }
+        Deleted::Whole if !is_whole => Deleted::Video(None),
+        came_to => came_to,
+    };
+    Ok(Answer { came_to, left: all_of_it.left })
+}
+
+/// [`delete_recorded`] of each of `copies`, all at the place `line`, in as few calls as it has for them
+/// ([`Target::delete_many`]; module doc). One that does not record all of its files, came in the place of
+/// another one, or has to be looked at first ([`delete_own`], [`is_found`]), goes by itself.
+pub fn delete_copies(
+    line: &dyn Target,
+    copies: &[(ClipId, CloudCopy)],
+) -> Vec<Result<Answer, TargetError>> {
+    let goes_along = |(clip, copy): &(ClipId, CloudCopy)| {
+        let is_recorded = copy.left.is_empty() && copy.stored(SIDECAR).is_some();
+        let is_sure = copy.objects.version.is_some() || !line.is_once(&copy.object);
+        let is_sure = is_sure && !is_found(line, copy);
+        is_recorded && is_sure && line.names(&copy.object, *clip).unwrap_or(false)
+    };
+    let along: Vec<_> = copies.iter().enumerate().filter(|(_, own)| goes_along(own)).collect();
+    let videos: Vec<Recorded> = along.iter().map(|(_, (_, copy))| copy.video()).collect();
+    let (mut came_to, mut gone) = (BTreeMap::new(), Vec::new());
+    for ((at, (clip, copy)), went) in along.into_iter().zip(line.delete_many(&videos)) {
+        let went = match went {
+            Err(error) if error.is(Problem::Replaced) => Ok(replaced(*clip)),
+            Err(error) if !error.is(Problem::Missing) => Err(error),
+            Ok(()) | Err(_) => {
+                gone.push((at, copy));
+                Ok(Deleted::Whole)
+            }
+        };
+        came_to.insert(at, went);
     }
+    let of_all = |gone: &[(usize, &CloudCopy)], extensions: &[&str]| {
+        let files = gone.iter().flat_map(|(at, copy)| {
+            extensions.iter().filter_map(|own| Some((*at, copy.stored(own)?)))
+        });
+        files.collect::<Vec<_>>()
+    };
+    let (first, last) = BESIDE.split_at(BESIDE.len() - 1);
+    let (mut named, mut others) = delete_all_beside(line, of_all(&gone, first));
+    // The sidecar says whose the others are: it does not go before them.
+    gone.retain(|(at, _)| !named.contains_key(at));
+    let (sidecars, replaced) = delete_all_beside(line, of_all(&gone, last));
+    named.extend(sidecars);
+    others.extend(replaced);
+    came_to.extend(others.into_iter().map(|at| (at, Ok(Deleted::Video(None)))));
+    came_to.extend(named.into_iter().map(|(at, why)| (at, Ok(Deleted::Video(Some(why))))));
+    let each = copies.iter().enumerate().map(|(at, (clip, copy))| match came_to.remove(&at) {
+        // None of these came in the place of another one.
+        Some(went) => went.map(|came_to| Answer { came_to, left: Vec::new() }),
+        None => delete_recorded(line, *clip, copy),
+    });
+    each.collect()
+}
+
+/// Deletes the files `beside` the videos that are gone, each with the number of its copy; what does not
+/// answer is asked twice. The numbers of the copies whose files are still there, with what the place said,
+/// and of those that have another one in the place of a file.
+fn delete_all_beside(
+    line: &dyn Target,
+    mut beside: Vec<(usize, Recorded)>,
+) -> (BTreeMap<usize, Kept>, BTreeSet<usize>) {
+    let (mut named, mut others) = (BTreeMap::new(), BTreeSet::new());
+    for is_last in [false, true] {
+        if beside.is_empty() {
+            break;
+        }
+        let objects: Vec<Recorded> = beside.iter().map(|(_, own)| own.clone()).collect();
+        let mut again = Vec::new();
+        for ((at, own), gone) in beside.into_iter().zip(line.delete_many(&objects)) {
+            match is_gone(gone) {
+                Ok(true) => {}
+                Ok(false) => drop(others.insert(at)),
+                Err(error) if !is_last && error.class() == ErrorClass::Later => {
+                    again.push((at, own));
+                }
+                Err(error) => drop(named.insert(at, error.what)),
+            }
+        }
+        beside = again;
+    }
+    (named, others)
 }
 
 /// Deletes the copies of `clip` that `copy` came in the place of, each while `copy` is there and held,
@@ -74,15 +228,16 @@ pub fn delete_left(
     copy: &mut CloudCopy,
 ) -> Result<(), TargetError> {
     let own = copy.video();
-    delete_before(line, clip, copy, Some(&own))
+    delete_before(line, clip, copy, (By::Itself, Some(&own)))
 }
 
-/// [`delete_left`], each while `now` is there and held; `None` when the user deletes that one too.
+/// [`delete_left`] for the one who wants it gone, each while `now` is there and held; `None` when that one
+/// goes too.
 fn delete_before(
     line: &dyn Target,
     clip: ClipId,
     copy: &mut CloudCopy,
-    now: Option<&Recorded>,
+    (by, now): (By, Option<&Recorded>),
 ) -> Result<(), TargetError> {
     let mut came_to = Ok(());
     let name = copy.object.clone();
@@ -91,7 +246,7 @@ fn delete_before(
         held => Ok(held.flatten()),
     };
     copy.left.retain_mut(|before| {
-        if now.is_some() && (before.objects.stays || !line.retires(&before.object)) {
+        if by != By::User && (before.objects.stays || !line.retires(&before.object)) {
             before.objects.stays = true;
             return true;
         }
@@ -107,7 +262,7 @@ fn delete_before(
                 return true;
             }
         };
-        let error = match delete_one(line, clip, before, false) {
+        let error = match delete_one(line, clip, before, By::Itself) {
             Ok(Deleted::Whole) => return false,
             Ok(Deleted::Video(Some(why))) => {
                 came_to = Err(TargetError::new(Problem::Rejected, why));
@@ -125,12 +280,12 @@ fn delete_before(
     came_to
 }
 
-/// [`delete_copy`] of the copy alone, which `is_asked` for or goes by itself.
+/// [`delete_all`] of the copy alone.
 fn delete_one(
     line: &dyn Target,
     clip: ClipId,
     copy: &CloudCopy,
-    is_asked: bool,
+    by: By,
 ) -> Result<Deleted, TargetError> {
     if !line.names(&copy.object, clip)? {
         return Err(TargetError::new(Problem::Rejected, text!("deletes.not_named")));
@@ -139,21 +294,35 @@ fn delete_one(
         tracing::warn!("Nothing says that the video of clip {clip} there is the clip's; it stays.");
         return Ok(Deleted::Replaced);
     }
-    let delete = |own: &Recorded| if is_asked { line.delete(own) } else { line.retire(own) };
+    let is_asked_for = matches!(by, By::User | By::Move);
+    let delete = |own: &Recorded| if is_asked_for { line.delete(own) } else { line.retire(own) };
     let says_itself = match delete(&copy.video()) {
-        Ok(()) => true,
-        Err(error) if error.is(Problem::Missing) => is_asked,
-        Err(error) if error.is(Problem::Replaced) => {
-            tracing::warn!("Another file is where the copy of clip {clip} was; it stays.");
-            return Ok(Deleted::Replaced);
-        }
+        Ok(()) => !by.goes_by_records(),
+        Err(error) if error.is(Problem::Missing) => by == By::User,
+        Err(error) if error.is(Problem::Replaced) => return Ok(replaced(clip)),
         Err(error) => return Err(error),
     };
+    Ok(delete_rest(line, (clip, copy), (by, says_itself), &delete))
+}
+
+fn replaced(clip: ClipId) -> Deleted {
+    tracing::warn!("Another file is where the copy of clip {clip} was; it stays.");
+    Deleted::Replaced
+}
+
+/// Deletes what lies beside the video of `copy`, which is gone; the sidecar also as what it `says_itself`.
+fn delete_rest(
+    line: &dyn Target,
+    (clip, copy): (ClipId, &CloudCopy),
+    (by, says_itself): (By, bool),
+    delete: &Delete<'_>,
+) -> Deleted {
+    let goes = if by.goes_by_records() { delete_own } else { delete_beside };
     let mut is_whole = true;
-    for extension in [PICTURE, INPUT, LAYOUT_EXTENSION, SIDECAR] {
-        let delete = || match delete_beside(line, copy, extension, &delete) {
+    for extension in BESIDE {
+        let delete = || match goes(line, copy, extension, delete) {
             Ok(false) if says_itself && extension == SIDECAR => {
-                delete_sidecar(line, clip, copy, &delete)
+                delete_sidecar(line, clip, copy, delete)
             }
             is_gone => is_gone,
         };
@@ -161,10 +330,10 @@ fn delete_one(
         match delete().or_else(|error| if may_pass(&error) { delete() } else { Err(error) }) {
             Ok(is_gone) => is_whole &= is_gone,
             // The sidecar says whose the others are: it does not go before them.
-            Err(error) => return Ok(Deleted::Video(Some(error.what))),
+            Err(error) => return Deleted::Video(Some(error.what)),
         }
     }
-    Ok(if is_whole { Deleted::Whole } else { Deleted::Video(None) })
+    if is_whole { Deleted::Whole } else { Deleted::Video(None) }
 }
 
 /// Whether `copy` was found under a name that others may have too: what lies beside it was recorded with it.
@@ -214,6 +383,30 @@ pub fn delete_beside(
             Err(error) => return Err(error),
         };
     }
+}
+
+/// The same by the record of the file alone. One without a record stays, and what lies there is nobody's. A
+/// file whose name was given once goes with whatever lies there ([`Target::delete`]), so it is looked at
+/// first where no version tells it from one that came since.
+fn delete_own(
+    line: &dyn Target,
+    copy: &CloudCopy,
+    extension: &str,
+    delete: &Delete<'_>,
+) -> Result<bool, TargetError> {
+    if let Some(own) = copy.stored(extension) {
+        if own.stat.version.is_none() && line.is_once(&own.object) && !line.names_objects() {
+            match there(line, &own.object)? {
+                None => return Ok(true),
+                Some(now) if !own.stat.matches(&now) => return Ok(false),
+                Some(_its_own) => {}
+            }
+        }
+        return is_gone(delete(&own));
+    }
+    // None where the place names its objects and has none of it.
+    let object = copy.sibling(extension).filter(|_| !copy.has_none(extension));
+    object.map_or(Ok(true), |object| Ok(there(line, &object)?.is_none()))
 }
 
 /// Deletes the sidecar beside the video of `copy`, which is gone, when it says that it is `clip`'s. Whether

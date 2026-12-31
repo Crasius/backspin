@@ -45,7 +45,8 @@ fn a_download_is_the_file_that_was_uploaded_with_its_time() {
         let video = bench.file(VIDEO, len);
         let copy = bench.upload_to(&target, &video);
         let size = ByteSize::from_bytes(u64::try_from(len).unwrap());
-        assert_eq!(download(&bench, &target, &copy).unwrap(), Downloaded { size, proven: true });
+        let came = download(&bench, &target, &copy).unwrap();
+        assert_eq!((came.size, came.proven, came.modified), (size, true, copy.file_modified));
         let back = bench.path(BACK);
         assert!(fs::read(&back).unwrap() == bytes(len), "{len} bytes");
         let stamp = file_stamp(&back).unwrap();
@@ -399,7 +400,7 @@ fn an_unverified_copy_comes_back_checked_by_size_only() {
     let copy = bench.upload_to(&target, &video);
     assert!(!copy.verified);
     let downloaded = download(&bench, &target, &copy).unwrap();
-    assert_eq!(downloaded, Downloaded { size: copy.size, proven: false });
+    assert_eq!((downloaded.size, downloaded.proven), (copy.size, false));
     assert!(fs::read(bench.path(BACK)).unwrap() == bytes(3500), "the bytes as they were");
 }
 

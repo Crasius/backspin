@@ -7,6 +7,7 @@
 //! there would be the clip itself, or a second clip of the library.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use bsp_store::library::ClipEntry;
@@ -36,7 +37,7 @@ pub struct Ground {
 pub struct Asks {
     pub at: PathBuf,
     /// The clips a move to a folder takes; `None` for this PC, whose folder is the library's.
-    pub clips: Option<Vec<ClipEntry>>,
+    pub clips: Option<Vec<Arc<ClipEntry>>>,
     /// The folders of the library.
     pub library: [PathBuf; 2],
     pub free: FreeSpace,
@@ -95,7 +96,7 @@ fn look(asks: &Asks) -> Ground {
         return Ground { refused, ..Ground::default() };
     }
     let free = free(&asks.at);
-    let bytes = |entry: &ClipEntry| entry.size.as_bytes();
+    let bytes = |entry: &Arc<ClipEntry>| entry.size.as_bytes();
     let all: u64 = clips.iter().map(bytes).sum();
     let mut there = 0;
     if free.is_some_and(|free| free < all) {

@@ -14,6 +14,39 @@
   "card": {
     "queued": "En cola para {name}"
   },
+  "carry": {
+    "another_pc": "Otra PC está moviendo clips en {name} en este momento. Aquí continúa solo cuando termine.",
+    "changed": "Su copia en {name} ya es otra.",
+    "differs": "El video de aquí y la copia en {name} son dos versiones de este clip. Elimina en el menú del clip la que no quieras e inténtalo de nuevo.",
+    "folder_away": "No se puede acceder a {folder}. Conéctala y luego continúa.",
+    "folder_full": "{folder} está llena. Libera espacio ahí y luego continúa.",
+    "in_a_row": "Varios clips seguidos no llegaron. {why}",
+    "left": "{why}.",
+    "left_other": "Ahora hay otra cosa allí, así que se queda.",
+    "left_unknown": "Puede que sean de otra cosa, así que se quedan allí.",
+    "lost": "Backspin dejó de trabajar en este clip.",
+    "no_input": "No se pudieron leer sus datos de inputs en {name}, así que la copia se queda ahí. Abre el clip, quita sus datos de inputs e inténtalo de nuevo.",
+    "no_picture": "Su imagen de vista previa en {name} se reemplazó por otra, así que la copia se queda ahí. Trae el clip de vuelta a esta PC e inténtalo de nuevo.",
+    "no_use": "Los clips que quedan no llegaron, ni siquiera tras varios intentos. {why}",
+    "no_thread": "Windows no pudo ponerlo en camino: {error}.",
+    "not_copied": "No se pudo copiar a {folder}: {error}.",
+    "not_held": "No se pudo abrir su video: {error}.",
+    "not_left": "No se pudieron quitar sus archivos de esta PC: {error}.",
+    "not_whole": "{name} no conserva todos sus archivos, así que la otra copia se queda. Inténtalo de nuevo.",
+    "not_stopped": "Se detuvo, pero Backspin no pudo anotarlo, así que podría continuar después de un reinicio: {error}.",
+    "not_there": "Uno de los dos almacenamientos está desactivado o aún se está iniciando.",
+    "nowhere": "{name} no tiene una copia verificada y su video no está en esta PC.",
+    "one_at_a_time": "Otros clips aún están en camino.",
+    "other_place": "{name} lleva a otro lugar que al principio. Configura de nuevo el anterior o cierra esto.",
+    "same_place": "{name} guarda sus clips en {folder}. Elige otra carpeta.",
+    "two_titles": "Su título o sus etiquetas se cambiaron aquí y en otra PC. Ponle los que quieras e inténtalo de nuevo.",
+    "two_versions": "{from} y {to} tienen dos versiones de este clip. Elimina en el menú del clip la que no quieras e inténtalo de nuevo.",
+    "unmarked": "No se pudo escribir el archivo del clip: {error}.",
+    "unproven": "{name} no tiene una copia verificada del clip después de la subida.",
+    "unsaved": "Backspin no pudo anotar hasta dónde llegó: {error}.",
+    "went": "Su video ya no está en esta PC.",
+    "y_lost": "{name} ya no tiene la copia que se acababa de crear ahí."
+  },
   "check": {
     "no_answer": "{error}.",
     "not_written": "No se pudo escribir el archivo del clip: {error}."
@@ -100,6 +133,7 @@
     "settling": "Esperando a que el clip deje de cambiar."
   },
   "storage": {
+    "another_place": "Este clip no está en el lugar al que ahora lleva {name}.",
     "no_place": "Primero indica adónde van tus clips.",
     "no_secret": "Falta la clave o la contraseña.",
     "testing": "Comprobando si se puede usar el lugar…",

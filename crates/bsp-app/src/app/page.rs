@@ -234,8 +234,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
         Page::Addons => show_addons(app, &mut page, content, out),
         Page::OneAddon(slot) => show_form(app, &mut page, content, slot, out),
         Page::OwnSettings(slot) => {
-            let now = ui.input(|input| input.time);
-            let card = addons::ui::move_card::of(app, current, now);
+            let card = addons::ui::move_card::of(app, current);
             let tab = items.iter().find(|tab| tab.has(current));
             let (below, picked) = host::pages::own_head(&mut page, content, (&app.host, slot), tab);
             if let Some(page) = picked {

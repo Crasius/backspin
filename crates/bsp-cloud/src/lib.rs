@@ -78,6 +78,8 @@ bsp_i18n::catalog!("en", "de", "es");
 
 pub use copy::{CloudCopy, Objects};
 pub use platform::KeyStore;
+#[cfg(any(test, feature = "test-support"))]
+pub use platform::damage;
 pub use platform::{LineCounters, connection};
 pub use settings::{CloudSettings, TargetId};
 pub use target::{Target, TargetError};

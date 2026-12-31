@@ -35,6 +35,7 @@ use std::time::UNIX_EPOCH;
 
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Opening, Package, Permission, is_id};
+use backspin_contract::place::Place;
 use backspin_contract::storage::STORAGE;
 use backspin_contract::{CONTRACT, is_known};
 use bsp_i18n::t;
@@ -120,6 +121,13 @@ pub fn with_name_in_sidecars(name: &str) -> &str {
 /// that id would get its clips, its folder and its pipes.
 pub fn is_reserved(id: &str) -> bool {
     with_name_in_sidecars(id) != id
+}
+
+/// What the user calls the storage of `package`: the title of its page in the settings, which is short, or
+/// the package's name.
+pub fn title_of(package: &Package) -> &str {
+    let page = package.setup.contributions.iter().find(|own| own.place == Place::Settings);
+    page.map(|page| page.title.as_str()).filter(|title| !title.is_empty()).unwrap_or(&package.name)
 }
 
 /// The packages of this PC, by their names (module doc). `programs` is the folder of the

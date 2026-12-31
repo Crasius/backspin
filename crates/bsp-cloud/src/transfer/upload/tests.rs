@@ -174,15 +174,17 @@ fn a_file_within_one_part_goes_up_as_one_piece() {
 }
 
 #[test]
-fn a_larger_file_goes_up_in_parts_with_the_journal_written_after_each() {
+fn a_larger_file_goes_up_in_parts_and_its_journal_follows_by_the_second() {
     let bench = Bench::new("parts");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, LEN);
-    // The journal on disk when send `n` begins holds the `n - 1` parts before it.
+    // A part takes 0.6 s: the journal on the disk has the first two once the second is there.
     let watching = Bent::on_send(&target, |send| {
+        bench.clock.advance(TimeSpan::from_millis(600));
         let journal = Journal::load(&bench.journal()).expect("written when the upload began");
-        assert_eq!(journal.parts.len(), usize::try_from(send - 1).unwrap(), "before send {send}");
-        assert_eq!(journal.bytes_done(), u64::from(send - 1) * 1000);
+        let named = if send < 3 { 0 } else { 2 };
+        assert_eq!(journal.parts.len(), named, "before send {send}");
+        assert_eq!(journal.bytes_done(), if send < 3 { 0 } else { 2000 });
         Ok(())
     });
     let uploaded = bench.upload(&watching, &video, false).unwrap();

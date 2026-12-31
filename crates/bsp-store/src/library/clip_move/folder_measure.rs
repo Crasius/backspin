@@ -36,10 +36,17 @@ fn a_moved_clip_into_a_folder() {
         let root = scratch.path().join(format!("nas-{round}"));
         fs::create_dir_all(&root).unwrap();
         let began = mark().unwrap();
-        copy_to_folder(&root, &entry, &entry.sidecar, &|_| true).unwrap();
-        told(&format!("round {round}, copied"), len, &began);
-        assert!(prove_in_folder(&root, &entry, &entry.sidecar, &|_| true).unwrap());
+        let here = &entry.video_path;
+        let write = |temp: &Path| {
+            let copied = copy_video(here, temp, &|_| true);
+            told(&format!("round {round}, copied"), len, &began);
+            copied
+        };
+        let same = |video: &Path| is_same_video(here, video, &|_| true);
+        let own = (&entry, &entry.sidecar, "own");
+        let put = put_in_folder(&root, own, write, same, &|_| true).unwrap();
         told(&format!("round {round}, and proven"), len, &began);
+        drop(put.unwrap());
         fs::remove_dir_all(&root).unwrap();
     }
 }

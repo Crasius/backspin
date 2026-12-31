@@ -15,8 +15,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, UNIX_EPOCH};
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, FromHost, ToHost, Who, Whose};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
+use backspin_contract::moving::{MoveAsk, MoveStand, MoveTo, MoveWay};
 use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
 use backspin_contract::package::{Other, Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
@@ -590,6 +592,93 @@ fn a_clip_moves_to_another_place_whole_whenever_backspin_ends() {
     step(&|from, _| _ = done(from, DELETE_REMOTE, CLIP));
     step(&|_, to| _ = done(to, REMOVE_FROM_PC, CLIP));
     assert!(!is_whole(&here) && !is_whole(&first) && is_whole(&second), "it moved");
+}
+
+/// The app orders a move between two storages: it goes on without the app, and the host that comes after
+/// one that ended in the middle goes on with it by itself. A window that comes hears how it stands.
+#[test]
+fn a_move_between_two_storages_goes_on_without_the_app_and_with_the_next_host() {
+    let place = Place::new("carry");
+    let [first, second] = ["first", "second"].map(|name| place.paths.local_dir().join(name));
+    for (id, folder) in [("network-share", &first), ("second-nas", &second)] {
+        fs::create_dir_all(folder).unwrap();
+        share(&place, id, folder);
+    }
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("carry");
+    let mut host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    for id in ["network-share", "second-nas"] {
+        app.switch(id, true);
+        app.stands(id, |own| own.storage.is_some());
+    }
+    moves_clip(&pipe, CLIP);
+    done(&pipe, REMOVE_FROM_PC, CLIP);
+    assert_eq!((videos_in(&first).len(), videos_in(place.paths.clips_dir()).len()), (1, 0));
+
+    let start = |from: &str, to: &str| {
+        let to = MoveTo::Storage(to.to_owned());
+        let way = MoveWay { from: from.to_owned(), to, deletes: true };
+        ToHost::Move(MoveAsk::Start(way, vec![(ClipId(CLIP), 5000)]))
+    };
+    let ends = |app: &App| {
+        app.until(|notice| match notice {
+            FromHost::Moves(Some(own)) => (own.stand == MoveStand::Ended).then_some(*own),
+            _ => None,
+        })
+    };
+    app.send(start("share", "second-nas"));
+    let state = ends(&app);
+    let counted = (state.clips, state.done, state.done_bytes, state.failed);
+    assert_eq!(counted, (1, 1, 5000, 0), "{:?}", state.why);
+    assert_eq!((videos_in(&first).len(), videos_in(&second).len()), (0, 1));
+
+    // Back again, and the host ends as soon as it took the order.
+    app.send(start("second-nas", "share"));
+    app.until(|notice| match notice {
+        FromHost::Moves(Some(own)) => (own.way.from == "second-nas").then_some(()),
+        _ => None,
+    });
+    drop((app, host));
+    host = place.host(Limits::default(), storages("carry").0);
+    let state = ends(&place.app(Who::App));
+    assert_eq!((state.way.from.as_str(), state.done, state.failed), ("second-nas", 1, 0));
+    assert_eq!((videos_in(&first).len(), videos_in(&second).len()), (1, 0));
+    assert_eq!(fs::read(&videos_in(&first)[0]).unwrap(), vec![7; 5000]);
+    drop(host);
+}
+
+/// Regression: what a move said of a storage named it as the add-on calls its place, which may be the
+/// provider's name. Wherever else the user meets it, it has the title of its page, in their language.
+#[test]
+fn a_move_calls_a_storage_what_the_user_calls_it() {
+    let place = Place::new("carry-name");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let mut setup = one_storage();
+    setup.contributions.push(Contribution::new("settings", Where::Settings, "Home storage"));
+    let module = Module::new(setup.clone()).on("Show", "", vec![to_folder(&nas)]).made();
+    place.package("network-share", &module, Some(setup));
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("carry-name");
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("network-share", true);
+    app.stands("network-share", |own| own.storage.is_some());
+    moves_clip(&pipe, CLIP);
+
+    let to = MoveTo::Folder(nas.display().to_string());
+    let way = MoveWay { from: "share".to_owned(), to, deletes: true };
+    app.send(ToHost::Move(MoveAsk::Start(way, vec![(ClipId(CLIP), 5000)])));
+    let why = app.until(|notice| match notice {
+        FromHost::Moves(Some(own)) => match own.stand {
+            MoveStand::Holds(why) => Some(why),
+            MoveStand::Ended => panic!("the clips of a storage went into its own folder"),
+            MoveStand::Goes | MoveStand::Stopped => None,
+        },
+        _ => None,
+    });
+    assert!(why.contains("Home storage"), "{why}");
 }
 
 /// Puts an add-on there that keeps clips in `nas`.

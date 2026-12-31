@@ -107,14 +107,12 @@ impl Storage {
         let at = |place| package.setup.contributions.iter().find(|own| own.place == place);
         at(Place::Storage)?;
         let id = AddonId::new(packages::name_in_sidecars(&package.id))?;
-        let page = at(Place::Settings);
-        let title = page.map(|page| page.title.as_str()).filter(|title| !title.is_empty());
         Some(Self {
             id,
             addon: package.id.clone(),
             name: package.name.clone(),
-            title: title.unwrap_or(&package.name).to_owned(),
-            icon: page
+            title: packages::title_of(package).to_owned(),
+            icon: at(Place::Settings)
                 .and_then(|page| page.icon.as_ref())
                 .or(package.icon.as_ref())
                 .and_then(|icon| Icon::named(&icon.0)),

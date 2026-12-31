@@ -9,11 +9,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use backspin_contract::clip::ClipId;
+use backspin_contract::moving::{ClipUnderWay, MoveStand, MoveState, MoveTo, MoveWay};
 use bsp_ipc::storage::message::FromStorage;
-use bsp_ipc::storage::message::action::FETCH_VIDEO;
 use bsp_ipc::storage::message::status::{Activity, Problem, Space, Status};
 use bsp_model::addon::AddonId;
-use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use bsp_model::units::ByteSize;
 use egui::accesskit::Role;
@@ -83,7 +83,7 @@ pub fn window_states(
     language: &'static bsp_i18n::Language,
     mut each: impl FnMut(&mut Stage, &str),
 ) {
-    let (world, yard) = (world(&format!("hard-window-{tag}")), Yard::new());
+    let (world, yard) = (world(&format!("hard-window-{tag}")), Yard::default());
     yard.clip(&world, 1, S3, false);
     yard.clip(&world, 2, S3, true);
     yard.clip(&world, 3, CLOUD, true);
@@ -92,7 +92,7 @@ pub fn window_states(
     std::fs::create_dir_all(&folder).unwrap();
     let asked = AtomicUsize::new(0);
     FREE.store(4_000 * GB, Ordering::SeqCst);
-    let (mut stage, dials) = start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| {
+    let (mut stage, dials, _host) = start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| {
         parts.free_space = free;
         // The first picker is closed without a folder.
         parts.pick_folder = Box::new(move |_, _| {
@@ -177,43 +177,48 @@ pub fn card_states(
     mut each: impl FnMut(&mut Stage, &str),
 ) {
     FREE.store(4_000 * GB, Ordering::SeqCst);
-    let id = |n: u128| ClipId::from_u128(n);
-    let folder = serde_json::json!({ "folder": SHARED });
-    let failed: Vec<_> = (2..=8)
-        .map(|n| serde_json::json!({ "clip": id(n), "title": TITLE, "reason": WHY }))
-        .collect();
+    let folder = way(S3, MoveTo::Folder(SHARED.to_owned()), false);
+    let nas = way(S3, to_storage(SHARE), true);
+    let base = |way: &MoveWay, stand| MoveState {
+        clips: u64::try_from(CLIPS).unwrap(),
+        bytes: BYTES,
+        done: 11_111,
+        done_bytes: BYTES / 10 * 9,
+        ..state(way.clone(), 0, stand)
+    };
+    let failed = |state: MoveState, count: u64| MoveState {
+        failed: count,
+        why: Some(WHY.to_owned()),
+        ..state
+    };
+    let all = |state: MoveState| MoveState { done: state.clips, done_bytes: BYTES, ..state };
+    let running = MoveState {
+        rate: 312_500_000,
+        left_s: Some(89 * 60),
+        under_way: (1..=48)
+            .map(|clip| ClipUnderWay { clip: ClipId(clip), bytes: 9 * GB, done: 4 * GB })
+            .collect(),
+        ..base(&nas, MoveStand::Goes)
+    };
+    let everything = failed(base(&nas, MoveStand::Ended), 1_234);
     let states = [
-        ("ended", serde_json::json!({ "ended": true, "done": CLIPS, "done_bytes": BYTES })),
-        (
-            "ended-moved",
-            serde_json::json!({ "ended": true, "delete": true, "done": CLIPS, "done_bytes": BYTES }),
-        ),
-        ("failed", serde_json::json!({ "ended": true, "failed": failed })),
-        ("one-failed", serde_json::json!({ "ended": true, "failed": failed[..1] })),
-        ("stopped", serde_json::json!({ "ended": true, "waiting": [id(1)], "failed": failed })),
-        ("held", serde_json::json!({ "held": WHY, "waiting": [id(1)], "failed": failed })),
-        ("running", serde_json::json!({ "to": SHARE, "waiting": [id(1)], "failed": failed })),
+        ("ended", MoveState { took_s: Some(89 * 60), ..all(base(&folder, MoveStand::Ended)) }),
+        ("ended-moved", all(base(&nas, MoveStand::Ended))),
+        ("failed", failed(base(&folder, MoveStand::Ended), 7)),
+        ("everything", MoveState { left_there: 11, twice: 12, ..everything }),
+        ("one-failed", failed(base(&folder, MoveStand::Ended), 1)),
+        ("stopped", failed(base(&folder, MoveStand::Stopped), 7)),
+        ("held", failed(base(&folder, MoveStand::Holds(WHY.to_owned())), 7)),
+        ("running", failed(running.clone(), 7)),
+        ("waits", MoveState { waits: Some(WHY.to_owned()), rate: 0, ..running }),
     ];
+    let (world, yard) = (world(&format!("hard-card-{tag}")), Yard::default());
+    yard.put(&world, 1, &Clip::new(1).titled(TITLE), S3, false);
+    let (mut stage, _dials, host) =
+        start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| parts.free_space = free);
+    stage.speak(language);
     for (name, state) in states {
-        let world = world(&format!("hard-card-{tag}-{name}"));
-        let yard = Yard::new();
-        yard.put(&world, 1, &Clip::new(1).titled(TITLE), S3, false);
-        yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 1));
-        let mut run = serde_json::json!({
-            "from": S3, "to": folder, "clips": CLIPS, "bytes": BYTES,
-            "done": 11_111, "done_bytes": BYTES / 10 * 9,
-        });
-        for (field, value) in state.as_object().unwrap() {
-            run[field] = value.clone();
-        }
-        std::fs::create_dir_all(world.scratch.paths().local_dir()).unwrap();
-        std::fs::write(world.scratch.paths().clip_move_file(), run.to_string()).unwrap();
-        let (mut stage, _dials) =
-            start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| parts.free_space = free);
-        stage.speak(language);
-        if name == "running" {
-            until_hangs(&mut stage, &yard);
-        }
+        says(&mut stage, &host, Some(state));
         stage.until_drawn("the add-on's own view", |stage| own_view(stage).is_some());
         stage.settle();
         each(&mut stage, name);
@@ -323,10 +328,18 @@ fn window_fits(stage: &mut Stage, name: &str) -> Places {
 }
 
 /// Where the add-on's own view stands on its page, once it is there.
-fn own_view(stage: &Stage) -> Option<Rect> {
+pub fn own_view(stage: &Stage) -> Option<Rect> {
     let title = stage.harness.query_by_role_and_label(Role::Heading, "Upload a copy (stand-in)")?;
     let title = title.rect();
     Some(title.with_min_y(title.top() - f32::from(ui_widgets::layout::page::PAD_TOP)))
+}
+
+/// Whether `text` is the action behind `own` in its line, as far from it as a small button's padding and a
+/// gap are.
+fn acts_beside(text: &PaintedText, own: &PaintedText) -> bool {
+    let from = own.ink.right() + 2.0 * tokens::SPACE_S;
+    let is_in_line = own.ink.y_range().contains(text.ink.center().y);
+    is_in_line && (from - BEARING..=from + BEARING).contains(&text.ink.left())
 }
 
 /// Checks the card of a move as painted.
@@ -350,19 +363,24 @@ fn card_fits(stage: &mut Stage, name: &str) {
     let first = layer.icons.iter().filter(|icon| card.contains_rect(**icon));
     let way = first.min_by(|a, b| a.top().total_cmp(&b.top())).expect("the first place's icon");
     for icon in layer.icons.iter().filter(|icon| card.contains_rect(**icon)) {
-        let is_way = near(icon.top(), way.top());
-        assert!(is_way || near(icon.left(), left), "{name}: the sign {icon:?}, not at {left}");
         assert!(near(icon.width(), tokens::ICON), "{name}: the sign {icon:?}");
     }
-    let column = left + TEXT;
+    let starts = |ink: f32, at: f32| (at - PIXEL..=at + BEARING).contains(&ink);
     for text in layer.within(card) {
         let is_in_button = buttons.iter().any(|button| button.contains_rect(text.ink));
         let is_way = text.ink.top() < way.bottom();
         if !is_in_button && !is_way {
-            let ink = text.ink.left();
             assert!(!text.is_elided, "{name}: {:?} is cut", text.text);
-            let is_on = (column - PIXEL..=column + BEARING).contains(&ink);
-            assert!(is_on, "{name}: {:?} starts at {ink}, not at {column}", text.text);
+            // At the card's left edge, behind a sign, up to its right edge, or as the action beside
+            // the words it belongs to.
+            let row = text.rows[0];
+            let signs = layer.icons.iter().filter(|icon| row.y_range().contains(icon.center().y));
+            let mut signs = signs.map(|icon| icon.left() + TEXT);
+            let is_on = starts(text.ink.left(), left)
+                || signs.any(|at| starts(text.ink.left(), at))
+                || layer.within(card).any(|own| acts_beside(text, own))
+                || (right - BEARING..=right + PIXEL).contains(&text.ink.right());
+            assert!(is_on, "{name}: {:?} at {:?} in {left} to {right}", text.text, text.ink);
         }
     }
     let path = layer.within(card).find(|text| text.text.contains('\\'));

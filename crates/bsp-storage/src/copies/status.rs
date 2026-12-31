@@ -211,6 +211,7 @@ pub(super) fn publish<D: Desk>(desk: &mut D, moves: &mut Moves<D::Mail>, found: 
         last_problem: moves.board.last_problem(),
         space: desk.space(),
         can_delete: desk.can_delete(),
+        target: place.then(|| desk.target_id().as_str().to_owned()),
     };
     let overview = overview(desk, moves, reason);
     let speed = speed(desk, moves, &status);

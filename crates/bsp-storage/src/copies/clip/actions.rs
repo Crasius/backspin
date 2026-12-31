@@ -27,6 +27,9 @@
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
 //!   app, before it deletes another copy of the clip.
 //!
+//! Each waits until nobody else works at the clip there, a move or an upload (`crate::claims`), and reads
+//! the clip's files after that.
+//!
 //! **While a game runs** all of them run: nothing here runs unasked, every call is the user's
 //! action on one clip.
 //!
@@ -49,6 +52,7 @@ use bsp_ipc::storage::message::action::{
 };
 use bsp_ipc::storage::message::{ClipOffer, FromStorage, Outcome};
 use bsp_model::clip::ClipCopy;
+use bsp_model::ids::ClipId;
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_entry};
 
 use super::Site;
@@ -348,6 +352,9 @@ pub(in crate::copies) fn run(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     let words = site.place.words();
+    let id = clip.parse::<ClipId>().ok().filter(|_| on_copy != OnCopy::Check);
+    let claims = &site.facts.claims;
+    let _ours = id.map(|id| claims.take(id, stop).ok_or(STOPPED)).transpose()?;
     let entry = site.entry(clip)?;
     // A clip of a selection that needs no Bring back (module doc, A selection).
     if on_copy == OnCopy::BringBack && entry.video_path.exists() {

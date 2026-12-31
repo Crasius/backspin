@@ -45,7 +45,7 @@ use bsp_storage::copies::hands::{FilmStrip, film_strip};
 use bsp_storage::export::{Exporter, Program};
 use bsp_storage::pacing::Pacing;
 use bsp_storage::storage::{Asked, AsksConnection, DrawsLayers, Ground, Signs, Start, Storage};
-use bsp_store::packages::name_in_sidecars;
+use bsp_store::packages::{name_in_sidecars, title_of};
 
 use super::asks::{Ask, Asker};
 use super::interfaces::Caller;
@@ -129,6 +129,13 @@ impl Ties {
             refused: Arc::clone(&own.refused),
             keep: Arc::clone(&own.keep),
         }
+    }
+
+    /// What the user calls the storage, in the language they read now.
+    fn title(ties: &RwLock<Self>, language: &RwLock<String>) -> String {
+        let package = Arc::clone(&ties.read().unwrap_or_else(PoisonError::into_inner).package);
+        let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
+        title_of(&package.in_language(&language)).to_owned()
     }
 }
 
@@ -365,6 +372,7 @@ impl Core {
         let storages = self.parts.storages.clone()?;
         let events = self.parts.events.clone();
         let (stored, secrets) = (Arc::clone(stored), Arc::clone(ties));
+        let (titled, language) = (Arc::clone(ties), Arc::clone(&self.parts.shared.language));
         let signer = Signer {
             addon: id.to_owned(),
             ties: Arc::clone(ties),
@@ -382,6 +390,7 @@ impl Core {
             let none = || io::Error::new(io::ErrorKind::InvalidInput, "its id is none for clips");
             Ok(Ground {
                 id: AddonId::new(in_sidecars).ok_or_else(none)?,
+                title: Arc::new(move || Ties::title(&titled, &language)),
                 paths: self.parts.paths.clone(),
                 library: Arc::clone(&self.parts.catalogue),
                 clock: storages.clock,
@@ -407,6 +416,7 @@ impl Core {
                         Some(state.unwrap_or_default());
                     let _ending = events.send(Event::Stored { addon, start, is_up });
                 }),
+                board: Arc::clone(&self.board),
                 changed: Arc::new(move |clip| {
                     librarian.look(vec![backspin_contract::clip::ClipId(clip.as_u128())]);
                 }),
@@ -650,6 +660,8 @@ impl Core {
                 nobody(answer);
             }
         }
+        // The move first: it uses them, and goes on with the next host.
+        self.carrier = None;
         self.storages.clear();
     }
 }

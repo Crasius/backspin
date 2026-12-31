@@ -388,8 +388,8 @@ pub(crate) struct Core {
 impl Core {
     pub(crate) fn new(parts: Parts) -> Self {
         Self {
+            lanes: Lanes::new(&parts.shared.alive),
             parts,
-            lanes: Lanes::default(),
             addons: BTreeMap::new(),
             order: Vec::new(),
             clients: HashMap::new(),

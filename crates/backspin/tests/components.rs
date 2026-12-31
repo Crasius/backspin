@@ -178,6 +178,39 @@ fn warnings<T: Addon>(app: &TestApp<T>) -> Vec<&str> {
 
 // ---- One alone -----------------------------------------------------------------------------------
 
+/// One that others can use, and what it remembers is nobody's business.
+#[component]
+pub struct LapCounter {
+    laps: State<Vec<Lap>>,
+}
+
+#[derive(Clone)]
+struct Lap {
+    number: usize,
+}
+
+impl Component for LapCounter {
+    fn view(&self) -> View {
+        let laps = self.laps.get();
+        let last_lap = laps.last().map(|lap| text(format!("Lap {}", lap.number)));
+        column((last_lap, button("Next lap").on_click(Self::add_lap)))
+    }
+}
+
+impl LapCounter {
+    fn add_lap(&self) {
+        self.laps.update(|laps| laps.push(Lap { number: laps.len() + 1 }));
+    }
+}
+
+/// Regression: this was `private type in public interface`, with no word of the field.
+#[test]
+fn a_public_component_can_remember_a_type_that_is_private() {
+    let mut counter = TestApp::component(LapCounter::new());
+    counter.click("Next lap").click("Next lap");
+    assert!(counter.sees("Lap 2"));
+}
+
 #[test]
 fn a_component_alone_tells_what_the_user_did_to_it() {
     let (saved, deleted) = (Received::default(), Received::default());

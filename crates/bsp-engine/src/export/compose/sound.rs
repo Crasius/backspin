@@ -53,14 +53,14 @@ fn shape(block: &mut [f32], at: usize, (from, to): Stretch, (into, out): (usize,
     }
 }
 
-/// The tracks of the new file (module doc): those of `kept` some part has, all when it names none.
+/// The tracks of the new file (module doc): those of `kept` some part has, for `None` all of them.
 pub(super) fn read(
     (pieces, places, frames): (&[Piece<'_>], &[Place], usize),
-    (kept, fade_out, rate): (&[AudioTrackKind], TimeSpan, FrameRate),
+    (kept, fade_out, rate): (Option<&[AudioTrackKind]>, TimeSpan, FrameRate),
     control: &Control,
 ) -> Result<Vec<Mixed>, ExportError> {
     let has = |kind: &AudioTrackKind| {
-        (kept.is_empty() || kept.contains(kind))
+        kept.is_none_or(|kept| kept.contains(kind))
             && pieces.iter().any(|piece| track_of(piece, *kind).is_some())
     };
     let kinds: Vec<AudioTrackKind> = AudioTrackKind::ALL.into_iter().filter(has).collect();

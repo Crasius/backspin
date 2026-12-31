@@ -5,7 +5,7 @@ What changed for players in each release of Backspin. The newest release is on t
 ## v0.8.0
 
 - **Playing a clip takes far less of your PC.** A clip in 1440p at 144 fps needs about a fifth of the processor time it needed in 0.7.3, and a quarter of the memory.
-- **Exports and re-encodes are about three to five times as fast.** On a PC with an RTX 5090, 24 seconds in 1440p for YouTube are ready in 8 seconds. In 0.7.3 it took 26. With several clips in a row, the next one starts right away.
+- **Exports and re-encodes are about twice as fast.** On a PC with an RTX 5090, 24 seconds in 1440p for YouTube are ready in 6 seconds, and with your keys and mouse in the picture in 9. In 0.7.3 it took 11 and 22. With several clips in a row, the next one starts right away.
 - **A big library feels like a small one.** With 20,000 clips the wall scrolls as smoothly as with 100, and Backspin comes to rest much sooner after its start.
 - **Big clips use your whole line** when they upload or download. Your speed limit in the settings still counts.
 - **Moving clips to another storage takes a fraction of the time.** Many clips go at once and use your whole line, straight from one storage to the other without filling your drive. The page shows the clips on their way, how fast it goes and how long it still takes, and the move goes on when you close Backspin.

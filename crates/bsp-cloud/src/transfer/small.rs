@@ -17,7 +17,8 @@
 //! # Under the video's name
 //! What lies beside a video whose name was given once is the clip's (`crate::target`, A name that is given
 //! once). A file goes there without a look, in the place of the one before if there is one; one whose
-//! answer was lost is asked for first ([`arrived`]).
+//! answer was lost is asked for before the same try sends it again ([`arrived`]), and an upload that goes on
+//! clears what the tries before it never heard of (`super::clip`, An upload that goes on).
 //!
 //! Under any other name another clip may have a file: in a folder on a share, or beside a video an earlier
 //! build sent to a bucket. An object there that is not the one it takes the place of is

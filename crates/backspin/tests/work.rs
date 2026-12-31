@@ -4,7 +4,8 @@
     reason = "a method of an add-on takes `&self`, whether it needs it or not"
 )]
 
-use backspin::contract::op::{MediaOp, Op};
+use backspin::contract::op::{Compose, MediaOp, Op};
+use backspin::contract::{decode, encode};
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 
@@ -23,6 +24,7 @@ impl Addon for Works {
         app.clip_menu("Copy", Self::copy);
         app.clip_menu("Louder", Self::louder);
         app.clip_menu("Send", Self::send);
+        app.clip_menu("Without my voice", Self::without_voice);
         app.command("Begin", Self::begin);
         app.may_reach("a.net", "to send the clip");
         app.may(Permission::SendClips, "to send the clip");
@@ -43,6 +45,14 @@ impl Works {
     async fn send(&self, clip: Clip) -> Result {
         let copy = media::portable(&clip).await?;
         http::post("https://a.net/x").file("file", "clip.mp4", copy).await?;
+        Ok(())
+    }
+
+    async fn without_voice(&self, clip: Clip) -> Result {
+        let mut tracks = clip.tracks.clone();
+        tracks.retain(|&track| track != Track::Microphone);
+        media::compose("Without my voice").clip(&clip).tracks(&tracks).make().await?;
+        media::compose("As it was").clip(&clip).make().await?;
         Ok(())
     }
 
@@ -100,6 +110,20 @@ fn a_copy_is_given_back_once_it_was_sent() {
         panic!("{:?}", app.did())
     };
     assert_eq!(name, "portable.mp4");
+}
+
+/// An empty list once meant every track, so the voice was in the video after all.
+#[test]
+fn a_video_keeps_exactly_the_tracks_that_were_named() {
+    let mut app = TestApp::<Works>::new();
+    let voice_only = app.clip(Clip { tracks: vec![Track::Microphone], ..clip("cs2") });
+    app.pick("Without my voice", [voice_only]);
+    app.assert_no_failure();
+    let kept: Vec<_> = app.videos().iter().map(|video| video.tracks.clone()).collect();
+    assert_eq!(kept, [Some(Vec::new()), None]);
+    // The empty list has to be said on the way to the app too, or it is all of them again there.
+    let sent = app.videos().into_iter().map(|video| decode::<Compose>(&encode(video)).unwrap());
+    assert_eq!(sent.map(|video| video.tracks).collect::<Vec<_>>(), kept);
 }
 
 #[test]

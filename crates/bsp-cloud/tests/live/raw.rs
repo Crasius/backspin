@@ -140,6 +140,14 @@ pub struct Version {
     pub size: u64,
 }
 
+/// What lies outside a folder ([`Raw::outside`]). A marker has no bytes.
+#[derive(Default)]
+pub struct Outside {
+    pub versions: usize,
+    pub bytes: u64,
+    pub markers: usize,
+}
+
 /// What a copy within the store is made of ([`Raw::copy`]).
 pub struct Copying<'a> {
     /// The source's full name in the same bucket, and which version of it.
@@ -220,16 +228,19 @@ impl Raw {
         is_all.then_some(versions).ok_or_else(too_many)
     }
 
-    /// How many versions and delete markers the bucket has outside the folder `own`, and whether that is
-    /// all: nothing but the count leaves this function.
-    pub fn outside(&self, own: &str) -> Result<(usize, bool), String> {
-        let (own, mut count) = (format!("{own}/"), 0);
+    /// What the bucket has outside the folder `own`, and whether that is all: nothing but the counts leaves
+    /// this function.
+    pub fn outside(&self, own: &str) -> Result<(Outside, bool), String> {
+        let (own, mut there) = (format!("{own}/"), Outside::default());
         let is_theirs = |entry: &&str| field(entry, "Key").is_none_or(|key| !key.starts_with(&own));
         let is_all = self.pages("", |page| {
-            let each = ["Version", "DeleteMarker"].into_iter().flat_map(|tag| elements(page, tag));
-            count += each.filter(is_theirs).count();
+            for entry in elements(page, "Version").filter(is_theirs) {
+                there.versions += 1;
+                there.bytes += field(entry, "Size").and_then(|own| own.parse().ok()).unwrap_or(0);
+            }
+            there.markers += elements(page, "DeleteMarker").filter(is_theirs).count();
         })?;
-        Ok((count, is_all))
+        Ok((there, is_all))
     }
 
     /// Hands the pages of the versions under `prefix` to `each`; whether [`MAX_PAGES`] were enough.

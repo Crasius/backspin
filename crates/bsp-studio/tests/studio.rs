@@ -218,7 +218,7 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
             length: secs(2),
             is_clip_picture: true,
         }),
-        tracks: vec![Track::Game],
+        tracks: Some(vec![Track::Game]),
         fade_out: Span(500),
     };
     let heard = Mutex::new(Vec::new());
@@ -234,7 +234,7 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     let [MediaJob::Compose(job)] = jobs.as_slice() else { panic!("{jobs:?}") };
     assert_eq!((job.parts[2].from, job.parts[2].to), (hns(1_500), hns(3_000)));
     assert_eq!(job.parts[2].video, clips[1].video_path);
-    assert_eq!((job.tracks.as_slice(), job.fade_out), (&[AudioTrackKind::Game][..], hns(500)));
+    assert_eq!((&job.tracks, job.fade_out), (&Some(vec![AudioTrackKind::Game]), hns(500)));
     let cover = job.cover.as_ref().unwrap();
     assert_eq!(cover.length, hns(2_000));
     assert!(!cover.picture.exists(), "the cover's file went with the job");

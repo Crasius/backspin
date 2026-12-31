@@ -109,20 +109,20 @@ impl<C: Made> AnyComponent for C {
     }
 
     fn has_state(&self) -> bool {
-        TypeId::of::<C::States>() != TypeId::of::<()>()
+        C::REMEMBERS
     }
 
     fn remembered(&self) -> Rc<dyn Any> {
-        Rc::new(self.states())
+        self.states()
     }
 
     fn to_put_away(&self) -> Rc<dyn Any> {
-        Rc::new(self.states_to_put_away())
+        self.states_to_put_away()
     }
 
     fn begin(self: Rc<Self>, remembered: Option<&dyn Any>) -> Rc<dyn AnyComponent> {
         let mut own = Rc::try_unwrap(self).unwrap_or_else(|shared| shared.another());
-        match remembered.and_then(|own| own.downcast_ref()) {
+        match remembered {
             Some(states) => own.go_on_with(states),
             None => own.begin_anew(),
         }

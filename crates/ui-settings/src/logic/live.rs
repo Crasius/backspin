@@ -65,9 +65,16 @@ pub enum Hold {
 }
 
 /// Whether `new` plans with a higher bitrate than `old` has in force (module doc). Both are a
-/// game's effective settings. Another quality level is no raise.
+/// game's effective settings. Another quality level is no raise. A preset's own rate follows a
+/// picture this does not know: two presets compare on the same one, and anything else is a raise
+/// unless it stays under the least the preset may run at.
 pub fn raises_bitrate(old: &Settings, new: &Settings) -> bool {
-    new.recording.planned_bitrate() > old.recording.planned_bitrate()
+    let (old, new) = (&old.recording, &new.recording);
+    let in_force = match new.preset() {
+        Some(_) => old.planned_bitrate(),
+        None => old.least_bitrate(),
+    };
+    new.planned_bitrate() > in_force
 }
 
 /// The games [`Live`] follows (module doc, The games): `holder` first, then every other game of
@@ -274,7 +281,7 @@ fn held(draft: &Settings, applied: &Settings, games: &[GameId]) -> Settings {
 
 #[cfg(test)]
 mod tests {
-    use bsp_model::settings::RateControl;
+    use bsp_model::settings::{OutputResolution, RateControl, RatePreset};
     use bsp_model::time::TimeSpan;
     use bsp_model::units::Bitrate;
 
@@ -321,7 +328,7 @@ mod tests {
         assert!(live.changed(&draft), "saved at once");
         assert_eq!(live.note(None, GameField::Cursor), None, "no game runs");
         let mut live = running(&draft);
-        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(20));
+        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(5));
         draft.recording.short_clip_length = TimeSpan::from_secs(10);
         assert!(live.changed(&draft));
         let live_note = Some(Note::Class(ChangeClass::Live));
@@ -366,7 +373,7 @@ mod tests {
         assert_eq!(live.note(None, GameField::FrameRate), restart);
         assert_eq!(live.to_write().recording.frame_rate, start.recording.frame_rate);
         // A live change during the hold waits with it; another section is saved at once.
-        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(20));
+        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(5));
         draft.general.clip_sound = !draft.general.clip_sound;
         assert!(live.changed(&draft));
         assert_eq!(live.note(None, GameField::RateControl), Some(Note::Waits));
@@ -521,6 +528,31 @@ mod tests {
         assert_eq!(live.note(None, GameField::ShortClipLength), None, "a game left");
     }
 
+    /// Regression: a preset counted with the 2160p its budget plans, so 30 Mbit/s over the 13 it ran
+    /// at on 1080p was no raise, and the encoder's refusal emptied the replay buffer unasked.
+    #[test]
+    fn a_bitrate_over_what_a_preset_may_run_at_waits() {
+        let start = Settings::default();
+        let mut draft = start.clone();
+        let mut live = running(&draft);
+        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(30));
+        assert!(Bitrate::from_mbps(30) < start.recording.planned_bitrate());
+        live.changed(&draft);
+        assert_eq!(live.hold(), Some(Hold::MayRestart));
+        // A small game under a taller chosen height is not scaled up to it.
+        let mut tall = start;
+        tall.recording.resolution = OutputResolution::Height(1440);
+        let mut own = tall.clone();
+        own.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(20));
+        assert!(raises_bitrate(&tall, &own), "Balanced's own rate at 1440p");
+        draft.recording.rate_control = RateControl::Preset(RatePreset::High);
+        live.changed(&draft);
+        assert_eq!(live.hold(), Some(Hold::MayRestart), "the higher preset");
+        draft.recording.rate_control = RateControl::Preset(RatePreset::Small);
+        live.changed(&draft);
+        assert_eq!(live.hold(), None);
+    }
+
     #[test]
     fn a_higher_bitrate_of_the_running_game_waits_and_a_lower_one_applies_now() {
         let start = Settings::default();
@@ -541,7 +573,7 @@ mod tests {
         assert_eq!(live.note(None, GameField::RateControl), Some(Note::MayRestart));
         // Back under the rate in force: saved at once.
         draft = start.clone();
-        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(50));
+        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(5));
         assert!(live.changed(&draft));
         assert_eq!(live.hold(), None);
         let live_note = Some(Note::Class(ChangeClass::Live));

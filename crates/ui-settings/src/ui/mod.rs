@@ -79,13 +79,6 @@ pub(crate) fn two_columns() -> f32 {
     ui_widgets::layout::page::two_columns(CARD_MIN)
 }
 
-/// The quality level a switch from bitrate starts at (our own number: visually lossless for
-/// most games at NVENC's scale).
-const START_QUALITY: u8 = 20;
-/// The bitrate "Custom bitrate" starts at before the user set one: Balanced's on the picture the
-/// presets were measured on (`RatePreset`).
-const START_BITRATE: Bitrate = Bitrate::from_mbps(60);
-
 /// What the page remembers between frames that is not a setting.
 pub(crate) struct View {
     /// The section to scroll to the top the next time its page shows, until a pass egui keeps.
@@ -102,9 +95,10 @@ pub(crate) struct View {
     pub explains: bool,
     /// Where the folder picker's answer arrives while it stands open (Change).
     pub picking: Option<Receiver<PickedFolder>>,
-    /// The value of the rate mode not in use, to switch back to it.
-    pub bitrate: Bitrate,
-    pub quality: u8,
+    /// The user's own bitrate and quality level, to switch back to; `None` before there was one,
+    /// and the switch starts at Balanced's (`bind::video`).
+    pub bitrate: Option<Bitrate>,
+    pub quality: Option<u8>,
     /// The activity log's dialog.
     pub activity: about::activity::Dialog,
     /// The licences dialog.
@@ -138,9 +132,9 @@ pub(crate) struct View {
 impl View {
     pub(crate) fn new(settings: &Settings, spawner: ui_base::runtime::Spawner) -> Self {
         let (bitrate, quality) = match settings.recording.rate_control {
-            RateControl::Bitrate(rate) => (rate, START_QUALITY),
-            RateControl::Preset(_) => (START_BITRATE, START_QUALITY),
-            RateControl::Quality(level) => (START_BITRATE, level),
+            RateControl::Bitrate(rate) => (Some(rate), None),
+            RateControl::Preset(_) => (None, None),
+            RateControl::Quality(level) => (None, Some(level)),
         };
         Self {
             target: None,

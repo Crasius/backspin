@@ -8,6 +8,7 @@ use bsp_model::settings::HotkeyAction;
 
 use crate::logic::export;
 use crate::page::SettingsPage;
+use crate::page::encoder::recommended;
 use crate::ui::table::RowId;
 
 /// The words for `row`, if the setup explains it.
@@ -41,8 +42,6 @@ pub(crate) fn words(page: &SettingsPage, row: RowId) -> Option<Cow<'static, str>
 
 /// When the replay buffer is better in RAM and when on the SSD, with what it takes now.
 pub(super) fn ram_or_ssd(page: &SettingsPage) -> String {
-    let settings = page.settings();
-    let recording = &settings.recording;
-    let takes = recording.buffer_bytes(&settings.audio, recording.replay_buffer);
+    let takes = recommended::buffer_takes(page, &page.settings().recording);
     t!("explain.keep_it_in", size = export::size_words(takes))
 }

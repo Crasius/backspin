@@ -75,6 +75,9 @@ pub struct UiState {
     /// were through, and a user whose host never answered had it false for good.
     #[serde(rename = "first_start_seen")]
     pub setup_seen: bool,
+    /// The first start set its values for the PC. One closed after that begins again and leaves
+    /// them, and what the user made of them, alone.
+    pub setup_took: bool,
     /// What the file says that nobody reads here goes back into it as it was: an add-on takes over
     /// at its first start what the app kept before it.
     #[serde(flatten)]
@@ -101,6 +104,7 @@ impl Default for UiState {
             overlay_backdrops: Backdrops::default(),
             last_pages: BTreeMap::new(),
             setup_seen: true,
+            setup_took: false,
             others: serde_json::Map::new(),
         }
     }
@@ -133,6 +137,7 @@ impl UiState {
             || self.overlay_backdrops != other.overlay_backdrops
             || self.last_pages != other.last_pages
             || self.setup_seen != other.setup_seen
+            || self.setup_took != other.setup_took
     }
 
     /// Takes the editor's levels when the user changed one; allocates nothing otherwise.

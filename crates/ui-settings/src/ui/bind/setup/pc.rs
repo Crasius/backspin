@@ -138,8 +138,10 @@ pub(super) fn presets(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
         let place = Rect::from_min_size(at, size);
         end = end.max(place.bottom());
         let title = t!("setup.preset", height = preset.height);
-        let (rate, bitrate) =
-            (t!("setup.fps", fps = preset.frame_rate), preset.bitrate(codec).to_string());
+        let (rate, bitrate) = (
+            t!("setup.fps", fps = preset.frame_rate),
+            preset.bitrate(codec, page.screen()).to_string(),
+        );
         let is_on = recommended::is_preset(page, preset);
         if tile(ui, place, [&title, &rate, &bitrate], is_on) {
             recommended::take_preset(page, preset, now);

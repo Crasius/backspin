@@ -26,7 +26,7 @@ use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::codec_test::CodecVerdict;
-use bsp_model::settings::{HotkeyAction, RecordingSettings};
+use bsp_model::settings::HotkeyAction;
 use bsp_store::json_file::JsonLoad;
 use egui::accesskit::Role;
 use egui::{
@@ -143,8 +143,7 @@ enum Asked {
 pub fn settings_page(setup: Setup, ui_state: &JsonLoad<UiState>) -> SettingsPage {
     let mut page = SettingsPage::new(setup);
     // A window closed in the middle begins again, but what was taken or chosen by then stays.
-    let is_untouched = page.settings().recording == RecordingSettings::default();
-    if !ui_state.value.setup_seen && is_untouched {
+    if !ui_state.value.setup_seen && !ui_state.value.setup_took {
         recommended::first_start(&mut page);
     }
     if let Some(note) = &ui_state.note {
@@ -192,6 +191,7 @@ fn run(app: &mut App, ctx: &Context, (steps, place): (&[Step], usize), asked: As
 pub fn show(app: &mut App, ui: &mut Ui, body: Rect) -> Option<ui_settings::Action> {
     let steps = steps(app);
     let place = place_in(&steps, app.setup?);
+    app.ui_state.setup_took |= !recommended::is_waiting(&app.settings);
     let (asked, action) = if let Some(Step::Welcome(since)) = &mut app.setup {
         (show_welcome(ui, body, &mut app.settings, since), None)
     } else {

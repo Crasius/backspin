@@ -1,7 +1,7 @@
 //! The user's settings: the schema, its defaults and its value ranges. `bsp-store` loads and
 //! saves it (`settings.json` in the config folder); the recorder applies it; the app edits it.
 //!
-//! The defaults (`docs/product.md`): AV1, 144 fps, 100 Mbps, a two-minute replay buffer, 120 s
+//! The defaults (`docs/product.md`): AV1 in Balanced at 60 fps, a two-minute replay buffer, 120 s
 //! clips. Every field has a serde default, so a file from an older version loads; a field that went
 //! is ignored and leaves the file with the next save (`auto_clips.merge_window`, replaced by the
 //! fight span, the watch and the minimum of kills, so a stored merge window gives way to their
@@ -266,7 +266,7 @@ impl Default for RecordingSettings {
     fn default() -> Self {
         Self {
             codec: VideoCodec::Av1,
-            frame_rate: 144,
+            frame_rate: 60,
             resolution: OutputResolution::Native,
             rate_control: RateControl::Preset(RatePreset::Balanced),
             replay_buffer: TimeSpan::from_secs(120),

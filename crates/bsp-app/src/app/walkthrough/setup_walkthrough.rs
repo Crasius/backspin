@@ -9,10 +9,10 @@ use bsp_model::clip::VideoCodec;
 use bsp_model::control::codec_test::{CodecTests, CodecVerdict};
 use bsp_model::control::{CodecSupport, EncodeSupport, GpuInfo};
 use bsp_model::settings::{
-    BufferStorage, Hotkey, HotkeyAction, LanguageChoice, OutputResolution, RateControl, Settings,
-    Theme,
+    BufferStorage, Hotkey, HotkeyAction, LanguageChoice, OutputResolution, RateControl, RatePreset,
+    Settings, Theme,
 };
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::units::ByteSize;
 use egui::accesskit::Role;
 use egui::{Key, vec2};
 use egui_kittest::kittest::Queryable;
@@ -94,7 +94,7 @@ fn the_first_start_sets_the_app_up_and_ends_in_the_library_for_good() {
     assert!(shows(&stage, "Your PC"));
     assert!(!shows(&stage, "Use recommended"), "it is as recommended already");
     let recording = &stage.harness.state().settings.settings().recording;
-    let rate = RateControl::Bitrate(Bitrate::from_mbps(25));
+    let rate = RateControl::Preset(RatePreset::Balanced);
     assert_eq!(
         (recording.codec, recording.frame_rate, recording.rate_control),
         (VideoCodec::Hevc, 60, rate)
@@ -195,6 +195,9 @@ fn a_state_file_from_before_it_shows_none_and_general_shows_it_without_a_change(
     let world = World::new("setup-again");
     world.recorder.set_gpus(card(ALL_WORK, None));
     world.recorder.serve();
+    let mut settings = Settings::default();
+    settings.recording.frame_rate = 144;
+    world.write_settings(&settings);
     let mut parts = world.parts();
     parts.machine.refresh_hz = Some(60);
     let mut stage = world.start_with(parts);
@@ -206,7 +209,7 @@ fn a_state_file_from_before_it_shows_none_and_general_shows_it_without_a_change(
     press(&mut stage, SET_UP);
     let rate = |stage: &Stage| stage.harness.state().settings.settings().recording.frame_rate;
     assert_eq!(rate(&stage), 144, "his value stays");
-    assert!(shows(&stage, "Recommended: 60.") && shows(&stage, "Recommended: 25\u{a0}Mbps."));
+    assert!(shows(&stage, "Recommended: 60.") && shows(&stage, "Recommended: HEVC."));
     press(&mut stage, "Use recommended");
     assert_eq!(rate(&stage), 60);
     assert!(!shows(&stage, "Use recommended"));
@@ -257,17 +260,18 @@ fn every_step_fits_the_smallest_window() {
 fn a_preset_sets_the_picture_and_its_rate_in_one_press() {
     let mut stage = first_start("setup-preset");
     press(&mut stage, SET_UP);
-    stage.harness.get_by_role_and_label(Role::RadioButton, "720p, 30 FPS, 5\u{a0}Mbps").click();
+    stage.harness.get_by_role_and_label(Role::RadioButton, "720p, 60 FPS, 8\u{a0}Mbps").click();
     stage.settle();
     let recording = &stage.harness.state().settings.settings().recording;
-    let rate = RateControl::Bitrate(Bitrate::from_mbps(5));
+    let rate = RateControl::Preset(RatePreset::Balanced);
     assert_eq!(
         (recording.resolution, recording.frame_rate, recording.rate_control),
-        (OutputResolution::Height(720), 30, rate)
+        (OutputResolution::Height(720), 60, rate)
     );
     assert_eq!(recording.codec, VideoCodec::Hevc, "the codec is the user's own matter");
     press(&mut stage, "Use recommended");
-    assert_eq!(stage.harness.state().settings.settings().recording.frame_rate, 60);
+    let resolution = stage.harness.state().settings.settings().recording.resolution;
+    assert_eq!(resolution, OutputResolution::Native);
 }
 
 #[test]
@@ -383,14 +387,14 @@ fn every_step_in_german_in_both_palettes() {
 /// Regression: the values were worked out for the size a monitor is taken to have before one is known.
 #[test]
 fn the_values_follow_the_real_monitor_also_when_the_test_ends_on_the_welcome() {
-    let mut stage = first_start_on("setup-1080", card([None; 3], Some(VideoCodec::Av1)), |_| ());
+    let mut stage = first_start_on("setup-2160", card([None; 3], Some(VideoCodec::Av1)), |_| ());
     let window = stage.harness.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default();
-    window.monitor_size = Some(vec2(1920.0, 1080.0));
+    window.monitor_size = Some(vec2(3840.0, 2160.0));
     stage.world.recorder.set_gpus(card(ALL_WORK, None));
     let codec = |app: &crate::app::App| app.settings.settings().recording.codec;
     stage.until("the values", move |app| codec(app) == VideoCodec::Hevc);
-    let rate = stage.harness.state().settings.settings().recording.rate_control;
-    assert_eq!(rate, RateControl::Bitrate(Bitrate::from_mbps(15)));
+    let resolution = stage.harness.state().settings.settings().recording.resolution;
+    assert_eq!(resolution, OutputResolution::Height(1440));
 }
 
 /// Regression: a value the user chose while the test ran was taken for untouched where it is the default.
@@ -399,14 +403,15 @@ fn what_the_user_chose_while_the_test_ran_stays() {
     let testing = card([None; 3], Some(VideoCodec::Av1));
     let mut stage = first_start_on("setup-chosen", testing, |_| ());
     press(&mut stage, SET_UP);
-    for rate in ["60", "144"] {
-        stage.harness.get_by_role_and_label(Role::RadioButton, rate).click();
+    for storage in ["RAM", "SSD"] {
+        stage.harness.get_by_role_and_label(Role::RadioButton, storage).click();
         stage.settle();
     }
     stage.world.recorder.set_gpus(card(ALL_WORK, None));
     let codec = |app: &crate::app::App| app.settings.settings().recording.codec;
     stage.until("the values", move |app| codec(app) == VideoCodec::Hevc);
-    assert_eq!(stage.harness.state().settings.settings().recording.frame_rate, 144);
+    let storage = stage.harness.state().settings.settings().recording.buffer_storage;
+    assert_eq!(storage, BufferStorage::Ssd);
 }
 
 /// Regression: the end of a setup opened again applied a change that waited for the user's Apply,
@@ -474,14 +479,17 @@ fn a_setup_closed_in_the_middle_begins_again_and_keeps_what_was_chosen() {
     let world = stage.into_world();
     let mut parts = world.parts();
     let recording = &mut parts.settings.settings.recording;
-    assert_eq!((recording.codec, recording.frame_rate), (VideoCodec::Hevc, 60), "saved so far");
-    recording.frame_rate = Settings::default().recording.frame_rate;
+    let taken = (recording.codec, recording.buffer_storage);
+    assert_eq!(taken, (VideoCodec::Hevc, BufferStorage::Memory), "saved so far");
+    (recording.codec, recording.buffer_storage) = (VideoCodec::Av1, BufferStorage::Ssd);
+    assert_eq!(*recording, Settings::default().recording, "back at every default");
     parts.ui_state.value.setup_seen = false;
     let mut again = world.start_with(parts);
     again.until("the recorder's GPUs", |app| app.settings.gpus().is_some());
     again.settle();
     assert!(shows(&again, SET_UP), "it begins again");
-    assert_eq!(again.harness.state().settings.settings().recording.frame_rate, 144);
+    let recording = again.harness.state().settings.settings().recording;
+    assert_eq!(recording, Settings::default().recording, "the defaults, and chosen");
 }
 
 #[test]

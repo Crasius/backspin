@@ -196,6 +196,8 @@ mod tests {
     #[test]
     fn gop_is_one_second_of_frames_rounded() {
         let mut c = config();
+        assert_eq!(c.gop_length(), 60);
+        c.frame_rate = FrameRate::fps(144);
         assert_eq!(c.gop_length(), 144);
         c.frame_rate = FrameRate::new(60_000, 1001);
         assert_eq!(c.gop_length(), 60);
@@ -211,7 +213,7 @@ mod tests {
         };
         let c = of(&settings);
         let balanced =
-            RatePreset::Balanced.bitrate(VideoCodec::Av1, FrameSize::new(1920, 1080), 144);
+            RatePreset::Balanced.bitrate(VideoCodec::Av1, FrameSize::new(1920, 1080), 60);
         assert_eq!(c.rate_plan(), RatePlan::Cbr { bits_per_second: balanced.as_bps() });
         assert_eq!((c.format, c.backend), (InputFormat::Nv12, EncoderBackend::Amf));
         settings.full_chroma = true;
@@ -235,7 +237,7 @@ mod tests {
                 plan @ RatePlan::ConstantQuality { .. } => panic!("{plan:?}"),
             }
         };
-        assert_eq!(bps(2560, 1440, 120), 60_000_000, "Balanced's reference");
+        assert_eq!(bps(2560, 1440, 60), 20_000_000, "Balanced's reference");
         assert!(bps(1920, 1080, 120) < bps(2560, 1440, 120));
         assert!(bps(2560, 1440, 60) < bps(2560, 1440, 120));
         assert!(bps(3840, 2160, 144) > bps(2560, 1440, 144));

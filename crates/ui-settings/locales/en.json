@@ -49,7 +49,7 @@
     "resolution": "Resolution",
     "resolution_hint": "Or scale to 720p, 1080p, 1440p or 2160p.",
     "quality": "Quality",
-    "quality_also": "balanced near lossless preset bitrate constant quality level",
+    "quality_also": "small balanced high preset bitrate constant quality level",
     "bitrate_also": "mbps quality level size per hour gb",
     "full_chroma": "4:4:4 colour",
     "full_chroma_hint": "Sharper coloured text. Plays in Backspin and in few other players.",

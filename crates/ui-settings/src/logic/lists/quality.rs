@@ -1,4 +1,4 @@
-//! The Quality row: the two presets of `bsp_model::settings::RatePreset`, a bitrate of the user's
+//! The Quality row: the presets of `bsp_model::settings::RatePreset`, a bitrate of the user's
 //! own and constant quality, and what an hour of play takes with them.
 //!
 //! - **One stored value.** A pick writes the rate control alone: a preset as itself, "Custom
@@ -32,9 +32,10 @@ pub enum Quality {
 }
 
 /// The row's entries in their order.
-pub const QUALITIES: [Quality; 4] = [
+pub const QUALITIES: [Quality; 5] = [
+    Quality::Preset(RatePreset::Small),
     Quality::Preset(RatePreset::Balanced),
-    Quality::Preset(RatePreset::NearLossless),
+    Quality::Preset(RatePreset::High),
     Quality::Bitrate,
     Quality::Level,
 ];
@@ -156,10 +157,11 @@ mod tests {
         let hour = Hour::of(&settings, Some(EncoderBackend::Nvenc), QHD);
         assert_eq!(hour, Hour::About(27));
         assert_eq!(hour.sentence(), "About 27 GB per hour.");
-        // Balanced is 60 Mbit/s on the reference picture.
+        // Balanced is 20 Mbit/s on the reference picture at 60 fps.
+        settings.recording.frame_rate = 60;
         settings.recording.rate_control = RateControl::Preset(RatePreset::Balanced);
         let hour = Hour::of(&settings, None, QHD);
-        assert_eq!(hour.sentence(), "About 27 GB per hour.", "the rows above name the picture");
+        assert_eq!(hour.sentence(), "About 9 GB per hour.", "the rows above name the picture");
         let amf = Hour::of(&quality(&settings, 20), Some(EncoderBackend::Amf), QHD);
         assert_eq!(amf, Hour::FollowsPicture);
     }

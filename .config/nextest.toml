@@ -26,8 +26,8 @@ slow-timeout = { period = "1s", terminate-after = 1800 }
 filter = 'package(=bsp-cloud) & test(/^transfer::download::/)'
 slow-timeout = { period = "1s", terminate-after = 60 }
 
-# The GitHub workflow (NEXTEST_PROFILE). No guard suspends its runner, whose slowest test takes six
-# seconds, so a test that hangs ends after two minutes there.
+# The GitHub workflow (NEXTEST_PROFILE). No guard suspends its runner, so a test that hangs ends after
+# two minutes there.
 [profile.ci]
 slow-timeout = { period = "1s", terminate-after = 120 }
 
@@ -35,6 +35,12 @@ slow-timeout = { period = "1s", terminate-after = 120 }
 [[profile.ci.overrides]]
 filter = 'package(=backspin-tool) & binary(=first_minutes)'
 slow-timeout = { period = "1s", terminate-after = 900 }
+
+# It ends a program at every step of a move, a start for each: 20 s on a PC, over two minutes there
+# [measured on 31 December 2026].
+[[profile.ci.overrides]]
+filter = 'package(=bsp-storage) & test(=carry::crash_tests::a_program_that_ends_at_any_point_loses_no_clip_and_sends_little_twice)'
+slow-timeout = { period = "1s", terminate-after = 600 }
 
 # Give the race on one sidecar an early start so other tests can run during its
 # disk operations. The setup test runs the actual installer.

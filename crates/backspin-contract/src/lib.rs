@@ -74,6 +74,8 @@ use serde::de::DeserializeOwned;
 /// [`Film`](layer::Film), an icon, or something a place takes ([`Place::takes`](place::Place::takes))
 /// raises it: a Backspin from before refuses a package with a word it does not know as a whole, and
 /// only by this number it can say that a newer Backspin is needed.
+/// The packages of the games without code are checked in and name it too: a test of `bsp-games` writes
+/// them anew with `BACKSPIN_WRITE=1`.
 pub const CONTRACT: u32 = 8;
 
 /// The oldest generation this one still reads. What a later one only added to it is unknown to its

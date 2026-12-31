@@ -108,7 +108,10 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Test
         if: steps.scope.outputs.run && matrix.job == 'tests'
-        run: sh scripts/rust-check.sh ${{ steps.scope.outputs.scope }} --only tests
+        run: |
+          # One of them builds and packs an add-on of every kind.
+          rustup target add wasm32-wasip1
+          sh scripts/rust-check.sh ${{ steps.scope.outputs.scope }} --only tests
 
   required:
     if: always()

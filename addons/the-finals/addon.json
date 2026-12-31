@@ -2,7 +2,7 @@
   "id": "the-finals",
   "name": "THE FINALS",
   "version": "1.0.0",
-  "contract": 7,
+  "contract": 8,
   "description": "Auto clips of your multi-kills.",
   "author": "Northbyte",
   "has_code": false,

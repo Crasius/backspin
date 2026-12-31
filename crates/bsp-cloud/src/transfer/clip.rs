@@ -20,6 +20,13 @@
 //! without one and opens slower. A copy without a proof goes up without its sidecar: another PC would
 //! take the clip into its library as one that is safe there.
 //!
+//! **An upload that goes on** may have sent a file beside the video and never heard so: it was stopped, or the
+//! program ended, before the answer was in the journal. Under a name that was given once what lies there is
+//! this upload's (`crate::target`), so what the journal does not name goes away before the file is sent
+//! (`UploadingClip::clears_the_unheard`). A bucket that keeps versions would keep it behind the new one, and
+//! an input track that was removed meanwhile would stay for good. An answer that is lost within one try is
+//! asked for there (`super::small`, Under the video's name).
+//!
 //! What goes beside the video belongs to this clip and to the video that went up (`super::small`, Whose they
 //! are). When the user cut the clip meanwhile, or gave its name to another one, nothing goes beside it: the
 //! clip starts over, and the video without a sidecar is no clip to anybody.
@@ -40,7 +47,7 @@ use super::{Transfer, TransferError};
 use crate::beside::{INPUT, PICTURE, SIDECAR};
 use crate::journal::{self, Journal};
 use crate::source::{LAYOUT_EXTENSION, fetch_layout, layout_from, layout_to_store};
-use crate::target::{Problem, TargetError};
+use crate::target::{ErrorClass, Problem, Recorded, TargetError, there};
 use crate::verify::{FileStamp, Verdict};
 use crate::{CloudCopy, Objects, TargetId};
 
@@ -90,6 +97,7 @@ impl UploadingClip<'_, '_> {
 
     /// The same under one name; [`Problem::Taken`] when somebody else took it for one of the files.
     fn once(&self, clip: &ClipUpload<'_>) -> Result<CloudCopy, TransferError> {
+        let before = Journal::load(clip.journal).map(|journal| journal.object);
         let uploaded = self.0.upload_file(&FileUpload {
             clip: clip.clip,
             target: clip.target,
@@ -118,6 +126,9 @@ impl UploadingClip<'_, '_> {
             copy.objects.beside = journal.objects;
         }
         self.keeps_what_is_there(&mut copy)?;
+        if before.as_ref() == Some(&copy.object) {
+            self.clears_the_unheard(&copy)?;
+        }
         let ended = self.beside(clip, &mut copy);
         if let Err(TransferError::Target(error)) = &ended
             && error.is(Problem::Taken)
@@ -137,6 +148,35 @@ impl UploadingClip<'_, '_> {
             })?;
             if held.is_none() {
                 copy.drops(extension);
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes what an earlier try of this upload sent beside the video of `copy` and never heard of (module
+    /// doc, An upload that goes on): that very object, under a name this upload alone has. One the target does
+    /// not let go stays, and the upload goes on.
+    fn clears_the_unheard(&self, copy: &CloudCopy) -> Result<(), TransferError> {
+        if self.target.names_objects() || !self.target.is_once(&copy.object) {
+            return Ok(());
+        }
+        for extension in [LAYOUT_EXTENSION, PICTURE, INPUT, SIDECAR] {
+            let object = copy.sibling(extension).filter(|_| copy.stored(extension).is_none());
+            let Some(object) = object else { continue };
+            let look = || there(self.target, &object);
+            let stat = match self.attempt_on_lane(&mut self.backoff(), text!("call.ask"), look) {
+                // A key that may not list the bucket is told nothing of what is not there.
+                Err(TransferError::Target(error)) if error.is(Problem::KeysRefused) => None,
+                stat => stat?,
+            };
+            let Some(stat) = stat else { continue };
+            let own = Recorded { object, stat };
+            let delete = || self.target.retire(&own);
+            match self.attempt_on_lane(&mut self.backoff(), text!("call.delete"), delete) {
+                Err(TransferError::Target(error)) if error.class() != ErrorClass::Later => {
+                    tracing::warn!("What an earlier try sent stays as {}: {error}", own.object);
+                }
+                gone => gone?,
             }
         }
         Ok(())

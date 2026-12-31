@@ -204,7 +204,7 @@ fn one_piece(len: u64, over: Option<Over>) -> ObjectPlan {
 /// Sends `data` as the one piece of `session`.
 fn send_whole(target: &ShareTarget, session: &Session, data: &[u8]) -> PieceDone {
     let (len, mut body) = (data.len() as u64, data);
-    let piece = Piece { number: 1, len, md5: None, crc64nvme: None, body: &mut body };
+    let piece = Piece { number: 1, len, md5: None, crc64nvme: None, body: &mut body, cut: None };
     target.send(session, piece).unwrap()
 }
 
@@ -464,8 +464,14 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
     let session = target.begin(&plan, None).unwrap();
     let data = bytes(1000);
     let mut body = data.as_slice();
-    let piece =
-        Piece { number: 1, len: 1000, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len: 1000,
+        md5: Some(Md5::of(&data)),
+        crc64nvme: None,
+        body: &mut body,
+        cut: None,
+    };
     target.send(&session, piece).unwrap();
     assert!(!folder.join("cs2").join("clip.mp4").exists(), "never the final name");
     let listed = target.unfinished(None).unwrap();
@@ -476,7 +482,8 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
 
     let mut damaged = data.as_slice();
     let wrong = Some(Crc64Nvme::of(b"other bytes"));
-    let piece = Piece { number: 2, len: 1000, md5: None, crc64nvme: wrong, body: &mut damaged };
+    let piece =
+        Piece { number: 2, len: 1000, md5: None, crc64nvme: wrong, body: &mut damaged, cut: None };
     assert_eq!(target.send(&session, piece).unwrap_err().problem, Problem::Damaged);
 
     target.abort(listed).unwrap();
@@ -648,8 +655,14 @@ fn a_hang_up_stops_a_write_in_flight() {
     let session = target.begin(&plan, None).unwrap();
     let data = vec![1_u8; 2 * files::STEP];
     let mut body = HangsUp { bytes: data.as_slice(), target: &target };
-    let piece =
-        Piece { number: 1, len, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len,
+        md5: Some(Md5::of(&data)),
+        crc64nvme: None,
+        body: &mut body,
+        cut: None,
+    };
     assert_eq!(target.send(&session, piece).unwrap_err().problem, Problem::Stopped);
 }
 
@@ -693,8 +706,14 @@ fn a_copy_and_its_proof_use_up_the_users_limits() {
     let data = bytes(usize::try_from(LEN).unwrap());
     let mut body = data.as_slice();
     let len = LEN.into();
-    let piece =
-        Piece { number: 1, len, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len,
+        md5: Some(Md5::of(&data)),
+        crc64nvme: None,
+        body: &mut body,
+        cut: None,
+    };
     let sent = target.send(&session, piece).unwrap();
     let remote = target.finish(&session, &[sent], None).unwrap();
     // The next byte goes, the one after it waits for its turn.
@@ -730,7 +749,8 @@ fn a_look_takes_no_file_for_the_one_that_was_written() {
             .zip(data.chunks(8192))
             .map(|(number, own)| {
                 let (mut body, len) = (own, own.len() as u64);
-                let piece = Piece { number, len, md5: None, crc64nvme: None, body: &mut body };
+                let piece =
+                    Piece { number, len, md5: None, crc64nvme: None, body: &mut body, cut: None };
                 target.send(&session, piece).unwrap()
             })
             .collect();

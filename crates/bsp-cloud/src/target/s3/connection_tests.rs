@@ -14,6 +14,7 @@ use super::*;
 use crate::http::connection::{Dial, Trust};
 use crate::http::{Timeouts, agent_over};
 use crate::limit::Limits;
+use crate::target::Cut;
 use crate::transfer::test_support::bytes;
 use crate::verify::Md5;
 
@@ -134,8 +135,14 @@ fn an_upload_in_parts_begins_sends_and_ends_over_one_connection() {
     let session = target.begin(&plan, None).unwrap();
     let parts = [1_u32, 2].map(|number| {
         let mut body = &clip[..10];
-        let piece =
-            Piece { number, len: 10, md5: Some(Md5::of(body)), crc64nvme: None, body: &mut body };
+        let piece = Piece {
+            number,
+            len: 10,
+            md5: Some(Md5::of(body)),
+            crc64nvme: None,
+            body: &mut body,
+            cut: None,
+        };
         target.send(&session, piece).unwrap()
     });
     let remote = target.finish(&session, &parts, None).unwrap();
@@ -159,7 +166,8 @@ fn a_body_goes_up_whole_over_tls_and_the_connection_serves_on() {
         let len = u64::try_from(clip.len()).unwrap();
         let mut body = clip.as_slice();
         let md5 = Md5::of(&clip);
-        let piece = Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body };
+        let piece =
+            Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body, cut: None };
         assert_eq!(target.send(&session, piece).unwrap().etag, format!("\"{md5}\""));
         assert_eq!(*store.object("clips/b.mp4").unwrap(), clip);
     }
@@ -241,9 +249,14 @@ fn every_answer_that_holds_the_bytes_from_the_asked_place_on_is_read() {
 struct Gathered {
     room: Vec<u8>,
     all: Vec<u8>,
+    cut: Option<Cut>,
 }
 
 impl Sink for Gathered {
+    fn cut(&self) -> Option<&Cut> {
+        self.cut.as_ref()
+    }
+
     fn room(&mut self) -> &mut [u8] {
         self.room.resize(700, 0);
         &mut self.room
@@ -291,6 +304,22 @@ fn a_range_handed_on_as_it_comes_holds_only_the_bytes_that_were_asked_for() {
         assert_eq!(ended.map_err(|error| error.problem), ends, "{name}");
         assert!(came == clip[100..100 + count], "{name}: {} bytes", came.len());
     }
+}
+
+/// Another connection brought the range: the call ends in the middle, and the next one is whole.
+#[test]
+fn a_range_that_is_over_ends_in_the_middle() {
+    let (store, lines, clip, remote) = store_with_a_clip();
+    let target = job(&store, &lines);
+    let range = ByteRange { start: 0, len: u64::try_from(clip.len()).unwrap() };
+    let over = Cut::default();
+    over.end();
+    let mut into = Gathered { cut: Some(over), ..Gathered::default() };
+    target.fetch(&remote, range, &mut into).unwrap_err();
+    assert!(into.all.len() < clip.len() && clip.starts_with(&into.all));
+    let mut into = Gathered { cut: Some(Cut::default()), ..Gathered::default() };
+    assert_eq!(target.fetch(&remote, range, &mut into), Ok(range.len));
+    assert_eq!(into.all.len(), clip.len());
 }
 
 /// A service or a proxy that answers a range with other bytes would put them into the clip.

@@ -172,7 +172,7 @@ fn put(place: &Place, target: &S3Target, name: &str, bytes: &[u8]) -> Recorded {
     let session = place.held("a stranger begins", target.begin(&plan, None));
     let mut body = bytes;
     let md5 = Some(Md5::of(bytes));
-    let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+    let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body, cut: None };
     let sent = place.held("a stranger", target.send(&session, piece));
     let made = place.held("a stranger ends", target.finish(&session, &[sent], None));
     let stat = place.held("a stranger is there", target.stat(&made));

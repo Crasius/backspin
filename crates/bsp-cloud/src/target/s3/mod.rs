@@ -80,8 +80,9 @@ use bsp_model::units::ByteSize;
 
 use self::wire::{Answer, Call, Payload, Wire};
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished, names,
+    ByteRange, Cut, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    names,
 };
 use crate::http::Lines;
 use crate::limit::Limits;
@@ -243,14 +244,14 @@ impl S3Target {
         piece: Piece<'_>,
         (checksum, condition): (bool, Option<Condition<'_>>),
     ) -> Result<Put, TargetError> {
-        let Piece { len, md5, crc64nvme, body, .. } = piece;
+        let Piece { len, md5, crc64nvme, body, cut, .. } = piece;
         let md5 = md5.map(Md5::to_base64);
         let crc = crc64nvme.filter(|_| checksum).map(crc64_to_base64);
         let sums = [("content-md5", md5.as_deref()), (CHECKSUM_HEADER, crc.as_deref())];
         let sums = sums.iter().filter_map(|(name, sum)| sum.map(|sum| (*name, sum)));
         let headers: Vec<_> = sums.chain(condition).collect();
         let credentials = Some(self.wire.credentials());
-        let payload = Payload::Stream(body, len);
+        let payload = Payload::Stream(body, len, cut);
         let answer = if let Some((upload_id, number)) = part {
             let action = self.bucket.upload_part(credentials, object, number, upload_id);
             self.call(text!("call.part"), action, &headers, payload)?
@@ -314,7 +315,7 @@ impl S3Target {
         if len == 0 {
             return Ok(0);
         }
-        let answer = match self.range_of(remote, ByteRange { len, ..range }) {
+        let answer = match self.range_of(remote, ByteRange { len, ..range }, None) {
             Ok(answer) => answer,
             // A range that starts at or past the object's end: nothing to read.
             Err(error) if error.is(Problem::PastEnd) => return Ok(0),
@@ -325,8 +326,13 @@ impl S3Target {
         answer.read_range(text!("call.read"), range.start, into)
     }
 
-    /// The answer to a request for `range`, which is not empty.
-    fn range_of(&self, remote: &RemoteRef, range: ByteRange) -> Result<Answer, TargetError> {
+    /// The answer to a request for `range`, which is not empty; `cut` ends the call.
+    fn range_of(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        cut: Option<&Cut>,
+    ) -> Result<Answer, TargetError> {
         const WHAT: Text = text!("call.read");
         let last = range.start.saturating_add(range.len).saturating_sub(1);
         let bytes = format!("bytes={}-{last}", range.start);
@@ -335,7 +341,8 @@ impl S3Target {
             headers.push(("if-match", etag.as_str()));
         }
         let action = self.bucket.get_object(Some(self.wire.credentials()), &remote.object);
-        let answer = self.call(WHAT, action, &headers, Payload::None)?;
+        let answer =
+            self.call(WHAT, action, &headers, cut.map_or(Payload::None, Payload::Until))?;
         // Module doc, A replaced object.
         if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
             && bare_etag(stored) != bare_etag(found)
@@ -562,7 +569,8 @@ impl Target for S3Target {
         if range.len == 0 {
             return Ok(0);
         }
-        self.range_of(remote, range)?.fetch_range(text!("call.read"), range, into)
+        let answer = self.range_of(remote, range, into.cut())?;
+        answer.fetch_range(text!("call.read"), range, into)
     }
 
     fn open<'a>(
@@ -570,7 +578,7 @@ impl Target for S3Target {
         remote: &'a RemoteRef,
         range: ByteRange,
     ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
-        Ok(Box::new(self.range_of(remote, range)?.opened(text!("call.read"), range)?))
+        Ok(Box::new(self.range_of(remote, range, None)?.opened(text!("call.read"), range)?))
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {

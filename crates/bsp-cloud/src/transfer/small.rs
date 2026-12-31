@@ -241,8 +241,9 @@ impl Small<'_, '_> {
             }
             let mut body =
                 Watched::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
-            let sent =
-                self.target.send(session, Piece { number, len, md5, crc64nvme, body: &mut body });
+            let sent = self
+                .target
+                .send(session, Piece { number, len, md5, crc64nvme, body: &mut body, cut: None });
             if sent.is_err() {
                 self.progress.take_back(body.passed());
             }

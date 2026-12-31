@@ -53,7 +53,7 @@ fn a_file_goes_in_the_place_of_the_one_that_is_meant() {
         let session = target.begin(&plan, None).unwrap();
         let mut body = bytes;
         let (len, md5) = (bytes.len() as u64, Some(Md5::of(bytes)));
-        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body, cut: None };
         let sent = target.send(&session, piece)?;
         let stat = RemoteStat { size: plan.size, etag: sent.etag, ..RemoteStat::default() };
         Ok::<_, TargetError>(Recorded { object: plan.name, stat })

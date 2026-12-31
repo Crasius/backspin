@@ -73,6 +73,7 @@
 //! the very file ([`share`]).
 
 mod blocks;
+mod cut;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
 pub mod names;
@@ -94,6 +95,7 @@ use bsp_model::units::ByteSize;
 use bsp_store::library::HeldFile;
 
 pub use self::blocks::failure_of;
+pub use self::cut::Cut;
 pub use self::names::{Whose, whose};
 use self::word::Word;
 use crate::verify::{Md5, bare_etag};
@@ -409,6 +411,8 @@ pub struct Piece<'a> {
     /// The CRC64NVME of this piece, for a session that sends checksums.
     pub crc64nvme: Option<u64>,
     pub body: &'a mut (dyn Read + Send),
+    /// Ends the call alone, for a piece that goes over two connections.
+    pub cut: Option<&'a Cut>,
 }
 
 /// A piece the target took, as the journal keeps it.
@@ -504,6 +508,10 @@ pub trait Sink {
     fn room(&mut self) -> &mut [u8];
     /// `count` bytes came into it. A failure ends the call.
     fn came(&mut self, count: usize) -> io::Result<()>;
+    /// What ends the call alone, for a range that comes over two connections.
+    fn cut(&self) -> Option<&Cut> {
+        None
+    }
 }
 
 /// `len` bytes from `start`.

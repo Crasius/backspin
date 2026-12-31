@@ -39,7 +39,8 @@ pub fn write(
     };
     let session = target.begin(&plan, None)?;
     let mut body = text.as_bytes();
-    let piece = Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body };
+    let piece =
+        Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body, cut: None };
     let sent = target.send(&session, piece)?;
     let made = target.finish(&session, &[sent], None)?;
     let (etag, version) = (made.etag.unwrap_or_default(), made.version);

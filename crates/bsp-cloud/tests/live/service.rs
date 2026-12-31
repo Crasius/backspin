@@ -36,7 +36,7 @@ fn put(live: &Live, target: &S3Target, object: &str, bytes: &[u8]) -> Recorded {
     };
     let session = live.hold("begin", target.begin(&plan, None));
     let (md5, mut body) = (Some(Md5::of(bytes)), bytes);
-    let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+    let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body, cut: None };
     let sent = live.hold("PutObject", target.send(&session, piece));
     let made = live.hold("finish", target.finish(&session, &[sent], None));
     let (etag, version) = (made.etag.unwrap_or_default(), made.version);

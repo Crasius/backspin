@@ -458,7 +458,7 @@ fn net_b2_9_many_versions_go_with_one_call_and_nothing_else_does() {
         };
         let session = live.hold("begin", s3.begin(&plan, None));
         let (md5, mut body) = (Some(Md5::of(&bytes)), bytes.as_slice());
-        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body, cut: None };
         let sent = live.hold("PutObject", s3.send(&session, piece));
         let made = live.hold("finish", s3.finish(&session, &[sent], None));
         let stat = live.hold("HeadObject", s3.stat(&made));

@@ -299,7 +299,7 @@ fn replace(target: &S3Target, object: &str, path: &Path) {
     };
     let session = target.begin(&plan, None).expect(sound);
     let (md5, mut body) = (Some(Md5::of(&bytes)), bytes.as_slice());
-    let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+    let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body, cut: None };
     target.send(&session, piece).expect("the test server takes the file");
 }
 

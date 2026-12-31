@@ -7,13 +7,14 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use bsp_i18n::text;
 use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::super::TransferError;
 use super::super::summing::Sum;
+use super::twice::{Going, Took, Way};
 use crate::journal::{self, Journal};
 use crate::target::PieceDone;
 use crate::verify::Md5;
@@ -40,6 +41,8 @@ struct Kept<'r> {
     is_behind: bool,
     /// The part that began to go last.
     sending: u32,
+    /// The parts on their way.
+    going: Going,
     sums: BTreeMap<u32, Sum>,
     failure: Option<TransferError>,
 }
@@ -58,6 +61,7 @@ impl<'r> Book<'r> {
             written: now,
             is_behind: false,
             sending: 0,
+            going: Going::default(),
             sums: BTreeMap::new(),
             failure: None,
         };
@@ -74,6 +78,7 @@ impl<'r> Book<'r> {
     /// Records a part that finished `now`, and writes the journal when it is due (module doc).
     pub(super) fn record(&self, done: PieceDone, now: Timestamp) {
         let mut kept = self.kept();
+        kept.going.is_there(done.number);
         journal::place(kept.parts, done.clone());
         kept.journal.record(done);
         kept.is_behind = true;
@@ -118,6 +123,18 @@ impl<'r> Book<'r> {
     pub(super) fn sends(&self, number: u32) {
         self.kept().sending = number;
         self.changed.notify_all();
+    }
+
+    /// [`Going::goes`] of a part.
+    pub(super) fn goes(&self, part: (u32, u64), since: Option<Timestamp>, way: &Arc<Way>) {
+        self.kept().going.goes(part, since, way);
+    }
+
+    /// [`Going::slowest`] of the parts, once all are on their way.
+    pub(super) fn slowest(&self, now: Timestamp, took: Took) -> Option<(u32, Arc<Way>)> {
+        let mut kept = self.kept();
+        let is_last = kept.failure.is_none() && kept.sending == u32::MAX;
+        if is_last { kept.going.slowest(now, took) } else { None }
     }
 
     /// Waits until the sends come near part `number`; `false` when the upload ended.

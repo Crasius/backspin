@@ -49,6 +49,8 @@ pub const CONNECTIONS: usize = 16;
 struct State {
     cap: usize,
     taken: usize,
+    /// Takers that wait.
+    waiting: usize,
     /// Takers that said `first` and wait.
     first_waiting: usize,
 }
@@ -62,9 +64,9 @@ pub struct Lanes {
     /// Notified under the lock when a lane comes free, when the last taker that said `first` is
     /// served, and by [`Lanes::wake`].
     freed: Condvar,
-    /// Notified when a taker that said `first` was counted.
+    /// Notified when a taker was counted.
     #[cfg(test)]
-    first_counted: Condvar,
+    counted: Condvar,
     enter: Option<Enter>,
 }
 
@@ -85,10 +87,10 @@ impl Lanes {
     /// `cap` lanes, at least one.
     pub fn new(cap: usize) -> Self {
         Self {
-            state: Mutex::new(State { cap: cap.max(1), taken: 0, first_waiting: 0 }),
+            state: Mutex::new(State { cap: cap.max(1), taken: 0, waiting: 0, first_waiting: 0 }),
             freed: Condvar::new(),
             #[cfg(test)]
-            first_counted: Condvar::new(),
+            counted: Condvar::new(),
             enter: None,
         }
     }
@@ -131,9 +133,10 @@ impl Lanes {
     /// Waits for a free lane and takes it; `None` when `wait` says stop (module doc).
     pub fn take(&self, wait: &dyn Wait, first: bool) -> Option<Lane<'_>> {
         let mut state = self.state();
+        state.waiting += 1;
         state.first_waiting += usize::from(first);
         #[cfg(test)]
-        self.first_counted.notify_all();
+        self.counted.notify_all();
         let taken = loop {
             if wait.stopped() {
                 break false;
@@ -146,6 +149,7 @@ impl Lanes {
             // change; the counts are whole.
             state = self.freed.wait(state).unwrap_or_else(PoisonError::into_inner);
         };
+        state.waiting -= 1;
         state.first_waiting -= usize::from(first);
         if first && state.taken < state.cap {
             // The takers that stood back for this one may go.
@@ -162,12 +166,34 @@ impl Lanes {
         let _held = self.state();
         self.freed.notify_all();
     }
+
+    /// Waits until a lane is free, and takes none.
+    #[cfg(test)]
+    pub fn await_free(&self) {
+        let state = self.state.lock().unwrap();
+        drop(self.freed.wait_while(state, |state| state.taken >= state.cap).unwrap());
+    }
+
+    /// Waits until somebody waits for a lane.
+    #[cfg(test)]
+    pub fn await_wanted(&self) {
+        let state = self.state.lock().unwrap();
+        drop(self.counted.wait_while(state, |state| state.waiting == 0).unwrap());
+    }
 }
 
 /// One taken lane; dropping it frees the lane.
 #[derive(Debug)]
 pub struct Lane<'a> {
     lanes: &'a Lanes,
+}
+
+impl Lane<'_> {
+    /// Whether somebody waits for a lane, or there are to be fewer ([`Lanes::set_cap`]).
+    pub fn is_wanted(&self) -> bool {
+        let state = self.lanes.state();
+        state.waiting > 0 || state.taken > state.cap
+    }
 }
 
 impl Drop for Lane<'_> {
@@ -203,9 +229,8 @@ mod tests {
         let automatic = [taker("automatic", false), taker("automatic", false)];
         let by_hand = taker("by hand", true);
         // The user's taker is counted before the lane comes free, so no other can pass it.
-        let counted = lanes
-            .first_counted
-            .wait_while(lanes.state.lock().unwrap(), |state| state.first_waiting == 0);
+        let counted =
+            lanes.counted.wait_while(lanes.state.lock().unwrap(), |state| state.first_waiting == 0);
         drop(counted.unwrap());
         drop(held);
         assert_eq!(got.recv().unwrap(), "by hand");
@@ -238,8 +263,10 @@ mod tests {
     fn fewer_lanes_let_the_taken_ones_end_and_more_let_a_waiting_taker_go() {
         let (lanes, stop) = (Arc::new(Lanes::new(2)), StopSignal::new());
         let both = [lanes.take(&stop, false).unwrap(), lanes.take(&stop, false).unwrap()];
+        assert!(!both[0].is_wanted());
         lanes.set_cap(1);
         assert_eq!((lanes.cap(), lanes.taken()), (1, 2));
+        assert!(both[0].is_wanted(), "one of them is too many");
         let waiter = {
             let lanes = Arc::clone(&lanes);
             std::thread::spawn(move || lanes.take(&StopSignal::new(), false).is_some())

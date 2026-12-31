@@ -294,7 +294,7 @@ impl SignedTarget {
     /// The `size` bytes of the small file at `address`.
     pub(super) fn fetch(&self, address: &ReadAddress, size: u64) -> Result<Vec<u8>, TargetError> {
         const WHAT: Text = text!("storage.call.read");
-        let answer = self.store(WHAT, Request::get(&address.url), SendBody::none());
+        let answer = self.store(WHAT, Request::get(&address.url), (SendBody::none(), None));
         let (answer, _line) = answer.map_err(|(_status, error)| error)?;
         let mut bytes = vec![0; usize::try_from(size).unwrap_or(0)];
         let read = read_into(WHAT, answer.into_body(), &mut bytes)?;
@@ -471,7 +471,7 @@ impl Target for SignedTarget {
         if let Some(md5) = piece.md5 {
             request = request.header("content-md5", md5.to_base64());
         }
-        let sent = self.store(WHAT, request, SendBody::from_reader(piece.body));
+        let sent = self.store(WHAT, request, (SendBody::from_reader(piece.body), piece.cut));
         let (mut answer, _line) = sent.map_err(|(status, error)| {
             if matches!(status, 401 | 403)
                 && let Some(open) = &mut *lock(&self.open)
@@ -576,12 +576,13 @@ impl Target for SignedTarget {
         if len == 0 {
             return Ok(0);
         }
-        let read = self.range_of(remote, ByteRange { len, ..range }).and_then(|(answer, _line)| {
-            let (head, body) = answer.into_parts();
-            let into = into.get_mut(..usize::try_from(len).unwrap_or(usize::MAX));
-            let into = into.unwrap_or_default();
-            read_range(READ, (head.status, &head.headers), body, (range.start, into))
-        });
+        let read =
+            self.range_of(remote, ByteRange { len, ..range }, None).and_then(|(answer, _line)| {
+                let (head, body) = answer.into_parts();
+                let into = into.get_mut(..usize::try_from(len).unwrap_or(usize::MAX));
+                let into = into.unwrap_or_default();
+                read_range(READ, (head.status, &head.headers), body, (range.start, into))
+            });
         self.told_of(read)
     }
 
@@ -594,7 +595,7 @@ impl Target for SignedTarget {
         if range.len == 0 {
             return Ok(0);
         }
-        let fetched = self.range_of(remote, range).and_then(|(answer, _line)| {
+        let fetched = self.range_of(remote, range, into.cut()).and_then(|(answer, _line)| {
             let (head, body) = answer.into_parts();
             fetch_range(READ, (head.status, &head.headers), body, (range, into))
         });
@@ -606,7 +607,7 @@ impl Target for SignedTarget {
         remote: &'a RemoteRef,
         range: ByteRange,
     ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
-        let opened = self.range_of(remote, range).and_then(|(answer, line)| {
+        let opened = self.range_of(remote, range, None).and_then(|(answer, line)| {
             let (head, body) = answer.into_parts();
             let bytes = Ranged::new(READ, (head.status, &head.headers), (body, range))?;
             Ok(Opened { bytes, _line: line })

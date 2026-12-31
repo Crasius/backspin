@@ -1,15 +1,16 @@
 //! The file a video becomes on its way back ([`Partial`]), and the map of what it holds.
 //!
-//! It has its whole length from the start and is filled range by range in any order; NTFS is told
-//! that it is sparse, so a range far behind the others makes it write no zeros before it. On an SSD
+//! It has its whole length from the start and is filled piece by piece in any order; NTFS is told
+//! that it is sparse, so a piece far behind the others makes it write no zeros before it. On an SSD
 //! the bytes go past the system's cache, so the files a game reads stay there.
 //!
 //! # The map
 //! A download with a map (`super::Bringing::map`) keeps a small file: which object the bytes are of,
-//! how it is cut, where the partial file lies, and each range that is there with its checksum. It
-//! names a range only after the file was flushed to the disk, every [`EVERY`] ranges and at the end,
-//! so a crash loses the ranges since then and never leaves one that is named and not there. What it
-//! names is read again before it counts ([`Partial::look_again`]).
+//! how it is cut, where the partial file lies, and each piece that is there with its checksum. It
+//! names a piece only after the file was flushed to the disk, every [`KEPT`] bytes and at the end,
+//! so a crash loses the pieces since then and never leaves one that is named and not there. What it
+//! names is read again before it counts ([`Partial::look_again`]). It holds 10,000 pieces at most
+//! ([`PartPlan`]).
 //!
 //! A map that is not of this object, that is older than [`MAX_AGE`] or that is damaged goes with its
 //! file, and the download begins anew.
@@ -41,8 +42,8 @@ use crate::transfer::{PartPlan, TransferError};
 use crate::verify::bare_etag;
 
 const VERSION: u32 = 1;
-/// Ranges after which the map is written (our own): 128 MiB of a large clip.
-const EVERY: usize = 8;
+/// Bytes after which the map is written (our own); after half of a smaller clip.
+const KEPT: u64 = 128 << 20;
 
 /// The map (module doc).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,13 +53,16 @@ struct Map {
     etag: String,
     size: u64,
     crc64nvme: Option<u64>,
-    /// The length of every range but the last.
+    /// The length of every piece but the last.
     cut: u64,
     /// The partial file.
     file: PathBuf,
     began: WallTime,
-    /// The ranges that are there, each with its CRC64NVME.
+    /// The pieces that are there, each with its CRC64NVME. Earlier builds had larger ones, which go on.
     ranges: BTreeMap<u32, u64>,
+    /// So many from the first on are known to be there.
+    #[serde(skip)]
+    in_a_row: u32,
 }
 
 impl Map {
@@ -83,17 +87,17 @@ pub(super) struct Partial {
     dest: PathBuf,
     file: File,
     is_direct: bool,
-    ranges: PartPlan,
+    pieces: PartPlan,
     map: Mutex<Map>,
-    /// Where the map is kept, and how many ranges the one on the disk names.
+    /// Where the map is kept, and how many pieces the one on the disk names.
     kept: Option<(PathBuf, Mutex<usize>)>,
 }
 
 impl Partial {
-    /// The file of an earlier try, or a new one that is cut into `ranges`.
+    /// The file of an earlier try, or a new one that is cut into `pieces`.
     pub(super) fn open(
         bringing: Bringing<'_>,
-        ranges: PartPlan,
+        pieces: PartPlan,
         now: WallTime,
     ) -> Result<Self, TransferError> {
         let Bringing { copy, dest, map, .. } = bringing;
@@ -118,12 +122,13 @@ impl Partial {
             etag: bare_etag(&copy.etag),
             size: copy.size.as_bytes(),
             crc64nvme: copy.crc64nvme,
-            cut: ranges.part_size().as_bytes(),
+            cut: pieces.part_size().as_bytes(),
             file: path,
             began: now,
             ranges: BTreeMap::new(),
+            in_a_row: 0,
         };
-        let partial = Self::on(own, (dest, ranges), map, true)
+        let partial = Self::on(own, (dest, pieces), map, true)
             .map_err(TransferError::file(text!("file.create")))?;
         if let Err(error) = partial.keep(true) {
             partial.ended(false);
@@ -135,18 +140,18 @@ impl Partial {
     /// The file `own` names, when it is what is brought now.
     fn again(own: &Map, bringing: Bringing<'_>, now: WallTime) -> Option<Self> {
         let Bringing { copy, dest, map, .. } = bringing;
-        let ranges = PartPlan::with_part_size(copy.size, own.cut)?;
+        let pieces = PartPlan::with_part_size(copy.size, own.cut)?;
         if !own.is_of(copy, now) || own.file.parent() != dest.parent() {
             return None;
         }
-        let partial = Self::on(own.clone(), (dest, ranges), map, false).ok()?;
+        let partial = Self::on(own.clone(), (dest, pieces), map, false).ok()?;
         let has_its_length = partial.file.metadata().is_ok_and(|now| now.len() == partial.room());
         has_its_length.then_some(partial)
     }
 
     fn on(
         own: Map,
-        (dest, ranges): (&Path, PartPlan),
+        (dest, pieces): (&Path, PartPlan),
         map: Option<&Path>,
         is_new: bool,
     ) -> io::Result<Self> {
@@ -164,7 +169,7 @@ impl Partial {
         let count = own.ranges.len();
         let kept = map.map(|map| (map.to_owned(), Mutex::new(count)));
         let map = Mutex::new(own);
-        let partial = Self { path, dest: dest.to_owned(), file, is_direct, ranges, map, kept };
+        let partial = Self { path, dest: dest.to_owned(), file, is_direct, pieces, map, kept };
         if is_new {
             // A drive that knows no such files writes the zeros.
             if let Err(error) = set_sparse(&partial.file, true) {
@@ -180,7 +185,7 @@ impl Partial {
 
     /// The length of the file on its way: whole pages where it is written past the cache.
     fn room(&self) -> u64 {
-        let size = self.ranges.size().as_bytes();
+        let size = self.pieces.size().as_bytes();
         let page = u64::try_from(PAGE).unwrap_or(1);
         if self.is_direct { size.next_multiple_of(page) } else { size }
     }
@@ -189,34 +194,38 @@ impl Partial {
         self.map.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) const fn ranges(&self) -> PartPlan {
-        self.ranges
+    pub(super) const fn pieces(&self) -> PartPlan {
+        self.pieces
     }
 
-    /// The ranges that are not there.
+    /// The pieces that are not there.
     pub(super) fn missing(&self) -> Vec<u32> {
         let map = self.map();
-        (1..=self.ranges.count()).filter(|number| !map.ranges.contains_key(number)).collect()
+        (1..=self.pieces.count()).filter(|number| !map.ranges.contains_key(number)).collect()
     }
 
-    /// Bytes of the ranges that are there.
+    /// Bytes of the pieces that are there.
     pub(super) fn bytes(&self) -> u64 {
         self.sums().map(|(_, len)| len).sum()
     }
 
-    /// The checksum and the length of each range that is there, in order.
+    /// The checksum and the length of each piece that is there, in order.
     pub(super) fn sums(&self) -> impl Iterator<Item = (Option<u64>, u64)> + use<> {
-        let (there, ranges) = (self.map().ranges.clone(), self.ranges);
+        let (there, pieces) = (self.map().ranges.clone(), self.pieces);
         there
             .into_iter()
-            .map(move |(number, crc)| (Some(crc), ranges.part(number).map_or(0, |range| range.len)))
+            .map(move |(number, crc)| (Some(crc), pieces.part(number).map_or(0, |piece| piece.len)))
     }
 
     /// Whether every byte before `end` is there.
     pub(super) fn has_all_before(&self, end: u64) -> bool {
-        let last = end.div_ceil(self.ranges.part_size().as_bytes()).max(1);
+        let last = end.div_ceil(self.pieces.part_size().as_bytes()).max(1);
         let last = u32::try_from(last).unwrap_or(u32::MAX);
-        self.map().ranges.range(..=last).count() == usize::try_from(last).unwrap_or(usize::MAX)
+        let mut map = self.map();
+        while map.in_a_row < last && map.ranges.contains_key(&(map.in_a_row + 1)) {
+            map.in_a_row += 1;
+        }
+        map.in_a_row >= last
     }
 
     /// The file as something to read, beside what is written.
@@ -224,7 +233,7 @@ impl Partial {
         Source::beside(&self.path, self.is_direct)
     }
 
-    /// Reads the ranges that are there and forgets those that are not what came (module doc); how
+    /// Reads the pieces that are there and forgets those that are not what came (module doc); how
     /// many. Not every one was read when it `is_over` before.
     pub(super) fn look_again(
         &self,
@@ -236,12 +245,14 @@ impl Partial {
         }
         let source = self.source().map_err(TransferError::file(text!("file.read")))?;
         let summing =
-            Summing { source: &source, plan: self.ranges, is_md5: false, is_crc: true, is_over };
+            Summing { source: &source, plan: self.pieces, is_md5: false, is_crc: true, is_over };
         let numbers: Vec<u32> = named.keys().copied().collect();
         let mut lost = 0;
         summing.run(&numbers, &|_| true, &mut |number, Sum { crc64nvme, .. }| {
             if crc64nvme.as_ref() != named.get(&number) {
-                self.map().ranges.remove(&number);
+                let mut map = self.map();
+                map.ranges.remove(&number);
+                map.in_a_row = 0;
                 lost += 1;
             }
         })?;
@@ -262,7 +273,7 @@ impl Partial {
         Ok(())
     }
 
-    /// Range `number` is there, with this checksum.
+    /// Piece `number` is there, with this checksum.
     pub(super) fn record(&self, number: u32, crc64nvme: u64) -> io::Result<()> {
         self.map().ranges.insert(number, crc64nvme);
         self.keep(false)
@@ -274,14 +285,17 @@ impl Partial {
         let mut named = if is_last {
             named.lock().unwrap_or_else(PoisonError::into_inner)
         } else {
-            // Another thread writes one; the next range asks again.
+            // Another thread writes one; the next piece asks again.
             let Ok(named) = named.try_lock() else { return Ok(()) };
             named
         };
-        let map = self.map().clone();
-        if !is_last && map.ranges.len() < *named + EVERY {
-            return Ok(());
-        }
+        let map = {
+            let map = self.map();
+            if !is_last && map.ranges.len() < *named + self.kept_after() {
+                return Ok(());
+            }
+            map.clone()
+        };
         #[cfg(any(test, feature = "test-support"))]
         let is_scratch = bsp_model::scratch::is_declared();
         #[cfg(not(any(test, feature = "test-support")))]
@@ -294,6 +308,13 @@ impl Partial {
         Ok(())
     }
 
+    /// The pieces that are fetched before the map is written again ([`KEPT`]).
+    fn kept_after(&self) -> usize {
+        let pieces = u64::from(self.pieces.count());
+        let kept = (KEPT / self.pieces.part_size().as_bytes()).min(pieces.div_ceil(2)).max(1);
+        usize::try_from(kept).unwrap_or(usize::MAX)
+    }
+
     /// The whole file takes its place, with the time the copy records as far as its drive keeps it. Which
     /// file it is, and that time.
     pub(super) fn place(
@@ -304,9 +325,9 @@ impl Partial {
         let modified = UNIX_EPOCH + Duration::from_millis(millis);
         let modified = self
             .file
-            .set_len(self.ranges.size().as_bytes())
+            .set_len(self.pieces.size().as_bytes())
             .and_then(|()| {
-                // Every range is there, so it is a file like any other.
+                // Every piece is there, so it is a file like any other.
                 if let Err(error) = set_sparse(&self.file, false) {
                     tracing::debug!("The file of a download stays marked as sparse: {error}");
                 }

@@ -1,48 +1,99 @@
-//! What the threads of one download share ([`Board`]): the ranges nobody fetches yet, how much came,
-//! and the first failure. Which ranges are there is the file's own to know (`super::partial`).
+//! What the threads of one download share ([`Board`]): the runs of pieces nobody fetches yet, who fetches
+//! which, how much came, and the first failure. Which pieces are there is the file's own to know
+//! (`super::partial`).
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use bsp_i18n::text;
+use bsp_model::time::{Clock, Timestamp};
 
 use super::partial::Partial;
+use super::share::{Left, Pace, Run, Speed};
 use crate::pace::Progress;
 use crate::pages::Pages;
-use crate::target::ByteRange;
-use crate::transfer::TransferError;
+use crate::target::{ByteRange, Cut};
 use crate::transfer::file::Source;
+use crate::transfer::{PartPlan, TransferError};
 
-/// Bytes after which the caller hears how far it is, besides every range that is done (our own).
+/// Bytes after which the caller hears how far it is, besides every piece that is done (our own).
 const TOLD: u64 = 4 << 20;
 
 /// The board of a download (module doc).
 pub(super) struct Board<'p> {
     partial: &'p Partial,
     progress: &'p Progress,
+    clock: &'p dyn Clock,
     state: Mutex<State>,
-    /// Notified when a range is done, when a thread of the ranges ends, and by the first failure.
+    /// Notified when a piece is done, when a thread that fetches ends, and by the first failure.
     done: Condvar,
     /// The same, and when more came.
     moved: Condvar,
 }
 
 struct State {
-    missing: VecDeque<u32>,
-    /// What came so far, the ranges of an earlier try with it.
+    missing: VecDeque<Run>,
+    /// What each thread fetches, by its number.
+    works: Vec<Work>,
+    /// What came so far, the pieces of an earlier try with it.
     came: u64,
     /// Threads that fetch.
     working: usize,
     failure: Option<TransferError>,
 }
 
+/// What a thread fetches.
+#[derive(Default)]
+struct Work {
+    run: Run,
+    /// Bytes of its piece `run.next` that came.
+    within: u64,
+    /// When it asked for what comes now; none before it asked for anything.
+    asked: Option<Timestamp>,
+    /// When the first bytes of that came, and how many did.
+    first: Option<Timestamp>,
+    came: u64,
+    /// Ends its call.
+    cut: Arc<Cut>,
+}
+
+impl Work {
+    fn of(run: Run) -> Self {
+        Self { run, ..Self::default() }
+    }
+
+    /// What it did since it asked; none before.
+    fn pace(&self, now: Timestamp) -> Option<Pace> {
+        let asked = self.asked?;
+        let waited = self.first.map(|first| first.since(asked));
+        Some(Pace { span: now.since(asked), waited, came: self.came })
+    }
+
+    /// What is left of its run of the `pieces`; none when it is over.
+    fn left(&self, pieces: PartPlan) -> Option<Left> {
+        let piece = pieces.part(self.run.next).filter(|_| !self.run.is_over())?;
+        let now = piece.len.saturating_sub(self.within);
+        Some(Left { now, behind: self.run.end - self.run.next - 1 })
+    }
+}
+
 impl<'p> Board<'p> {
-    pub(super) fn new(partial: &'p Partial, progress: &'p Progress) -> Self {
-        let missing = partial.missing().into();
-        let state = State { missing, came: partial.bytes(), working: 0, failure: None };
+    /// The board for what `partial` lacks, in runs that fill `lanes`: none longer than `most` bytes.
+    pub(super) fn new(
+        partial: &'p Partial,
+        (progress, clock): (&'p Progress, &'p dyn Clock),
+        (lanes, most): (usize, u64),
+    ) -> Self {
+        let missing = partial.missing();
+        let most = most / partial.pieces().part_size().as_bytes();
+        let most = u32::try_from(most).unwrap_or(u32::MAX).max(1);
+        let each = u32::try_from(missing.len().div_ceil(lanes)).unwrap_or(u32::MAX);
+        let missing: VecDeque<Run> = Run::cut(&missing, each.clamp(1, most)).into();
+        let works = (0..lanes.min(missing.len())).map(|_| Work::default()).collect();
+        let state = State { missing, works, came: partial.bytes(), working: 0, failure: None };
         let (done, moved) = (Condvar::new(), Condvar::new());
-        Self { partial, progress, state: Mutex::new(state), done, moved }
+        Self { partial, progress, clock, state: Mutex::new(state), done, moved }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -55,42 +106,11 @@ impl<'p> Board<'p> {
         self.moved.notify_all();
     }
 
-    /// How many ranges nobody fetches yet.
-    pub(super) fn missing(&self) -> usize {
-        self.state().missing.len()
-    }
-
-    /// One more thread is about to fetch; it ends with what this gives.
-    pub(super) fn works(&self) -> Works<'_, 'p> {
-        self.state().working += 1;
-        Works(self)
-    }
-
-    /// The next range to fetch; `None` when there is none or the download ended.
-    pub(super) fn next(&self) -> Option<(u32, ByteRange)> {
+    /// One for each thread that is to fetch.
+    pub(super) fn workers(&self) -> Vec<Worker<'_, 'p>> {
         let mut state = self.state();
-        if state.failure.is_some() {
-            return None;
-        }
-        let number = state.missing.pop_front()?;
-        self.partial.ranges().part(number).map(|range| (number, range))
-    }
-
-    /// `bytes` more came.
-    pub(super) fn came(&self, bytes: u64) {
-        self.progress.add(bytes);
-        let mut state = self.state();
-        let before = state.came;
-        state.came += bytes;
-        if state.came / TOLD != before / TOLD {
-            self.moved.notify_all();
-        }
-    }
-
-    /// `bytes` of a try that failed do not count.
-    pub(super) fn took_back(&self, bytes: u64) {
-        self.progress.take_back(bytes);
-        self.state().came -= bytes;
+        state.working = state.works.len();
+        (0..state.working).map(|number| Worker { board: self, number }).collect()
     }
 
     /// The first `len` bytes of `pages` go to `at` of the file.
@@ -98,17 +118,7 @@ impl<'p> Board<'p> {
         self.partial.write(pages, len, at)
     }
 
-    /// Range `number` is in the file, with this checksum.
-    pub(super) fn record(&self, number: u32, crc64nvme: u64) {
-        if let Err(error) = self.partial.record(number, crc64nvme) {
-            return self.fail(TransferError::file(text!("file.write_journal"))(error));
-        }
-        // Under the lock, so nobody between its look and its sleep misses it.
-        let _held = self.state();
-        self.tell();
-    }
-
-    /// The file, to read it again beside the ranges.
+    /// The file, to read it again beside what is fetched.
     pub(super) fn source(&self) -> Result<Source, TransferError> {
         self.partial.source().map_err(TransferError::file(text!("file.read")))
     }
@@ -160,12 +170,159 @@ impl<'p> Board<'p> {
     }
 }
 
-/// A thread that fetches ([`Board::works`]).
-pub(super) struct Works<'a, 'p>(&'a Board<'p>);
+/// A thread that fetches ([`Board::workers`]), until this is dropped.
+pub(super) struct Worker<'a, 'p> {
+    board: &'a Board<'p>,
+    number: usize,
+}
 
-impl Drop for Works<'_, '_> {
-    fn drop(&mut self) {
-        self.0.state().working -= 1;
-        self.0.tell();
+impl<'p> Worker<'_, 'p> {
+    pub(super) const fn board(&self) -> &Board<'p> {
+        self.board
+    }
+
+    /// Runs `with` on what this thread fetches.
+    fn work<T>(&self, with: impl FnOnce(&mut Work) -> T) -> Option<T> {
+        self.board.state().works.get_mut(self.number).map(with)
+    }
+
+    /// Takes the next run nobody fetches; `false` when there is none or the download ended.
+    pub(super) fn takes_next(&self) -> bool {
+        let mut state = self.board.state();
+        if state.failure.is_some() {
+            return false;
+        }
+        let run = state.missing.pop_front();
+        let Some((run, own)) = run.zip(state.works.get_mut(self.number)) else { return false };
+        *own = Work::of(run);
+        true
+    }
+
+    /// Takes a part of the run that would be done last, once every run is taken (`super::share`); `false`
+    /// when that does not help.
+    pub(super) fn helps(&self) -> bool {
+        let (now, pieces) = (self.board.clock.now(), self.board.partial.pieces());
+        let mut state = self.board.state();
+        if state.failure.is_some() || !state.missing.is_empty() {
+            return false;
+        }
+        let own = state.works.get(self.number).and_then(|own| own.pace(now));
+        let Some(speed) = own.and_then(|own| Speed::of(own, pieces.part_size().as_bytes())) else {
+            return false;
+        };
+        let each = state.works.iter().enumerate().filter_map(|(number, other)| {
+            let (alone, count) = speed.takes(other.pace(now)?, other.left(pieces)?)?;
+            Some((alone, number, count))
+        });
+        let Some((_, slowest, count)) = each.max() else { return false };
+        let Some(other) = state.works.get_mut(slowest) else { return false };
+        let mut run = other.run;
+        run.next = run.end.saturating_sub(count).max(run.next);
+        other.run.end = run.next;
+        // What came of the piece it is in the middle of does not count any more.
+        let (lost, cut) = if other.run.is_over() {
+            (std::mem::take(&mut other.within), Some(Arc::clone(&other.cut)))
+        } else {
+            (0, None)
+        };
+        if let Some(own) = state.works.get_mut(self.number) {
+            *own = Work::of(run);
+        }
+        state.came -= lost;
+        drop(state);
+        self.board.progress.take_back(lost);
+        if let Some(cut) = cut {
+            cut.end();
+        }
+        tracing::debug!("{count} pieces of a download go over a faster connection.");
+        true
+    }
+
+    /// The piece it fetches now; none when its run is over, or the download is.
+    pub(super) fn piece(&self) -> Option<ByteRange> {
+        self.goes_on().and_then(|(run, _)| self.board.partial.pieces().part(run.next))
+    }
+
+    /// What is left of its run; none when it is over, or the download is.
+    pub(super) fn rest(&self) -> Option<ByteRange> {
+        let (run, within) = self.goes_on()?;
+        let pieces = self.board.partial.pieces();
+        let (next, last) = (pieces.part(run.next)?, pieces.part(run.end - 1)?);
+        let (start, end) = (next.start + within, last.start + last.len);
+        Some(ByteRange { start, len: end - start })
+    }
+
+    /// Its run and the bytes of the piece in it that came.
+    fn goes_on(&self) -> Option<(Run, u64)> {
+        let state = self.board.state();
+        let own = state.works.get(self.number).filter(|own| !own.run.is_over())?;
+        state.failure.is_none().then_some((own.run, own.within))
+    }
+
+    /// It asks the target now, with what ends the call.
+    pub(super) fn asks(&self) -> Arc<Cut> {
+        let now = self.board.clock.now();
+        let asks = |own: &mut Work| {
+            (own.asked, own.first, own.came) = (Some(now), None, 0);
+            Arc::clone(&own.cut)
+        };
+        self.work(asks).unwrap_or_default()
+    }
+
+    /// `bytes` more of its piece came; `false` when that is not its any more.
+    pub(super) fn came(&self, bytes: u64) -> bool {
+        let mut state = self.board.state();
+        let Some(own) = state.works.get_mut(self.number).filter(|own| !own.run.is_over()) else {
+            drop(state);
+            self.board.progress.went(bytes);
+            return false;
+        };
+        if own.first.is_none() && own.asked.is_some() {
+            own.first = Some(self.board.clock.now());
+        }
+        own.came += bytes;
+        own.within += bytes;
+        let before = state.came;
+        state.came += bytes;
+        if state.came / TOLD != before / TOLD {
+            self.board.moved.notify_all();
+        }
+        drop(state);
+        self.board.progress.add(bytes);
+        true
+    }
+
+    /// Its piece is in the file, with this checksum; the next one of its run.
+    pub(super) fn records(&self, crc64nvme: u64) -> Option<ByteRange> {
+        let lands = |own: &mut Work| {
+            let number = own.run.next;
+            let is_own = !own.run.is_over();
+            if is_own {
+                (own.run.next, own.within) = (number + 1, 0);
+            }
+            is_own.then_some(number)
+        };
+        // Another connection brings it for none.
+        let number = self.work(lands).flatten()?;
+        if let Err(error) = self.board.partial.record(number, crc64nvme) {
+            self.board.fail(TransferError::file(text!("file.write_journal"))(error));
+            return None;
+        }
+        // Under the lock, so nobody between its look and its sleep misses it.
+        let state = self.board.state();
+        self.board.tell();
+        drop(state);
+        self.piece()
     }
 }
+
+impl Drop for Worker<'_, '_> {
+    fn drop(&mut self) {
+        self.board.state().working -= 1;
+        self.board.tell();
+    }
+}
+
+#[cfg(test)]
+#[path = "board_tests.rs"]
+mod tests;

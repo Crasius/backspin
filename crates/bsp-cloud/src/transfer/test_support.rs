@@ -30,7 +30,7 @@ pub(crate) struct Bench {
     pub clock: ManualClock,
     pub wait: ClockWait,
     pub progress: Progress,
-    lanes: Arc<Lanes>,
+    pub lanes: Arc<Lanes>,
 }
 
 impl Bench {

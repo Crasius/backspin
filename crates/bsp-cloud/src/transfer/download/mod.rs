@@ -1,11 +1,13 @@
 //! Bringing a clip's video back to this PC (`docs/architecture.md`, Cloud, The library's view:
 //! the user's "bring back to this PC").
 //!
-//! # In ranges, side by side
-//! [`Transfer::download`] reads the copy's object in ranges, as many at once as there are lanes
-//! (`super::lanes`), each with the copy's `ETag`, so a replaced object is an error and never a mix
-//! of two files. The ranges are cut so that a clip fills every lane (`cut`); the bytes of each go
-//! from the line to their place in the file as they come, through one buffer.
+//! # Side by side
+//! The file is cut into pieces of a mebibyte (`PIECE`). [`Transfer::download`] reads the copy's object
+//! over as many connections at once as there are lanes (`super::lanes`), each a run of pieces in one call
+//! and with the copy's `ETag`, so a replaced object is an error and never a mix of two files. The runs are
+//! cut so that a clip fills every lane; a connection that is done takes the end of a run that is far
+//! behind (`share`). The bytes go from the line to their place in the file as they come, through one
+//! buffer. After a failure a run goes on where it was.
 //!
 //! # The file on the way
 //! It lies beside the target path (`partial`) and takes its place only once it is whole and proven,
@@ -13,16 +15,16 @@
 //! still sees the video the copy is of (`CloudCopy::matches_video`) and does not upload it again.
 //!
 //! With a map ([`Bringing::map`]) a download that ended goes on where it was, after a crash of
-//! the PC too: the map names a range once its bytes are on the disk, and what it names is read
+//! the PC too: the map names a piece once its bytes are on the disk, and what it names is read
 //! again and held against the checksum it came with before the rest is fetched.
 //!
 //! # Proof
-//! - **A copy with a CRC64NVME** is proven by it: each range is summed as it comes, and the whole
+//! - **A copy with a CRC64NVME** is proven by it: each piece is summed as it comes, and the whole
 //!   object's follows from them. Then the file is read again and held against the same sums: who asked
 //!   for the video may let go of the copy, so what counts is what the disk holds, not what came.
 //! - **Any other** by its size and its `ETag`, which follows from the MD5s of the parts it went up in
 //!   ([`PartPlan::of_object`]). They are made from the file, eight parts at once, on a thread that
-//!   follows the ranges (`bsp-download-sums`).
+//!   follows the pieces (`bsp-download-sums`).
 //!
 //! A copy that is not verified has an `ETag` of another kind; its download is checked by size
 //! only and reported as [`Downloaded::proven`] `false`.
@@ -31,37 +33,40 @@
 //! progress for the app.
 //!
 //! # Memory
-//! One buffer of `ROOM` and one connection's for each range on its way, and the sums' (`super::sums`).
+//! One buffer of `ROOM` and one connection's for each run on its way, and the sums' (`super::sums`).
 
 mod board;
 mod partial;
+mod share;
 
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use bsp_i18n::text;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use bsp_store::library::FileIdentity;
 
-use self::board::Board;
+use self::board::{Board, Worker};
 use self::partial::Partial;
 pub use self::partial::{forget_download, forget_expired_downloads};
 use super::summing::{Sum, Summing};
-use super::{Backoff, Lanes, PartPlan, Transfer, TransferError, spawn};
+use super::{Backoff, PartPlan, Transfer, TransferError, spawn};
 use crate::CloudCopy;
+use crate::pace::stopped_error;
 use crate::pages::Pages;
 use crate::source::HeldParts;
-use crate::target::{ByteRange, ErrorClass, Problem, RemoteRef, Sink, Target, TargetError};
+use crate::target::{ByteRange, Cut, ErrorClass, Problem, RemoteRef, Sink, Target, TargetError};
 use crate::verify::{
     Crc64Nvme, Md5, Mismatch, bare_etag, crc64_of_parts, expected_etag, is_of_parts,
 };
 
 /// Bytes that go to the disk at once (our own): a quarter of it cost a third more CPU beside the line.
 pub(super) const ROOM: usize = 1 << 20;
-/// The least a range is cut to (our own): below, the round trip of a request costs more than a lane
-/// brings.
-const LEAST: u64 = 1 << 20;
+/// What a file is cut into (our own): the least a connection is asked for, because the round trip of a
+/// request costs more below. Larger for a file that would have more than 10,000 ([`PartPlan`]).
+const PIECE: u64 = 1 << 20;
 
 /// A finished download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,14 +103,6 @@ impl<'a> std::ops::Deref for Downloading<'_, 'a> {
     }
 }
 
-/// How a file of `size` is fetched on `lanes`: in ranges of a mebibyte's multiple, none longer than
-/// `most` and none shorter than [`LEAST`], so that a clip fills every lane.
-fn cut(size: ByteSize, lanes: &Lanes, most: u64) -> PartPlan {
-    let least = LEAST.min(most);
-    let each = size.as_bytes().div_ceil(u64::try_from(lanes.cap()).unwrap_or(1));
-    PartPlan::cut(size, each.next_multiple_of(least).clamp(least, most))
-}
-
 impl Downloading<'_, '_> {
     /// Downloads a video (module doc). On any failure `dest` is as it was; what came stays only
     /// for a download with a map that may go on. `told` hears how far it is.
@@ -115,8 +112,8 @@ impl Downloading<'_, '_> {
         told: &dyn Fn(u64, u64),
     ) -> Result<Downloaded, TransferError> {
         let copy = bringing.copy;
-        let ranges = cut(copy.size, &self.lanes, self.part_size.as_bytes());
-        let partial = Partial::open(bringing, ranges, self.pace.clock.wall_now())?;
+        let pieces = PartPlan::cut(copy.size, PIECE.min(self.part_size.as_bytes()));
+        let partial = Partial::open(bringing, pieces, self.pace.clock.wall_now())?;
         let fetched = self.fetch(bringing, &partial, told).and_then(|proven| {
             let (file, modified) = partial.place(copy)?;
             Ok(Downloaded { size: copy.size, proven, file, modified })
@@ -145,13 +142,13 @@ impl Downloading<'_, '_> {
         told(held, total);
         let parts = PartPlan::of_object(copy.size, self.part_size.as_bytes(), &copy.etag);
         let mut md5s = Vec::new();
-        let board = Board::new(partial, self.progress);
+        let runs = (self.lanes.cap(), self.part_size.as_bytes());
+        let board = Board::new(partial, (self.progress, self.pace.clock), runs);
         std::thread::scope(|scope| {
             let (board, md5s) = (&board, &mut md5s);
             let failed = &|error| board.fail(error);
             // Counted before the sums ask whether anybody still fetches.
-            let works: Vec<_> =
-                (0..self.lanes.cap().min(board.missing())).map(|_| board.works()).collect();
+            let workers = board.workers();
             if copy.crc64nvme.is_none() {
                 let sums = move || {
                     self.lanes.entered();
@@ -162,11 +159,10 @@ impl Downloading<'_, '_> {
                 };
                 spawn(scope, ("bsp-download-sums", sums), failed);
             }
-            for work in works {
+            for worker in workers {
                 let fetches = move || {
                     self.lanes.entered();
-                    self.fetch_ranges(board, bringing);
-                    drop(work);
+                    self.fetch_runs(&worker, bringing);
                 };
                 spawn(scope, ("bsp-download-part", fetches), failed);
             }
@@ -182,7 +178,7 @@ impl Downloading<'_, '_> {
         Ok(is_proven)
     }
 
-    /// Reads what `partial` has and forgets the ranges that are not what came; how many.
+    /// Reads what `partial` has and forgets the pieces that are not what came; how many.
     fn look_again(&self, partial: &Partial) -> Result<usize, TransferError> {
         let is_over = || self.pace.wait.stopped();
         let lost = partial.look_again(&is_over)?;
@@ -190,38 +186,48 @@ impl Downloading<'_, '_> {
         if is_over() { Err(TransferError::Stopped) } else { Ok(lost) }
     }
 
-    /// Fetches one range after another until none is left or the download ended.
-    fn fetch_ranges(&self, board: &Board<'_>, bringing: Bringing<'_>) {
-        let remote = RemoteRef::of_copy(bringing.copy);
-        let from = (self.target, &remote, bringing.held);
+    /// Fetches one run after another until none is left or the download ended, and then the ends of those
+    /// that are far behind (`share`), while nobody else waits for the lane.
+    fn fetch_runs(&self, worker: &Worker<'_, '_>, bringing: Bringing<'_>) {
         let mut pages = Pages::default();
-        while let Some((number, range)) = board.next() {
-            let Some(_lane) = self.lanes.take(self.pace.wait, self.first) else {
-                return board.fail(TransferError::Stopped);
+        while worker.takes_next() {
+            let Some(lane) = self.lanes.take(self.pace.wait, self.first) else {
+                return worker.board().fail(TransferError::Stopped);
             };
-            let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ u64::from(number);
-            let mut backoff = Backoff::new(seed);
-            let mut unwritten = None;
-            let fetched = self.attempt(&mut backoff, text!("call.read"), || {
-                let mut into = Writing::new(board, &mut pages, range);
-                let ended = into.fill(from, range).map(|()| into.crc.value());
-                if ended.is_err() {
-                    board.took_back(into.came);
+            loop {
+                if let Err(error) = self.fetch_run(worker, bringing, &mut pages) {
+                    return worker.board().fail(error);
                 }
-                unwritten = into.failed;
-                ended
-            });
-            match (fetched, unwritten) {
-                (Ok(crc), _) => board.record(number, crc),
-                (Err(_), Some(error)) => {
-                    return board.fail(TransferError::file(text!("file.write"))(error));
+                if lane.is_wanted() || !worker.helps() {
+                    break;
                 }
-                // The object ends before the copy does.
-                (Err(TransferError::Target(error)), _) if error.is(Problem::PastEnd) => {
-                    return board.fail(TransferError::WrongCopy(Mismatch::Size));
-                }
-                (Err(error), None) => return board.fail(error),
             }
+        }
+    }
+
+    /// Fetches the run of `worker` on the lane its caller holds.
+    fn fetch_run(
+        &self,
+        worker: &Worker<'_, '_>,
+        bringing: Bringing<'_>,
+        pages: &mut Pages,
+    ) -> Result<(), TransferError> {
+        let Some(piece) = worker.piece() else { return Ok(()) };
+        let remote = RemoteRef::of_copy(bringing.copy);
+        let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ piece.start;
+        let mut backoff = Backoff::new(seed);
+        let mut into = Writing::new(worker, pages, piece);
+        let fetched = self.attempt(&mut backoff, text!("call.read"), || {
+            into.fill(self.target, &remote, bringing.held)
+        });
+        match (fetched, into.failed) {
+            (Ok(()), _) => Ok(()),
+            (Err(_), Some(error)) => Err(TransferError::file(text!("file.write"))(error)),
+            // The object ends before the copy does.
+            (Err(TransferError::Target(error)), _) if error.is(Problem::PastEnd) => {
+                Err(TransferError::WrongCopy(Mismatch::Size))
+            }
+            (Err(error), None) => Err(error),
         }
     }
 }
@@ -278,80 +284,114 @@ fn proves(
     Ok(proven)
 }
 
-/// A range on its way into the file.
-struct Writing<'a, 'b> {
-    board: &'a Board<'b>,
+/// A run on its way into the file.
+struct Writing<'a, 'b, 'p> {
+    worker: &'a Worker<'b, 'p>,
     pages: &'a mut Pages,
+    /// The piece that comes now, and the sum of what came of it.
+    piece: ByteRange,
+    crc: Crc64Nvme,
     /// Where the first byte in `pages` goes, and how many are there.
     at: u64,
     held: usize,
-    end: u64,
-    crc: Crc64Nvme,
-    came: u64,
+    /// The end of what was asked for.
+    until: u64,
+    cut: Arc<Cut>,
     failed: Option<io::Error>,
 }
 
-impl<'a, 'b> Writing<'a, 'b> {
-    fn new(board: &'a Board<'b>, pages: &'a mut Pages, range: ByteRange) -> Self {
-        let (at, end) = (range.start, range.start + range.len);
-        Self { board, pages, at, held: 0, end, crc: Crc64Nvme::new(), came: 0, failed: None }
+impl<'a, 'b, 'p> Writing<'a, 'b, 'p> {
+    fn new(worker: &'a Worker<'b, 'p>, pages: &'a mut Pages, piece: ByteRange) -> Self {
+        let (at, until, cut) = (piece.start, piece.start, Arc::default());
+        Self { worker, pages, piece, crc: Crc64Nvme::new(), at, held: 0, until, cut, failed: None }
     }
 
-    /// Fetches the whole `range`; a target may hand on less at once than it was asked for.
-    /// What is `held` is not asked for.
+    /// Fetches what is left of the run, which another connection may shorten meanwhile. A target may hand
+    /// on less at once than it was asked for. What is `held` is not asked for.
     fn fill(
         &mut self,
-        (target, remote, held): (&dyn Target, &RemoteRef, Option<&HeldParts>),
-        range: ByteRange,
+        target: &dyn Target,
+        remote: &RemoteRef,
+        held: Option<&HeldParts>,
     ) -> Result<(), TargetError> {
-        while self.came < range.len {
-            let mut rest = range.from(self.came);
-            match held.map(|held| held.give(rest, self)) {
-                Some(Ok(_)) if self.failed.is_some() => {
+        // An empty file has one piece without a byte.
+        if self.piece.len == 0 {
+            return self.lands().map_err(|_noted| TargetError::stopped(text!("call.read")));
+        }
+        while let Some(mut rest) = self.worker.rest() {
+            self.until = rest.start + rest.len;
+            if let Some(held) = held {
+                let given = held.give(rest, self);
+                if self.failed.is_some() {
                     return Err(TargetError::stopped(text!("call.read")));
                 }
-                Some(Ok(_)) => continue,
+                let Err(missing) = given else { continue };
                 // Some may have come before the file did not read on.
-                Some(Err(missing)) => {
-                    rest = range.from(self.came);
-                    rest.len = missing.min(rest.len);
+                let Some(now) = self.worker.rest() else { break };
+                rest = ByteRange { len: missing.min(now.len), ..now };
+                self.until = rest.start + rest.len;
+            }
+            self.cut = self.worker.asks();
+            match target.fetch(remote, rest, self) {
+                Ok(0) => {
+                    let what = text!("copy.ends_early");
+                    return Err(TargetError::new(Problem::PastEnd, what));
                 }
-                None => {}
-            }
-            if target.fetch(remote, rest, self)? == 0 {
-                let what = text!("copy.ends_early");
-                return Err(TargetError::new(Problem::PastEnd, what));
-            }
+                // Its call ends in the middle when another connection has the rest.
+                Err(_) if self.failed.is_none() && self.worker.rest().is_none() => break,
+                fetched => fetched?,
+            };
+        }
+        Ok(())
+    }
+
+    /// Writes what is held, and goes on to the next piece of the run when this one is whole; an error
+    /// when what was asked for goes on and the run does not.
+    fn lands(&mut self) -> io::Result<()> {
+        if let Err(error) = self.worker.board().write(self.pages, self.held, self.at) {
+            let kind = error.kind();
+            self.failed = Some(error);
+            return Err(kind.into());
+        }
+        self.at += u64::try_from(std::mem::take(&mut self.held)).unwrap_or(0);
+        if self.at < self.piece.start + self.piece.len {
+            return Ok(());
+        }
+        let crc64nvme = std::mem::replace(&mut self.crc, Crc64Nvme::new()).value();
+        match self.worker.records(crc64nvme) {
+            Some(next) => self.piece = next,
+            None if self.at < self.until => return Err(stopped_error()),
+            None => {}
         }
         Ok(())
     }
 }
 
-impl Sink for Writing<'_, '_> {
+impl Sink for Writing<'_, '_, '_> {
     fn room(&mut self) -> &mut [u8] {
-        let left = usize::try_from(self.end - self.at).unwrap_or(usize::MAX).min(ROOM);
+        let left = self.piece.start + self.piece.len - self.at;
+        let left = usize::try_from(left).unwrap_or(usize::MAX).min(ROOM);
         self.pages.of(ROOM).get_mut(self.held..left).unwrap_or_default()
     }
 
+    fn cut(&self) -> Option<&Cut> {
+        Some(&self.cut)
+    }
+
     fn came(&mut self, count: usize) -> io::Result<()> {
+        let bytes = u64::try_from(count).unwrap_or(0);
+        // Another connection brings the piece, from its start on.
+        if !self.worker.came(bytes) {
+            return Err(stopped_error());
+        }
         let there = self.pages.first(self.held + count);
         self.crc.update(there.get(self.held..).unwrap_or_default());
         self.held += count;
-        let bytes = u64::try_from(count).unwrap_or(0);
-        self.came += bytes;
-        self.board.came(bytes);
-        let held = u64::try_from(self.held).unwrap_or(0);
-        if self.held < ROOM && self.at + held < self.end {
+        let at = self.at + u64::try_from(self.held).unwrap_or(0);
+        if self.held < ROOM && at < self.piece.start + self.piece.len {
             return Ok(());
         }
-        let written = self.board.write(self.pages, self.held, self.at);
-        self.at += held;
-        self.held = 0;
-        written.map_err(|error| {
-            let kind = error.kind();
-            self.failed = Some(error);
-            kind.into()
-        })
+        self.lands()
     }
 }
 

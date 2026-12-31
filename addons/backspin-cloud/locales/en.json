@@ -126,6 +126,7 @@
   },
   "badge": {
     "signed_out": "Waits: sign in",
+    "no_answer": "Waits: not available",
     "unread": "Waits: no answer yet",
     "no_plan": "Waits: no plan"
   },

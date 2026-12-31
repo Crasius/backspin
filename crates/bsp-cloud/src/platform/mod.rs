@@ -35,6 +35,7 @@ pub(crate) use files::{changed, move_to_free, set_sparse};
 pub(crate) use files::{room_of, written_on};
 pub(crate) use names::look_up;
 pub use net::LineCounters;
+pub(crate) use net::has_route;
 pub use net_cost::connection;
 pub(crate) use share::{connect_share, free_space, is_remote};
 pub use socket::hang_up;

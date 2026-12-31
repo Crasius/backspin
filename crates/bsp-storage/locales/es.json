@@ -123,7 +123,7 @@
   },
   "stream": {
     "no_copy": "Este clip no tiene una copia verificada {at}.",
-    "no_answer": "{place} no respondió: {error}.",
+    "no_answer": "{place} no está disponible en este momento: {error}.",
     "not_opened": "No se pudo abrir el clip: {error}."
   },
   "work": {
@@ -188,7 +188,7 @@
       "stays_no_delete": "la clave de este almacenamiento en la nube no tiene permiso para eliminar",
       "stays_refused": "el almacenamiento en la nube no la eliminó ({error})",
       "video_left": "El video ya no está en esta PC; el clip se reproduce desde el almacenamiento en la nube.",
-      "no_answer": "El almacenamiento en la nube no respondió: {error}.",
+      "no_answer": "El almacenamiento en la nube no está disponible en este momento: {error}.",
       "no_journal": "No se pudo crear la carpeta del diario de la subida: {error}.",
       "no_keys": "Faltan las claves de {name}. Escríbelas en los ajustes.",
       "not_returned": "Windows no devolvió las claves de {name}: {error}.",

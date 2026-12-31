@@ -126,6 +126,7 @@
   },
   "badge": {
     "signed_out": "Wartet: Anmeldung",
+    "no_answer": "Wartet: nicht erreichbar",
     "unread": "Wartet: noch keine Antwort",
     "no_plan": "Wartet: kein Plan"
   },

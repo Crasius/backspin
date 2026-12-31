@@ -126,6 +126,7 @@
   },
   "badge": {
     "signed_out": "En espera: inicia sesión",
+    "no_answer": "En espera: no disponible",
     "unread": "En espera: sin respuesta aún",
     "no_plan": "En espera: sin plan"
   },

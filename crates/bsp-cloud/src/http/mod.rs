@@ -59,7 +59,7 @@ mod lines;
 pub(crate) mod names;
 
 use std::io::{ErrorKind, Read};
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::time::Duration;
 
 use bsp_i18n::{Kept, kept, text};
@@ -421,6 +421,8 @@ fn broken_line(kind: ErrorKind) -> Kept {
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
+
     use super::*;
 
     /// Answers with fixed addresses, IPv6 and IPv4 mixed, as a dual-stack host's lookup can.

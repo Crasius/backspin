@@ -6,11 +6,10 @@
 //! [`Reached`] is the place for the threads that serve the app: they ask for each clip anew, so a
 //! folder the user just changed is the one that is played from.
 
-use std::net::ToSocketAddrs as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::storage as said;
-use bsp_cloud::http::Lines;
+use bsp_cloud::http::{Lines, Names};
 use bsp_cloud::limit::Limits;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{Addressing, CloudPlayback, S3Provider, S3Target as S3Settings};
@@ -261,11 +260,10 @@ impl Way {
         };
         Address::Named(Arc::new(move || {
             let uri = host.parse::<Uri>().ok();
-            let name = uri.as_ref().and_then(Uri::host).map(ToOwned::to_owned);
-            let port = uri.as_ref().and_then(Uri::port_u16).unwrap_or(443);
-            let found = name.and_then(|name| (name.as_str(), port).to_socket_addrs().ok()?.next());
+            let name = uri.as_ref().and_then(Uri::host);
+            let found = name.and_then(|name| Names::default().first(name));
             let unknown = || TargetError::new(Problem::Unreachable, text!("storage.no_address"));
-            found.map(|address| address.ip()).ok_or_else(unknown)
+            found.ok_or_else(unknown)
         }))
     }
 }

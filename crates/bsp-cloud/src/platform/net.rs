@@ -60,6 +60,20 @@ impl Destination {
     }
 }
 
+/// The interface that routes to `to` now.
+fn interface_to(to: &Destination) -> io::Result<u32> {
+    let mut index = 0_u32;
+    // SAFETY: `to` holds a whole SOCKADDR_IN or SOCKADDR_IN6 whose family says which, alive for the
+    // call; the call writes one u32 to the valid local `index`.
+    let routed = unsafe { GetBestInterfaceEx(to.as_ptr(), &raw mut index) };
+    if routed == 0 { Ok(index) } else { Err(io::Error::from_raw_os_error(routed.cast_signed())) }
+}
+
+/// Whether this PC has a way to `address`; whether anybody answers there is not asked.
+pub(crate) fn has_route(address: IpAddr) -> bool {
+    interface_to(&Destination::of(address)).is_ok()
+}
+
 /// The counters of the interface that routes to one address (module doc).
 pub struct LineCounters {
     to: Destination,
@@ -74,13 +88,7 @@ impl LineCounters {
 
     /// Reads the counters of the interface that routes to the address now, stamped `at`.
     pub fn sample(&mut self, at: Timestamp) -> io::Result<Sample> {
-        let mut index = 0_u32;
-        // SAFETY: `self.to` holds a whole SOCKADDR_IN or SOCKADDR_IN6 whose family says which,
-        // alive for the call; the call writes one u32 to the valid local `index`.
-        let routed = unsafe { GetBestInterfaceEx(self.to.as_ptr(), &raw mut index) };
-        if routed != 0 {
-            return Err(io::Error::from_raw_os_error(routed.cast_signed()));
-        }
+        let index = interface_to(&self.to)?;
         // The LUID wins over the index when it is set \[docs: `GetIfEntry2`\], and the row
         // still holds the one of the sample before.
         self.row.InterfaceLuid = NET_LUID_LH { Value: 0 };

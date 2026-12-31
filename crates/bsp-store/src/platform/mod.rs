@@ -42,9 +42,8 @@ pub(crate) use jpeg::{
 pub(crate) use known_folder::{KnownFolder, known_folder};
 pub(crate) use registry::steam_path;
 pub(crate) use replace::rename_new;
-pub use volume::free_space;
-pub use volume::is_on_ssd;
 pub(crate) use volume::ssd_check;
+pub use volume::{Disk, DiskKind, disk, free_space, is_on_ssd};
 
 /// The window `owner` (an `HWND` as the UI hands it over) as the calls take it.
 fn window(owner: std::num::NonZeroIsize) -> windows::Win32::Foundation::HWND {

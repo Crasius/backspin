@@ -47,6 +47,8 @@ pub struct Setup {
     /// Asks whether the replay buffer's drive is an SSD (`AppPaths::check_replay_buffer_drive` in
     /// the app).
     pub buffer_drive: DriveCheck,
+    /// The PC (`ui_base::platform::Machine::read`), for what is recommended to a new user.
+    pub machine: ui_base::platform::Machine,
     /// The library's frame decoder, for the overlay page's backdrop (`crate::ui::bind::backdrop`):
     /// the library's picture source in the app, synthetic frames in tests.
     pub frames: Frames,
@@ -162,4 +164,6 @@ pub enum Action {
     MoveClips,
     /// General's "Colours": the look at this place of [`super::Looks::names`], or Backspin's own.
     Look(Option<usize>),
+    /// General's "Setup": the shell's setup of a first start again.
+    SetUp,
 }

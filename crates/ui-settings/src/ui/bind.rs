@@ -41,6 +41,7 @@ pub(crate) mod input;
 pub(crate) mod overlay;
 pub(crate) mod places;
 pub(crate) mod regions;
+pub(crate) mod setup;
 mod video;
 
 use bsp_i18n::{LANGUAGES, Text, kept, t, text};
@@ -53,6 +54,7 @@ use egui::{Id, Key, TextEdit, Ui};
 use ui_base::platform::PickedFolder;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::info;
 use ui_widgets::controls::keys::{self, Capture};
 use ui_widgets::controls::toggles;
 use ui_widgets::focus;
@@ -120,6 +122,11 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage, card: &mut Card, def: &R
     let wants_focus = field.is_some() && page.view.focus == field;
     let (when, reset) = card.row(ui, words, tokens::SETTINGS_ROW, |ui, label_id| {
         let when = control(ui, page, def.id, (&label, label_id), wants_focus);
+        if page.view.explains
+            && let Some(words) = setup::explain::words(page, def.id)
+        {
+            info::mark(ui, &label, &words);
+        }
         // Left of the control, which keeps its place.
         let reset = second.is_own
             && Button::subtle(t!("button.reset"))
@@ -185,6 +192,7 @@ pub(crate) fn control(
         | RowId::QualityBy
         | RowId::Bitrate
         | RowId::FullChroma => video::video(ui, page, id, labels),
+        RowId::SetUp => setup::row(ui, page),
         RowId::KeepLast
         | RowId::StartWithGame
         | RowId::ClipLength

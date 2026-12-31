@@ -484,9 +484,11 @@ impl FakeRecorder {
         *lock(&self.inner.devices) = devices;
     }
 
-    /// Sets the GPUs `ListGpus` answers with, each with the backend that records on it.
+    /// Sets the GPUs `ListGpus` answers with, each with the backend that records on it, and sends
+    /// them, as the recorder does with each step of its codec test.
     pub fn set_gpus(&self, gpus: Vec<GpuInfo>) {
-        *lock(&self.inner.gpus) = gpus;
+        lock(&self.inner.gpus).clone_from(&gpus);
+        self.inner.broadcast(&Notice::Gpus(gpus));
     }
 
     /// The next toggles of the replay buffer and of a recording fail for `reason`.

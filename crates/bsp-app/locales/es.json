@@ -524,12 +524,6 @@
     "search": "¿Qué quieres hacer?",
     "none": "No se encontró nada"
   },
-  "first": {
-    "back": "Atrás",
-    "on": "Continuar",
-    "done": "Listo",
-    "skip": "Omitir"
-  },
   "addon_keys": {
     "used_by": "{name} usa {key}.",
     "no": "{key} no funciona aquí. Usa una tecla del teclado."
@@ -574,5 +568,62 @@
     "not_ours": "Backspin no lo ha hecho ni revisado.",
     "may": "Una vez instalado estará activado y podrá hacer esto:",
     "is_on": "Una vez instalado estará activado. No pide ningún permiso."
+  },
+  "welcome": {
+    "title": "Juega primero. Clipea después.",
+    "how": "Backspin siempre guarda los últimos momentos de tu partida. Cuando pase algo épico, presiona esta tecla y los últimos {length} se vuelven un clip.",
+    "how_unset": "Backspin siempre guarda los últimos momentos de tu partida. Cuando pase algo épico, una tecla los guarda como clip.",
+    "card": "¿Tu GPU puede grabarlo?",
+    "testing": "Probando",
+    "works": "Funciona",
+    "missing": "Tu GPU no lo tiene",
+    "failed": "Falló",
+    "not_tested": "Sin probar",
+    "av1": "Lo más liviano",
+    "hevc": "Igual, pero liviano",
+    "h264": "Se ve en todos lados",
+    "start": "Continuar",
+    "skip": "Saltar",
+    "clip": "Tu clip: {length}",
+    "now": "Ahora",
+    "language": "Idioma",
+    "av1_how": "La mejor imagen en el menor espacio. Solo lo graban las tarjetas gráficas nuevas, y algunos equipos viejos no lo abren.",
+    "hevc_how": "La misma calidad que H.264 en menos espacio. No es compatible en todos lados: algunos teléfonos, PCs y páginas web no lo abren.",
+    "h264_how": "Se ve en cualquier teléfono, PC y página web. Con la misma calidad, sus archivos pesan más."
+  },
+  "setup": {
+    "for_pc": "Tu PC",
+    "games": "Tus juegos",
+    "games_words": "Backspin clipea solo tus kills, victorias y otros momentos grandes en estos juegos.",
+    "take": "Usar lo recomendado",
+    "step": "{step} de {count}",
+    "next": "Siguiente",
+    "back": "Atrás",
+    "done": "Hecho",
+    "skip": "Saltar",
+    "extras": "Sonido, clips y app",
+    "extras_words": "La i pequeña junto a cada ajuste te dice qué hace, en palabras sencillas. Puedes cambiar todo después en Ajustes.",
+    "tips": "Lo que puedes hacer",
+    "tips_words": "Presiona la i de una tarjeta para ver cómo se hace."
+  },
+  "tips": {
+    "auto_clips": "Clips que se hacen solos",
+    "auto_clips_words": "Tus kills y victorias se guardan sin tocar nada.",
+    "auto_clips_how": "Juega uno de los juegos con clips automáticos. Backspin nota el buen momento, espera a que termine la pelea y lo guarda. Los demás juegos también se graban, con la tecla.",
+    "discord": "Compártelo en Discord",
+    "discord_words": "Una copia más liviana que sí cabe, en un clic.",
+    "discord_how": "Abre un clip, presiona Exportar y elige Discord. Backspin crea una copia de hasta 20 MB y abre su carpeta. Tu clip queda igual.",
+    "trim": "Corta la mejor parte",
+    "trim_words": "Arrastra las dos puntas. La calidad no cambia.",
+    "trim_how": "Abre un clip y arrastra las puntas de la barra que está debajo del video. Las marcas son tus kills, y las puntas se pegan a ellas.",
+    "keys": "Muestra tus teclas y tu mouse",
+    "keys_words": "Para que vean cómo lo hiciste.",
+    "keys_how": "Abre un clip y activa el overlay a la derecha. Puedes moverlo, cambiarle el estilo o dejarlo apagado. Nunca queda dentro de tu video original.",
+    "tags": "Encuentra cualquier clip",
+    "tags_words": "Etiquetas, favoritos y colecciones.",
+    "tags_how": "Abre un clip y ponle una etiqueta a la derecha, por ejemplo: risa. Escríbela en la búsqueda de la biblioteca y salen todos.",
+    "quick": "Cambia la calidad en segundos",
+    "quick_words": "Los ajustes de siempre, a un clic.",
+    "quick_how": "Arriba en la biblioteca, presiona el botón que dice qué está haciendo Backspin. Ahí están la calidad, el sonido y la duración del replay."
   }
 }

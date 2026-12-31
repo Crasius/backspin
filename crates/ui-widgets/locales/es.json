@@ -70,5 +70,8 @@
     "copy_details": "Copiar detalles",
     "dismiss": "Descartar",
     "failed": "{label} no funcionó: {reason}."
+  },
+  "info": {
+    "about": "Qué es esto: {name}"
   }
 }

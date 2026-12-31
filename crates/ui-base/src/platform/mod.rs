@@ -5,8 +5,8 @@
 //! - Start: [`viewport`] (native frame, never activates, UI-11), [`integrate_caption`] and
 //!   [`title_bar`] (the page head as the window's caption, UL-18), [`PlacedWindow`] (placement
 //!   restore).
-//! - System settings: [`prefers_reduced_motion`], [`text_scale`], [`monitor_refresh_hz`],
-//!   [`utc_offset_minutes`].
+//! - System settings: [`prefers_reduced_motion`], [`text_scale`], [`monitor_refresh_hz`], [`main_refresh_hz`],
+//!   [`utc_offset_minutes`]; the PC itself ([`Machine`]).
 //! - Memory: [`heap`], the counting global allocator.
 //! - Explorer: [`open_folder`], [`show_in_folder`], [`show_selected`], through the shell's own
 //!   calls; [`open_folder_action`], a toast's Open folder.
@@ -42,9 +42,30 @@ pub use windows::hit_test;
 pub use windows::placement::PlacedWindow;
 pub use windows::title_bar;
 pub use windows::{
-    lower_thread_priority, monitor_refresh_hz, prefers_reduced_motion, text_scale,
+    lower_thread_priority, main_refresh_hz, monitor_refresh_hz, prefers_reduced_motion, text_scale,
     utc_offset_minutes, viewport, work_in_background,
 };
+
+/// What this PC is, for what the setup recommends.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Machine {
+    pub processor: Option<String>,
+    /// The RAM built in, in bytes.
+    pub memory: Option<u64>,
+    /// The main monitor's refresh rate.
+    pub refresh_hz: Option<u32>,
+}
+
+impl Machine {
+    /// This PC, as Windows describes it.
+    pub fn read() -> Self {
+        Self {
+            processor: windows::processor_name(),
+            memory: windows::installed_memory(),
+            refresh_hz: main_refresh_hz(),
+        }
+    }
+}
 
 /// Where the main window was when it closed, in physical screen pixels: its restored rect and
 /// whether it was maximized. The app keeps it in its settings and hands it to

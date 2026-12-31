@@ -308,9 +308,13 @@ fn every_area_and_every_place_is_somewhere_in_the_window() {
     world.write_settings(&settings);
     let new = UiState { setup_seen: false, library_rail: true, ..UiState::default() };
     let (mut stage, _) = open(world, &new);
+    for way in ["Continue", "Next", "Next", "Next"] {
+        click(&mut stage, Role::Button, way);
+    }
+    rest(&mut stage);
     let title = "The first start";
     map.screen(&mut stage, ("first-start", title), &[], &[("first_start", "")]);
-    click(&mut stage, Role::Button, "Done");
+    click(&mut stage, Role::Button, "Skip");
     rest(&mut stage);
     let title = "The library without a clip";
     map.screen(&mut stage, ("library-empty", title), &["backspin/library"], &[]);

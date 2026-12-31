@@ -837,18 +837,6 @@ fn ctrl_k_finds_an_action_and_a_page_and_enter_takes_the_first() {
     assert!(ran(&host), "its key runs it without the search");
 }
 
-/// Main has no first start, so without an add-on that asks something nobody sees one.
-#[test]
-fn a_first_start_shows_the_library_at_once() {
-    let host = host();
-    let new = UiState { setup_seen: false, ..UiState::default() };
-    let mut stage = start("host-first-none", &host, &new);
-    assert_eq!(stage.page(), Page::Library);
-    assert!(stage.harness.query_by_label("Search clips or tags").is_some());
-    assert!(stage.harness.state().ui_state.setup_seen);
-    stage.check_frame();
-}
-
 #[test]
 fn a_first_start_has_the_pages_of_add_ons_that_ask_once() {
     let mut addons = fake::addons();
@@ -861,11 +849,21 @@ fn a_first_start_has_the_pages_of_add_ons_that_ask_once() {
         .with_view("discord/first", words("Which one is yours?"));
     let new = UiState { setup_seen: false, ..UiState::default() };
     let mut stage = start("host-first", &host, &new);
-    for (page, way) in [("Which one do you use?", "Continue"), ("Which one is yours?", "Done")] {
-        assert!(stage.harness.query_by_label(page).is_some(), "{page}");
-        stage.check_frame();
-        click(&mut stage, Role::Button, way);
+    click(&mut stage, Role::Button, "Continue");
+    for _ in ["Your PC", "Sound, clips and app", "Your games"] {
+        click(&mut stage, Role::Button, "Next");
     }
+    for (title, page) in
+        [("Your matches", "Which one do you use?"), ("Your channel", "Which one is yours?")]
+    {
+        for said in [title, page] {
+            assert!(stage.harness.query_by_label(said).is_some(), "{said}");
+        }
+        stage.check_frame();
+        click(&mut stage, Role::Button, "Next");
+    }
+    assert!(stage.harness.query_by_label("What you can do").is_some(), "the last page");
+    click(&mut stage, Role::Button, "Done");
     assert_eq!(stage.page(), Page::Library);
     let world = stage.into_world();
     assert!(world.parts().ui_state.value.setup_seen, "it is through for good");

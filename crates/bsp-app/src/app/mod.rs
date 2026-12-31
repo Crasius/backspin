@@ -24,6 +24,7 @@ mod preview;
 mod quick;
 mod recodes;
 mod retention;
+mod setup;
 mod split;
 mod stage;
 mod start;
@@ -150,6 +151,8 @@ pub struct App {
     usage_of: Option<usize>,
     /// The machine's language, for "Match system" (`language`).
     system_language: &'static Language,
+    /// Where the first start's setup stands, while it shows (`setup`).
+    setup: Option<setup::Step>,
     /// What tells a second start that the window is up, until it did.
     window_up: Option<WindowUp>,
     /// The graphics card that draws the window (`bsp_decode::draw_with`).
@@ -377,12 +380,12 @@ impl ui_shell::App for App {
         if let Some(placement) = self.window.watch(&ctx) {
             self.ui_state.window = Some(placement);
         }
-        if !self.host.first.is_open() {
+        if self.setup.is_none() {
             host::commands::first_keys(self, &ctx);
         }
         self.zoom.handle_input(&ctx, &mut self.ui_state.ui_scale);
         zoom::apply(&ctx, self.ui_state.ui_scale, self.text_scale);
-        if self.host.first.is_open() || self.host.asks.has_stage() {
+        if self.setup.is_some() || self.host.asks.has_stage() {
             // The first start has no page behind it, and a stage of an add-on covers the one it has.
         } else if let Some(choice) = nav::read_input(&ctx, self.section) {
             actions::navigate(self, &ctx, choice);

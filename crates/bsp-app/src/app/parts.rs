@@ -115,9 +115,11 @@ pub struct Parts {
     /// The free space of the clips folder's drive, for the settings' Storage: the disk's in the
     /// app, a fixed 612 GB in the walkthroughs.
     pub free_space: ui_settings::FreeSpace,
-    /// Whether the replay buffer's drive is an SSD, for the settings' Recording: the disk's answer
-    /// in the app, always yes in the walkthroughs, whatever drive the PC has.
+    /// The replay buffer's drive, for the settings' Recording and the setup: the disk's answer
+    /// in the app, always an SSD of 1 TB in the walkthroughs, whatever drive the PC has.
     pub buffer_drive: ui_settings::DriveCheck,
+    /// The PC, for what the setup recommends.
+    pub machine: ui_base::platform::Machine,
     /// The language "Match system" takes: Windows' in the app, English in a shot start and the
     /// walkthroughs.
     pub language: &'static Language,
@@ -155,6 +157,7 @@ impl Parts {
         parts.addons = AddonParts::on_disk(&parts.paths);
         parts.host = HostParts::beside_app(&parts.paths);
         parts.language = bsp_i18n::system_language();
+        parts.machine = ui_base::platform::Machine::read();
         parts
     }
 
@@ -229,7 +232,8 @@ impl Parts {
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,
-            buffer_drive: AppPaths::check_replay_buffer_drive,
+            buffer_drive: AppPaths::replay_buffer_disk,
+            machine: ui_base::platform::Machine { refresh_hz: Some(144), ..Default::default() },
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
             exit_wait: Some(EXIT_WAIT),
@@ -281,6 +285,16 @@ mod tests {
     use bsp_model::time::TimeSpan;
 
     use super::*;
+
+    #[test]
+    fn the_users_app_reads_the_monitor() {
+        let dir = TempDir::new("parts-monitor");
+        let path = |name: &str| dir.path().join(name);
+        let paths = AppPaths::new(path("config"), path("local"), path("clips"));
+        let machine = Parts::for_user(paths).machine;
+        assert_eq!(machine, ui_base::platform::Machine::read());
+        assert!(machine.processor.is_some() && machine.memory.is_some());
+    }
 
     /// A clip the GPU's decoder refuses: its card says it cannot play and why, in the refusal's own
     /// sentence, never "Video damaged"; a file that is gone stays "File missing". No other decoder

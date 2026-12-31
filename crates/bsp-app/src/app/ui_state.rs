@@ -68,7 +68,7 @@ pub struct UiState {
     /// Which of the pages of several games that are one to the user was open last, by the name they
     /// share: its add-on and contribution (`super::host::pages`).
     pub last_pages: BTreeMap<String, (String, String)>,
-    /// The first start is through (`super::host::first`). A file from before it says nothing, and
+    /// The first start is through (`super::setup`). A file from before it says nothing, and
     /// its user needs none: only a new user has no file ([`Self::begin`]).
     pub setup_seen: bool,
     /// What the file says that nobody reads here goes back into it as it was: an add-on takes over

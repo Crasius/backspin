@@ -71,7 +71,7 @@ All of them change through `&self`: `self.goal.set(..)`, `self.goal.update(|goal
 
 While a handler waits at an `await`, others run. So never read a value, wait and write it back: `update` changes it as it is now, and `try_update` leaves it alone when the change is refused.
 
-When no view of it is open, nothing it started goes on and no game of its own runs, an add-on rests about 12 seconds later: it takes no memory until it is needed again, and begins with a fresh `State`. Who closes its page and opens it again at once still finds the old one, so try it with `app.started_again()` in a test. Whatever should be there tomorrow is a `Saved`.
+When no view of it is open, nothing it started goes on and no game of its own runs, an add-on rests about 12 seconds later: it takes no memory until it is needed again, and begins with a fresh `State`. Once the user did something in it, it stays for as long as a window of Backspin is open, so what they typed an hour ago is still there. What an add-on changes by itself does not keep it. Try a new start with `app.started_again()` in a test. Whatever should be there tomorrow is a `Saved`.
 
 A view only reads. What it finds missing it does not fetch itself: a handler, an event or the `run` of a component does. `backspin pack` and `backspin dev` show every place once and name the view that breaks this.
 

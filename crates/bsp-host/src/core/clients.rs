@@ -248,9 +248,13 @@ impl Core {
     /// The user did something of a running add-on; it may open one thing for it.
     fn clicked(&mut self, window: ClientId, id: &str) -> Option<Click> {
         let click = Click { window, number: self.next_number(), is_waited_for: true };
+        let is_in_a_window = self.clients.get(&window).is_some_and(|own| own.is_window());
         let up = self.addons.get_mut(id)?.up.as_mut()?;
         up.openings.truncate(MOST_OPENINGS - 1);
         up.openings.push_front(click.number);
+        if is_in_a_window && !std::mem::replace(&mut up.is_used, true) {
+            up.mail.stay(true);
+        }
         Some(click)
     }
 
@@ -277,6 +281,7 @@ impl Core {
             self.told = self.stands();
         }
         self.clients.insert(client, peer);
+        self.let_rest();
         self.behave();
         if let Some(due) = self.leaves.take() {
             self.times.cancel(due);
@@ -310,6 +315,7 @@ impl Core {
         for view in views {
             self.hide(view);
         }
+        self.let_rest();
         self.view_of.retain(|(own, _), _| *own != client);
         let asks: Vec<u64> =
             self.asks.iter().filter(|(_, ask)| ask.client == client).map(|(id, _)| *id).collect();

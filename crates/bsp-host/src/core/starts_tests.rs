@@ -242,6 +242,56 @@ fn an_add_on_rests_a_while_after_its_last_word() {
     assert!(!runs(core));
 }
 
+/// Regression: what the user had half typed on a page was gone when they came back a minute later,
+/// since the `State` of an add-on goes when it rests.
+#[test]
+fn what_the_user_did_keeps_an_add_on_while_a_window_is_open() {
+    let mut stage = with_one("used", module::page(), &module::showing(1, ""));
+    let Stage { core, arrived, pipe, .. } = &mut stage;
+    core.parts.rests_after = RESTS_AFTER;
+    core.switch("bad", true);
+    let (_app, _notices) = window(core, arrived, pipe);
+    let window = *core.clients.keys().next().unwrap();
+    // Shows its page, where something happens, and leaves it: which start that was.
+    let visit = |core: &mut Core, by_itself: bool| {
+        let (view, about) = (ViewId(1), About::None);
+        let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
+        core.told(window, ToHost::Show { view, addon, contribution, about });
+        let run = core.addons["bad"].up.as_ref().unwrap().run;
+        let (revision, value) = (run << 32 | 1, Value::None);
+        core.told(window, ToHost::Act { view, revision, action: 0, value, by_itself });
+        core.told(window, ToHost::Hide(view));
+        run
+    };
+    // It has read all its letters, and nothing comes for an hour: the start that is still there.
+    let an_hour_later = |core: &mut Core| {
+        let up = core.addons["bad"].up.as_ref().unwrap();
+        let (run, is_last) = (up.run, |letter: &u64| up.mail.is_quiet_since(*letter));
+        let last = (0..100).find(is_last).unwrap();
+        core.rest_later("bad", run, last);
+        let then = core.now() + TimeSpan::from_secs(3600);
+        while let Some(due) = core.times.take(then) {
+            if let Then::Rest { addon, run, until } = due {
+                core.rest(&addon, run, until);
+            }
+        }
+        core.addons["bad"].up.as_ref().map(|up| up.run)
+    };
+
+    visit(core, true);
+    assert_eq!(an_hour_later(core), None, "a clock ran on its page, and nobody did anything");
+    while !core.leaving.is_empty() {
+        core.take(arrived.recv().unwrap());
+    }
+
+    let used = visit(core, false);
+    assert!(!core.needs_clips(), "it is awake for its `State` alone");
+    assert_eq!(an_hour_later(core), Some(used));
+
+    core.gone(window);
+    assert_eq!(an_hour_later(core), None, "nobody comes back to it");
+}
+
 /// Regression: a storage works in the background, so with one switched on some add-on was always awake,
 /// and the list of all clips stayed for as long as the host ran once somebody had looked at it.
 #[test]

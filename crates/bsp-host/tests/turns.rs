@@ -73,15 +73,14 @@ fn open(ticket: u64, address: &str) -> FromAddon {
 
 /// Shows the page of `addon` as view 1 and clicks on it.
 fn click(app: &App, addon: &str) {
+    acts(app, addon, false);
+}
+
+/// The same, or it happens on the page `by_itself`.
+fn acts(app: &App, addon: &str, by_itself: bool) {
     app.show(1, addon, "page", About::None);
     let (revision, _) = app.shown(1);
-    app.send(ToHost::Act {
-        view: ViewId(1),
-        revision,
-        action: 0,
-        value: Value::None,
-        by_itself: false,
-    });
+    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None, by_itself });
 }
 
 /// What the app is asked next.
@@ -441,7 +440,8 @@ fn an_add_on_nobody_looks_at_rests_once_nothing_of_it_is_open() {
     let _host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
     app.switch("own", true);
-    click(&app, "own");
+    // What the user did would keep it.
+    acts(&app, "own", true);
     let (ask, _) = asked(&app);
 
     app.send(ToHost::Hide(ViewId(1)));

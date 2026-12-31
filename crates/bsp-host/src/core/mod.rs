@@ -255,6 +255,8 @@ struct Up {
     has_clips: Arc<AtomicBool>,
     /// The clicks it has opened nothing for yet.
     openings: VecDeque<u64>,
+    /// The user did something in it, which its `State` may hold ([`Core::runs_on`]).
+    is_used: bool,
     /// When it rests, if nothing comes until then ([`Core::rest_later`]).
     rests: Option<Due>,
 }

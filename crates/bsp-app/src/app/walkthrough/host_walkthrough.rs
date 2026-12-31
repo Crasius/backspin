@@ -9,7 +9,7 @@ use backspin_contract::clip::Span;
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::layer::Layer;
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
-use backspin_contract::op::{ClipOp, Op, Target};
+use backspin_contract::op::{ClipOp, Op, SheetKind, Target};
 use backspin_contract::package::{self, Package, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
@@ -678,7 +678,7 @@ fn a_small_dialog_goes_with_a_quick_click_beside_it() {
         id: "tags".to_owned(),
         title: "Tags of 1 clip".to_owned(),
         subject: backspin_contract::Blob::default(),
-        is_popup: true,
+        kind: SheetKind::Popup,
     };
     host.say(FromHost::Ask { ask: 2, addon: "matches".to_owned(), op: op.clone() });
     stage.settle();

@@ -386,6 +386,77 @@ fn player(name: &str, kills: u32) -> View {
 
 A part that also tells what the user did, or remembers something, is on a page of its own: [components.md](components.md).
 
+## Dialogs and stages
+
+What an add-on opens over the app is a component too:
+
+| You want | Write |
+|---|---|
+| a dialog | `sheet::open("New folder", NewFolder::new())` |
+| a few lines at what the user just clicked | `sheet::popup("Sort", Sort::new())` |
+| all of the window, as the clip viewer has it | `sheet::stage("Old Mill, 8 : 5", Round::new())` |
+
+What stands around its view is said in `impl Sheet`. The title, the X and Esc are there without a word:
+
+```rust
+impl Sheet for NewFolder {
+    fn foot(&self) -> View {
+        row((
+            button("Cancel").on_click(sheet::close),
+            button("Create").primary().on_click(Self::create),
+        ))
+    }
+}
+```
+
+| Method | is | Without it |
+|---|---|---|
+| `head` | a line over the title | no line |
+| `foot` | the buttons at the bottom right, which stay while the view scrolls | a dialog has Close |
+| `width` | how wide a dialog is: `Width::Small`, `Normal` or `Wide` | `Normal` |
+| `previous`, `next` | the arrows of a stage, each a button that leads on | no arrow |
+| `keys` | what keys do while the user does not type; a stage names them at the bottom | only Esc |
+| `unsaved` | what the user would lose if it closed now | it closes at once |
+
+The cards of a stage are `surface(..)`. The last one has the title, the X and the foot. A view without one stands on a single card:
+
+```rust
+fn view(&self) -> View {
+    row((surface(self.scene()).grow(), surface(self.notes()).width(348.0)))
+}
+```
+
+The app asks before something is lost, with your sentence, whatever the user does to leave: Esc, the X, a click beside the cards, an arrow, closing the window. `sheet::close()` never asks:
+
+```rust
+fn unsaved(&self) -> Option<String> {
+    (!self.note.get().is_empty()).then(|| "Your note is not saved.".to_owned())
+}
+```
+
+- There is one stage at a time. Another one takes its place.
+- Over the clip viewer the film pauses, and closing the stage leads back to it.
+- `app::open(..)` opens a page or a clip under the stage, so close the stage first.
+- When the add-on stops while its stage is open, the app says so there and offers to start it again. What was typed is gone then, so a long text belongs in a `Saved`.
+
+A test opens what the user opens, and `app.sheet()` is what stands there:
+
+```rust
+#[test]
+fn a_note_that_is_not_saved_is_asked_about() {
+    let mut app = TestApp::<Review>::new();
+    app.page("rounds").click("Look at the round");
+    let mut round = app.sheet();
+    assert!(round.unsaved().is_none());
+    round.types("Hold the ramp");
+    assert_eq!(round.unsaved(), Some("Your note is not saved."));
+    round.click("Save");
+    assert!(round.unsaved().is_none());
+}
+```
+
+`.shot("a round")` on it makes a picture with everything the app draws around it.
+
 ## Look at it, and test it
 
 `backspin preview` shows your views while you write them, in every state and width. `backspin shot` writes them as pictures.

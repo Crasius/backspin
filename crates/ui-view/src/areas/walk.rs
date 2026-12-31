@@ -263,6 +263,7 @@ fn is_seen(node: &Node) -> bool {
             | Kind::Titled { .. }
             | Kind::Row
             | Kind::Column
+            | Kind::Sheet(_)
             | Kind::Wrap
             | Kind::Grid { .. }
             | Kind::Columns { .. }

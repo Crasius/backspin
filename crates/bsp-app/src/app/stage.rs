@@ -369,6 +369,16 @@ impl Stage {
         self.editor.set_unseen(is_unseen);
     }
 
+    /// Whether something stands over the Viewer that has the keys for itself.
+    pub fn set_covered(&mut self, is_covered: bool) {
+        self.editor.set_covered(is_covered);
+    }
+
+    /// The film of the open clip stands still.
+    pub fn pause(&mut self) {
+        self.editor.pause();
+    }
+
     /// Lets the pictures of the open clip go; they are made anew when they are drawn next.
     pub fn forget_pictures(&mut self) {
         self.editor.forget_pictures();

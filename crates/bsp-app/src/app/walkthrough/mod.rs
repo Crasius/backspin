@@ -36,6 +36,7 @@
 
 mod about_shots;
 mod addon_sheet_walkthrough;
+mod addon_stage_walkthrough;
 mod addons_shots;
 mod addons_walkthrough;
 mod areas_walkthrough;

@@ -421,6 +421,10 @@ pub enum Paint<'a> {
         of: Option<Id>,
         edge: Option<(f32, Color)>,
     },
+    /// The ground of one of the cards that stand over the app, with its shadow.
+    Card {
+        rect: Rect,
+    },
     /// One point high, between two places at the same height.
     Line {
         from: Pos,

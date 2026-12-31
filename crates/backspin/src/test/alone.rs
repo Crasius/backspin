@@ -66,7 +66,9 @@ impl TestApp<Nobody> {
         let entered = run::enter(&app.runtime);
         run::begin_anew(&mut component);
         let component = Rc::new(component);
-        let owners = sheet::put_up(NAME, &component);
+        let drawn = Rc::clone(&component);
+        let owners =
+            sheet::put_up(NAME, &component, move |handlers| drawn.view().into_node(handlers));
         run::owned(Some(owners), || run::appear(&component));
         drop(entered);
         let view = app.open_view(NAME.to_owned(), Subject::None);

@@ -87,7 +87,7 @@ use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::{Id, Rect, Ui};
 use ui_overlay::layers::Layers;
-use ui_player::{Listening, Player};
+use ui_player::{Listening, Player, PlayerState};
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
@@ -110,7 +110,7 @@ pub use overlay::{OverlayShown, TrackShown};
 pub use parts::play_disc_id;
 use receive::Saving;
 pub use remote::{Buffered, Fare, Opened, Opener, RemoteClip, RemoteStream, open_on_thread};
-use session::Session;
+use session::{Course, Session};
 pub use shell::{EditorAction, EditorEnv, Neighbour, OpenClip};
 pub use viewer::CopyLine;
 
@@ -141,6 +141,8 @@ pub struct Editor {
     opened_as: Mode,
     /// The next open plays at once: the clip it replaces played.
     plays_on: bool,
+    /// See [`Self::set_covered`].
+    is_covered: bool,
     switches: TrimSwitches,
     /// Trim's points of clips the user left without a save (module doc, Points not saved yet).
     drafts: HashMap<ClipId, Trim>,
@@ -200,6 +202,7 @@ impl Editor {
             mode: Mode::default(),
             opened_as: Mode::default(),
             plays_on: false,
+            is_covered: false,
             switches: TrimSwitches::default(),
             drafts: HashMap::new(),
             fullscreen: Fullscreen::default(),
@@ -290,6 +293,24 @@ impl Editor {
     /// made.
     pub fn set_unseen(&mut self, is_unseen: bool) {
         self.player.set_unseen(is_unseen);
+    }
+
+    /// Whether something stands over the page that has the keys for itself.
+    pub fn set_covered(&mut self, is_covered: bool) {
+        self.is_covered = is_covered;
+    }
+
+    /// The film stands still, also one that would begin once it is there.
+    pub fn pause(&mut self) {
+        self.plays_on = false;
+        if let Some(session) = &mut self.session
+            && session.course == Course::PlayWhenReady
+        {
+            session.course = Course::Plays;
+        }
+        if self.player.state() == PlayerState::Playing {
+            self.player.pause();
+        }
     }
 
     /// Lets the strips, the first frames and the player's pictures go; those that are drawn next are

@@ -193,6 +193,7 @@ impl<'d> Stage<'d> for Tiny {
             Paint::Skeleton { .. } => self.quiet += 1,
             Paint::Surface(own) => self.surfaces.push(own.clone()),
             Paint::Plate { .. }
+            | Paint::Card { .. }
             | Paint::Felt { .. }
             | Paint::Line { .. }
             | Paint::Disc { .. }

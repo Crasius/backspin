@@ -83,6 +83,14 @@ pub fn card(children: impl Children) -> View {
     parent(Kind::Card, children)
 }
 
+/// One of the cards that stand over the app like those of the clip viewer, for a
+/// [`stage`](crate::sheet::stage). It fills its room: `row((surface(film).grow(),
+/// surface(notes).width(348.0)))`. The last one of a stage has the title, the X and the stage's foot.
+#[track_caller]
+pub fn surface(children: impl Children) -> View {
+    parent(Kind::Surface, children)
+}
+
 /// A headed part of a page.
 #[track_caller]
 pub fn section(title: impl Into<String>, children: impl Children) -> View {

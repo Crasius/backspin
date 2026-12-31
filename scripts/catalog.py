@@ -332,8 +332,7 @@ def cut(own, out):
               if key[0] == "rest" or differs(image, images[("rest", key[1])])}
     size = images[("rest", "dark")].size
     box = around([seen(image) for (state, _), image in images.items() if state not in LARGER], size)
-    boxes = {state: around([seen(image) for (other, _), image in images.items() if other in (state, "rest")], size)
-             for state, _ in images if state in LARGER}
+    boxes = {state: larger(state, images) for state, _ in images if state in LARGER}
     order = sorted(images, key=lambda key: (key[0] != "rest", key[0], key[1]))
     pictures = []
     for state, theme in order:
@@ -343,6 +342,16 @@ def cut(own, out):
         save(images[(state, theme)].crop(room), out / name)
         pictures.append(described(name, theme, called, room))
     return pictures, moving(own["id"], [("dark", film), ("light", film_light)], out)
+
+
+def larger(state, images):
+    """The box of a picture that shows more than the block at rest. What opens over all of the app stands
+    alone there, on a ground of its own; anything else is seen with the block."""
+    shown = {theme: image for (other, theme), image in images.items() if other == state}
+    theme, image = next(iter(shown.items()))
+    is_over_all = corner(image) != corner(images[("rest", theme)])
+    beside = [] if is_over_all else [images[("rest", theme)] for theme in shown]
+    return around([seen(own) for own in [*shown.values(), *beside]], image.size)
 
 
 def is_forced_well(own, state, paths):
@@ -374,8 +383,12 @@ def page(image):
     return image.crop((edge, edge, image.width - edge, image.height - edge)).convert("RGB")
 
 
+def corner(image):
+    return image.getpixel((image.width - 1, image.height - 1))
+
+
 def ground(image):
-    return Image.new("RGB", image.size, image.getpixel((image.width - 1, image.height - 1)))
+    return Image.new("RGB", image.size, corner(image))
 
 
 def seen(image):

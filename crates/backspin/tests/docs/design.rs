@@ -790,3 +790,123 @@ fn the_rows_and_the_tags_tell_the_view_around_them() {
     tags.click("Remove");
     assert!(!tags.sees("Ace") && tags.sees("Clutch"));
 }
+
+/// Looks at a round, and makes folders for them.
+#[derive(Default)]
+struct Review {
+    folders: State<Vec<String>>,
+}
+
+impl Addon for Review {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("rounds", "Rounds", Self::rounds);
+    }
+}
+
+impl Review {
+    fn rounds(&self) -> View {
+        column((
+            each(self.folders.get(), String::clone, text),
+            button("New folder").on_click(Self::open_new_folder),
+            button("Look at the round").on_click(Self::open_round),
+        ))
+    }
+
+    fn open_new_folder(&self) {
+        sheet::open("New folder", NewFolder::new().on_create(Self::create));
+    }
+
+    fn create(&self, name: String) {
+        self.folders.update(|folders| folders.push(name));
+    }
+
+    fn open_round(&self) {
+        sheet::stage("Old Mill, 8 : 5", Round::new());
+    }
+}
+
+#[component]
+struct NewFolder {
+    name: State<String>,
+    on_create: Output<String>,
+}
+
+impl Component for NewFolder {
+    fn view(&self) -> View {
+        field(&self.name).hint("Name of the folder").into_view()
+    }
+}
+
+impl Sheet for NewFolder {
+    fn foot(&self) -> View {
+        row((
+            button("Cancel").on_click(sheet::close),
+            button("Create").primary().on_click(Self::create),
+        ))
+    }
+}
+
+impl NewFolder {
+    fn create(&self) {
+        self.on_create.send(self.name.get());
+        sheet::close();
+    }
+}
+
+#[component]
+struct Round {
+    note: State<String>,
+}
+
+impl Component for Round {
+    fn view(&self) -> View {
+        row((surface(self.scene()).grow(), surface(self.notes()).width(348.0)))
+    }
+}
+
+impl Sheet for Round {
+    fn foot(&self) -> View {
+        button("Save").primary().on_click(Self::save)
+    }
+
+    fn unsaved(&self) -> Option<String> {
+        (!self.note.get().is_empty()).then(|| "Your note is not saved.".to_owned())
+    }
+}
+
+impl Round {
+    fn scene(&self) -> View {
+        small("Two players against three, 32 seconds left")
+    }
+
+    fn notes(&self) -> View {
+        field(&self.note).hint("New note").into_view()
+    }
+
+    fn save(&self) {
+        self.note.set(String::new());
+    }
+}
+
+#[test]
+fn a_folder_is_made_in_the_foot_of_its_dialog() {
+    let mut app = TestApp::<Review>::new();
+    app.page("rounds").click("New folder");
+    app.sheet().types("Clutches").click("Create");
+    assert!(app.page("rounds").sees("Clutches"));
+    app.page("rounds").click("New folder");
+    app.sheet().click("Cancel");
+    assert!(app.did().iter().any(|op| matches!(op, backspin::test::Op::CloseSheet { .. })));
+}
+
+#[test]
+fn a_note_that_is_not_saved_is_asked_about() {
+    let mut app = TestApp::<Review>::new();
+    app.page("rounds").click("Look at the round");
+    let mut round = app.sheet();
+    assert!(round.unsaved().is_none());
+    round.types("Hold the ramp");
+    assert_eq!(round.unsaved(), Some("Your note is not saved."));
+    round.click("Save");
+    assert!(round.unsaved().is_none());
+}

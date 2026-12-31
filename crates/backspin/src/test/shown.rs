@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use backspin_contract::clip::ClipId;
 use backspin_contract::encode;
 use backspin_contract::message::{ToAddon, ViewId};
+use backspin_contract::op::{Op, SheetKind};
 use backspin_contract::place::{Content, Contribution};
 use backspin_contract::view::{
     self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Takes, Value,
@@ -73,12 +74,7 @@ impl<T: Addon> Shown<'_, T> {
     pub fn shot(&self, name: &str) -> &Self {
         if let Some(folder) = std::env::var_os(SHOTS) {
             let folder = std::path::PathBuf::from(folder);
-            let contribution = self.app.subjects.get(&self.view).map(|(own, _)| own);
-            let mut added = self.app.setup.contributions.iter();
-            let own = added.find(|own| Some(&own.id) == contribution);
-            let own = own.cloned();
-            let own = own.unwrap_or_else(|| Contribution::new("", Place::Page, ""));
-            let tree = self.tree().clone();
+            let (own, tree) = (self.stands_as(), self.tree().clone());
             let shot = match self.app.eyes.get(&self.view) {
                 Some(eyes) => eyes.hands_over(own, tree),
                 None => Eyes::default().hands_over(own, tree),
@@ -90,6 +86,21 @@ impl<T: Addon> Shown<'_, T> {
         self
     }
 
+    /// What the view is in `setup`, or which sheet, and how that stands over the app.
+    fn stands_as(&self) -> (Contribution, Option<SheetKind>) {
+        let id = self.app.subjects.get(&self.view).map_or("", |(own, _)| own.as_str());
+        if let Some(own) = self.app.setup.contributions.iter().find(|own| own.id == id) {
+            return (own.clone(), None);
+        }
+        let sheet = self.app.open.iter().find_map(|(_, op)| match op {
+            Op::Sheet { id: own, title, kind, .. } if own == id => {
+                Some((Contribution::new(id, Place::Sheet, title.clone()), Some(*kind)))
+            }
+            _ => None,
+        });
+        sheet.unwrap_or_else(|| (Contribution::new("", Place::Page, ""), None))
+    }
+
     /// Something happens elsewhere while the view stays open.
     pub fn outside(&mut self, happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self {
         happens(&mut self.app);
@@ -99,6 +110,13 @@ impl<T: Addon> Shown<'_, T> {
     /// Whether the user sees these words in it.
     pub fn sees(&self, words: &str) -> bool {
         self.seen().iter().any(|own| own.contains(words))
+    }
+
+    /// What the user would lose if the sheet closed now
+    /// ([`Sheet::unsaved`](crate::sheet::Sheet::unsaved)).
+    pub fn unsaved(&self) -> Option<&str> {
+        let Kind::Sheet(own) = &self.tree().kind else { return None };
+        Some(own.unsaved.as_str()).filter(|words| !words.is_empty())
     }
 
     /// What is called so: a line, a button, a text; its hint and its name for a screen reader
@@ -307,6 +325,7 @@ fn find(node: &Node, name: &str, on: On) -> Option<u32> {
     let in_menu = (on == On::Click).then(|| {
         entry(&node.look.menu, name).or_else(|| match &node.kind {
             Kind::Menu { entries, .. } => entry(entries, name),
+            Kind::Sheet(own) => entry(&own.keys, name),
             _ => None,
         })
     });

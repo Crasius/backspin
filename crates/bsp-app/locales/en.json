@@ -509,8 +509,18 @@
       "kept": "Windows keeps it safe. The add-on never sees it.",
       "save": "Save"
     },
-    "cancel": "Cancel",
-    "close": "Close"
+    "cancel": "Cancel"
+  },
+  "sheet": {
+    "stopped": "{name} stopped",
+    "goes_on": "Backspin and your clips go on. This closes when the add-on starts again.",
+    "start_again": "Start again",
+    "unsaved": {
+      "closes": "Close without saving?",
+      "goes": "Go on without saving?",
+      "keep": "Keep editing",
+      "discard": "Discard"
+    }
   },
   "command": {
     "clips": "Clips",

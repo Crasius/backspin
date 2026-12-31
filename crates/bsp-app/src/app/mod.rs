@@ -192,8 +192,10 @@ impl App {
         }
         split::follow(self, ctx);
         recodes::every_pass(self, ctx);
-        // The export question comes first: a close it took back is none for the stage.
-        if !exports::every_pass(self, ctx) {
+        // What would be lost on an add-on's stage comes first, then the exports: a close that one of
+        // them took back is none for the next.
+        let is_held = host::sheets::holds_close(self, ctx);
+        if !exports::every_pass(self, ctx) && !is_held {
             self.stage.hold_exit(ctx, &mut self.toasts);
         }
     }
@@ -373,8 +375,8 @@ impl ui_shell::App for App {
         }
         self.zoom.handle_input(&ctx, &mut self.ui_state.ui_scale);
         zoom::apply(&ctx, self.ui_state.ui_scale, self.text_scale);
-        if self.host.first.is_open() {
-            // The first start has no page behind it.
+        if self.host.first.is_open() || self.host.asks.has_stage() {
+            // The first start has no page behind it, and a stage of an add-on covers the one it has.
         } else if let Some(choice) = nav::read_input(&ctx, self.section) {
             actions::navigate(self, &ctx, choice);
         }

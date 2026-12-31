@@ -12,6 +12,7 @@
 //! SDK has and nothing here shows.
 
 mod component;
+mod dialog;
 mod drawing;
 mod hand;
 mod kit;
@@ -73,6 +74,12 @@ pub const CHAPTERS: &[Chapter] = &[
     Chapter { id: "widget", title: "Widgets", icon: Icon::SLIDERS_HORIZONTAL, all: widget::ALL },
     Chapter { id: "kit", title: "Kit", icon: Icon::STACK, all: kit::ALL },
     Chapter { id: "component", title: "Components", icon: Icon::COPY, all: component::ALL },
+    Chapter {
+        id: "dialog",
+        title: "Dialogs and stages",
+        icon: Icon::ARROW_SQUARE_OUT,
+        all: dialog::ALL,
+    },
     Chapter { id: "layout", title: "Layout", icon: Icon::SIDEBAR_SIMPLE, all: layout::ALL },
     Chapter { id: "look", title: "Looks", icon: Icon::PALETTE, all: look::ALL },
     Chapter { id: "state", title: "States", icon: Icon::CHECK_SQUARE, all: state::ALL },

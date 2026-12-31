@@ -67,6 +67,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `columns(least: f32, first: impl IntoView, second: impl IntoView) -> View` | Two halves of a page of settings, side by side; below each other where one of them would get less than `least`. |
 | `scroll(children: impl Children) -> View` | Scrolls when it is higher than its space. |
 | `card(children: impl Children) -> View` | A surface with padding. |
+| `surface(children: impl Children) -> View` | One of the cards that stand over the app like those of the clip viewer, for a `stage`. |
 | `section(title: impl Into<String>, children: impl Children) -> View` | A headed part of a page. |
 | `setting(label: impl Into<String>, control: impl IntoView) -> View` | A line of a settings page: its name on the left, the control on the right. |
 | `message(text: impl Into<String>) -> View` | In a card of settings, a line about the rows above it with the sign of its tone: `message(t!("test.failed")).tone(Tone::Bad)`. |
@@ -224,8 +225,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `sheet::open(title: impl Into<String>, sheet: S)` | Opens a sheet. |
+| `sheet::open(title: impl Into<String>, sheet: S)` | Opens a dialog. |
 | `sheet::popup(title: impl Into<String>, sheet: S)` | Opens a small one at what the user just clicked: a list to pick from, one setting. |
+| `sheet::stage(title: impl Into<String>, sheet: S)` | Opens it over all of the app, as the clip viewer opens: its cards are the `surface`s of the view, and a view without one stands on one. |
 | `sheet::close()` | Closes the sheet this is called in: from a handler of its view or from its `run`. |
 
 ## Settings
@@ -1324,6 +1326,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.shot(name: &str) -> &Self` | Hands the view over to `backspin shot`, which makes a picture of it, and to `backspin preview`; in any other test run this does nothing. |
 | `.outside(happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self` | Something happens elsewhere while the view stays open. |
 | `.sees(words: &str) -> bool` | Whether the user sees these words in it. |
+| `.unsaved() -> Option<&str>` | What the user would lose if the sheet closed now (`Sheet::unsaved`). |
 | `.node(name: &str) -> &Node` | What is called so: a line, a button, a text; its hint and its name for a screen reader count too. |
 | `.clip_of(name: &str) -> Option<ClipId>` | The clip that what is called so is to the app (`.clip(..)`). |
 | `.click(name: &str) -> &mut Self` | Clicks what is called so, a button, a line, an entry. |

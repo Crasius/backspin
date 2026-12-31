@@ -4,7 +4,8 @@
 //! - [`Painter`]: a view's tree drawn with the app's own widgets, and what the user does to it sent
 //!   back. What stands where and what a click does is `bsp-view`'s; this crate is its painter.
 //! - [`areas`]: what stands beside, around and instead of a part of the app or of an add-on.
-//! - [`popup`]: a small dialog of an add-on's own, under what the user picked in it.
+//! - [`sheet`]: a dialog of an add-on's own, and a stage like the clip viewer.
+//! - [`popup`]: a small dialog, under what the user picked in the add-on.
 //! - [`drawing`]: free shapes, in a view or over the player's picture.
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
 //! - [`form`]: an add-on's settings.
@@ -25,6 +26,7 @@ pub mod painter;
 pub mod parts;
 pub mod places;
 pub mod popup;
+pub mod sheet;
 mod stage;
 #[cfg(test)]
 mod tests;

@@ -46,7 +46,7 @@ use std::rc::Rc;
 use backspin_contract::Blob;
 use backspin_contract::clip::{Clip, Time};
 use backspin_contract::message::{Changed, Level, Ticket, ToAddon, ViewId};
-use backspin_contract::op::{Fault, FaultKind, HttpReply};
+use backspin_contract::op::{Fault, FaultKind, HttpReply, SheetKind};
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Content, Contribution};
 use backspin_contract::point::{Gift, Point};
@@ -165,6 +165,8 @@ pub const SHOTS: &str = "BACKSPIN_SHOTS";
 pub struct Shot {
     /// What it is in `setup`; a page without a name for a view that stands in no place.
     pub own: Contribution,
+    /// How it stands over the app, when it is a sheet.
+    pub sheet: Option<SheetKind>,
     pub content: Content,
     /// The room the test gave it, where it gave one.
     pub size: Option<[f32; 2]>,

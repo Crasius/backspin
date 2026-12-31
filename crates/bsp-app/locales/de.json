@@ -509,8 +509,18 @@
       "kept": "Windows bewahrt es sicher auf. Das Add-on sieht es nie.",
       "save": "Speichern"
     },
-    "cancel": "Abbrechen",
-    "close": "Schließen"
+    "cancel": "Abbrechen"
+  },
+  "sheet": {
+    "stopped": "{name} wurde beendet",
+    "goes_on": "Backspin und deine Clips laufen weiter. Das hier schließt sich, wenn das Add-on neu startet.",
+    "start_again": "Neu starten",
+    "unsaved": {
+      "closes": "Ohne Speichern schließen?",
+      "goes": "Ohne Speichern weiter?",
+      "keep": "Weiter bearbeiten",
+      "discard": "Verwerfen"
+    }
   },
   "command": {
     "clips": "Clips",

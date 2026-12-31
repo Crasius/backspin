@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
+use backspin_contract::op::SheetKind;
 use backspin_contract::view::{Node, Value};
 use bsp_model::settings::Theme;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -217,6 +218,8 @@ impl Desk {
             let pose = view.pose.clone();
             let mut stand = Stand::new(author, (&view.own, &node), pose.forced());
             stand.stands_with(&self.guests());
+            // A dialog would stand in the middle of this window: its parts are enough here.
+            stand.stands_over(pose.sheet.filter(|kind| *kind == SheetKind::Stage));
             let size = pose.size.map(|own| own + around(&view.own.place));
             Some(Open { chosen: chosen.clone(), stand, answers, node, pose, size, board: None })
         };

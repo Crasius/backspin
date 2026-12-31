@@ -18,6 +18,7 @@ use backspin_contract::area::{self, is_inside};
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::message::ViewId;
+use backspin_contract::op::SheetKind;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, Shows, Value};
@@ -25,14 +26,15 @@ use backspin_contract::{Blob, encode};
 use bsp_view::{Drawn, Forced, Probe};
 use egui::accesskit::Role;
 use egui::{
-    Color32, ColorImage, Context, Rect, Response, Sense, TextureHandle, TextureOptions, Ui, Vec2,
-    WidgetInfo, vec2,
+    Color32, ColorImage, Context, Id, Rect, Response, Sense, TextureHandle, TextureOptions, Ui,
+    Vec2, WidgetInfo, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::{self, tokens, tokens::TypeRole};
 use ui_view::areas::{self, Spot, Surface};
+use ui_view::sheet::{self, Open};
 use ui_view::{Added, Kept, Link, Own, Painter, Parts, Pick, Pictures, Places, Shown};
-use ui_widgets::layout::page;
+use ui_widgets::layout::{dialog, page};
 
 /// Around a view that is no page of its own.
 const PAD: f32 = tokens::SPACE_L;
@@ -70,6 +72,8 @@ pub(crate) struct Stand {
     probe: Rc<Probe>,
     forced: Forced,
     added: Added,
+    /// How it stands over the app, when it is a sheet.
+    sheet: Option<SheetKind>,
     art: Art,
     surfaces: Surfaces,
 }
@@ -85,7 +89,8 @@ impl Stand {
         let added = Added { addon, addon_name, stamp: 0, contribution: always(own) };
         let folders = HashMap::from([(added.addon.clone(), author.folder.clone())]);
         let art = Art { folders, made: HashMap::new() };
-        let mut own = Self { places, host, probe, forced, added, art, surfaces: Surfaces };
+        let (sheet, surfaces) = (None, Surfaces);
+        let mut own = Self { places, host, probe, forced, added, sheet, art, surfaces };
         own.stands_with(&[]);
         own.answers(node);
         own
@@ -115,6 +120,11 @@ impl Stand {
         }
         self.host.has(all);
         self.places.set_picks(picks);
+    }
+
+    /// It is a sheet that stands over the app like this.
+    pub const fn stands_over(&mut self, sheet: Option<SheetKind>) {
+        self.sheet = sheet;
     }
 
     /// The add-on answers with `node`: what the user is in the middle of stays.
@@ -157,14 +167,29 @@ impl Stand {
     }
 
     /// Draws it in the room of `ui` as it stands in the app: a page with the pages' own margins,
-    /// scrolling where it is higher than that.
+    /// scrolling where it is higher than that, a dialog and a stage in their frames.
     pub fn show(&mut self, ui: &mut Ui) {
-        if self.added.contribution.place == Place::Page {
-            let (mut painter, added) = self.painter();
-            painter.page(ui, added, &About::None);
-        } else {
-            self.whole(ui);
+        match self.sheet {
+            Some(SheetKind::Dialog) => self.dialog(ui),
+            Some(SheetKind::Stage) => {
+                let (mut painter, added) = self.painter();
+                painter.stage(ui, open(added));
+            }
+            None if self.added.contribution.place == Place::Page => {
+                let (mut painter, added) = self.painter();
+                painter.page(ui, added, &About::None);
+            }
+            _ => self.whole(ui),
         }
+    }
+
+    /// Draws it as a dialog in the middle of the window.
+    fn dialog(&mut self, ui: &Ui) {
+        let (mut painter, added) = self.painter();
+        let (id, width) = (Id::unique("dialog"), sheet::width(painter.places, added));
+        let around = 2.0 * tokens::SPACE_3XL + dialog::padding().sum().y;
+        let tallest = ui.ctx().content_rect().height() - around;
+        dialog::show(ui.ctx(), id, width, |ui| painter.dialog(ui, open(added), tallest));
     }
 
     /// Draws all of it in the room of `ui`, which [`Self::high`] gave.
@@ -189,6 +214,12 @@ impl Stand {
         let Some(Content::View(node)) = content.as_deref() else { return 2.0 * PAD };
         painter.height(ui, (added, &About::None), node, width - 2.0 * PAD) + 2.0 * PAD
     }
+}
+
+/// A sheet that nothing stands over.
+const fn open(added: &Added) -> Open<'_> {
+    let title = added.contribution.title.as_str();
+    Open { added, title, from: None, is_on_top: true, goes: None }
 }
 
 /// What is there whatever clip and game it is for: a test showed it.
@@ -404,3 +435,6 @@ impl Surface for Surfaces {
         ui.painter().galley(rect.center() - words.size() / 2.0, words, ink);
     }
 }
+
+#[cfg(test)]
+mod tests;

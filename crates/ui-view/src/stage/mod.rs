@@ -32,7 +32,7 @@ use egui::{
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
-use ui_widgets::layout::{page, panel, row};
+use ui_widgets::layout::{page, panel, row, stage as frame};
 
 use crate::areas::region;
 use crate::controls::{self, picker, typed};
@@ -40,6 +40,7 @@ use crate::look;
 use crate::nodes::{board, card, clips, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::Hand;
 use crate::places::Around;
+use crate::sheet::cards;
 
 const fn is(own: f32, theirs: f32) -> bool {
     own.to_bits() == theirs.to_bits()
@@ -67,6 +68,8 @@ const _: () = {
     assert!(is_round(Round::Control, tokens::RADIUS_CONTROL));
     assert!(is_round(Round::Medium, tokens::RADIUS_MEDIUM));
     assert!(is_round(Round::Full, tokens::RADIUS_PILL));
+    assert!(is(core::SURFACE, tokens::viewer::CARD_PAD));
+    assert!(core::SURFACE_CORNER == tokens::viewer::CARD_RADIUS);
 };
 
 /// The id egui has for the core's.
@@ -149,6 +152,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Finder { .. } => found::finder_high(view, ui, node, id, width),
             Kind::Sentence { .. } => sentence::HEIGHT,
             Kind::Shelf { .. } => shelf::high(view, ui, node, id, width),
+            Kind::Surface => cards::high(view, ui, (node, id), width),
             Kind::Clips { clips: all, in_one_line } => {
                 clips::high(&view.stage, all, *in_one_line, width)
             }
@@ -206,6 +210,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
                 clips::draw(&mut view.stage, ui, (all, *in_one_line), (id, own));
             }
             Kind::Player(clip) => clips::large(&mut view.stage, ui, *clip, (id, own)),
+            Kind::Surface => cards::draw(view, ui, (node, id), own),
             Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
                 region::draw(view, ui, (node, id), own);
             }
@@ -216,6 +221,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             | Kind::Divider
             | Kind::Row
             | Kind::Column
+            | Kind::Sheet(_)
             | Kind::Wrap
             | Kind::Grid { .. }
             | Kind::Table
@@ -270,6 +276,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
                     ui.painter().rect(rect(own), round(corners), fill, edge, StrokeKind::Inside);
                 }
             }
+            Paint::Card { rect: own } => frame::ground(ui, rect(own)),
             Paint::Line { from, to, color: ink } => {
                 ui.painter().hline(from.x..=to.x, from.y, Stroke::new(1.0, color(ink)));
             }

@@ -183,6 +183,18 @@ pub struct Query {
     pub limit: Option<u32>,
 }
 
+/// How a sheet stands over the app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SheetKind {
+    /// A dialog of its own.
+    #[default]
+    Dialog,
+    /// Small, and at what the user just clicked: a list to pick from, one setting.
+    Popup,
+    /// Cards over all of the app, as the clip viewer. There is one at a time.
+    Stage,
+}
+
 /// Work the host does for an add-on. What each answers with is written beside it, by its name in
 /// [`crate::answer`]; the others answer with nothing once they are done.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -288,9 +300,8 @@ pub enum Op {
         id: String,
         title: String,
         subject: Blob,
-        /// Small, and at what the user just clicked: a list to pick from, one setting.
         #[serde(default, skip_serializing_if = "is_default")]
-        is_popup: bool,
+        kind: SheetKind,
     },
     CloseSheet {
         id: String,

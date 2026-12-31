@@ -377,6 +377,9 @@ impl<'d> Stage<'d> for Drawer<'_> {
                     self.canvas.edge(area(rect), corners(round), (width, ink(color)));
                 }
             }
+            Paint::Card { rect } => {
+                self.canvas.rect(area(rect), f32::from(look::SURFACE_CORNER), dark::PANEL);
+            }
             Paint::Line { from, to, color } => {
                 let line = Rect::new([from.x, from.y - 0.5], [to.x - from.x, 1.0]);
                 self.canvas.rect(line, 0.0, ink(color));

@@ -1,6 +1,13 @@
-//! A test process's word that its files are scratch (feature `test-support`; rule `testing`,
-//! Scratch files).
+//! A test's scratch: its folder, and a test process's word that its files are scratch (feature
+//! `test-support`; rule `testing`, Scratch files).
 //!
+//! # The folder
+//! A [`Folder`] goes with the last who needs it, whatever order a test's values go in: Windows removes no
+//! folder while a database in it is open, and a writer thread makes a removed one anew. So whoever works
+//! in the folder on their own holds it in a test build ([`Folder::around`]): the library's catalogue, which
+//! most of a test's values have, and the disk tier of the UI's pictures.
+//!
+//! # The word
 //! The writers that flush a file to the disk before they call it written (`bsp_store::atomic`
 //! and `bsp_media`'s direct clip writer) ask [`is_declared`] first, in test builds only. A test
 //! whose files live in a temp folder it removes calls [`declare`] once, and those writers leave
@@ -14,7 +21,12 @@
 //! reaches no other. A test that races two writers against each other never gives it: the flush
 //! is part of the timing it proves (rule `testing`, OS-bound tests).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::fs;
+use std::io::ErrorKind;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 static DECLARED: AtomicBool = AtomicBool::new(false);
 
@@ -26,4 +38,80 @@ pub fn declare() {
 /// Whether this process called [`declare`].
 pub fn is_declared() -> bool {
     DECLARED.load(Ordering::Relaxed)
+}
+
+/// The living folders of this process: a few for a test.
+static FOLDERS: Mutex<Vec<(PathBuf, Weak<Place>)>> = Mutex::new(Vec::new());
+
+/// A folder of a test's own under the system's temp folder, removed with its last clone (module doc).
+/// The test fails when something in it is still open then.
+#[derive(Clone, Debug)]
+pub struct Folder(Arc<Place>);
+
+#[derive(Debug)]
+struct Place(PathBuf);
+
+impl Folder {
+    /// An empty one that no other test has; `name` says whose it is.
+    pub fn new(name: &str) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{name}-{}-{number}", std::process::id()));
+        // A killed test whose process had the same id left it.
+        let _absent = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("the temp folder takes a test's folder");
+        let place = Arc::new(Place(path.clone()));
+        let mut folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        folders.retain(|(_, place)| place.strong_count() > 0);
+        folders.push((path, Arc::downgrade(&place)));
+        Self(place)
+    }
+
+    /// The one `file` lies in, for whoever keeps `file` open.
+    pub fn around(file: &Path) -> Option<Self> {
+        let folders = FOLDERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_, place) = folders.iter().find(|(path, _)| file.starts_with(path))?;
+        place.upgrade().map(Self)
+    }
+}
+
+impl Deref for Folder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0.0
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let gone = fs::remove_dir_all(&self.0);
+        // A test that fails says that, and not what it left; some remove their folder themselves.
+        if std::thread::panicking() || gone.as_ref().is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        {
+            return;
+        }
+        gone.expect("the test ended everything that has a file of its folder open");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: a test's folder went before the library that had its catalogue open there, Windows
+    /// refused, and thousands of folders stayed in the temp folder.
+    #[test]
+    fn a_folder_goes_with_the_last_who_needs_it() {
+        let folder = Folder::new("bsp-model-scratch");
+        let (path, file) = (folder.to_path_buf(), folder.join("local/library.db"));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"rows").unwrap();
+        let held = Folder::around(&file).unwrap();
+        drop(folder);
+        assert!(file.exists(), "somebody has it open");
+        drop(held);
+        assert!(!path.exists());
+        assert!(Folder::around(&file).is_none());
+    }
 }

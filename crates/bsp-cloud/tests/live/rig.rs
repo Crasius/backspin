@@ -41,7 +41,7 @@ pub struct Rig {
 impl Rig {
     pub fn new(name: &str) -> Self {
         let live = live();
-        let dir = std::env::temp_dir().join("bsp-cloud-b2-live").join(&live.run).join(name);
+        let dir = std::env::temp_dir().join(format!("bsp-cloud-b2-live-{}-{name}", live.run));
         fs::create_dir_all(&dir).expect("the test's own files and names are sound");
         Self::at(dir, format!("{ROOT}/{}/{name}", live.run), true)
     }

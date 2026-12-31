@@ -82,17 +82,14 @@ fn two_pcs_with_a_clip_of_one_name_never_meet() {
             let store = bucket(keeps_versions);
             let ((first, own), (second, other)) = (pc("once-one", 700), pc("once-two", theirs));
             let between = Arc::new(Mutex::new(None));
-            let (is_first, came) = (AtomicBool::new(true), Arc::clone(&between));
-            let there = store.clone();
-            let (second, other) = (Arc::new(second), Arc::new(other));
-            let (their_pc, their_video) = (Arc::clone(&second), Arc::clone(&other));
-            store.meets(move |asked| {
-                if asked.method == "PUT" && is_first.swap(false, Ordering::SeqCst) {
-                    let copy = their_pc.upload_to(&way(&there), &their_video);
-                    *came.lock().unwrap() = Some(copy);
-                }
-                Act::Serve
-            });
+            let (came, there) = (Arc::clone(&between), store.clone());
+            let second = Arc::new(second);
+            let (their_pc, their_video) = (Arc::clone(&second), other.clone());
+            let sends = move || {
+                let copy = their_pc.upload_to(&way(&there), &their_video);
+                *came.lock().unwrap() = Some(copy);
+            };
+            store.at_first(|asked| asked.method == "PUT", sends);
             let ours = first.upload_to(&way(&store), &own);
             let theirs = between.lock().unwrap().take().unwrap();
             assert_whole(&store, &ours, &own);
@@ -245,15 +242,13 @@ fn a_delete_that_arrives_late_takes_nothing_of_another_pc() {
         let store = bucket(keeps_versions);
         let ((first, own), (second, other)) = (pc("once-late", 700), pc("once-new", 700));
         let ours = first.upload_to(&way(&store), &own);
-        let (is_first, there) = (AtomicBool::new(true), store.clone());
-        let sent = Arc::new(Mutex::new(None));
-        let (came, video) = (Arc::clone(&sent), other.clone());
-        store.meets(move |asked| {
-            if asked.method == "DELETE" && is_first.swap(false, Ordering::SeqCst) {
-                *came.lock().unwrap() = Some(second.upload_to(&way(&there), &video));
-            }
-            Act::Serve
-        });
+        let (second, sent) = (Arc::new(second), Arc::new(Mutex::new(None)));
+        let (came, there) = (Arc::clone(&sent), store.clone());
+        let (their_pc, their_video) = (Arc::clone(&second), other.clone());
+        let sends = move || {
+            *came.lock().unwrap() = Some(their_pc.upload_to(&way(&there), &their_video));
+        };
+        store.at_first(|asked| asked.method == "DELETE", sends);
         way(&store).retire(&ours.video()).unwrap();
         let theirs = sent.lock().unwrap().take().unwrap();
         assert!(store.object(&ours.object).is_none());

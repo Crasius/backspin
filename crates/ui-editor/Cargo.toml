@@ -47,12 +47,14 @@ bsp-i18n = { workspace = true, features = ["test-support"] }
 # The real-MP4 fixture clips of the walkthroughs.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }
 # The player decodes on bsp-decode's pattern backend in the walkthroughs.
 ui-player = { workspace = true, features = ["test-support"] }
 # The synthetic input tracks of the walkthroughs.
 bsp-input = { workspace = true, features = ["test-support"] }
 # The shots tell the stage their event words.
 ui-editor = { workspace = true, features = ["test-support"] }
+ui-base = { workspace = true, features = ["test-support"] }
 ui-theme = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
 serde_json.workspace = true

@@ -59,6 +59,8 @@ impl ColdTier {
     ) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
         let store = Arc::new(Store {
+            #[cfg(any(test, feature = "test-support"))]
+            _folder: bsp_model::scratch::Folder::around(&root),
             root,
             version,
             budget,
@@ -133,6 +135,9 @@ impl Drop for ColdTier {
 }
 
 struct Store {
+    /// A test's folder goes after the writer, which would write into it again.
+    #[cfg(any(test, feature = "test-support"))]
+    _folder: Option<bsp_model::scratch::Folder>,
     root: PathBuf,
     version: u32,
     budget: u64,

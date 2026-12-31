@@ -18,7 +18,7 @@ doctest = false
 # procedure counts it, and the regions the title bar published. Enabled only from
 # [dev-dependencies] (rule testing, RL015). The checks and shots every UI crate's tests share are
 # `ui-theme`'s `test-support`.
-test-support = []
+test-support = ["bsp-model/test-support"]
 
 [dependencies]
 bsp-i18n.workspace = true

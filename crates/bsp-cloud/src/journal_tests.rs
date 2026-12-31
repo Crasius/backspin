@@ -1,5 +1,4 @@
-use std::path::PathBuf;
-
+use bsp_model::scratch::Folder;
 use bsp_model::units::ByteSize;
 
 use super::*;
@@ -9,13 +8,8 @@ use crate::verify::Md5;
 const STARTED: i64 = 1_794_500_000_000;
 const NAME: &str = "cs2/clip.mp4";
 
-fn folder(name: &str) -> PathBuf {
-    let unique = format!("journal-{name}-{}", std::process::id());
-    let dir = std::env::temp_dir().join("bsp-cloud-tests").join(unique);
-    // A run before may have left it.
-    let _absent = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn folder(name: &str) -> Folder {
+    Folder::new(&format!("bsp-cloud-journal-{name}"))
 }
 
 fn stamp() -> FileStamp {
@@ -71,7 +65,6 @@ fn a_journal_is_found_by_its_upload_id_until_it_is_removed() {
     remove(&path).unwrap();
     remove(&path).unwrap();
     assert_eq!(Journal::load(&path), None);
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -101,7 +94,6 @@ fn a_damaged_journal_and_one_of_another_version_are_no_journal() {
     // 0.7.3 reads this one alone.
     fs::write(&path, json.replacen("\"version\":3", "\"version\":2", 1)).unwrap();
     assert!(Journal::load(&path).is_some(), "the version before");
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -188,7 +180,6 @@ fn parts_recorded_in_any_order_are_kept_by_number_with_their_gaps() {
     let again_held = HeldPiece { number: 2, len: again.len, etag: again.etag };
     assert!(journal.agrees_with(&[held(9), held(5), held(3), again_held]));
     assert!(!journal.agrees_with(&[held(2), held(3), held(5)]), "part 9 is missing there");
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// What a move deletes a copy on: this PC made the very object the clip's files name, and made it of the

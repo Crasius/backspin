@@ -65,6 +65,7 @@ bsp-i18n = { workspace = true, features = ["test-support"] }
 # An export worker that is a thread (src/export/tests.rs).
 bsp-ipc = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }
 # The strip tests: a fixture clip, decoded on the pattern backend.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }

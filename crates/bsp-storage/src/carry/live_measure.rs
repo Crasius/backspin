@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::fs;
 use std::hash::{BuildHasher as _, RandomState};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -39,6 +39,7 @@ use bsp_cloud::verify::Md5;
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_cloud::{CloudCopy, TargetId, journal};
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{Clock as _, QpcClock};
 use bsp_model::units::ByteSize;
 use bsp_store::library::clip_move::order::{Goes, Order, Stand};
@@ -267,8 +268,7 @@ fn all_of(clips: &[(ClipId, CloudCopy)]) -> Order {
 fn moves(name: &str, takes_many: bool) {
     let place = Arc::new(Place::new());
     println!("{name}: under {}", place.settings.prefix);
-    let dir = std::env::temp_dir().join(format!("bsp-live-{name}-{}", std::process::id()));
-    let _left_behind = fs::remove_dir_all(&dir);
+    let dir = Folder::new(&format!("bsp-live-{name}"));
     let (x, y) = (place.target(Some("x"), takes_many), place.target(Some("y"), takes_many));
     let clips = lay(&place, &dir, (&x, &lens()));
 
@@ -308,14 +308,13 @@ fn moves(name: &str, takes_many: bool) {
     assert!(read(&place, &y, &taken) == bytes(102, MB), "a name that was taken stays whose it was");
     are_there(&place, (&dir, &y), (&clips, &lens()));
     assert_eq!(names(&y), BTreeSet::from([taken.object]), "each object was there once");
-    let _left_behind = fs::remove_dir_all(&dir);
 }
 
 /// Every clip is in the second folder alone, with every byte of its own. Takes them out of it: a second
 /// version of one would show then.
 fn are_there(
     place: &Place,
-    (dir, y): (&PathBuf, &S3Target),
+    (dir, y): (&Path, &S3Target),
     (clips, lens): (&[(ClipId, CloudCopy)], &[usize]),
 ) {
     let mut seen = BTreeMap::new();
@@ -364,8 +363,7 @@ fn live_a_copy_that_is_lost_before_the_delete_is_made_again() {
             Then::Hidden => ("x-hidden", "y-hidden"),
         };
         println!("lost, {then:?}: under {}", place.settings.prefix);
-        let dir = std::env::temp_dir().join(format!("bsp-live-{to}-{}", std::process::id()));
-        let _left_behind = fs::remove_dir_all(&dir);
+        let dir = Folder::new(&format!("bsp-live-{to}"));
         let (x, y) = (place.target(Some(from), false), place.target(Some(to), false));
         let len = [2 * MB + 7];
         let clips = lay(&place, &dir, (&x, &len));
@@ -398,6 +396,5 @@ fn live_a_copy_that_is_lost_before_the_delete_is_made_again() {
         let left = place.held("a listing", y.objects()).len();
         assert_eq!(left, usize::from(theirs.is_some()), "each object was there once");
         println!("  seen, sent again, and X's copy went after it");
-        let _left_behind = fs::remove_dir_all(&dir);
     }
 }

@@ -1,15 +1,15 @@
 //! Test doubles of the streaming tests: [`Slow`], a target whose reads are counted and can be
 //! held at a gate; and the clips the tests stream.
 
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use crate::{CloudCopy, Objects, TargetId};
 use bsp_media::test_support::{AAC_FRAME, PRIMING, fixture};
 use bsp_media::{ClipTrack, ClipWriter, Mp4File, Sample};
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
@@ -200,32 +200,16 @@ impl<T: Target> Target for Slow<T> {
     }
 }
 
-static SEQUENCE: AtomicU32 = AtomicU32::new(0);
-
-/// A folder of one test, removed when it ends.
-pub struct TestDir(PathBuf);
+/// A folder of a test's own that goes with it.
+pub struct TestDir(Folder);
 
 impl TestDir {
     pub fn new(name: &str) -> Self {
-        let unique = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir()
-            .join("bsp-cloud-tests")
-            .join(format!("stream-{name}-{}-{unique}", std::process::id()));
-        // A process before with the same id may have left it.
-        let _absent = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(Folder::new(&format!("bsp-cloud-stream-{name}")))
     }
 
     pub fn join(&self, name: &str) -> PathBuf {
         self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        // A folder that stays lies in the temp folder; nothing to report.
-        let _left_behind = fs::remove_dir_all(&self.0);
     }
 }
 

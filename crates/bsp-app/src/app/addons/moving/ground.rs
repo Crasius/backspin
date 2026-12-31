@@ -119,11 +119,18 @@ fn refused(folder: &Path, library: &[PathBuf; 2]) -> Option<Refused> {
     let Ok(folder) = folder.canonicalize() else { return Some(Refused::Away) };
     let folder = compared(&folder);
     let is_library = library.iter().any(|own| {
-        // A folder of the library that is not there yet has only its own path.
-        let own = compared(&own.canonicalize().unwrap_or_else(|_| own.clone()));
+        let own = compared(&as_windows_names(own));
         folder.starts_with(&own) || own.starts_with(&folder)
     });
     is_library.then_some(Refused::Library)
+}
+
+/// The path Windows gives `path`. What is not there yet hangs below the folder nearest to it that
+/// is, so a short name or a link above it counts as well.
+fn as_windows_names(path: &Path) -> PathBuf {
+    let there = path.ancestors().find_map(|above| Some((above, above.canonicalize().ok()?)));
+    let below = there.and_then(|(above, real)| Some(real.join(path.strip_prefix(above).ok()?)));
+    below.unwrap_or_else(|| path.to_owned())
 }
 
 /// `path` without the prefix of a canonical path and in one case, as Windows compares names.
@@ -151,6 +158,23 @@ mod tests {
         }
         assert_eq!((said("a/Clips 2"), said("b")), (None, None));
         assert_eq!(said("c"), Some(Refused::Away));
+        let _cleaned = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_library_folder_that_is_not_there_yet_counts_by_its_real_place() {
+        let root = std::env::temp_dir().join(format!("bsp-app-ground-link-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("real/own")).unwrap();
+        // A junction, which needs no rights of its own.
+        #[expect(clippy::disallowed_methods, reason = "the test waits for the junction it needs")]
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([root.join("link"), root.join("real")])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let library = [root.join("link/own/fallback-clips"), root.join("link/away")];
+        assert_eq!(refused(&root.join("real/own"), &library), Some(Refused::Library));
         let _cleaned = std::fs::remove_dir_all(&root);
     }
 

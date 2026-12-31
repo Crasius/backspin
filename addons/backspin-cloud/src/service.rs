@@ -272,9 +272,19 @@ impl From<Object> for Stored {
 }
 
 pub async fn finish(upload: &str) -> Result<Stored> {
-    ask::<Object>(t!("call.finish"), http::post(of_upload(upload, "/complete")?))
-        .await
-        .map(Stored::from)
+    let what = t!("call.finish");
+    let reply = send(what, http::post(of_upload(upload, "/complete")?)).await?;
+    let done = read_reply::<Object>(what, &reply).map(Stored::from);
+    let lacks_part =
+        matches!(problem(&reply.text()).as_deref(), Some("parts-missing" | "parts-mismatch"));
+    if let Err(error) = &done
+        && lacks_part
+        && ended_uploads().await?.iter().any(|own| own.id == upload)
+    {
+        // Its time is over, so what it lacks never comes: it holds space for nothing.
+        return Err(Error::of(FaultKind::Missing, error.to_string()));
+    }
+    done
 }
 
 pub async fn give_up(upload: &str) -> Result {

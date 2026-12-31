@@ -16,7 +16,7 @@ use bsp_model::time::TimeSpan;
 
 use super::page::Stand;
 use super::rig::{OWN, Rig, Running, addon_id, clip_id, in_game};
-use super::service::problem;
+use super::service::{Holds, problem};
 use super::sharing::{ORIGINAL, SHARE, share, stop_sharing};
 use bsp_storage::testing::{await_files, read_start};
 
@@ -150,15 +150,20 @@ fn kept(folder: &Path) -> Vec<(OsString, Vec<u8>)> {
 /// Runs the add-on until the due clip has its first part up and the others stall, and ends it as
 /// a crash would: what it had written by then stays, and no more.
 fn crash(rig: &Rig) {
-    rig.service.set(|state| (state.stalls_from, state.stalled) = (Some(2), 0));
+    rig.service.set(|state| {
+        (state.stalls_from, state.stalled) = (Some(2), 0);
+        (state.holds, state.held) = (Holds::Parts, 0);
+    });
     let journals = rig.paths.addon_dir(&addon_id()).join("uploads");
     fs::create_dir_all(&journals).expect(OWN);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);
-    rig.service.until("the last parts stall", |state| {
-        state.stalled >= 2 && state.uploads.values().any(|upload| upload.parts.len() == 1)
-    });
+    rig.service.until("the last parts stall", |state| state.stalled >= 2 && state.held == 1);
+    // A part that arrives within a second of the journal's last write waits for the next one, which
+    // never comes here: so a second passes before the first part is there.
+    running.pass(1);
+    rig.service.set(|state| state.holds = Holds::Nothing);
     // The store has the part a moment before the journal does. The clock stands still meanwhile:
     // hours of it would run out the sign-in under the upload.
     await_files(&journals, || {

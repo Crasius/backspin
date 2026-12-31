@@ -118,12 +118,14 @@ fn net_an_ended_plan_keeps_the_copies_until_the_clips_are_deleted() {
         state.plan = Some("Ended");
         state.deletion_at = Some("2099-01-18T12:00:00+00:00".to_owned());
     });
-    let _second = rig.clip(2, 300_000);
     running.ask(&Ask::Opened);
     running.pass(1);
     let page = running.until(|page| matches!(page.stand, Stand::Ended { .. }));
     assert!(matches!(page.stand, Stand::Ended { until: Some(()), is_due: false }));
     assert_eq!(is_full(&running), None);
+    // The storage has heard of the end by now. A clip from before that may begin to go up, and the
+    // service refuses it.
+    let _second = rig.clip(2, 300_000);
     let started = rig.service.calls("POST /api/v1/storage/uploads");
     running.pass(400);
     assert_eq!(rig.service.calls("POST /api/v1/storage/uploads"), started, "nothing goes up");

@@ -1,13 +1,14 @@
-//! The details panel: 360 wide at the wall's right, the wall reflowing beside it. "Clip details"
-//! with the clip's favourite star (the toggle every favourite shows, `buttons::favourite`) and the
-//! close button, the clip's picture, a line for one of two versions that both stayed
-//! (`Sidecar::interrupted`), its Name (Rename and F2 focus it), what add-ons have to sort it
-//! by (the group `ORGANISE` in `Place::Details`: its tags), Game, Recorded, Length and Size, what else
-//! add-ons say of it, each part under its title, and at the bottom Previous clip and Next clip.
-//! Every change saves at once through the page's writes; the name when the field is left or Enter is
-//! pressed. Whether the panel is open outlives a restart (the app keeps it). While it is open and no
-//! text field has the keyboard, Up and Down step to the previous and next clip, and a click on a
-//! tile shows that clip here.
+//! The details panel: at the wall's right, 360 wide until the user drags its line
+//! (`super::areas::widths`), the wall reflowing beside it. "Clip details" with the clip's favourite
+//! star (the toggle every favourite shows, `buttons::favourite`) and the close button, the clip's
+//! picture, a line for one of two versions that both stayed (`Sidecar::interrupted`), its Name
+//! (Rename and F2 focus it), what add-ons have to sort it by (the group `ORGANISE` in
+//! `Place::Details`: its tags), Game, Recorded, Length and Size, what else add-ons say of it, each
+//! part under its title, and at the bottom Previous clip and Next clip. Every change saves at once
+//! through the page's writes; the name when the field is left or Enter is pressed. Whether the
+//! panel is open outlives a restart (the app keeps it). While it is open and no text field has the
+//! keyboard, Up and Down step to the previous and next clip, and a click on a tile shows that clip
+//! here.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,15 +35,17 @@ use super::added::views;
 use super::{Page, View, areas, picture};
 use crate::logic::{Change, words};
 
-/// The panel's width, its left line, its padding and the gap between its blocks (`width: 360px;
+/// The panel's usual width, its left line, its padding and the gap between its blocks (`width: 360px;
 /// border-left: 1px; padding: 20px; gap: 16px`, `border-box`: the content starts 21 in).
 pub const WIDTH: f32 = tokens::DETAILS_WIDTH;
 const BORDER: f32 = 1.0;
 const PAD: f32 = 20.0;
 const GAP: f32 = 16.0;
-/// The head row (a head's controls), the picture (320 by 180, 8 px corners).
+/// The head row (a head's controls), the picture (320 by 180, 8 px corners) and the share of the
+/// panel's height it takes at most in a wider one (our own).
 const HEAD: f32 = tokens::HEAD_CONTROL;
 const PICTURE: Vec2 = vec2(320.0, 180.0);
+const PICTURE_SHARE: f32 = 0.4;
 const PICTURE_RADIUS: u8 = 8;
 /// A label above its control (`.lb`: 16 high, 8 above the control).
 const LABEL: f32 = 16.0;
@@ -117,15 +120,6 @@ impl Details {
     }
 }
 
-/// The wall's rect and the panel's in `full` (the panel at the right while open).
-pub(super) fn split(full: Rect, is_open: bool) -> (Rect, Option<Rect>) {
-    if !is_open {
-        return (full, None);
-    }
-    let left = (full.right() - WIDTH).max(full.left());
-    (full.with_max_x(left), Some(full.with_min_x(left)))
-}
-
 /// What is in the panel at `rect`.
 pub(super) fn inner(rect: Rect) -> Rect {
     rect.shrink(PAD).with_min_x(rect.left() + BORDER + PAD)
@@ -169,7 +163,7 @@ pub(super) fn blocks(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut Vi
     let is_taken = areas::is_taken(page, areas::DETAILS);
     let mut blocks = |ui: &mut Ui, end: f32| {
         ui.spacing_mut().item_spacing = vec2(0.0, GAP);
-        picture_block(ui, page, entry);
+        picture_block(ui, page, entry, rect.height() * PICTURE_SHARE);
         if entry.sidecar.interrupted.is_some() {
             ui.label(
                 egui::RichText::new(t!("details.both_versions"))
@@ -232,18 +226,22 @@ fn head(ui: &mut Ui, row: Rect, page: &mut Page<'_>, entry: Option<&ClipEntry>) 
     }
 }
 
-/// The clip's picture, 320 by 180 with a 1 px ring, and smaller where somebody left it less room. It
-/// is 1 wider than the panel's 319 of content (`width: 320px`), so it takes only the content's
-/// width: the controls below keep theirs.
-fn picture_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
+/// The clip's picture with a 1 px ring: 320 by 180 in the usual panel, across a wider one, where it is
+/// cut to `high` at most, and smaller where somebody left it less room. It is 1 wider than the
+/// panel's 319 of content (`width: 320px`), so it takes only the content's width: the controls below
+/// keep theirs.
+fn picture_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry, high: f32) {
     let room = ui.available_width();
-    let size = PICTURE * ((room + BORDER) / PICTURE.x).min(1.0);
+    let is_in_panel = !page.state.added.is_replaced;
+    let wide = if is_in_panel { room + BORDER } else { (room + BORDER).min(PICTURE.x) };
+    let size = vec2(wide, (wide * PICTURE.y / PICTURE.x).min(high.max(PICTURE.y)));
     let (slot, _) = ui.allocate_exact_size(vec2(room, size.y), Sense::hover());
     let rect = Rect::from_min_size(slot.min, size);
     let ctx = ui.ctx().clone();
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
     let here = page.model.is_here(entry.id);
-    let thumb = page.thumbs.thumb(entry, here, PICTURE.x * ctx.pixels_per_point(), pass, now);
+    let thumb =
+        page.thumbs.thumb(entry, here, size.x.max(PICTURE.x) * ctx.pixels_per_point(), pass, now);
     let palette = theme::palette(ui.ctx());
     if let crate::thumbs::Thumb::Ready { texture, size, .. } = thumb {
         egui::Image::from_texture(egui::load::SizedTexture::new(texture, size))

@@ -21,12 +21,10 @@ use ui_widgets::controls::buttons::Button;
 
 use super::scope::Section;
 use super::views;
-use crate::ui::{Page, View, areas, details};
+use crate::ui::{Page, View, areas};
 
-/// The rail's width with its line, and the least the wall keeps beside it (two tiles of the smallest
-/// column rule).
+/// The rail's usual width with its line (`crate::ui::areas::widths`).
 pub(in crate::ui) const WIDTH: f32 = 248.0;
-const WALL_LEAST: f32 = 440.0;
 /// The head's height down to All clips' row, the height of a further section's title with the room
 /// over it, and the room at the rows' sides.
 const HEAD: f32 = 49.0;
@@ -34,25 +32,9 @@ const TITLE: f32 = 32.0;
 const SECTION_GAP: f32 = tokens::SPACE_M;
 pub(in crate::ui) const SIDE: f32 = tokens::GAP_10;
 
-/// The rail's rect at the left of `full` and the rest (module doc).
-pub(in crate::ui) fn split(full: Rect, page: &Page<'_>) -> (Option<Rect>, Rect) {
-    let (added, has_panel) = (&page.state.added, page.state.details.is_open());
-    if added.is_rail_closed || !added.has_rail() || !has_room(full, has_panel) {
-        return (None, full);
-    }
-    let (rail, rest) = full.split_left_right_at_x(full.left() + WIDTH);
-    (Some(rail), rest)
-}
-
-/// Whether the wall keeps its least width beside it and the details, where these are open.
-pub(in crate::ui) fn has_room(full: Rect, has_panel: bool) -> bool {
-    let (wall, _) = details::split(full, has_panel);
-    wall.width() - WIDTH >= WALL_LEAST
-}
-
-/// Ctrl+B closes and opens the rail, while there is one; the keys of what stands in it work also
-/// while it is closed.
-pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
+/// Ctrl+B closes and opens the rail, while there is one; the keys of what stands in it, `width`
+/// wide, work also while it is closed.
+pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>, width: f32) {
     let added = &mut page.state.added;
     if !added.has_rail() || !ui.is_enabled() || ui_theme::keys::is_typing(ui.ctx()) {
         return;
@@ -67,7 +49,7 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         return;
     }
     for section in page.state.added.lists.read.clone() {
-        views::keys(ui, (page, view), (&section.added, &About::None));
+        views::keys(ui, (page, view), (&section.added, &About::None), width);
     }
 }
 

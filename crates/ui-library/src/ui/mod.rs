@@ -84,6 +84,7 @@ use crate::logic::{Change, Model};
 use crate::thumbs::ThumbStore;
 
 pub use self::added::Choices;
+pub use self::areas::widths::Widths;
 pub use self::card::{Copies, DELETE_REMOTE, Live, Offer, Storage, Upload, icon_of as upload_icon};
 pub use self::grid::DrawnCard;
 pub(crate) use self::grid::Hand;
@@ -350,6 +351,8 @@ pub(crate) struct ViewState {
     pub overlay: hover::overlay::OverlayState,
     pub rail: grid::rail::RailState,
     pub details: details::Details,
+    /// How wide the user made the rail and the details; the app keeps it.
+    pub widths: Widths,
     pub filters: filters::State,
     pub confirming: Option<dialog::Confirming>,
     /// The clip the user opened last: its tile carries the accent ring (with the viewer as the full
@@ -496,7 +499,8 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     page.keep_selection();
     areas::begin(ui, (page, view), full);
     select::keys(ui, page, &page.order());
-    added::rail::keys(ui, page, view);
+    let rail = page.state.widths.rail_in(full.width(), page.state.details.is_open());
+    added::rail::keys(ui, page, view, rail);
     added::keys::take(ui, page, ui_view::KeyTurn::Last);
     areas::show(ui, (page, view), areas::LIBRARY, full);
     if !page.has_wall {
@@ -519,7 +523,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
 /// button then.
 pub(crate) fn rail_is_hidden(ui: &Ui, state: &ViewState) -> bool {
     let full = ui.ctx().content_rect();
-    let has_room = added::rail::has_room(full, state.details.is_open());
+    let has_room = state.widths.has_room(full.width(), state.details.is_open());
     let added = &state.added;
     // Who has the page their own way puts the rail somewhere, or not at all.
     added.has_rail() && !added.is_replaced && (added.is_rail_closed || !has_room)

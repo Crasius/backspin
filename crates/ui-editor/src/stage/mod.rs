@@ -181,6 +181,8 @@ pub struct Editor {
     list: presets::List,
     /// The sliders drawn last frame: they keep the arrow keys while focused.
     sliders: Vec<Id>,
+    /// How wide the user wants the Viewer's second card ([`Self::panel_width`]).
+    panel_width: f32,
     intents: Vec<Intent>,
     actions: Vec<EditorAction>,
     /// The open clip's copy, while its video is not on this PC (`remote`).
@@ -229,6 +231,7 @@ impl Editor {
             presets: Vec::new(),
             list: presets::List::default(),
             sliders: Vec::new(),
+            panel_width: ui_theme::theme::tokens::viewer::PANEL,
             intents: Vec::new(),
             actions: Vec::new(),
             remote: None,
@@ -425,7 +428,7 @@ impl Editor {
         let mut places = if self.fullscreen.is_on {
             Places::full_screen(ui.max_rect(), Rows::OWN)
         } else if self.mode == Mode::Viewer {
-            Places::overlay(ui.max_rect(), lanes, More::default())
+            Places::overlay(ui.max_rect(), lanes, More::default(), self.panel_width)
         } else {
             Places::laned(ui.max_rect(), lanes)
         };
@@ -502,6 +505,16 @@ impl Editor {
     /// The panel the app kept.
     pub fn set_panel(&mut self, panel: Option<(String, String)>) {
         self.adds.panel = panel;
+    }
+
+    /// How wide the user made the panel beside the player, for the app to keep.
+    pub fn panel_width(&self) -> f32 {
+        self.panel_width
+    }
+
+    /// The width the app kept.
+    pub fn set_panel_width(&mut self, width: f32) {
+        self.panel_width = width;
     }
 
     /// The start frame's and the end frame's presentation times as Trim holds them.
@@ -690,6 +703,6 @@ impl Editor {
                 Mode::Trim => trim::areas::lay_out(ui, stage, places, lanes),
             })
         });
-        laid.unwrap_or_else(|| viewer::areas::plain(*places))
+        laid.unwrap_or_else(|| viewer::areas::plain(places))
     }
 }

@@ -294,6 +294,7 @@ impl App {
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
                 .with_rail(self.library.is_rail_open())
+                .with_widths(self.library.widths())
                 .with_grouping(self.library.grouping().clone());
             self.usage_of = None;
         }
@@ -438,7 +439,12 @@ impl ui_shell::App for App {
         let built = self.clock.now().since(started);
         let facts = (built, frame.cpu(), frame.card().map(|card| card as &dyn Display));
         self.frame_stats.finish(ui, frame, facts, &mut self.ui_state.frame_stats);
-        // Also in the pass that closes the window: the exit waits for this write.
-        self.state_file.save(&self.background.spawner(), &self.ui_state);
+        // Also in the pass that closes the window: the exit waits for this write. What the user still
+        // drags is written once they let go.
+        let is_held =
+            ctx.input(|input| input.pointer.any_down() && !input.viewport().close_requested());
+        if !is_held {
+            self.state_file.save(&self.background.spawner(), &self.ui_state);
+        }
     }
 }

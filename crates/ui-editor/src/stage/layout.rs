@@ -26,9 +26,15 @@
 //! the space under the second card for those actions. What add-ons put around its timeline and its
 //! controls makes the card's lower part higher ([`More`]), which the picture gives up; in a view of
 //! an add-on the same two cards stand in the room it leaves them ([`Places::cards_in`]).
+//!
+//! In a wide window the user drags the second card's edge ([`Places::panel_line`]). It takes the room
+//! the cards leave at their sides first, then the player's, which keeps a least width. The cards stand
+//! in the middle, so while there is room at the sides the edge goes half as far as the card grows: a
+//! drag counts double there, and the edge stays under the pointer.
 
-use egui::{Rect, pos2, vec2};
+use egui::{Rangef, Rect, pos2, vec2};
 use ui_theme::theme::tokens::{self, full, viewer};
+use ui_widgets::controls::splitter::{Bounds, Line};
 use ui_widgets::layout::stage::Margins;
 
 /// The side panel's width: 1440 less the room, the gap and the picture panel's 1140.
@@ -208,6 +214,11 @@ pub struct Around {
     /// The key hint line under the card; [`Rect::NOTHING`] in a narrow window.
     pub hint: Rect,
     pub margins: Margins,
+    /// The cards' room, how wide the user wants the second one, and how wide it gets before the
+    /// player gives up any of its width.
+    pub room: Rect,
+    pub panel: f32,
+    spare: f32,
 }
 
 impl Around {
@@ -219,7 +230,22 @@ impl Around {
         next: Rect::NOTHING,
         hint: Rect::NOTHING,
         margins: Margins { is_wide: false, gutter: 0.0, inset: 0.0, edge: 0.0 },
+        room: Rect::NOTHING,
+        panel: viewer::PANEL,
+        spare: 0.0,
     };
+
+    /// Where the edge of a second card `panel` wide is, and how wide the card with its edge at `x` is
+    /// (module doc).
+    fn edge_of(&self, panel: f32) -> f32 {
+        self.room.right()
+            - if panel < self.spare { f32::midpoint(panel, self.spare) } else { panel }
+    }
+
+    pub fn panel_at(&self, x: f32) -> f32 {
+        let from_right = self.room.right() - x;
+        if from_right < self.spare { 2.0 * from_right - self.spare } else { from_right }
+    }
 }
 
 impl Places {
@@ -268,8 +294,9 @@ impl Places {
         }
     }
 
-    /// The Viewer over the library in `rect`, the whole window (module doc).
-    pub fn overlay(rect: Rect, lanes: Lanes, more: More) -> Self {
+    /// The Viewer over the library in `rect`, the whole window (module doc), its second card `panel`
+    /// wide where it can be.
+    pub fn overlay(rect: Rect, lanes: Lanes, more: More, panel: f32) -> Self {
         let margins = Margins::of(rect);
         let above = rect.height()
             - tokens::HEADER_HEIGHT
@@ -284,7 +311,7 @@ impl Places {
         let under = lanes.room().max(LANE) + (more.timeline + more.controls).max(0.0);
         let inset = margins.inset.min((above - under - viewer::MIN_PICTURE).max(0.0));
         let room = Margins { inset, ..margins }.room(rect);
-        let own = Self::cards(room, lanes, more, margins);
+        let own = Self::cards(room, lanes, more, (margins, panel));
         Self { around: Around { scrim: rect, ..own.around }, ..own }
     }
 
@@ -295,7 +322,7 @@ impl Places {
         let above = room.height() - 2.0 * viewer::CARD_PAD - GAP - BOTTOM;
         let lanes = lanes.fitting(above);
         let more = more.at_most(above - lanes.room() - viewer::MIN_PICTURE);
-        let own = Self::cards(room, lanes, more, self.around.margins);
+        let own = Self::cards(room, lanes, more, (self.around.margins, self.around.panel));
         let Around { card, next, .. } = own.around;
         let level = card.y_range().shrink(next.height() / 2.0).clamp(self.around.next.center().y);
         let next = Rect::from_center_size(pos2(next.center().x, level), next.size());
@@ -330,11 +357,34 @@ impl Places {
         self.around.card.union(self.aside)
     }
 
+    /// The second card's edge towards the player, which the user drags; `None` in a narrow window.
+    pub fn panel_line(&self) -> Option<Line> {
+        let Around { margins, room, .. } = self.around;
+        if !margins.is_wide || !self.aside.is_positive() {
+            return None;
+        }
+        let at = |panel| self.around.edge_of(panel);
+        let range = Rangef::new(at(panel_most(room, margins.gutter)), at(viewer::PANEL_LEAST));
+        let size = self.aside.width();
+        Some(Line {
+            at: at(size),
+            shown: self.aside.left(),
+            // Between the card's round corners.
+            along: self.aside.y_range().shrink(f32::from(viewer::CARD_RADIUS)),
+            bounds: Bounds { range, default: at(viewer::PANEL) },
+            size,
+        })
+    }
+
     /// The two cards in the middle of `room`, as large as a 16:9 picture lets them be.
-    fn cards(room: Rect, lanes: Lanes, more: More, margins: Margins) -> Self {
+    fn cards(room: Rect, lanes: Lanes, more: More, (margins, wanted): (Margins, f32)) -> Self {
         let Margins { is_wide, gutter, .. } = margins;
-        let panel = if is_wide { viewer::PANEL } else { viewer::COMPACT_PANEL };
         let pad = viewer::CARD_PAD;
+        let panel = if is_wide {
+            wanted.max(viewer::PANEL_LEAST).min(panel_most(room, gutter))
+        } else {
+            viewer::COMPACT_PANEL
+        };
         let widest = (room.width() - gutter - panel - 2.0 * pad).max(0.0);
         let bottom_height = BOTTOM + lanes.room() + more.timeline + more.controls;
         let tallest = (room.height() - 2.0 * pad - GAP - bottom_height).max(0.0);
@@ -360,7 +410,10 @@ impl Places {
         let right = if is_wide { card.right() } else { aside.right() };
         let hint =
             Rect::from_min_max(card.left_bottom(), pos2(right, card.bottom() + viewer::HINT));
-        let around = Around { scrim: room, card, previous, next, hint, margins };
+        let full = (tallest * 16.0 / 9.0).floor().max(CARD_LEAST);
+        let spare = room.width() - gutter - 2.0 * pad - full;
+        let around =
+            Around { scrim: room, card, previous, next, hint, margins, room, panel: wanted, spare };
         Self {
             head: Rect::NOTHING,
             picture,
@@ -417,6 +470,12 @@ impl Places {
     }
 }
 
+/// The widest the second card gets in `room`: the player keeps its least width, and the card at least
+/// its usual one.
+fn panel_most(room: Rect, gutter: f32) -> f32 {
+    (room.width() - gutter - 2.0 * viewer::CARD_PAD - CARD_LEAST).max(viewer::PANEL)
+}
+
 /// How high a page below its head likes to be at `width`: with a 16:9 picture.
 pub fn page_height(width: f32, lanes: Lanes) -> f32 {
     (width - GAP - ASIDE).max(0.0) * 9.0 / 16.0 + GAP + BOTTOM + lanes.room()
@@ -470,13 +529,13 @@ mod tests {
         let lanes = Lanes { input: true, added: 2 };
         for places in [
             Places::laned(window(900.0), lanes),
-            Places::overlay(window(900.0), lanes, More::default()),
+            Places::overlay(window(900.0), lanes, More::default(), viewer::PANEL),
         ] {
             assert_eq!(places.added.top() - places.lane.bottom(), tokens::INPUT_LANE_GAP);
             assert_eq!(places.added.height(), 2.0 * LANE - tokens::INPUT_LANE_GAP);
             assert!(places.added.bottom() < places.controls.top());
         }
-        let low = Places::overlay(window(500.0), lanes, More::default());
+        let low = Places::overlay(window(500.0), lanes, More::default(), viewer::PANEL);
         assert!(low.added.height() < LANE, "no room for the second: {low:?}");
         assert!(low.picture.height() >= viewer::MIN_PICTURE);
     }
@@ -514,12 +573,34 @@ mod tests {
     }
 
     #[test]
+    fn the_second_cards_edge_goes_where_the_user_drags_it() {
+        for size in [vec2(1100.0, 480.0), vec2(1440.0, 900.0), vec2(2560.0, 900.0)] {
+            let window = Rect::from_min_size(pos2(0.0, 0.0), size);
+            let of = |panel| Places::overlay(window, INPUT, More::default(), panel);
+            let range = of(viewer::PANEL).panel_line().unwrap().bounds.range;
+            for step in 0_u8..=20 {
+                let x = range.min + range.span() * f32::from(step) / 20.0;
+                let own = of(of(viewer::PANEL).around.panel_at(x));
+                // The cards stand on whole points, and the picture's sides are whole.
+                assert!((own.aside.left() - x).abs() <= 2.0, "{size:?}: {x} {:?}", own.aside);
+                assert!((own.panel_line().unwrap().at - x).abs() < 0.1, "{size:?}: {x}");
+            }
+        }
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(1090.0, 700.0));
+        let narrow = Places::overlay(narrow, INPUT, More::default(), 600.0);
+        assert!(narrow.panel_line().is_none());
+        assert_eq!(narrow.aside.width(), viewer::COMPACT_PANEL);
+    }
+
+    #[test]
     fn viewer_cards_and_time_axis_do_not_move_or_overlap_at_either_breakpoint() {
         for width in (720..=1920).step_by(10) {
-            for lanes in [Lanes::default(), INPUT, Lanes { input: true, added: 3 }] {
+            let lanes = [Lanes::default(), INPUT, Lanes { input: true, added: 3 }];
+            let panels = [0.0, viewer::PANEL, 9_000.0];
+            for (lanes, panel) in lanes.into_iter().flat_map(|own| panels.map(|to| (own, to))) {
                 let width = f32::from(u16::try_from(width).unwrap());
                 let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 480.0));
-                let places = Places::overlay(window, lanes, More::default());
+                let places = Places::overlay(window, lanes, More::default(), panel);
                 let around = places.around;
                 assert!(window.contains_rect(around.card) && window.contains_rect(places.aside));
                 assert_eq!(around.card.y_range(), places.aside.y_range());

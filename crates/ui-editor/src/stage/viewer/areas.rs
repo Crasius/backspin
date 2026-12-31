@@ -45,9 +45,9 @@ const UNDER_DETAILS: f32 = tokens::SPACE_M;
 const FOOT_PAD: f32 = SIDE_PAD - tokens::SPACE_S + 1.0;
 
 /// The Viewer in `places`, with nobody in it.
-pub(in crate::stage) fn plain(places: Places) -> Laid {
+pub(in crate::stage) fn plain(places: &Places) -> Laid {
     let details = Some(places.aside.width() - 2.0 * SIDE_PAD);
-    Laid { places, stood: Stood::default(), details }
+    Laid { places: *places, stood: Stood::default(), details }
 }
 
 /// The room of the player; the card of an add-on's has an edge around it.
@@ -67,11 +67,11 @@ pub(in crate::stage) fn lay_out(
     let (drawn, taken) = (Drawn::default(), pages::taken(stage, PLAYER));
     let who = Who { taken: &taken, game: &stage.here.game };
     let own = Own { places, lanes, who, stood: Stood::default(), drawn: &drawn };
-    let mut laid = plain(places.one_card());
+    let mut laid = plain(&places.one_card());
     laid.stood = own.stood(ui, stage, PLAYER, room(&laid).width());
     if !laid.stood.is_replaced {
         let scrim = places.around.scrim;
-        let more = |more| Places::overlay(scrim, lanes, more);
+        let more = |more| Places::overlay(scrim, lanes, more, places.around.panel);
         laid.places = own.settled(ui, stage, (ROWS, places), more);
         let stood = own.stood(ui, stage, PLAYER, room(&laid).width());
         laid.stood = Stood { is_replaced: false, ..stood };
@@ -262,6 +262,9 @@ impl Own<'_> {
             let across = places.aside.shrink(SIDE_PAD + 1.0).x_range();
             ui.painter().hline(across, foot.top() + 0.5, line);
             self.area(ui, stage, ACTIONS, foot);
+        }
+        if !self.stood.is_replaced {
+            around::panel_line(ui, stage, &places);
         }
     }
 

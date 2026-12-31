@@ -58,6 +58,8 @@ pub(super) struct Stage<'a> {
     pub(super) here: &'a adds::Here,
     /// The panel beside the player the user chose ([`adds::Adds::panel`]).
     pub(super) panel: &'a mut Option<adds::Name>,
+    /// How wide the user wants the Viewer's second card.
+    pub(super) panel_width: &'a mut f32,
     /// What the stage remembers of the add-ons' parts of the details.
     pub(super) details: &'a mut viewer::Parts,
     /// The layers of add-ons, the overlay's parts.
@@ -94,6 +96,7 @@ impl Stage<'_> {
             on_copy: self.on_copy,
             here: self.here.in_details(painter),
             panel: &mut *self.panel,
+            panel_width: &mut *self.panel_width,
             details: &mut *self.details,
             layers: self.layers,
             painter: Some(painter.borrowed()),
@@ -141,6 +144,7 @@ impl Editor {
             on_copy: self.remote.is_some(),
             here,
             panel: &mut self.adds.panel,
+            panel_width: &mut self.panel_width,
             details: &mut self.adds.details,
             layers: &self.layers,
             // Lent anew: the page's borrow is shorter than the app's.

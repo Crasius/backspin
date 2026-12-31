@@ -326,6 +326,7 @@
     "said": "Left and Right switch clips. Space plays or pauses. I and O set start and end. Esc returns to clips."
   },
   "viewer": {
+    "panel_width": "Width of the panel",
     "export": "Export",
     "mix": "Listening mix",
     "keep": "Keep in saved clip",

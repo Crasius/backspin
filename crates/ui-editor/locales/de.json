@@ -326,6 +326,7 @@
     "said": "Links und Rechts wechseln den Clip. Leertaste spielt ab oder pausiert. I und O setzen Start und Ende. Esc führt zurück zu den Clips."
   },
   "viewer": {
+    "panel_width": "Breite der Seitenleiste",
     "export": "Export",
     "mix": "Wiedergabe-Mix",
     "keep": "Im gespeicherten Clip behalten",

@@ -293,6 +293,18 @@ impl Library {
         self
     }
 
+    /// How wide the user made the panels beside the wall; the app keeps it across starts.
+    pub fn widths(&self) -> ui::Widths {
+        self.state.widths
+    }
+
+    /// The page with the panels as wide as the app kept them.
+    #[must_use]
+    pub fn with_widths(mut self, widths: ui::Widths) -> Self {
+        self.state.widths = widths;
+        self
+    }
+
     /// How the user wants each game's clips grouped; the app keeps it across starts.
     pub fn grouping(&self) -> &ui::Choices {
         &self.state.added.walls.choices

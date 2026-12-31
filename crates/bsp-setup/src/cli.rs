@@ -7,6 +7,8 @@
 //! "Backspin Setup.exe" --uninstall [--install-dir <dir>] --quiet
 //! ```
 //!
+//! `--background` opens the window without the focus, for a script that operates it, as the app's does.
+//!
 //! Without `--install-dir` the setup uses the folder of the existing install, else the default
 //! folder; without `--addons` a first install has all add-ons, and a rerun keeps the installed ones and
 //! adds the new ones (`crate::plan`). `--addons` names exactly the ones that are there afterwards, so
@@ -28,6 +30,7 @@ pub struct Args {
     pub addons: Option<BTreeSet<String>>,
     pub is_uninstall: bool,
     pub is_quiet: bool,
+    pub is_background: bool,
     /// The setup this copy was handed over from (`crate::handover`).
     pub handed_over_from: Option<PathBuf>,
 }
@@ -53,6 +56,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
             }
             Some("--uninstall") => parsed.is_uninstall = true,
             Some("--quiet") => parsed.is_quiet = true,
+            Some("--background") => parsed.is_background = true,
             _ => return Err(format!("unknown argument {}", arg.to_string_lossy())),
         }
     }
@@ -89,6 +93,7 @@ mod tests {
         assert_eq!(args(&["--addons", ""]).unwrap().addons, Some(BTreeSet::new()));
         let uninstall = args(&["--uninstall", "--quiet"]).unwrap();
         assert!(uninstall.is_uninstall && uninstall.is_quiet && uninstall.addons.is_none());
+        assert!(!uninstall.is_background && args(&["--background"]).unwrap().is_background);
     }
 
     #[test]

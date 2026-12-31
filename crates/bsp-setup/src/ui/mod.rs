@@ -327,8 +327,8 @@ impl eframe::App for Window {
 /// The window icon; the PNG is compiled in, so a decode failure is a build mistake.
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon/backspin-64.png");
 
-/// Opens the window on `runner` and runs it until it closes.
-pub fn run(runner: Arc<dyn Runner>, asked_uninstall: bool) -> Result<(), String> {
+/// Opens the window on `runner`, with the focus or without, and runs it until it closes.
+pub fn run(runner: Arc<dyn Runner>, asked_uninstall: bool, has_focus: bool) -> Result<(), String> {
     let icon =
         eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).map_err(|error| error.to_string())?;
     let viewport = egui::ViewportBuilder::default()
@@ -336,7 +336,8 @@ pub fn run(runner: Arc<dyn Runner>, asked_uninstall: bool) -> Result<(), String>
         .with_icon(icon)
         .with_inner_size(view::SIZE)
         .with_min_inner_size(view::SIZE)
-        .with_resizable(false);
+        .with_resizable(false)
+        .with_active(has_focus);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "Backspin Setup",

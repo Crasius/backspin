@@ -184,7 +184,7 @@ impl Uploading<'_, '_> {
         let (mut unread, mut took) = (None, None);
         let mut may_be_there = sending.is_resumed;
         let sent = self.attempt(&mut backoff, text!("call.part"), || {
-            if way.is_there() {
+            if way.is_there() || book.failed() {
                 return Ok(None);
             }
             if is_whole
@@ -199,7 +199,11 @@ impl Uploading<'_, '_> {
             let (sent, failed) = self.send_once(sending, (number, range), sum, (&way, Turn::First));
             unread = failed;
             took = Some(Took { span: self.pace.clock.now().since(since), len: range.len });
-            sent.inspect_err(|_error| book.goes((number, range.len), None, &way))
+            sent.or_else(|error| {
+                book.goes((number, range.len), None, &way);
+                // Another part's failure ended this one, or it is no use to wait for a next try.
+                if book.failed() { Ok(None) } else { Err(error) }
+            })
         });
         match (sent, unread) {
             (Ok(Some(done)), _) => {
@@ -207,7 +211,7 @@ impl Uploading<'_, '_> {
                 book.record(done, self.pace.clock.now());
                 return took;
             }
-            // Its second connection brought it.
+            // Its second connection brought it, or the upload ended.
             (Ok(None), _) => {}
             // What does not read says so itself, unless the upload was stopped.
             (Err(error), Some(unread)) if !matches!(error, TransferError::Stopped) => {
@@ -228,6 +232,7 @@ impl Uploading<'_, '_> {
     ) {
         while let Some(own) = took.take()
             && !lane.is_wanted()
+            && !self.pace.wait.stopped()
             && let Some((number, way)) = book.slowest(self.pace.clock.now(), own)
             && let Some(range) = sending.plan.part(number)
             && let Some(sum) = book.sum_of(number)

@@ -85,6 +85,7 @@ mod start_walkthrough;
 mod storage_page_walkthrough;
 mod support_walkthrough;
 mod tip_walkthrough;
+mod updates_walkthrough;
 mod upload_walkthrough;
 mod viewer_walkthrough;
 mod wall_size_walkthrough;
@@ -254,6 +255,11 @@ impl World {
             pick_picture: Rc::new(|_| {
                 let (answer, answered) = std::sync::mpsc::channel();
                 answer.send(ui_base::platform::PickedPicture::Cancelled).unwrap();
+                answered
+            }),
+            pick_package: Box::new(|_| {
+                let (answer, answered) = std::sync::mpsc::channel();
+                answer.send(ui_base::platform::PickedPackage::Cancelled).unwrap();
                 answered
             }),
             steam: None,

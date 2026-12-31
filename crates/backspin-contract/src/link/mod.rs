@@ -14,6 +14,8 @@
 //! says how far it speaks, and the host tells one that lags, as an author's older tool, the same in
 //! the words it knows.
 
+mod updates;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -27,8 +29,10 @@ use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
 
+pub use updates::{Looks, NewVersion, Step, UPDATES, Updates};
+
 /// How far this Backspin speaks on the pipe (module doc).
-pub const SPEAKS: u32 = MOVES;
+pub const SPEAKS: u32 = UPDATES;
 /// Whoever speaks so far knows [`FromHost::Stand`].
 pub const STAND: u32 = 1;
 /// Whoever speaks so far knows [`FromHost::WantsMore`].
@@ -220,6 +224,14 @@ pub enum ToHost {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agreed: Option<Agreed>,
     },
+    /// The user looks for newer versions of our add-ons. Answered with [`FromHost::Updates`].
+    LookForUpdates,
+    /// The user wants the newest version of this add-on of ours, in the place of the one that is
+    /// here or as the first. How far it is says [`FromHost::Updates`]; it is installed as one from a
+    /// disk is ([`ToHost::Install`]).
+    Update {
+        addon: String,
+    },
     /// Takes the update of an add-on out: the version that came with Backspin counts again.
     GoBack {
         addon: String,
@@ -358,6 +370,9 @@ pub enum FromHost {
         /// What Backspin would open for its games.
         opens: Vec<Opening>,
     },
+    /// What there is of our add-ons beyond what is here, whole and whenever something of it
+    /// changes, from the first [`ToHost::LookForUpdates`] on.
+    Updates(Updates),
     /// A line an add-on wrote, for `backspin dev`.
     Log {
         addon: String,
@@ -446,6 +461,10 @@ pub struct AddonState {
     /// Whether it is ours: it came with Backspin or carries our signature.
     #[serde(skip_serializing_if = "is_default")]
     pub is_ours: bool,
+    /// Whether it is ours and here because the user loaded it ([`ToHost::Update`]): nothing of it
+    /// came with Backspin, so it can be uninstalled.
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_loaded: bool,
     /// The version that came with Backspin, while this is an update of it ([`ToHost::GoBack`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub came_with: Option<String>,

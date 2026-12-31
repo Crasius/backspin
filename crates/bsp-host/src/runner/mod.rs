@@ -97,7 +97,7 @@ pub(crate) struct Shared {
     pub(crate) lines: Lines,
     pub(crate) pictures: Pictures,
     pub(crate) world: World,
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) native: Option<crate::testing::Natives>,
     /// The code of an add-on is a file, which its thread has open.
     pub(crate) alive: Alive,

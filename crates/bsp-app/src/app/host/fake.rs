@@ -114,6 +114,12 @@ impl FakeHost {
         self.0.is_up.get()
     }
 
+    /// These are its add-ons from now on.
+    pub fn is_now(&self, addons: Vec<AddonState>) {
+        *self.0.addons.borrow_mut() = addons;
+        self.list();
+    }
+
     pub fn say(&self, message: FromHost) {
         self.0.says.borrow_mut().push_back(message);
     }

@@ -370,6 +370,8 @@ ToHost
   | CancelJob (u64)
   | Move (MoveAsk)
   | Install path: String agreed?: Option<Agreed>
+  | LookForUpdates
+  | Update addon: String
   | GoBack addon: String
   | Remove addon: String
   | Reload addon: String
@@ -398,6 +400,7 @@ FromHost
   | MovePage (MovePage)
   | Failed addon: String what: String text: String detail?: String
   | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish> opens: Vec<Opening>
+  | Updates (Updates)
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -424,6 +427,7 @@ AddonState
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
+  is_loaded?: bool
   came_with?: Option<String>
   storage?: Option<String>
 Condition
@@ -438,6 +442,30 @@ JobState
   title?: String
   part?: Option<f32>
   text?: String
+Updates
+  looks?: Looks
+  versions?: Vec<NewVersion>
+Looks
+  | Not
+  | Looking
+  | Done
+  | Failed (String)
+NewVersion
+  addon?: String
+  name?: String
+  version?: String
+  before?: Option<String>
+  bytes?: u64
+  news?: String
+  needs?: Vec<Other>
+  cannot?: Option<String>
+  step?: Step
+Step
+  | Offered
+  | Loading (u8)
+  | Installing
+  | Done
+  | Failed (String)
 
 == message
 ViewId

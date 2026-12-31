@@ -59,6 +59,9 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             if !matches!(page, Page::Settings(_)) {
                 app.settings.left(&app.host.places);
             }
+            if page != Page::Addons {
+                app.host.arrivals.left();
+            }
             let has_page = !is_open || reveal < 1.0 || is_over;
             if !(has_page && page == Page::Library) {
                 app.library.left(&app.host.places);
@@ -250,7 +253,9 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
 /// The Add-ons page.
 fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     app.host.start();
-    let body = host::pages::settings_head(page, content, host::manage::list::TITLE.get());
+    let updates = app.host.places.updates();
+    let known = (&*updates, &app.host.arrivals);
+    let (body, asked) = host::manage::updates::head(page, content, known);
     let mut below = page.new_child(UiBuilder::new().max_rect(body));
     let known = app.host.places.addons();
     let shown = known.iter().map(|addon| {
@@ -263,7 +268,12 @@ fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     });
     let shown = shown.collect();
     let state = (&app.host.state(), app.host.places.is_known());
-    out.host = host::manage::list::show(&mut below, shown, state);
+    // The way back leads there, and it goes on from what it shows.
+    let (host, history) = (&app.host, &app.history);
+    let opens = |id: &str| {
+        history.leads_back_to(|page| matches!(page, Page::Own(own) if host.name_of(*own).0 == id))
+    };
+    out.host = host::manage::list::show(&mut below, shown, state, (&updates, &opens)).or(asked);
 }
 
 /// The settings of an add-on that brings no page for them (`host::manage::values`).

@@ -6,7 +6,7 @@ mod faces;
 use backspin_contract::view::{Kind, On, Value};
 
 use super::View;
-use crate::action::{Action, FromValue, Handler, erase};
+use crate::action::{Action, FromValue, Handler, Hears, erase};
 use crate::state::Bind;
 pub use faces::{Pointing, Ranging, pickable, point, pressable, range, toggleable, walk};
 
@@ -28,18 +28,11 @@ impl Changes for Placed {}
 impl<V: FromValue> View<V> {
     /// What a change does: the handler gets the new value.
     #[must_use]
-    pub fn on_change<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self
+    pub fn on_change<T: 'static, M: 'static>(self, action: impl Hears<T, V, M>) -> Self
     where
         V: Changes,
     {
         self.handled(On::Change, erase(action))
-    }
-
-    /// What the `×` does that stands on a chip then; for [`tokens`](super::tokens) the handler gets
-    /// the word.
-    #[must_use]
-    pub fn on_remove<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self {
-        self.handled(On::Remove, erase(action))
     }
 
     /// Follows a value and changes it, both ways.
@@ -59,6 +52,12 @@ pub(super) fn following<V: FromValue + 'static>(value: impl Bind<V>) -> Handler 
 }
 
 impl View<String> {
+    /// What the `×` of a word does in [`tokens`](super::tokens): the handler gets the word.
+    #[must_use]
+    pub fn on_remove<T: 'static, M: 'static>(self, action: impl Hears<T, String, M>) -> Self {
+        self.handled(On::Remove, erase(action))
+    }
+
     /// What stands in it while it is empty.
     #[must_use]
     pub fn placeholder(mut self, words: impl Into<String>) -> Self {
@@ -79,7 +78,7 @@ impl View<String> {
 
     /// What Enter does: the handler gets the text.
     #[must_use]
-    pub fn on_submit<T: 'static, M: 'static>(self, action: impl Action<T, String, M>) -> Self {
+    pub fn on_submit<T: 'static, M: 'static>(self, action: impl Hears<T, String, M>) -> Self {
         self.handled(On::Submit, erase(action))
     }
 
@@ -131,7 +130,7 @@ impl FromValue for Picked {
 impl View<Picked> {
     /// What switching a row does.
     #[must_use]
-    pub fn on_pick<T: 'static, M: 'static>(self, action: impl Action<T, Picked, M>) -> Self {
+    pub fn on_pick<T: 'static, M: 'static>(self, action: impl Hears<T, Picked, M>) -> Self {
         self.handled(On::Pick, erase(action))
     }
 
@@ -140,7 +139,7 @@ impl View<Picked> {
     pub fn on_create<T: 'static, M: 'static>(
         mut self,
         offer: impl Fn(&str) -> String,
-        action: impl Action<T, String, M>,
+        action: impl Hears<T, String, M>,
     ) -> Self {
         if let Kind::Picker { create, .. } = &mut self.kind {
             create.get_or_insert_default().label = offer("{name}");
@@ -159,7 +158,7 @@ impl View<Picked> {
 
     /// What `−` and `+` of a row do, and a choice in one.
     #[must_use]
-    pub fn on_set<T: 'static, M: 'static>(self, action: impl Action<T, Set, M>) -> Self {
+    pub fn on_set<T: 'static, M: 'static>(self, action: impl Hears<T, Set, M>) -> Self {
         self.handled(On::Set, erase(action))
     }
 
@@ -245,7 +244,7 @@ impl View<Placed> {
 
     /// What a click on a part does: show it as the picked one.
     #[must_use]
-    pub fn on_pick<T: 'static, M: 'static>(self, action: impl Action<T, Picked, M>) -> Self {
+    pub fn on_pick<T: 'static, M: 'static>(self, action: impl Hears<T, Picked, M>) -> Self {
         self.handled(On::Pick, erase(action))
     }
 }

@@ -14,7 +14,7 @@ use crate::limits::{self, Size};
 
 #[expect(clippy::multiple_inherent_impl, reason = "what is shown is a topic of its own")]
 impl Places {
-    pub(super) fn close(&self, key: &Key) {
+    fn close(&self, key: &Key) {
         if let Some(open) = self.open.borrow_mut().remove(key) {
             self.keys.borrow_mut().remove(&open.view);
             self.link.send(ToHost::Hide(open.view));
@@ -31,8 +31,19 @@ impl Places {
                     && (&own.addon, &own.contribution.id) == (addon, contribution)
             })
         };
-        let gone: Vec<Key> = self.open.borrow().keys().filter(is_there).cloned().collect();
-        for key in gone {
+        self.close_all(|key, _| is_there(&key));
+    }
+
+    /// Closes all views that `are_it`. The add-on keeps what was in the one it hears of last, so that is
+    /// the one the user saw last.
+    pub(super) fn close_all(&self, are_it: impl Fn(&Key, &Open) -> bool) {
+        let mut gone: Vec<(u64, ViewId, Key)> = {
+            let open = self.open.borrow();
+            let gone = open.iter().filter(|(key, open)| are_it(key, open));
+            gone.map(|(key, open)| (open.asked_in, open.view, key.clone())).collect()
+        };
+        gone.sort_unstable_by_key(|(asked_in, view, _)| (*asked_in, *view));
+        for (_, _, key) in gone {
             self.close(&key);
         }
     }

@@ -323,7 +323,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.tab(value: &impl Bind<String>)` | Whose tab stands open with `Arrange::Tabs`, by `Part::id`: `.tab(&self.tab)`, a `State<String>`. |
 | `.titled()` | With the title of each over it. |
 | `.on_change(a handler that gets the value)` | What a change does: the handler gets the new value. |
-| `.on_remove(a handler that gets the value)` | What the `×` does that stands on a chip then; for `tokens` the handler gets the word. |
+| `.on_remove(a handler that gets String)` | What the `×` of a word does in `tokens`: the handler gets the word. |
 | `.placeholder(words: impl Into<String>)` | What stands in it while it is empty. |
 | `.on_leave(a handler)` | What the user typed was taken back, or what it stands in closed. |
 | `.on_submit(a handler that gets String)` | What Enter does: the handler gets the text. |
@@ -385,6 +385,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.split_down()` | The parts of a `split` stand below each other. |
 | `.at_least(first: f32, second: f32)` | The least either part of a `split` has, in points. |
 | `.head(head: impl IntoView)` | Stays at the top of a `list` while the rows pass below it: the names of its columns. |
+| `.on_remove(a handler)` | What the `×` does that stands on a `chip` then. |
 
 ## How a view, an area and a `when(..)` look
 
@@ -879,9 +880,11 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `Binding::to(value: &impl Bind<V>)` | One to `value`. |
+| `Binding::to(value: &impl Changeable<V>)` | One to `value`. |
 | `.get() -> V` | The value as it is now. |
+| `.read(look: impl FnOnce(&V) -> R) -> R` | Looks at the value without a copy. |
 | `.set(value: V)` | Changes it where it belongs, for everybody who shows it. |
+| `.update(change: impl FnOnce(&mut V))` | Changes the value as it is now, whatever other handlers did to it meanwhile. |
 
 ## A clip
 

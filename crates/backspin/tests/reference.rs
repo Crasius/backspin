@@ -342,14 +342,14 @@ fn called(own: &Signature, name: &str) -> String {
 }
 
 /// What stands where a trait is asked for that nobody writes by its name: `a handler that gets
-/// String` for `impl Action<T, String, M>`.
+/// String` for `impl Hears<T, String, M>`.
 fn what_is_written(asked: &Type) -> Option<String> {
     let Type::ImplTrait(own) = asked else { return None };
     let Some(TypeParamBound::Trait(own)) = own.bounds.first() else { return None };
     let last = own.path.segments.last()?;
     let PathArguments::AngleBracketed(inside) = &last.arguments else { return None };
     Some(match last.ident.to_string().as_str() {
-        "Action" => {
+        "Action" | "Hears" => {
             let Some(GenericArgument::Type(brings)) = inside.args.get(1) else { return None };
             match plain(brings).as_str() {
                 "()" => "a handler".to_owned(),

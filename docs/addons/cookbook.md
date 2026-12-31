@@ -161,6 +161,7 @@ It is encoded by the graphics card and lands in the library.
 ## A dialog
 
 ```rust
+#[component]
 struct Phone {
     clip: Clip,
     address: State<Option<String>>,
@@ -184,7 +185,7 @@ impl Sheet for Phone {}
 ```
 
 ```rust
-sheet::open("Send to your phone", Phone { clip, address: State::default() });
+sheet::open("Send to your phone", Phone::new(clip));
 ```
 
 `sheet::close()` in a handler of the sheet, or in its `run`, closes that sheet and no other, also when one opened the next.
@@ -283,7 +284,7 @@ publish(MatchOver { won: true });
 The other side says `app.on(Self::over)` in `setup` and has a method for it:
 
 ```rust
-fn over(&self, own: MatchOver) {
+fn over(&self, event: MatchOver) {
 ```
 
 ## Tests

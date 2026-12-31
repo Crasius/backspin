@@ -31,10 +31,14 @@ You know most of this already. The names differ, and several steps are gone beca
 | An interface shared by modules | `#[interface("name/1")]` trait | `app.provide::<Tags>()` on one side, `Tags.add(..).await?` on the other |
 | `[ModuleDependency("Riot")]` | `app.needs("riot", "1.2", "to show your notes there")` | It says what has to be there, not what loads first. Without it yours rests and the user reads why ([cookbook.md](cookbook.md#work-with-another-add-on)) |
 | `<depends optional="true">` in a JetBrains plugin | `app.goes_with("riot", "1.2", "to ..")` | `app::has("riot")` asks whether it is there |
-| `IDialogService.ShowDialog` | `sheet::open("Title", MySheet { .. })` | The sheet is a struct with a view; closing it ends what it was doing |
+| `IDialogService.ShowDialog` | `sheet::open("Title", Phone::new(..))` | The content of a dialog is a component; closing it ends what it was doing |
+| `UserControl` | A function that returns a `View`, or a `#[component]` | The struct has its values and handlers, so there is no view model to find ([components.md](components.md)) |
+| `DependencyProperty` | A field of the component | `NoteRow::new(note)`. A two-way one is a `Binding`: `Team::new(&self.names)` |
+| An event of a control, `RoutedEvent` | `on_save: Output<String>` | `.on_save(Self::change_note)`; it goes to whoever made the part, and no further |
+| `Mode=TwoWay` | `volume: Binding<f64>` | `Volume::new(&self.volume)` |
 | `INavigationService` | `app::open_clip(id)`, `app::open_page("week")`, `app::open(..)` for anything else | |
-| `DataTemplate`, `Style`, `ResourceDictionary` | A method that returns a `View`, `.styled(tile)` with a `fn tile(own: Style) -> Style`, and a `Tone` | The theme belongs to the user. You say `Tone::Good`, not a colour |
-| `Trigger`, `VisualStateManager` | `.when(Hover, \|own\| own.fill(Color::HOVER))` | One line on the view. States join with `&`, `\|` and `!`; the later line wins ([design.md](design.md#states)) |
+| `DataTemplate`, `Style`, `ResourceDictionary` | A method that returns a `View`, `.styled(tile)` with a `fn tile(style: Style) -> Style`, and a `Tone` | The theme belongs to the user. You say `Tone::Good`, not a colour |
+| `Trigger`, `VisualStateManager` | `.when(Hover, \|style\| style.fill(Color::HOVER))` | One line on the view. States join with `&`, `\|` and `!`; the later line wins ([design.md](design.md#states)) |
 | `Storyboard`, `DoubleAnimation` | `.eases(120)`, `clock(..)` | You say where it goes, the app runs there |
 | `ControlTemplate`, `Thumb` | `range(..).face(..)`, `pressable(..)` | You bring the face. Pointer, keys, focus and screen reader are there |
 | `Popup`, `IsOpen` | `.opens(&flag("menu"), view)` | The flag lives in the app, and Escape closes it |
@@ -44,6 +48,25 @@ You know most of this already. The names differ, and several steps are gone beca
 | `CancellationToken` | Nothing | Dropping work cancels it, and closing a sheet drops what it ran |
 | `HttpClient` | `http::get(..).await?` | |
 | `Moq`, a UI test runner | `TestApp::<Mine>::new()` | It clicks, types, answers requests and lets time pass, in milliseconds |
+
+## Region adapters and behaviors
+
+**An adapter** is a method that gets `&Parts` and returns a view: `.arrange(Self::two_columns)`. Tabs, a grid, a row and lines that fold are there already, as `Arrange::Tabs` and the others ([regions.md](regions.md#how-the-others-stand)). You register nothing, and there is no control type to adapt to.
+
+**Behaviors have no class of their own.** What Prism does with one is a word on the region or on what stands in it:
+
+| A behavior that | Here |
+|---|---|
+| fills a region with the views registered for it | The app does it, also when an add-on comes or goes |
+| hands on the `RegionContext` | `.about(&id)`; everybody gets it as a typed argument |
+| follows which view is active, or sets it | `.arrange(Arrange::Tabs).tab(&self.tab)` |
+| sorts the views | `.order(..)` behind what you add; in your `arrange` method any order you like |
+| runs when a view is added or removed | Your `arrange` method runs again, with the parts that are there now |
+| shows a view only at times | `.when(Self::has_notes)` behind `app.beside(..)` |
+| cleans up when the user leaves | `.on_close(..)` behind what you add in `setup` |
+| puts something around every view | `part.view()` in your `arrange` method, with yours around it |
+
+One thing does not go: an object that others hang on any region from outside. Whoever opens a region says how the others stand in it.
 
 ## The one habit to change
 
@@ -55,11 +78,11 @@ fn page(&self) -> View {
     if matches.is_empty() {
         return empty(Icon::TROPHY, "No match yet", "Play one and it stands here.");
     }
-    column(matches.iter().map(|own| self.line(own)).collect::<Vec<_>>())
+    column(matches.iter().map(|this_match| self.line(this_match)).collect::<Vec<_>>())
 }
 ```
 
-An `if` replaces a visibility converter, a loop replaces an `ItemsControl`, and a method call replaces a user control. The app compares the result with what stands there and keeps the scroll position, the focus and what is being typed.
+An `if` replaces a visibility converter, a loop replaces an `ItemsControl`, and a method call or a [component](components.md) replaces a user control. The app compares the result with what stands there and keeps the scroll position, the focus and what is being typed.
 
 ## No `await` between `get` and `set`
 
@@ -78,8 +101,9 @@ Where a change can be refused, `try_update` hands you the error and leaves the v
 ```rust
 fn take_note(&self, id: Id, note: String) -> Result {
     self.matches.try_update(|matches| {
-        let own = matches.iter_mut().find(|own| own.id == id).context("This match is gone")?;
-        own.note = Some(note);
+        let this_match =
+            matches.iter_mut().find(|other| other.id == id).context("This match is gone")?;
+        this_match.note = Some(note);
         Ok(())
     })
 }

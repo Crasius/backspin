@@ -554,6 +554,37 @@ fn a_component_hands_on_what_one_inside_it_tells() {
     assert_eq!(deleted.all(), [4]);
 }
 
+/// Words for a note. A state is called like something the note has, and a macro looks at two inputs.
+#[component]
+struct EditNote {
+    note: Note,
+    #[default("Note")]
+    title: String,
+    #[default(note.text.clone())]
+    text: State<String>,
+    #[default(format!("{title} {}", note.id))]
+    heading: State<String>,
+}
+
+impl Component for EditNote {
+    fn view(&self) -> View {
+        column((text(self.heading.get()), field(&self.text).named("Words")))
+    }
+}
+
+/// Regression: `text` of `note.text` was taken for the state of that name, which did not build.
+#[test]
+fn a_default_names_the_inputs_and_not_what_they_have() {
+    let edit = || EditNote::new(note(4, "Smoke late"));
+    let edited = TestApp::component(edit());
+    assert!(edited.sees("Note 4") && edited.sees("Smoke late"), "{}", edited.text());
+
+    let is_open = State::new(true);
+    let folder = Folder::new("Ana", &is_open, edit().title("About"));
+    let folder = TestApp::component(folder);
+    assert!(folder.sees("About 4") && folder.sees("Smoke late"), "{}", folder.text());
+}
+
 // ---- One in the other, again and again -----------------------------------------------------------
 
 /// An answer to a note, with the answers to it.

@@ -41,9 +41,9 @@ Game capture tools that hook the graphics API inject a DLL or a Vulkan layer int
 - Why: external topmost overlays are how ESP cheats draw; some anti-cheats scan for them, and an in-game overlay would need injection (AC-01).
 - Enforced by: review of every window style the app creates (`WS_EX_TOPMOST`, `WS_EX_LAYERED`, `WS_EX_TRANSPARENT`).
 
-**AC-06 Detection sees only what we recorded.** Detectors (rule `detect`) read the frames and audio the recorder already captured, through the same WGC and WASAPI path. They never get a second channel into the game.
+**AC-06 Detection sees only what we recorded.** Detectors (rule `detect`) read what the recorder already captured, through the same WGC and WASAPI path. They never get a second channel into the game.
 - Why: one capture path keeps the whole app inside AC-01.
-- Enforced by: RL005 (`bsp-detect` depends on `bsp-gpu` and `bsp-model` only), review.
+- Enforced by: RL005 (`bsp-detect` depends on `bsp-model` and `bsp-integration` only), review.
 
 **AC-07 No privileged components.** No kernel driver, no service running as SYSTEM, no admin rights, no code that tampers with signing or the OS (rule `desktop`, Rights).
 - Why: anti-cheats inspect drivers and elevated processes, and a recorder needs none.

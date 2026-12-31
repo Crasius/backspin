@@ -115,6 +115,12 @@ pub fn take(ctx: &Context, key: Key) -> bool {
     ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key))
 }
 
+/// The same for either of two keys that do one thing.
+pub fn take_either(ctx: &Context, [one, other]: [Key; 2]) -> bool {
+    let (is_one, is_other) = (take(ctx, one), take(ctx, other));
+    is_one || is_other
+}
+
 /// What has the focus as `id` takes the keys of `filter` itself: egui moves no focus with them, and a page
 /// leaves them to it.
 pub fn focused(ui: &Ui, id: Id, filter: EventFilter) {

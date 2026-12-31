@@ -8,6 +8,8 @@
 //! - [`mark_capturing`]: a hotkey field that listens. While any does, the app's own keys and
 //!   mouse buttons (navigation, zoom) are the field's to bind ([`capture_listens`]). Each
 //!   listening field marks every pass, so one that stops does not clear another's mark.
+//! - [`mark_popup`]: a menu, a list or a popover that is open. What lies under it leaves the keys to it
+//!   ([`popup_is_open`]). They are layers of our own, which egui's `Popup::is_any_open` does not know.
 //! - [`mark_area`]: a part of the app that add-ons can stand in, by its name. Who draws a map of the
 //!   window reads where it is ([`area`]).
 //!
@@ -22,6 +24,7 @@ enum Kind {
     SelfZoom,
     Clipping,
     Capture,
+    Popup,
     /// The part of the app with this name.
     Area(Id),
 }
@@ -53,6 +56,11 @@ pub fn mark_capturing(ui: &Ui, rect: Rect) {
     mark(ui, Kind::Capture, rect);
 }
 
+/// A menu, a list or a popover stands open at `rect` in the window.
+pub fn mark_popup(ctx: &Context, rect: Rect) {
+    mark_in(ctx, Kind::Popup, rect);
+}
+
 /// `rect` (clipped to what `ui` shows) is the app's own `area`.
 pub fn mark_area(ui: &Ui, area: &str, rect: Rect) {
     mark(ui, Kind::Area(Id::unique(area)), rect);
@@ -67,6 +75,11 @@ pub fn area(ctx: &Context, area: &str) -> Option<Rect> {
 /// A hotkey field listened this pass or the last: the app's own shortcuts stand down.
 pub fn capture_listens(ctx: &Context) -> bool {
     marked(ctx).iter().any(|(kind, _)| *kind == Kind::Capture)
+}
+
+/// A menu, a list or a popover was open this pass or the last.
+pub fn popup_is_open(ctx: &Context) -> bool {
+    marked(ctx).iter().any(|(kind, _)| *kind == Kind::Popup)
 }
 
 /// A self-zooming surface lies under `pos`.
@@ -90,18 +103,21 @@ pub fn clipping_regions(ctx: &Context) -> Vec<Rect> {
 
 fn mark(ui: &Ui, kind: Kind, rect: Rect) {
     let shown = rect.intersect(ui.clip_rect());
-    if !shown.is_positive() {
-        return;
+    if shown.is_positive() {
+        mark_in(ui.ctx(), kind, shown);
     }
-    let pass = ui.ctx().cumulative_pass_nr();
-    ui.ctx().data_mut(|data| {
+}
+
+fn mark_in(ctx: &Context, kind: Kind, rect: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| {
         let marks = data.get_temp_mut_or_default::<Marks>(store_id());
         if marks.pass != pass {
             let current = std::mem::take(&mut marks.current);
             marks.previous = if marks.pass + 1 == pass { current } else { Vec::new() };
             marks.pass = pass;
         }
-        marks.current.push((kind, shown));
+        marks.current.push((kind, rect));
     });
 }
 

@@ -20,9 +20,8 @@ use backspin_contract::place::Content;
 use backspin_contract::view::{Kind, MenuEntry, Node, SheetParts, SheetWidth};
 use bsp_i18n::t;
 use bsp_view::{Id, Lane, Size, sheet_parts};
-use egui::{
-    DragAndDrop, Key, KeyboardShortcut, Modifiers, Popup, Rect, ScrollArea, Ui, pos2, vec2,
-};
+use egui::{DragAndDrop, Key, KeyboardShortcut, Modifiers, Rect, ScrollArea, Ui, pos2, vec2};
+use ui_theme::surfaces;
 use ui_theme::theme::tokens::{self, viewer};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::dialog;
@@ -321,7 +320,7 @@ struct Ear {
 impl Ear {
     fn of(ui: &Ui, is_on_top: bool) -> Self {
         let ctx = ui.ctx();
-        let is_listening = is_on_top && !Popup::is_any_open(ctx);
+        let is_listening = is_on_top && !surfaces::popup_is_open(ctx);
         // egui has let go of the field by now when Esc came in.
         let (at, is_typing) = (ui.scope_id().with("types"), ui_theme::keys::is_typing(ctx));
         let was_typing = ctx.data_mut(|data| {

@@ -282,7 +282,8 @@ fn chrome_of(ui: &Ui, stage: &mut Stage<'_>, places: &Places) -> Shown {
     let dock_top = places.strip.top() - tokens::PLAYHEAD_OVERHANG;
     let dock = Rect::from_min_max(pos2(picture.left(), dock_top), picture.max);
     // What an add-on has there, and the user is in the middle of.
-    let is_used = egui::Popup::is_any_open(ui.ctx()) || ui_theme::keys::is_typing(ui.ctx());
+    let is_used =
+        ui_theme::surfaces::popup_is_open(ui.ctx()) || ui_theme::keys::is_typing(ui.ctx());
     let is_over = pointer.is_some_and(|pos| title.contains(pos) || dock.contains(pos));
     let holds = Holds {
         is_over,

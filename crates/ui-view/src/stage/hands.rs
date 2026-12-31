@@ -9,9 +9,10 @@ use backspin_contract::view::{Button, Cursor, Keys};
 use bsp_view::{Arrows, Event, Is, Pos, Reach};
 use egui::accesskit::{Action, Role, Toggled};
 use egui::{
-    Context, CursorIcon, EventFilter, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Popup,
-    Rect, Response, Sense, Ui, WidgetInfo, vec2,
+    Context, CursorIcon, EventFilter, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Rect,
+    Response, Sense, Ui, WidgetInfo, vec2,
 };
+use ui_theme::surfaces;
 use ui_theme::theme::style::WHEEL_LINE;
 use ui_widgets::{focus, keeps};
 
@@ -144,7 +145,7 @@ pub(crate) fn page_hears(ui: &Ui, key: &str) -> bool {
     const ITS: [&str; 6] = ["Enter", "Space", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
     let ctx = ui.ctx();
     let is_covered =
-        ctx.memory(|memory| memory.top_modal_layer().is_some()) || Popup::is_any_open(ctx);
+        ctx.memory(|memory| memory.top_modal_layer().is_some()) || surfaces::popup_is_open(ctx);
     let is_walked = || focus::is_visible(ctx) && ctx.memory(|memory| memory.focused().is_some());
     ui.is_enabled() && !is_covered && !(ITS.contains(&key) && is_walked())
 }

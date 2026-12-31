@@ -12,8 +12,7 @@ use egui::accesskit::Role;
 use egui::epaint::RectShape;
 use egui::layers::ShapeIdx;
 use egui::{
-    FontId, Id, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo,
-    pos2, vec2,
+    FontId, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::fonts::TextWeight;
@@ -72,8 +71,7 @@ impl Margins {
 /// The scrim over `rect`; whether the user clicked on it to close what stands there.
 pub fn scrim(ui: &Ui, rect: Rect, id: Id) -> bool {
     ui.painter().rect_filled(rect, 0, theme::palette(ui.ctx()).viewer_scrim);
-    let popup_was_open = Popup::is_any_open(ui.ctx());
-    ui.interact(rect, id, Sense::click()).clicked() && !popup_was_open
+    ui.interact(rect, id, Sense::click()).clicked()
 }
 
 /// A card's ground in `rect`, which keeps its clicks.

@@ -12,11 +12,11 @@
 //!   `Response::clicked_elsewhere` waits for a finished click that egui itself saw and misses all
 //!   three (the filter's popover stayed open on a press outside it). The press still acts on what
 //!   is under it. Every menu, popover and listening field of the app asks here, so they close
-//!   alike.
+//!   alike, and what lies under one knows that it is open ([`surfaces::popup_is_open`]).
 
 use egui::{Context, CursorIcon, Pos2, Rect};
 
-use crate::caption;
+use crate::{caption, surfaces};
 
 /// What happened outside a popup in one frame (module doc).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,11 +51,14 @@ impl Outside {
 
 /// Whether what happened outside the popup at `popup` in this frame closes it ([`Outside`]).
 /// Call it after the popup drew: it asks for the next frame then, as this one still shows the
-/// popup and a lost focus or a press on the window's frame brings no further input.
+/// popup and a lost focus or a press on the window's frame brings no further input. One that stays
+/// open has the keys of what lies under it ([`surfaces::mark_popup`]).
 pub fn closes_popup(ctx: &Context, popup: Rect, trigger: Option<Rect>) -> bool {
     let closes = Outside::read(ctx).closes(popup, trigger);
     if closes {
         ctx.request_repaint();
+    } else {
+        surfaces::mark_popup(ctx, popup);
     }
     closes
 }

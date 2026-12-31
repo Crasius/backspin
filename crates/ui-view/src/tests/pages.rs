@@ -3,7 +3,9 @@
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{Cause, ToHost};
-use backspin_contract::view::{Figure, Gesture, Hand, Kind, Node, On, PlayerPart, Tone, Value};
+use backspin_contract::view::{
+    Choice, Figure, Gesture, Hand, Kind, MenuEntry, Node, On, PlayerPart, Tone, Value,
+};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::{Key, vec2};
@@ -263,8 +265,10 @@ fn the_outermost_view_of_a_page_hears_its_keys_wherever_the_keyboard_is() {
     let heard_with = |place, keys: &[Key], prepare: fn(&mut Harness<'_, Bench>)| {
         let mut field = secret("key", 5);
         field.look.name = "Key".into();
-        let mut own =
-            node(Kind::Column, vec![on(button("Save", Weight::Normal), On::Click, 3), field]);
+        let entry = MenuEntry { label: "Copy".into(), action: Some(4), ..MenuEntry::default() };
+        let menu = Kind::Menu { label: "More".into(), icon: None, entries: vec![entry] };
+        let save = on(button("Save", Weight::Normal), On::Click, 3);
+        let mut own = node(Kind::Column, vec![save, field, node(menu, Vec::new())]);
         let hand = |key: &str, action| Hand {
             what: Gesture::Key(key.into()),
             action: Some(action),
@@ -295,4 +299,33 @@ fn the_outermost_view_of_a_page_hears_its_keys_wherever_the_keyboard_is() {
         harness.run();
     };
     assert_eq!(heard_with(Place::Page, &both, in_the_field), [0; 0], "it is typed");
+    // Regression: the keys of a page also reached it under an open menu.
+    let under_a_menu = |harness: &mut Harness<'_, Bench>| {
+        harness.get_by_label("More").click();
+        harness.run();
+    };
+    let keys = [Key::N, Key::Escape, Key::N];
+    assert_eq!(heard_with(Place::Page, &keys, under_a_menu), [2], "once the menu is closed");
+}
+
+/// Regression: an arrow turned the control that had the keyboard and did what the page does with it too.
+#[test]
+fn an_arrow_that_a_control_takes_is_not_the_pages_too() {
+    let choice = |label: &str| Choice { label: label.into(), ..Choice::default() };
+    let choices = vec![choice("Day"), choice("Week")];
+    let segments = Kind::Segments { choices, chosen: Some(0) };
+    let slider = Kind::Slider { value: 5.0, min: 0.0, max: 10.0, step: 1.0, unit: String::new() };
+    for (kind, value) in [(segments, Value::Index(1)), (slider, Value::Number(6.0))] {
+        let mut control = on(node(kind, Vec::new()), On::Change, 1);
+        control.look.name = "Shows".into();
+        let mut own = node(Kind::Column, vec![control]);
+        let what = Gesture::Key("ArrowRight".into());
+        own.look.hands = vec![Hand { what, action: Some(2), ..Hand::default() }];
+        let mut harness = Bench::harness(own, Place::Page, Theme::Dark, vec2(600.0, 420.0));
+        for key in [Key::Tab, Key::ArrowRight] {
+            harness.key_press(key);
+            harness.run();
+        }
+        assert_eq!(done(&harness), [(1, value)]);
+    }
 }

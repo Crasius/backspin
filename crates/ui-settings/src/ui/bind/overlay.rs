@@ -59,6 +59,7 @@ use ui_overlay::history::History;
 use ui_overlay::layers::Layers;
 use ui_overlay::stills::Stills;
 use ui_overlay::{Ctx, Editing, Part, Target, film, tray};
+use ui_theme::surfaces;
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
 use ui_view::{Painter, Places};
@@ -382,11 +383,11 @@ fn draw(
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     page.view.overlay.keep.follow(&page.draft.overlay, &page.texts);
     let asked = head::show(&mut ui, page, head_rect, is_new).or_else(|| undo_keys(&ui));
-    // An open list takes Escape first: the head's scope list consumes it as it draws, and a
-    // popup of egui's own is still open (module doc, One saving rule).
-    let escapes =
-        ui.input(|input| input.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(&egui_ctx);
+    // An open menu takes Escape first: the head's scope list consumes it as it draws, and one of the
+    // board draws after this (module doc, One saving rule). The clip list closes here.
     let board = &mut page.view.overlay;
+    let escapes = ui.input(|input| input.key_pressed(Key::Escape))
+        && (board.list.is_some() || !surfaces::popup_is_open(&egui_ctx));
     let game = board.game.clone();
     if asked == Some(Asked::Reset) {
         match &game {

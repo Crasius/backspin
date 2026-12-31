@@ -61,6 +61,7 @@ mod tests;
 
 use egui::{Context, Id, Key, Modifiers, Pos2, Rect, Response, Ui};
 use ui_theme::pointer::Outside;
+use ui_theme::surfaces;
 use ui_theme::theme::motion;
 
 pub use self::entry::{Entry, Item, Menu, OnPick, Pick, State, digit_pick};
@@ -324,6 +325,9 @@ fn draw(
     }
     let closes = |pick: &Pick| shown.first().is_none_or(|own| own.menu.closes(pick));
     if !chosen.as_ref().is_some_and(closes) && !closed_outside && !escaped {
+        for own in &shown {
+            surfaces::mark_popup(ctx, own.rect);
+        }
         return (chosen, Some(open));
     }
     motion::hide(ctx, id.with("reveal"));

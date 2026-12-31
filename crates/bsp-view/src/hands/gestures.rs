@@ -378,7 +378,13 @@ impl Hands {
         if let Some((own, Answer::Turn)) = hears(chain, Want::Drag(button), keys) {
             let is_inside = |one: &&Taker<'_>| one.id != own.id;
             let inside: Vec<Taker<'_>> = chain.iter().take_while(is_inside).copied().collect();
-            if hears(&inside, Want::Click(button), keys).is_none() {
+            let first = [
+                Want::Click(button),
+                Want::Single(button),
+                Want::Double(button),
+                Want::Hold(button),
+            ];
+            if first.into_iter().all(|want| hears(&inside, want, keys).is_none()) {
                 down.turns(own.id, done);
             }
         }
@@ -743,6 +749,12 @@ mod tests {
         // A mark on a timeline is clicked; a drag that begins on it goes through the timeline.
         let mark = node(vec![hand(Gesture::Click(LEFT), 2)]);
         assert_eq!(heard(&[&mark, &knob], &steps), ["2"]);
+        // So is one that hears one click and two of them apart, or that it is held.
+        let both = node(vec![hand(Gesture::Single(LEFT), 3), hand(Gesture::Double(LEFT), 4)]);
+        let held = node(vec![hand(Gesture::Hold { button: LEFT, ms: 500 }, 5)]);
+        for mark in [&both, &held] {
+            assert_eq!(heard(&[mark, &knob], &steps[..1]), [""; 0], "the press turns nothing");
+        }
         let steps = [press(0.0, 5.0), go(0.1, 15.0), release(0.2, 15.0)];
         let expected = ["turn Start 5", "turn Move 15", "turn Move 15", "turn End 15"];
         assert_eq!(heard(&[&mark, &knob], &steps), expected);

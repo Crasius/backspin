@@ -5,10 +5,12 @@
 
 use std::borrow::Cow;
 
+use backspin_contract::clip::Span;
 use backspin_contract::drawing::Color;
-use backspin_contract::view::{Form, Icon, Kind, Letters, Run, TextStyle, WordLine};
+use backspin_contract::view::{Form, Icon, Kind, Letters, Run, Says, TextStyle, WordLine};
 
 use super::View;
+use super::live::near;
 use crate::action::{Action, Handler, parts};
 
 /// A few words with a look of their own.
@@ -21,6 +23,14 @@ pub struct Piece {
 /// A few words with a look of their own: `piece("Ace").strong().ink(Tone::Good)`.
 pub fn piece(words: impl Into<String>) -> Piece {
     Piece::of(Run { text: words.into(), ..Run::default() })
+}
+
+/// A time as words: `text(time_text(clip.length))` is `0:24`, and with `.decimals(2)` `0:24.15`, or
+/// `0:24,15` where the user's language writes it so. The time of a player that plays:
+/// [`Player::time_text`](super::Player::time_text).
+pub fn time_text(time: Span) -> Piece {
+    let says = Says { number: near(time.secs()).into(), form: Form::Time(0) };
+    Piece::of(Run { text: "{}".to_owned(), says: Some(says), ..Run::default() })
 }
 
 impl Piece {

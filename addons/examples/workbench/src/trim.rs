@@ -154,7 +154,7 @@ impl TrimPlan {
     fn kept_times(&self) -> View {
         let (start, end) = (self.start.get(), self.end.get());
         let lines = [("Start", start), ("End", end), ("Length", end - start)];
-        column(lines.map(|(name, time)| setting(name, text(precise_time(time)).number())))
+        column(lines.map(|(name, time)| setting(name, text(time_text(time).decimals(2)).number())))
     }
 
     /// A switch for each track of the clip.
@@ -260,11 +260,6 @@ fn track_name(track: Track) -> &'static str {
         Track::Microphone => "Microphone",
         Track::Newer => "Another track",
     }
-}
-
-/// `0:12.40`
-fn precise_time(time: Span) -> String {
-    format!("{time}.{:02}", time.millis() % 1000 / 10)
 }
 
 #[cfg(test)]

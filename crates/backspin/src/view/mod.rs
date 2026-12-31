@@ -58,7 +58,7 @@ pub use live::{
 pub(crate) use menu::entries;
 pub use menu::{Entry, entry, separator};
 pub use player::{Player, WithTime, player};
-pub use rich::{IntoPiece, Piece, Words, piece};
+pub use rich::{IntoPiece, Piece, Words, piece, time_text};
 pub use style::{Fills, Painted, Paints, Roomed, Style, share};
 pub use when::{
     Busy, CanDrop, Checked, Condition, Dark, Disabled, Dragged, DropOver, DropRefused, Empty,

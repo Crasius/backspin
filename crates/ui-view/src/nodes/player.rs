@@ -15,9 +15,9 @@
 //! [`Kind::Player`]: backspin_contract::view::Kind::Player
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::view::{Picture, Played, PlayerNow, PlayerPart, Steer};
+use backspin_contract::view::{Picture, Played, PlayerNow, PlayerPart, Steer, time};
 use bsp_i18n::t;
-use bsp_view::{Id, Stage, look as core, time};
+use bsp_view::{Id, Stage, look as core};
 use egui::accesskit::Role;
 use egui::epaint::RectShape;
 use egui::{

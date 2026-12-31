@@ -41,7 +41,7 @@ pub use kind::{BoardPart, Choice, Count, Create, Figure, Kind, Phrase, PickRow, 
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use lives::{Heard, Lives, Ticked, eased};
 pub use player::{Played, PlayerNow, PlayerPart, SPEEDS, Steer, speed_near};
-pub use run::{Form, Run, Says, WordLine};
+pub use run::{Form, Run, Says, WordLine, time};
 pub use sheet::{SheetParts, SheetWidth};
 pub use style::{
     Axis, Column, Corners, Cursor, Dist, Edge, Length, Letters, Pads, Paint, Room, Scrolls, Shade,

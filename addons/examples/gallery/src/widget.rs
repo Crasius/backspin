@@ -14,6 +14,7 @@ pub(crate) const ALL: &[Specimen] = &[
     specimen!(title, "Title"),
     specimen!(display, "Display"),
     specimen!(piece, "Pieces of a line"),
+    specimen!(time_text, "Time"),
     specimen!(tones, "Tones").of("tone"),
     specimen!(chip, "Chip"),
     specimen!(stat, "Stat"),
@@ -109,6 +110,10 @@ impl Gallery {
             " on Harbor with ",
             piece("4 HP").underlined(),
         ))
+    }
+
+    fn time_text(&self) -> View {
+        text(("The ace is at ", time_text(millis(14_250)).decimals(2)))
     }
 
     fn tones(&self) -> View {

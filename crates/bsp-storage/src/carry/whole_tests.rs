@@ -167,6 +167,26 @@ fn a_file_that_y_lost_goes_again_before_the_copy_in_x_goes() {
     });
 }
 
+/// A file that came along, and that somebody then deleted here and at Y, is nowhere but at X: the clip stays
+/// there with it, and is not marked as one that left.
+#[test]
+fn a_file_that_is_left_at_x_alone_keeps_the_clip_unmarked() {
+    for extension in [PICTURE, INPUT] {
+        let (town, at_y) = clip_at_x(&format!("whole-alone-{extension}"), "plain");
+        let (x, before) = (town.end("x", &town.x), town.x.objects());
+        let (pc, here) = (town.reads(), town.clips[0].1.with_extension(extension));
+        x.before_delete(move || {
+            goes_at_y(&pc, at_y.as_ref(), extension);
+            fs::remove_file(here).unwrap();
+        });
+        town.board.comes(Arc::new(x));
+        let shown = runs(&town, town.order(y()));
+        assert_eq!((shown.done, shown.failed.len()), (0, 1), "{extension}");
+        assert_eq!(town.x.objects(), before, "{extension}");
+        assert_eq!(town.entry(0).sidecar.moved_from, Vec::new(), "{extension}");
+    }
+}
+
 /// The same when it went after the program ended there.
 #[test]
 fn a_file_that_y_lost_while_the_program_was_down_goes_again() {

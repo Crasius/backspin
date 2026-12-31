@@ -343,7 +343,8 @@ fn a_sidecar_nobody_noted_counts_by_the_version_that_sent_it() {
 }
 
 /// Regression: the clip was marked as one that left X as soon as Y had it. A move that ended there for good
-/// left the mark, and X never took the clip again by itself.
+/// left the mark, and X never took the clip again by itself. It is not marked either while Y is looked at once
+/// more, which takes a while where a file has to go again.
 #[test]
 fn a_clip_counts_as_gone_from_x_only_once_its_copy_goes() {
     let town = Town::new("rule-marked", 1);
@@ -351,7 +352,13 @@ fn a_clip_counts_as_gone_from_x_only_once_its_copy_goes() {
     let (x, pc) = (town.end("x", &town.x), town.reads());
     let ((tells, told), (says, said)) = (channel(), channel());
     let too = town.reads();
+    let (y_too, looks) = (Arc::clone(&town.y), town.reads());
     x.before_delete(move || {
+        let tells_too = tells.clone();
+        y_too.meanwhile(Call::Stat, move |_y| {
+            let sidecar = looks.entry(0).sidecar;
+            tells_too.send((sidecar.copies.len(), sidecar.moved_from)).unwrap();
+        });
         let sidecar = pc.entry(0).sidecar;
         tells.send((sidecar.copies.len(), sidecar.moved_from)).unwrap();
     });
@@ -361,7 +368,9 @@ fn a_clip_counts_as_gone_from_x_only_once_its_copy_goes() {
     });
     let shown = moved(&town, town.order(y()));
     assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
-    assert_eq!(told.try_recv().unwrap(), (2, Vec::new()), "Y has it, and X still does");
+    for when in ["before the look", "in it"] {
+        assert_eq!(told.try_recv().unwrap(), (2, Vec::new()), "{when}: Y has it, and X still does");
+    }
     assert_eq!(said.try_recv().unwrap(), [addon("x")]);
 }
 

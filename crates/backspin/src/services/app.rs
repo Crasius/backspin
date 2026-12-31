@@ -150,6 +150,23 @@ pub fn running_games() -> Vec<GameRun> {
     }
 }
 
+/// Whether another add-on, by its id, works here in a version this one was made for. `setup` names it
+/// with [`needs`](crate::setup::Setup::needs) or [`goes_with`](crate::setup::Setup::goes_with). A view
+/// that asks is drawn again when that changes.
+///
+/// ```ignore
+/// row((self.notes(), app::has("organise").then(|| button("Collect").on_click(Self::collect))))
+/// ```
+pub fn has(addon: &str) -> bool {
+    if !run::names(addon) {
+        let says = "is not known here: write `app.goes_with(\"..\", \"1.0\", \"to ..\")` into `setup`, so \
+                    the user learns what it is good for";
+        run::warn_once(addon, says);
+        return false;
+    }
+    matches!(run::ask(Question::Has(addon.to_owned())), Answer::Has(true))
+}
+
 /// The run of `game`, while it runs.
 pub fn run_of(game: &str) -> Option<GameRun> {
     running_games().into_iter().find(|run| run.game == game)

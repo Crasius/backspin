@@ -4,12 +4,14 @@
 //!
 //! The log holds at most [`ACTIVITY_BOUND`] entries (our own number: enough for a long session,
 //! small enough to draw and copy at once). The oldest entry goes first, and the copied text says
-//! how many went. Each entry keeps its time and its words as text, so drawing it formats nothing;
+//! how many went. One about files has their folder with it, which the dialog opens. Each entry keeps
+//! its time and its words as text, so drawing it formats nothing;
 //! a switch of the language says the words again ([`ActivityLog::say_again`]), but for those that
 //! came finished.
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use bsp_i18n::{Kept, kept, t};
@@ -44,6 +46,8 @@ pub struct Entry {
     /// The local time of day, "14:03:12".
     pub time: String,
     pub text: String,
+    /// The folder of the files it is about.
+    pub folder: Option<PathBuf>,
     /// What `text` says, for another language.
     said: Kept,
 }
@@ -61,6 +65,11 @@ impl ActivityLog {
     }
 
     pub fn push(&mut self, level: Level, said: impl Into<Kept>) {
+        self.push_about(level, said, None);
+    }
+
+    /// [`Self::push`] about the files in `folder`.
+    pub fn push_about(&mut self, level: Level, said: impl Into<Kept>, folder: Option<PathBuf>) {
         if self.entries.len() >= ACTIVITY_BOUND {
             self.entries.pop_front();
             self.dropped = self.dropped.saturating_add(1);
@@ -69,7 +78,7 @@ impl ActivityLog {
         let civil = at.with_offset_minutes(self.offset_minutes).to_civil();
         let time = format!("{:02}:{:02}:{:02}", civil.hour, civil.minute, civil.second);
         let said = said.into();
-        self.entries.push_back(Entry { level, at, time, text: said.said(), said });
+        self.entries.push_back(Entry { level, at, time, text: said.said(), folder, said });
     }
 
     /// Says every entry in the language in use.

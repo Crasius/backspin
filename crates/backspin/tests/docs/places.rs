@@ -18,7 +18,7 @@ impl Addon for Matches {
             .group(group::ORGANISE)
             .changes_clip()
             .for_many(|count| format!("Add {count} clips to collection"))
-            .on_selection("Collect", "Add to a collection (C)", |count| {
+            .in_selection_bar("Collect", "Add to a collection (C)", |count| {
                 format!("Add the {count} clips selected to a collection")
             });
         app.clip_entries("Share link", Self::links).group(group::SHARE).one_clip();
@@ -40,8 +40,8 @@ impl Addon for Matches {
 
 impl Matches {
     fn matches(&self) -> View {
-        let own = Match { id: 1 };
-        column((title("Matches"), region("match").about(&own.id)))
+        let this_match = Match { id: 1 };
+        column((title("Matches"), region("match").about(&this_match.id)))
     }
 
     fn send(&self, clip: Clip) {
@@ -75,8 +75,8 @@ impl Matches {
     fn panel(&self, clip: &Clip) -> Option<View> {
         let scenario = clip.session("scenario")?;
         let runs = clips::find().game(&clip.game).all();
-        let runs = runs.iter().filter(|own| own.session("scenario") == Some(scenario));
-        Some(column((heading(scenario), clip_grid(runs.map(|own| own.id)))))
+        let runs = runs.iter().filter(|run| run.session("scenario") == Some(scenario));
+        Some(column((heading(scenario), clip_grid(runs.map(|run| run.id)))))
     }
 
     fn best(&self) -> Vec<ClipId> {
@@ -130,9 +130,9 @@ mod league {
         }
     }
 
-    fn page(own: &Match) -> impl IntoView {
+    fn page(this_match: &Match) -> impl IntoView {
         // .. and says in its view what it is about
-        region("match").about(&own.id)
+        region("match").about(&this_match.id)
     }
 }
 
@@ -146,6 +146,7 @@ mod tips {
 
     impl Addon for Tips {
         fn setup(app: &mut Setup<Self>) {
+            app.needs("league-of-legends", "1.2", "to show tips beside each match");
             app.beside("league-of-legends/match", Self::tips);
         }
     }
@@ -185,7 +186,7 @@ mod one_key {
 
 mod on_the_picture {
     use backspin::contract::package::SettingValue;
-    use backspin::layer::{Layer, Look, Row, Section, Slider, Spot, from_hex};
+    use backspin::layer::{Film, Layer, Look, Row, Section, Slider, Spot, from_hex};
     use backspin::prelude::*;
 
     #[derive(Default)]
@@ -194,6 +195,10 @@ mod on_the_picture {
     impl Addon for Trails {
         fn setup(app: &mut Setup<Self>) {
             app.overlay("trail", "Trail", Self::paint).layer(layer());
+            app.film("logo", "Logo", Film::Picture).icon(Icon::IMAGE).layer(Layer {
+                spot: Spot { x: 8_800, y: 1_200, height: 1_500 },
+                ..Layer::default()
+            });
         }
     }
 

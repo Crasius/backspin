@@ -443,19 +443,28 @@ mod tests {
                 && r.rect.bottom() > strip.bottom() && r.rect.contains(first))
             })
             .expect("playhead at the first event");
-        for plate in plates(strip, &MOMENTS) {
-            let Some(super::Sign::Mark(marker)) = plate.sign() else { panic!("a marker") };
+        // The kill 10 points after the death shares its plate.
+        let own: Vec<_> =
+            plates(strip, &MOMENTS).flat_map(|plate| plate.signs().collect::<Vec<_>>()).collect();
+        assert_eq!(own.len(), MOMENTS.len());
+        for (center, own) in own {
+            let super::Sign::Mark(marker) = own.sign else { panic!("a marker") };
             // The dark palette's colour in the light theme too: it stands on the dark plate.
             let color = markers::color(marker, &theme::DARK);
-            let mark = markers::shapes(plate.center, MARK, marker, color);
+            let mark = markers::shapes(center, MARK, marker, color);
             let at = |shape: &egui::Shape| shapes.iter().position(|painted| painted == shape);
             for part in mark.iter().filter(|part| !matches!(part, egui::Shape::Noop)) {
                 let index = at(part).unwrap_or_else(|| panic!("{marker:?}'s marker"));
-                let disc = shapes[..index].iter().rposition(|shape| {
-                    matches!(shape, egui::Shape::Circle(circle)
-                        if circle.center == plate.center && circle.radius >= MARK / 2.0)
+                let plate = shapes[..index].iter().rposition(|shape| match shape {
+                    egui::Shape::Circle(circle) => {
+                        circle.center == center && circle.radius >= MARK / 2.0
+                    }
+                    egui::Shape::Rect(capsule) => {
+                        capsule.rect.height() < super::PLATE && capsule.rect.contains(center)
+                    }
+                    _ => false,
                 });
-                assert!(disc.is_some_and(|at| at > playhead), "{marker:?} above the playhead");
+                assert!(plate.is_some_and(|at| at > playhead), "{marker:?} above the playhead");
             }
         }
         // One line per moment, the joined kill's too, in its kind's colour.

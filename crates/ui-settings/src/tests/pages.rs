@@ -432,6 +432,23 @@ fn abouts_activity_row_opens_the_log_in_a_dialog() {
     assert!(harness.query_by_role_and_label(Role::Heading, "Activity").is_none(), "the veil");
 }
 
+/// An entry about files opens their folder; the others have no button.
+#[test]
+fn an_entry_about_files_opens_their_folder() {
+    let scratch = Scratch::new("pages-activity-folder");
+    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let page = harness.state_mut().page_mut();
+    page.log(crate::Level::Warning, "The recorder did not answer.");
+    let folder = PathBuf::from("D:/Clips/cs2");
+    page.log_about(crate::Level::Warning, "A file is damaged.", folder.clone());
+    show_page(&mut harness, Page::About);
+    press(&mut harness, Role::Button, "Open the activity log");
+    harness.run_settled();
+    press(&mut harness, Role::Button, "Open folder");
+    harness.step();
+    assert_eq!(harness.state().actions.last(), Some(&Action::OpenFolder(folder)));
+}
+
 /// A primary click at `pos` and the frames that take it.
 fn click(harness: &mut egui_kittest::Harness<'_, super::State>, pos: egui::Pos2) {
     harness.event(Event::PointerMoved(pos));

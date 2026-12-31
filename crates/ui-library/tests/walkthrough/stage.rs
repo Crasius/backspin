@@ -5,7 +5,7 @@
 
 use backspin_contract::clip::{ClipId as Id, Time};
 use backspin_contract::link::ToHost;
-use backspin_contract::op::{Fault, FaultKind, Op, Target};
+use backspin_contract::op::{Fault, FaultKind, Op, SheetKind, Target};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Shows, Tone};
 use backspin_contract::{Blob, decode, encode};
@@ -134,7 +134,7 @@ impl Staged {
             Op::Open(Target::Details(clip)) => {
                 assert!(library.open_details(ClipId::from_u128(clip.0)));
             }
-            Op::Sheet { id, title, is_popup: true, .. } => {
+            Op::Sheet { id, title, kind: SheetKind::Popup, .. } => {
                 let middle = Rect::from_center_size(ctx.content_rect().center(), Vec2::ZERO);
                 let at = self.places.picked().unwrap_or(Picked { rect: middle, from: None });
                 let contribution = Contribution::new(id, Place::Sheet, title.clone());

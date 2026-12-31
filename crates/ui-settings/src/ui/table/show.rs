@@ -4,7 +4,7 @@ use super::{GROUPS, GroupDef, RowDef, RowId};
 use crate::logic::games::is_offered;
 use crate::logic::rules;
 use crate::page::{Page, SettingsPage, encoder};
-use crate::ui::bind::{input, places};
+use crate::ui::bind::{input, overlay, places};
 
 /// The groups of `page` the page itself draws (not its per-game ones).
 pub(crate) fn groups_of(page: Page) -> impl Iterator<Item = &'static GroupDef> {
@@ -42,10 +42,14 @@ pub(crate) fn shows(page: &SettingsPage, row: &RowDef) -> bool {
     }
 }
 
-/// Whether an add-on draws the layer the overlay's row `id` is for, or any for the others.
+/// Whether an add-on draws the layer the overlay's row `id` is for, or any for their common switch; the look as a
+/// whole can hold pictures alone too.
 fn has_layer(page: &SettingsPage, id: RowId) -> bool {
-    let at = if let RowId::OverlayLayer(at) = id { at } else { 0 };
-    page.layers.iter().nth(at).is_some()
+    match id {
+        RowId::OverlayLayer(at) => page.layers.iter().nth(at).is_some(),
+        RowId::OverlayOn => !page.layers.is_empty(),
+        _ => overlay::has_parts(&page.layers),
+    }
 }
 
 /// Whether the search `query` (trimmed, lower case, not empty) finds `row` of `group`: a row that

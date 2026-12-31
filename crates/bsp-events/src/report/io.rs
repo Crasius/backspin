@@ -6,8 +6,9 @@
 //!   `AppData\Local`, as the log source finds it). Its path comes as names, one per folder and
 //!   the file's: at most [`MAX_PATH_PARTS`], none empty, none with a separator, a colon (a
 //!   drive or a stream), a wildcard or a control character, none ending in a dot or a space (so
-//!   no `..`). It is opened for reading with full sharing, read up to [`MAX_FILE`] and must be
-//!   UTF-8; a longer one fails. Never written.
+//!   no `..`). Only the one the game's description names is opened (`ReportDef::file`), which the
+//!   user can read there. It is opened for reading with full sharing, read up to [`MAX_FILE`] and
+//!   must be UTF-8; a longer one fails. Never written.
 //! - **Loopback**: a port that is not 0, a path as below, one header as below, and only for a
 //!   provider that declares its loopback root (`ReportDef::loopback_root`). A 200 returns its
 //!   body; 401 and 403 are refused credentials (`ReportError::Denied`); anything else fails.
@@ -52,6 +53,7 @@ pub const MAX_HEADER_VALUE: usize = 16 << 10;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Refused {
     FilePath,
+    File,
     Port,
     NoLoopbackRoot,
     Host,
@@ -63,6 +65,7 @@ impl Refused {
     fn words(self) -> &'static str {
         match self {
             Self::FilePath => "a file path that is not plain names",
+            Self::File => "a file the game does not declare",
             Self::Port => "the loopback port 0",
             Self::NoLoopbackRoot => "a loopback call of a provider without a pinned root",
             Self::Host => "a host the game does not declare",
@@ -70,6 +73,12 @@ impl Refused {
             Self::Header => "a request header outside our limits",
         }
     }
+}
+
+/// Whether `path` is the file the provider declares (module doc, A file).
+fn check_file(def: &ReportDef, path: &[&str]) -> Result<(), Refused> {
+    check_file_path(path)?;
+    if def.file == path { Ok(()) } else { Err(Refused::File) }
 }
 
 /// The names of a file's path (module doc, A file).
@@ -183,7 +192,7 @@ impl Machinery {
 
 impl ReportIo for Machinery {
     fn read_file(&mut self, root: ReportRoot, path: &[&str]) -> Result<String, ReportError> {
-        check_file_path(path).map_err(|refused| self.refuse(refused))?;
+        check_file(self.def, path).map_err(|refused| self.refuse(refused))?;
         let folder = match root {
             ReportRoot::LocalAppData => self.local_app_data.clone(),
         };

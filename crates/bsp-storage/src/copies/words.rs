@@ -41,6 +41,11 @@ impl Kind {
         }
     }
 
+    /// It says when it has room again. A folder does not, so what did not fit in one goes again by itself.
+    pub(crate) const fn tells_room(self) -> bool {
+        matches!(self, Self::Service)
+    }
+
     /// The clip's picture is made before its video goes there.
     pub(crate) const fn makes_pictures(self) -> bool {
         matches!(self, Self::Bucket)
@@ -330,9 +335,13 @@ impl Words {
         }
     }
 
-    /// Why a copy is not reached: it is not one of the account at hand.
-    pub(crate) fn other_account(&self) -> Kept {
-        kept!("storage.service.other_account", name = &self.name)
+    /// Why a copy is not reached: it is not at the place that is set up now.
+    pub(crate) fn another_place(&self) -> Kept {
+        let name = &self.name;
+        match self.kind {
+            Kind::Service => kept!("storage.service.other_account", name),
+            Kind::Bucket | Kind::Folder => kept!("storage.another_place", name),
+        }
     }
 
     /// Why nothing is reached: the secret of the place of this label is not there.

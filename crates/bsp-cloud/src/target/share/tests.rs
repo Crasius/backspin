@@ -7,15 +7,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_model::time::Clock;
+use bsp_model::time::{Clock, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::*;
+use crate::journal::MAX_AGE;
 use crate::limit::Limit;
-use crate::target::Guard;
-use crate::transfer::TransferError;
+use crate::target::Over;
 use crate::transfer::test_support::{Bench, PART, bytes};
-use crate::verify::{Crc64Nvme, Md5, Mismatch, Sent, Verdict, judge};
+use crate::transfer::{TransferError, sweep_leftovers};
+use crate::verify::{Crc64Nvme, Md5, Mismatch, Sent, Verdict, expected_etag, judge};
 use crate::wait::StepClock;
 
 /// The bench's share folder and a target on it that cuts as the bench does.
@@ -97,6 +98,66 @@ fn a_cut_copy_resumes_from_the_parts_its_temp_file_holds() {
     assert_eq!(fs::read(folder.join("cs2").join("clip.mp4")).unwrap(), bytes(3500));
 }
 
+/// Regression: every folder an add-on ever had goes by one id. An upload to one of them was up and not
+/// recorded yet when the user took another folder, a mirror of the first, where the same clip lies: its
+/// video there was taken for the upload's own, and the next cut of the clip retired it.
+#[test]
+fn an_upload_to_one_folder_says_nothing_about_its_mirror() {
+    for len in [3500, 700] {
+        let bench = Bench::new("share-mirror");
+        let (folder, target) = share(&bench);
+        let video = bench.file("clips/cs2/clip.mp4", len);
+        let first = bench.upload(&target, &video, true).unwrap();
+        let (held, mirror) = (folder.join(&first.remote.object), bench.path("mirror"));
+        fs::create_dir_all(mirror.join("cs2")).unwrap();
+        fs::copy(&held, mirror.join("cs2/clip.mp4")).unwrap();
+        let other = ShareTarget::new(&mirror.to_string_lossy(), None).unwrap().with_part_size(PART);
+        let again = bench.upload(&other, &video, true).unwrap();
+        assert_eq!(again.remote.object, "cs2/clip (2).mp4", "{len}: what lies there stays");
+        assert_eq!(files_under(&mirror), ["cs2/clip (2).mp4", "cs2/clip.mp4"]);
+        // The same folder still finishes what it began.
+        let own = bench.upload(&other, &video, true).unwrap();
+        assert_eq!((own.remote, own.parts_sent), (again.remote, 0), "{len}");
+    }
+}
+
+/// Regression: the journal of an upload that nobody went on with ran out after the user had taken another
+/// folder, a mirror of the first with the same unfinished file in it: the sweep deleted that one. Only what
+/// went to the folder at hand goes, and a journal of an earlier build does not say where it went.
+#[test]
+fn a_journal_that_ran_out_gives_up_nothing_in_another_folder() {
+    let bench = Bench::new("share-expired");
+    let (folder, target) = share(&bench);
+    let video = bench.file("clips/cs2/clip.mp4", 3500);
+    let journals = bench.journal().parent().unwrap().to_owned();
+    let left = |place: &Path| files_under(place).len();
+    for says_where in [true, false] {
+        bench.upload(&Cut { inner: &target, at: 3 }, &video, true).unwrap_err();
+        let mirror = bench.path(if says_where { "mirror" } else { "another" });
+        fs::create_dir_all(mirror.join("cs2")).unwrap();
+        for name in files_under(&folder) {
+            fs::copy(folder.join(&name), mirror.join(&name)).unwrap();
+        }
+        let other = ShareTarget::new(&mirror.to_string_lossy(), None).unwrap().with_part_size(PART);
+        if !says_where {
+            let json = fs::read_to_string(bench.journal()).unwrap();
+            let mut before: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert!(before.as_object_mut().unwrap().remove("place").is_some());
+            fs::write(bench.journal(), before.to_string()).unwrap();
+        }
+        let now = bench.clock.wall_now().as_unix_millis() + MAX_AGE.as_millis() + 1;
+        let now = WallTime::from_unix_millis(now);
+        assert_eq!(sweep_leftovers(&other, &journals, now), Ok(0));
+        assert_eq!((left(&mirror), bench.journal().exists()), (1, false), "{says_where}");
+        fs::remove_dir_all(folder.join("cs2")).unwrap();
+    }
+    // In its own folder it goes.
+    bench.upload(&Cut { inner: &target, at: 3 }, &video, true).unwrap_err();
+    let now = bench.clock.wall_now().as_unix_millis() + MAX_AGE.as_millis() + 1;
+    assert_eq!(sweep_leftovers(&target, &journals, WallTime::from_unix_millis(now)), Ok(1));
+    assert_eq!(left(&folder), 0);
+}
+
 /// Everything under the names of `folder`, with its bytes.
 fn held_in(folder: &Path) -> Vec<(String, Vec<u8>)> {
     let read = |name: String| (name.clone(), fs::read(folder.join(name)).unwrap());
@@ -108,8 +169,8 @@ fn held_in(folder: &Path) -> Vec<(String, Vec<u8>)> {
 /// does not read may each be the only copy: they stay as they are, and the upload gets the next name.
 #[test]
 fn what_has_the_name_already_stays_and_the_upload_gets_the_next_one() {
-    let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#);
-    for sidecar in [Some(Bench::SIDECAR), Some(&theirs), Some("{\"id\":"), None] {
+    let (own, theirs) = (Bench::sidecar(), Bench::theirs());
+    for sidecar in [Some(own.as_str()), Some(theirs.as_str()), Some("{\"id\":"), None] {
         let bench = Bench::new("share-occupied");
         let (folder, target) = share(&bench);
         // Windows takes the names for the same.
@@ -129,7 +190,7 @@ fn what_has_the_name_already_stays_and_the_upload_gets_the_next_one() {
 }
 
 /// A plan of `len` bytes in one piece as `cs2/clip.mp4`.
-fn one_piece(len: u64, over: Option<RemoteStat>) -> ObjectPlan {
+fn one_piece(len: u64, over: Option<Over>) -> ObjectPlan {
     ObjectPlan {
         name: "cs2/clip.mp4".to_owned(),
         is_full_name: true,
@@ -143,7 +204,7 @@ fn one_piece(len: u64, over: Option<RemoteStat>) -> ObjectPlan {
 /// Sends `data` as the one piece of `session`.
 fn send_whole(target: &ShareTarget, session: &Session, data: &[u8]) -> PieceDone {
     let (len, mut body) = (data.len() as u64, data);
-    let piece = Piece { number: 1, len, md5: None, crc64nvme: None, body: &mut body };
+    let piece = Piece { number: 1, len, md5: None, crc64nvme: None, body: &mut body, cut: None };
     target.send(session, piece).unwrap()
 }
 
@@ -176,6 +237,7 @@ fn a_file_takes_the_place_of_the_very_one_that_is_meant() {
     let (folder, target) = share(&bench);
     let there = folder.join("cs2/clip.mp4");
     let put = |data: &[u8], over: Option<RemoteStat>| {
+        let over = over.map(Over::One);
         let session = target.begin(&one_piece(data.len() as u64, over), None).unwrap();
         let sent = send_whole(&target, &session, data);
         let ended = target.finish(&session, &[sent], None);
@@ -264,14 +326,14 @@ fn a_video_without_a_sidecar_that_reads_is_nobodys() {
     let bench = Bench::new("share-names");
     let (folder, target) = share(&bench);
     let there = folder.join("cs2");
-    let names = || target.names("cs2/clip.mp4", Bench::CLIP);
+    let names = || target.names("cs2/clip.mp4", Bench::clip());
     assert_eq!(names(), Ok(true), "nothing is there");
     fs::create_dir_all(&there).unwrap();
     fs::write(there.join("clip.mp4"), b"video").unwrap();
     assert_eq!(names(), Ok(false));
     fs::write(there.join("clip.json"), b"{\"id\":").unwrap();
     assert_eq!(names(), Ok(false));
-    fs::write(there.join("clip.json"), Bench::SIDECAR).unwrap();
+    fs::write(there.join("clip.json"), Bench::sidecar()).unwrap();
     assert_eq!(names(), Ok(true));
 }
 
@@ -285,6 +347,9 @@ struct Cut<'a> {
 impl Target for Cut<'_> {
     fn proof(&self) -> Proof {
         self.inner.proof()
+    }
+    fn place(&self) -> Option<String> {
+        self.inner.place()
     }
     fn traits(&self) -> TargetTraits {
         self.inner.traits()
@@ -327,8 +392,11 @@ impl Target for Cut<'_> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -396,8 +464,14 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
     let session = target.begin(&plan, None).unwrap();
     let data = bytes(1000);
     let mut body = data.as_slice();
-    let piece =
-        Piece { number: 1, len: 1000, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len: 1000,
+        md5: Some(Md5::of(&data)),
+        crc64nvme: None,
+        body: &mut body,
+        cut: None,
+    };
     target.send(&session, piece).unwrap();
     assert!(!folder.join("cs2").join("clip.mp4").exists(), "never the final name");
     let listed = target.unfinished(None).unwrap();
@@ -408,7 +482,8 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
 
     let mut damaged = data.as_slice();
     let wrong = Some(Crc64Nvme::of(b"other bytes"));
-    let piece = Piece { number: 2, len: 1000, md5: None, crc64nvme: wrong, body: &mut damaged };
+    let piece =
+        Piece { number: 2, len: 1000, md5: None, crc64nvme: wrong, body: &mut damaged, cut: None };
     assert_eq!(target.send(&session, piece).unwrap_err().problem, Problem::Damaged);
 
     target.abort(listed).unwrap();
@@ -424,7 +499,7 @@ fn the_sweep_takes_unfinished_copies_of_ours_and_no_other_file() {
     let bench = Bench::new("share-sweep");
     let (folder, target) = share(&bench);
     fs::create_dir_all(folder.join("cs2")).unwrap();
-    let id = names::new_id();
+    let id = names::new_id().unwrap();
     let own = [
         format!("cs2/a.mp4.bsppart-{id}"),
         format!("cs2/Ace.bsppart-final.mp4.bsppart-{id}"),
@@ -557,12 +632,7 @@ fn the_test_writes_reads_back_and_removes_its_own_file() {
     let (folder, target) = share(&bench);
     assert_eq!(
         target.check(),
-        Ok(Probe {
-            can_delete: true,
-            stores_crc64nvme: true,
-            proof: Proof::Checksum,
-            guard: Guard::Condition,
-        })
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: Proof::Checksum })
     );
     assert_eq!(files_under(&folder), Vec::<String>::new());
     assert!(target.free_space().unwrap() > ByteSize::from_bytes(0));
@@ -585,8 +655,14 @@ fn a_hang_up_stops_a_write_in_flight() {
     let session = target.begin(&plan, None).unwrap();
     let data = vec![1_u8; 2 * files::STEP];
     let mut body = HangsUp { bytes: data.as_slice(), target: &target };
-    let piece =
-        Piece { number: 1, len, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len,
+        md5: Some(Md5::of(&data)),
+        crc64nvme: None,
+        body: &mut body,
+        cut: None,
+    };
     assert_eq!(target.send(&session, piece).unwrap_err().problem, Problem::Stopped);
 }
 
@@ -630,8 +706,14 @@ fn a_copy_and_its_proof_use_up_the_users_limits() {
     let data = bytes(usize::try_from(LEN).unwrap());
     let mut body = data.as_slice();
     let len = LEN.into();
-    let piece =
-        Piece { number: 1, len, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len,
+        md5: Some(Md5::of(&data)),
+        crc64nvme: None,
+        body: &mut body,
+        cut: None,
+    };
     let sent = target.send(&session, piece).unwrap();
     let remote = target.finish(&session, &[sent], None).unwrap();
     // The next byte goes, the one after it waits for its turn.
@@ -667,7 +749,8 @@ fn a_look_takes_no_file_for_the_one_that_was_written() {
             .zip(data.chunks(8192))
             .map(|(number, own)| {
                 let (mut body, len) = (own, own.len() as u64);
-                let piece = Piece { number, len, md5: None, crc64nvme: None, body: &mut body };
+                let piece =
+                    Piece { number, len, md5: None, crc64nvme: None, body: &mut body, cut: None };
                 target.send(&session, piece).unwrap()
             })
             .collect();
@@ -693,6 +776,29 @@ fn a_look_takes_no_file_for_the_one_that_was_written() {
     }
 }
 
+/// Regression: the target remembered the last file alone, so of clips that ended together all but one
+/// were read back whole. A look that reads nothing is the one a changed byte under the old time deceives.
+#[test]
+fn clips_that_end_together_are_each_looked_at_without_a_read() {
+    let bench = Bench::new("share-together");
+    let (folder, target) = share(&bench);
+    let data = bytes(900);
+    let sum = Some(Crc64Nvme::of(&data));
+    let finished = ["cs2/one.mp4", "cs2/two.mp4", "cs2/three.mp4"].map(|name| {
+        let plan = ObjectPlan { name: name.to_owned(), ..one_piece(900, None) };
+        let session = target.begin(&plan, None).unwrap();
+        let sent = send_whole(&target, &session, &data);
+        target.finish(&session, &[sent], None).unwrap()
+    });
+    for remote in &finished {
+        let place = folder.join(&remote.object);
+        let time = fs::metadata(&place).unwrap().modified().unwrap();
+        fs::write(&place, &bytes(901)[1..]).unwrap();
+        fs::File::options().write(true).open(&place).unwrap().set_modified(time).unwrap();
+        assert_eq!(target.stat(remote).unwrap().crc64nvme, sum, "{}", remote.object);
+    }
+}
+
 #[test]
 fn a_folder_is_a_unc_path_with_a_share_or_a_drives_folder() {
     let folder = folder_of;
@@ -714,5 +820,58 @@ fn a_folder_is_a_unc_path_with_a_share_or_a_drives_folder() {
     assert_eq!(target.path_of("cs2/a.mp4").unwrap(), PathBuf::from(r"\\nas\clips\cs2\a.mp4"));
     for name in ["../x.mp4", "cs2//a.mp4", "./a.mp4", ""] {
         assert_eq!(target.path_of(name).unwrap_err().problem, Problem::Rejected, "{name:?}");
+    }
+}
+
+/// Regression: what a copy elsewhere is deleted on was the sum of what was sent. Here it is what the share
+/// has on its disk, also right after the upload, and nobody changes it while the answer is held.
+#[test]
+fn a_proof_is_read_from_the_share_and_holds_the_file() {
+    let bench = Bench::new("share-prove");
+    let (folder, target) = share(&bench);
+    let video = bench.file("clips/cs2/clip.mp4", 2500);
+    let copy = bench.upload_to(&target, &video);
+    let own = copy.video();
+    let there = folder.join("cs2").join("clip.mp4");
+    let held = target.prove(&own).unwrap();
+    assert!(held.is_some());
+    fs::write(&there, b"other").unwrap_err();
+    fs::remove_file(&there).unwrap_err();
+    drop(held);
+    let mut changed = fs::read(&there).unwrap();
+    changed[1500] ^= 0xff;
+    let modified = fs::metadata(&there).unwrap().modified().unwrap();
+    fs::write(&there, &changed).unwrap();
+    fs::File::options().write(true).open(&there).unwrap().set_modified(modified).unwrap();
+    assert!(target.prove(&own).unwrap().is_none(), "a byte was changed under its time");
+    fs::remove_file(&there).unwrap();
+    assert!(target.prove(&own).unwrap().is_none(), "it is gone");
+}
+
+/// Regression: a move into the share's own folder found the clip there, took it for the copy it had made
+/// and deleted it.
+#[test]
+fn a_share_knows_its_own_folder_and_files_by_whatever_way_somebody_comes() {
+    let bench = Bench::new("share-own");
+    let (folder, target) = share(&bench);
+    let copy = bench.upload_to(&target, &bench.file("clips/cs2/clip.mp4", 700));
+    let there = folder.join("cs2/clip.mp4");
+    // Another name for the same file and folder, as a mapped drive gives one.
+    let (beside, elsewhere) = (bench.path("again.mp4"), bench.path("elsewhere"));
+    fs::hard_link(&there, &beside).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    assert!(target.is_at(&copy.object, &there).unwrap());
+    assert!(target.is_at(&copy.object, &beside).unwrap());
+    fs::copy(&there, elsewhere.join("clip.mp4")).unwrap();
+    assert!(!target.is_at(&copy.object, &elsewhere.join("clip.mp4")).unwrap(), "a copy of it");
+    assert!(!target.is_at(&copy.object, &elsewhere.join("none.mp4")).unwrap());
+    for (path, meets) in [
+        (folder.clone(), true),
+        (folder.join("cs2"), true),
+        (folder.parent().unwrap().to_path_buf(), true),
+        (folder.join("CS2/../CS2"), true),
+        (elsewhere, false),
+    ] {
+        assert_eq!(target.meets(&path).unwrap(), meets, "{}", path.display());
     }
 }

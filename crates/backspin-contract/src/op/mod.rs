@@ -76,6 +76,9 @@ pub enum Question {
     /// name: what other add-ons put beside what is there, and what they have in the older places
     /// that lie in it.
     Guests(String),
+    /// Whether another add-on works here, in a version this one was made for; only for one it says it
+    /// needs or goes well with.
+    Has(String),
 }
 
 impl Question {
@@ -106,6 +109,7 @@ impl Question {
             Self::Described => Answer::Described(Box::default()),
             Self::OnWall { .. } => Answer::OnWall(Vec::new()),
             Self::Guests(_) => Answer::Guests(Vec::new()),
+            Self::Has(_) => Answer::Has(false),
         }
     }
 }
@@ -137,6 +141,7 @@ pub enum Answer {
     OnWall(Vec<Option<Clip>>),
     /// In the user's order.
     Guests(Vec<Guest>),
+    Has(bool),
     /// What this version does not know yet; nobody here asked for it.
     #[serde(other)]
     Newer,
@@ -176,6 +181,18 @@ pub struct Query {
     pub fact: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
+}
+
+/// How a sheet stands over the app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SheetKind {
+    /// A dialog of its own.
+    #[default]
+    Dialog,
+    /// Small, and at what the user just clicked: a list to pick from, one setting.
+    Popup,
+    /// Cards over all of the app, as the clip viewer. There is one at a time.
+    Stage,
 }
 
 /// Work the host does for an add-on. What each answers with is written beside it, by its name in
@@ -283,9 +300,8 @@ pub enum Op {
         id: String,
         title: String,
         subject: Blob,
-        /// Small, and at what the user just clicked: a list to pick from, one setting.
         #[serde(default, skip_serializing_if = "is_default")]
-        is_popup: bool,
+        kind: SheetKind,
     },
     CloseSheet {
         id: String,

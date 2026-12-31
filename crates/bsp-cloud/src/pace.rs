@@ -52,9 +52,12 @@ impl Progress {
         }
     }
 
-    /// Bytes moved so far, and the bytes of the whole transfer.
+    /// Bytes moved so far, and the bytes of the whole transfer. A part that came over its second
+    /// connection counts twice for the moment its first one takes to end.
     pub fn bytes(&self) -> (u64, u64) {
-        (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+        let (done, total) = (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed));
+        // None is said before a transfer began.
+        (if total == 0 { done } else { done.min(total) }, total)
     }
 
     /// Bytes handed to the target since this progress was made. It only rises: a piece that
@@ -83,8 +86,18 @@ impl Progress {
     }
 
     pub(crate) fn add(&self, bytes: u64) {
-        self.done.fetch_add(bytes, Ordering::Relaxed);
         self.sent.fetch_add(bytes, Ordering::Relaxed);
+        self.came(bytes);
+    }
+
+    /// Bytes crossed the line that count only once the piece they are of is there.
+    pub(crate) fn went(&self, bytes: u64) {
+        self.sent.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Bytes of the transfer are there that [`Self::went`] before.
+    pub(crate) fn came(&self, bytes: u64) {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
         self.tell();
     }
 
@@ -97,8 +110,11 @@ impl Progress {
     }
 
     pub fn set_problem(&self, problem: Option<Kept>) {
-        if let Ok(mut held) = self.problem.lock() {
+        let Ok(mut held) = self.problem.lock() else { return };
+        if *held != problem {
             *held = problem;
+            drop(held);
+            self.tell();
         }
     }
 }
@@ -122,11 +138,18 @@ pub struct Watched<'a, R> {
     pace: &'a Pace<'a>,
     progress: &'a Progress,
     passed: u64,
+    /// Its bytes are sent beside the others and count as moved only once they are all there.
+    is_beside: bool,
 }
 
 impl<'a, R: Read> Watched<'a, R> {
     pub const fn new(inner: R, pace: &'a Pace<'a>, progress: &'a Progress) -> Self {
-        Self { inner, pace, progress, passed: 0 }
+        Self { inner, pace, progress, passed: 0, is_beside: false }
+    }
+
+    /// The same for a piece that goes a second time, while its first connection still counts.
+    pub(crate) fn beside(inner: R, pace: &'a Pace<'a>, progress: &'a Progress) -> Self {
+        Self { is_beside: true, ..Self::new(inner, pace, progress) }
     }
 
     /// Bytes this reader passed on so far: what a piece that failed takes back from the
@@ -148,7 +171,11 @@ impl<R: Read> Read for Watched<'_, R> {
         let read = self.inner.read(into)?;
         let passed = u64::try_from(read).unwrap_or(0);
         self.passed += passed;
-        self.progress.add(passed);
+        if self.is_beside {
+            self.progress.went(passed);
+        } else {
+            self.progress.add(passed);
+        }
         Ok(read)
     }
 }

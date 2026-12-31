@@ -8,10 +8,44 @@
   },
   "beside": {
     "not_recorded": "Vermerken, welche Dateien gesendet sind",
+    "goes_again": "die neuere Fassung dieses Clips war dort nicht zu finden, deshalb muss er noch einmal hochgeladen werden",
     "input_stays": "die Eingabedaten dort sind nicht die, die dorthin kamen, und bleiben deshalb"
   },
   "card": {
     "queued": "Wartet auf Upload: {name}"
+  },
+  "carry": {
+    "another_pc": "Ein anderer PC verschiebt gerade Clips in {name}. Hier geht es von selbst weiter, sobald er fertig ist.",
+    "changed": "Seine Kopie in {name} ist inzwischen eine andere.",
+    "differs": "Das Video hier und die Kopie in {name} sind zwei Fassungen dieses Clips. Lösche im Menü des Clips die, die du nicht willst, und versuche es dann erneut.",
+    "folder_away": "{folder} ist nicht erreichbar. Verbinde den Ordner und mach dann weiter.",
+    "folder_full": "{folder} ist voll. Schaffe dort Platz und mach dann weiter.",
+    "in_a_row": "Mehrere Clips nacheinander sind nicht angekommen. {why}",
+    "left": "{why}.",
+    "left_other": "Dort liegt inzwischen etwas anderes, deshalb bleibt es.",
+    "left_unknown": "Sie gehören vielleicht zu etwas anderem, deshalb bleiben sie dort.",
+    "lost": "Backspin hat die Arbeit an diesem Clip abgebrochen.",
+    "no_input": "Seine Eingabedaten in {name} ließen sich nicht lesen, deshalb bleibt die Kopie dort. Öffne den Clip, entferne seine Eingabedaten und versuche es dann erneut.",
+    "no_picture": "Sein Vorschaubild in {name} wurde durch ein anderes ersetzt, deshalb bleibt die Kopie dort. Hol den Clip auf diesen PC zurück und versuche es dann erneut.",
+    "no_use": "Die übrigen Clips kamen auch nach mehreren Versuchen nicht an. {why}",
+    "no_thread": "Windows konnte ihn nicht auf den Weg bringen: {error}.",
+    "not_copied": "Er ließ sich nicht nach {folder} kopieren: {error}.",
+    "not_held": "Sein Video ließ sich nicht öffnen: {error}.",
+    "not_left": "Seine Dateien ließen sich nicht von diesem PC entfernen: {error}.",
+    "not_whole": "{name} behält nicht alle seine Dateien, deshalb bleibt die andere Kopie. Versuche es erneut.",
+    "not_stopped": "Es hat angehalten, aber Backspin konnte das nicht festhalten, deshalb geht es nach einem Neustart vielleicht weiter: {error}.",
+    "not_there": "Einer der beiden Speicher ist ausgeschaltet oder startet noch.",
+    "nowhere": "{name} hat keine geprüfte Kopie, und sein Video ist nicht auf diesem PC.",
+    "one_at_a_time": "Andere Clips sind noch unterwegs.",
+    "other_place": "{name} führt zu einem anderen Ort als am Anfang. Richte den alten wieder ein, oder schließe das hier.",
+    "same_place": "{name} hat seine Clips in {folder}. Wähle einen anderen Ordner.",
+    "two_details": "Seine Angaben, etwa Titel, Tags oder Overlay, wurden hier und auf einem anderen PC geändert. Stelle sie hier so ein, wie du sie willst, und versuche es dann erneut.",
+    "two_versions": "{from} und {to} haben zwei Fassungen dieses Clips. Lösche im Menü des Clips die, die du nicht willst, und versuche es dann erneut.",
+    "unmarked": "Die Datei des Clips ließ sich nicht schreiben: {error}.",
+    "unproven": "{name} hat nach dem Hochladen keine geprüfte Kopie davon.",
+    "unsaved": "Backspin konnte nicht festhalten, wie weit es ist: {error}.",
+    "went": "Sein Video ist nicht mehr auf diesem PC.",
+    "y_lost": "{name} hat die Kopie nicht mehr, die gerade dort entstanden ist."
   },
   "check": {
     "no_answer": "{error}.",
@@ -26,6 +60,7 @@
     "bring_back": "Zurück auf diesen PC holen",
     "delete": "Kopie {at} löschen",
     "stopped": "Der Download wurde gestoppt; auf diesem PC hat sich nichts geändert.",
+    "gone_again": "sein Video ist nicht auf diesem PC geblieben",
     "not_brought_back": "Der Clip wurde nicht zurückgeholt: {error}.",
     "back_copy_stays": "Der Clip ist wieder auf diesem PC. Seine Kopie {at} bleibt: {why}.",
     "moved_back": "Der Clip ist wieder auf diesem PC und von {place} gelöscht.",
@@ -47,6 +82,8 @@
     "and_rest": "{done} {rest}"
   },
   "deletes": {
+    "changed": "die Kopie des Clips dort ist inzwischen eine andere",
+    "not_noted": "die Datei des Clips ließ sich nicht schreiben: {error}",
     "not_named": "neben dem Video dort liegt keine Begleitdatei, die diesen Clip nennt",
     "left_stays": "von einer früheren Fassung dieses Clips ist nicht zu erkennen, wem die Dateien dort gehören, deshalb bleiben sie",
     "new_one_gone": "die neuere Fassung dieses Clips war dort nicht zu finden, deshalb bleibt die frühere"
@@ -65,6 +102,7 @@
     "not_sent": "Die Datei für den Link wurde nicht hochgeladen: {error}.",
     "disk_full": "Der Datenträger ist voll, deshalb ließ sich die Datei für den Link nicht erstellen.",
     "no_encoder": "Deine Grafikkarte kann diese Kopie gerade nicht erstellen.",
+    "film": "Das Bild „{title}“ über dem Clip fehlt oder lässt sich nicht lesen. Entferne es vom Clip oder füge es neu hinzu.",
     "failed": "Die Datei für den Link ließ sich nicht erstellen.",
     "original_instead": "{why} Teile den Clip stattdessen in Originalqualität.",
     "watched": "über seinen Link wird er dort noch angesehen"
@@ -95,6 +133,7 @@
     "settling": "Wartet, bis der Clip nicht mehr geändert wird."
   },
   "storage": {
+    "another_place": "Dieser Clip liegt nicht dort, wohin {name} jetzt führt.",
     "no_place": "Sag zuerst, wohin deine Clips sollen.",
     "no_secret": "Der Schlüssel oder das Passwort fehlt.",
     "testing": "Es wird geprüft, ob sich der Ort nutzen lässt…",

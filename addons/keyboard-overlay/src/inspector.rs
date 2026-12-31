@@ -34,7 +34,6 @@ pub fn layer() -> Layer {
             customize: t!("customize").to_owned(),
             on_picture: t!("part.keyboard").to_owned(),
             corner: t!("part.size_keyboard").to_owned(),
-            sums_up: message!("tray.keys").to_owned(),
             no_keys: t!("no_keys").to_owned(),
             search: t!("search").to_owned(),
         },
@@ -67,6 +66,7 @@ pub fn layer() -> Layer {
             set: board::LEFT_HAND.to_owned(),
             words: Box::new(words()),
         })),
+        ..Layer::default()
     }
 }
 

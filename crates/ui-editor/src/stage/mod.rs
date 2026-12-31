@@ -73,7 +73,7 @@ mod trim;
 mod video;
 mod viewer;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -87,7 +87,7 @@ use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::{Id, Rect, Ui};
 use ui_overlay::layers::Layers;
-use ui_player::{Listening, Player};
+use ui_player::{Listening, Player, PlayerState};
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
@@ -110,7 +110,7 @@ pub use overlay::{OverlayShown, TrackShown};
 pub use parts::play_disc_id;
 use receive::Saving;
 pub use remote::{Buffered, Fare, Opened, Opener, RemoteClip, RemoteStream, open_on_thread};
-use session::Session;
+use session::{Course, Session};
 pub use shell::{EditorAction, EditorEnv, Neighbour, OpenClip};
 pub use viewer::CopyLine;
 
@@ -141,6 +141,8 @@ pub struct Editor {
     opened_as: Mode,
     /// The next open plays at once: the clip it replaces played.
     plays_on: bool,
+    /// See [`Self::set_covered`].
+    is_covered: bool,
     switches: TrimSwitches,
     /// Trim's points of clips the user left without a save (module doc, Points not saved yet).
     drafts: HashMap<ClipId, Trim>,
@@ -160,6 +162,8 @@ pub struct Editor {
     /// ([`Self::set_overlay_defaults`]), and those the app knows ([`EditorAction::OverlayDefaults`]).
     overlay_defaults: OverlaySettings,
     overlay_told: OverlaySettings,
+    /// The names of the games with an overlay of their own.
+    overlay_names: BTreeMap<GameId, String>,
     /// The keys the open clip's game records ([`Self::set_recorded_keys`]).
     recorded_keys: Option<KeySet>,
     /// The new clip being written.
@@ -198,6 +202,7 @@ impl Editor {
             mode: Mode::default(),
             opened_as: Mode::default(),
             plays_on: false,
+            is_covered: false,
             switches: TrimSwitches::default(),
             drafts: HashMap::new(),
             fullscreen: Fullscreen::default(),
@@ -212,6 +217,7 @@ impl Editor {
             levels: Vec::new(),
             overlay_defaults: OverlaySettings::default(),
             overlay_told: OverlaySettings::default(),
+            overlay_names: BTreeMap::new(),
             recorded_keys: None,
             saving: None,
             exports: overlay::export::Exports::default(),
@@ -259,6 +265,14 @@ impl Editor {
         }
     }
 
+    /// Opens the inspector on `part` of what lies over the open clip.
+    pub fn customize(&mut self, part: ui_overlay::Part) {
+        let overlay = self.session.as_mut().and_then(|session| session.overlay.as_mut());
+        if let Some(overlay) = overlay {
+            overlay.edit.select(part);
+        }
+    }
+
     /// Back in the Viewer returns to the clip details before leaving the clip.
     pub fn back_to_details(&mut self) -> bool {
         self.session.as_mut().is_some_and(overlay::back_to_details)
@@ -279,6 +293,24 @@ impl Editor {
     /// made.
     pub fn set_unseen(&mut self, is_unseen: bool) {
         self.player.set_unseen(is_unseen);
+    }
+
+    /// Whether something stands over the page that has the keys for itself.
+    pub fn set_covered(&mut self, is_covered: bool) {
+        self.is_covered = is_covered;
+    }
+
+    /// The film stands still, also one that would begin once it is there.
+    pub fn pause(&mut self) {
+        self.plays_on = false;
+        if let Some(session) = &mut self.session
+            && session.course == Course::PlayWhenReady
+        {
+            session.course = Course::Plays;
+        }
+        if self.player.state() == PlayerState::Playing {
+            self.player.pause();
+        }
     }
 
     /// Lets the strips, the first frames and the player's pictures go; those that are drawn next are
@@ -530,9 +562,17 @@ impl Editor {
     }
 
     /// The overlays of the clips without their own, as the settings hold them now: each game's and
-    /// the one for all games (`ui_overlay::rules`). Settings the user changed apply at the next
-    /// frame; a change the user made here and the app has not saved yet stays.
-    pub fn set_overlay_defaults(&mut self, defaults: &OverlaySettings) {
+    /// the one for all games (`ui_overlay::rules`), with the name of each game. Settings the user changed
+    /// apply at the next frame; a change the user made here and the app has not saved yet stays.
+    pub fn set_overlay_defaults(
+        &mut self,
+        defaults: &OverlaySettings,
+        name_of: impl Fn(&GameId) -> String,
+    ) {
+        if !self.overlay_names.keys().eq(defaults.games.keys()) {
+            let named = |game: &GameId| (game.clone(), name_of(game));
+            self.overlay_names = defaults.games.keys().map(named).collect();
+        }
         if self.overlay_told != *defaults {
             self.overlay_told.clone_from(defaults);
             self.overlay_defaults.clone_from(defaults);
@@ -554,6 +594,12 @@ impl Editor {
     /// The open clip's overlay; `None` where nothing was recorded and nothing else can stand.
     pub fn overlay(&self) -> Option<OverlayShown> {
         overlay::shown(self.session.as_ref()?, &self.overlay_defaults, &self.layers)
+    }
+
+    /// How many of the user's own pictures over the open clip are there to be drawn, for the walkthroughs.
+    pub fn films_shown(&self) -> usize {
+        let overlay = self.session.as_ref().and_then(|session| session.overlay.as_ref());
+        overlay.map_or(0, |own| own.shown.count())
     }
 
     /// Whether the open clip has a lane: it has input data.

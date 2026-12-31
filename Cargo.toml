@@ -89,6 +89,7 @@ gallery = { path = "addons/examples/gallery" }
 bsp-testkit = { path = "crates/bsp-testkit" }
 bsp-ring = { path = "crates/bsp-ring" }
 bsp-sqlite = { path = "crates/bsp-sqlite" }
+bsp-signed = { path = "crates/bsp-signed" }
 bsp-store = { path = "crates/bsp-store" }
 bsp-ipc = { path = "crates/bsp-ipc" }
 bsp-process = { path = "crates/bsp-process" }
@@ -129,6 +130,7 @@ backspin-words = { path = "crates/backspin-words" }
 ui-view = { path = "crates/ui-view" }
 # The add-ons themselves, in tests of the app alone.
 bsp-addon-stage = { path = "crates/bsp-addon-stage" }
+beside = { path = "addons/beside" }
 keyboard-overlay = { path = "addons/keyboard-overlay" }
 mouse-overlay = { path = "addons/mouse-overlay" }
 organise = { path = "addons/organise" }
@@ -142,7 +144,7 @@ bsp-wasm = { path = "crates/bsp-wasm" }
 # the code.
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["full"] }
+syn = { version = "2", features = ["full", "visit"] }
 # Serialisation of sidecars, settings, IPC messages and GSI payloads; repo-lint reads
 # `cargo metadata` with serde_json too.
 serde = { version = "1", features = ["derive", "rc"] }
@@ -155,6 +157,8 @@ thiserror = "2"
 # the wall is two functions of bytes, and Rust's library needs six system functions. A compiled
 # module is refused by another version, so both programs take exactly this one.
 wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std"] }
+# The names of an add-on's functions as its author wrote them (bsp-wasm); wasmtime's compiler has it.
+rustc-demangle = "0.1"
 # Small modules written as text, for the tests of the sandbox and of the host.
 wat = "1"
 # Unicode's plural rules as compiled data (bsp-i18n): which amounts a language calls one, few or
@@ -176,11 +180,12 @@ rtrb = { version = "0.4", default-features = false }
 symphonia = { version = "0.6", default-features = false, features = ["aac"] }
 # Audio output for the player.
 cpal = { version = "0.18", default-features = false }
-# detect-eval's contact sheets and game-profile text masks (1-bit PNG, rule detect); the clips'
-# pictures go through WIC (bsp-store).
+# detect-eval's contact sheets and game-profile text masks (1-bit PNG, rule detect), what add-ons show and
+# the pictures a user lays over a clip; the clips' own pictures go through WIC (bsp-store).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # The 1-bit text masks of game profiles (rule detect, DT-08): `image` neither writes 1-bit PNGs
 # nor reports a file's bit depth, so the profile loader and the mask cutter use its PNG crate.
+# An export reads the still pictures a user laid over a clip with it.
 png = { version = "0.18", default-features = false }
 # The windows of the setup and of `cargo backspin`, on glow; the app has its own (ui-shell).
 # `clipboard`: without it egui-winit keeps an in-process clipboard, so Ctrl+V pastes nothing and
@@ -213,6 +218,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # The poll client's certificate check (bsp-events): RSA and ECDSA verification, SHA-1 RSA for the
 # legacy signature Riot's root may carry down to its leaf; the crate rustls already runs on.
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
+# The versions of add-ons (bsp-signed, bsp-store).
+semver = { version = "1", features = ["serde"] }
+# The packages of add-ons that update alone (bsp-host): its deflate is flate2's.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Certificates made at test time for the poll client's loopback TLS tests (dev-dependency only).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 # Windows' check of a certificate for the connections bsp-cloud opens itself; the crate ureq's
@@ -222,8 +231,8 @@ rustls-platform-verifier = { version = "0.7", default-features = false }
 # runtime, TLS through the rustls and ring the workspace already has.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 # S3 request signing (SigV4 presigned URLs), without I/O. The multipart calls exist only with
-# its `xml` feature; bsp-cloud reads and writes their few XML fields itself.
-rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+# its `xml` feature and the delete of many objects with `full`; bsp-cloud reads their few XML fields itself.
+rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "full"] }
 # The MD5 of every part an upload sends (`Content-MD5`, the expected ETag); rusty-s3's own.
 md-5 = { version = "0.11", default-features = false }
 # The CRC64NVME of what goes up and comes back, by the processor's carry-less multiplication.

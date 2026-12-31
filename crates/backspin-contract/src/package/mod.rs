@@ -13,6 +13,8 @@
 //! the user can read what it may do, all without starting it.
 
 pub(crate) mod address;
+mod opening;
+mod others;
 mod permission;
 mod rule;
 mod setting;
@@ -25,6 +27,8 @@ use crate::op::{Op, SignIn};
 use crate::place::{Contribution, Does, Place};
 use crate::view::Icon;
 use crate::{Blob, area, decode, icons, is_default, keys, name_of};
+pub use opening::{Opening, Opens};
+pub use others::{Fit, Lack, Other, Rests};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};
 pub use rule::{Matter, Rule};
@@ -48,11 +52,16 @@ pub fn is_id(id: &str) -> bool {
     let is_word = |word: &str| {
         !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     };
-    let is_device = matches!(id, "con" | "prn" | "aux" | "nul")
-        || id.len() == 4
-            && (id.starts_with("com") || id.starts_with("lpt"))
-            && id.ends_with(|c: char| c.is_ascii_digit());
-    id.len() <= 48 && id.split('-').all(is_word) && !is_device && id != area::OWNER
+    id.len() <= 48 && id.split('-').all(is_word) && !is_device_name(id) && id != area::OWNER
+}
+
+/// Whether Windows opens a device for `name` in every folder, `CON` or `com1`: a file's name up to its
+/// first dot, compared without case.
+pub fn is_device_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let numbered = name.strip_prefix("com").or_else(|| name.strip_prefix("lpt"));
+    matches!(&*name, "con" | "prn" | "aux" | "nul")
+        || numbered.is_some_and(|own| own.len() == 1 && own.bytes().all(|own| own.is_ascii_digit()))
 }
 
 /// `addon.json`.
@@ -103,6 +112,11 @@ impl Package {
         own
     }
 
+    /// What a user of the language `tag` calls it.
+    pub fn name_in(&self, tag: &str) -> &str {
+        self.translations.get(tag).and_then(|words| words.get("name")).unwrap_or(&self.name)
+    }
+
     /// Takes its words in the language `tag` from `said`, the same package as it says it there.
     /// An error when that is not the same package.
     pub fn learns(&mut self, tag: &str, mut said: Self) -> Result<(), String> {
@@ -141,8 +155,8 @@ impl Package {
             let place = format!("contributions.{}", own.id);
             each(&format!("{place}.title"), &mut own.title);
             each(&format!("{place}.title_of_many"), &mut own.title_of_many);
-            if let Some(button) = &mut own.on_selection {
-                let place = format!("{place}.on_selection");
+            if let Some(button) = &mut own.in_selection_bar {
+                let place = format!("{place}.in_selection_bar");
                 each(&format!("{place}.label"), &mut button.label);
                 each(&format!("{place}.hint"), &mut button.hint);
                 each(&format!("{place}.name_of_one"), &mut button.name_of_one);
@@ -158,6 +172,14 @@ impl Package {
         }
         for (at, wish) in self.setup.permissions.iter_mut().enumerate() {
             each(&format!("permissions.{at}.reason"), &mut wish.reason);
+        }
+        for (list, own) in [
+            ("needs_addons", &mut self.setup.needs_addons),
+            ("goes_with", &mut self.setup.goes_with),
+        ] {
+            for own in own {
+                each(&format!("{list}.{}.why", own.addon), &mut own.why);
+            }
         }
         for own in &mut self.setup.rules {
             each(&format!("rules.{}", name_of(&own.about)), &mut own.rule);
@@ -220,6 +242,12 @@ pub struct Setup {
     /// The interfaces it cannot work without.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// The add-ons it cannot work without: it rests while one of them does not work.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs_addons: Vec<Other>,
+    /// The add-ons it does more with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub goes_with: Vec<Other>,
     /// The settings the app draws for it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
@@ -253,6 +281,16 @@ impl Setup {
     /// Whether it keeps clips elsewhere.
     pub fn is_storage(&self) -> bool {
         self.contributions.iter().any(|own| own.place == Place::Storage)
+    }
+
+    /// The other add-ons it names: what it needs, then what it goes well with.
+    pub fn others(&self) -> impl Iterator<Item = &Other> {
+        self.needs_addons.iter().chain(&self.goes_with)
+    }
+
+    /// The other add-on `id`, if it names that.
+    pub fn other(&self, id: &str) -> Option<&Other> {
+        self.others().find(|own| own.addon == id)
     }
 
     /// Leaves out what stands in an area as this version does not know it, and takes out of its group
@@ -345,7 +383,20 @@ impl Setup {
                 .push(format!("the user is not told why; write it into the last \"\" of {call}"));
         }
         problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
+        problems.extend(self.unsaid());
         problems.extend(rule::problems(&self.rules));
+        problems
+    }
+
+    /// What is wrong with the other add-ons it names.
+    fn unsaid(&self) -> Vec<String> {
+        let (needs, goes_with) = (&self.needs_addons, &self.goes_with);
+        let mut problems: Vec<_> = needs.iter().flat_map(|own| own.problems("needs")).collect();
+        problems.extend(goes_with.iter().flat_map(|own| own.problems("goes_with")));
+        let mut named = std::collections::BTreeSet::new();
+        for own in self.others().filter(|own| !named.insert(&own.addon)) {
+            problems.push(format!("`{}` is named twice: one line says all of it", own.addon));
+        }
         problems
     }
 
@@ -430,7 +481,7 @@ fn no_group(own: &Contribution) -> Option<String> {
     if let Some(problem) = group.problem() {
         return Some(format!("`{}`: {problem}", own.id));
     }
-    let is_button = own.place == Place::WallTool || own.on_selection.is_some();
+    let is_button = own.place == Place::WallTool || own.in_selection_bar.is_some();
     let has_icon = group.known().is_some() || group.0.first().is_some_and(|own| own.icon.is_some());
     (is_button && !has_icon).then(|| {
         format!("`{}`: the group `{path}` is a button, which needs an icon: `.icon(..)`", own.id)
@@ -440,7 +491,7 @@ fn no_group(own: &Contribution) -> Option<String> {
 /// Why `own` cannot have a button for a selection.
 fn no_button(own: &Contribution) -> Option<String> {
     let has_place = own.place == Place::ClipMenu && !own.one_clip && own.does == Does::Runs;
-    (own.on_selection.is_some() && !has_place).then(|| {
+    (own.in_selection_bar.is_some() && !has_place).then(|| {
         let who = &own.id;
         format!("`{who}`: only an entry of a clip's menu that runs on several clips has a button")
     })
@@ -701,9 +752,9 @@ mod tests {
     #[test]
     fn only_an_entry_that_runs_on_several_clips_has_a_button_for_a_selection() {
         let problems = |place: Place, one_clip: bool| {
-            let on_selection = Some(crate::place::SelectionButton::default());
+            let in_selection_bar = Some(crate::place::SelectionButton::default());
             let own = Contribution::new("own", place, "Own");
-            let own = Contribution { one_clip, on_selection, ..own };
+            let own = Contribution { one_clip, in_selection_bar, ..own };
             Setup { contributions: vec![own], ..Setup::default() }.problems().len()
         };
         assert_eq!(problems(Place::ClipMenu, false), 0);

@@ -37,7 +37,10 @@ fn a_large_library() {
         println!("the {turn} list of {count} clips after {:.1?}: {}", began.elapsed(), memory());
         let entry = library::read_entry(&library.get(ClipId(7)).unwrap().video).unwrap();
         let began = Instant::now();
-        library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
+        library::update_sidecar(&Catalogue::of(&scratch.paths), &entry, |own| {
+            own.favourite = !own.favourite;
+        })
+        .unwrap();
         assert_eq!(said.recv().unwrap().clips, [ClipId(7)]);
         println!("  a clip that changed is told after {:.1?}, its write included", began.elapsed());
         librarian.rest();

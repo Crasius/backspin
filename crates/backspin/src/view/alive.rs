@@ -9,10 +9,11 @@ use backspin_contract::view::{
 
 use super::hands::Trigger;
 use super::live::Flag;
+use super::sent::waits;
 use super::style::{Painted, Paints, Style};
 use super::when::{Changes, Condition};
-use super::{IntoView, View, counted};
-use crate::action::{Action, Carried, Handler, Moved, both, erase_drop, parts};
+use super::{IntoView, counted};
+use crate::action::{Action, Carried, Handler, Hears, Moved, both, erase_drop, parts};
 
 /// Where the look and the handlers of something stand while it is being made. A number of an action
 /// is the place of its handler here, until the tree is put together.
@@ -33,10 +34,7 @@ fn takes<A: Alive>(own: &mut A) -> &mut Takes {
     look.takes.get_or_insert_default()
 }
 
-fn takes_carried<A: Alive, T: 'static, M: 'static>(
-    own: &mut A,
-    action: impl Action<T, Carried, M>,
-) {
+fn takes_carried<A: Alive, T: 'static, M: 'static>(own: &mut A, action: impl Hears<T, Carried, M>) {
     let read = |own: Dropped| {
         let (others, spot) = (own.others, own.spot);
         own.item.map(|item| Carried { item, others, spot })
@@ -55,9 +53,9 @@ pub trait Alive: Painted {
     /// changes [`Paints`], everything else a whole [`Style`]:
     ///
     /// ```ignore
-    /// .when(Hover, |own| own.fill(Color::HOVER))
-    /// .when(narrow(520.0) | !Selected, |own| own.gone())
-    /// .when(own.is_won, |own| own.edge(Sides::left(3.0), Tone::Good))
+    /// .when(Hover, |look| look.fill(Color::HOVER))
+    /// .when(narrow(520.0) | !Selected, |look| look.gone())
+    /// .when(own.is_won, |look| look.edge(Sides::left(3.0), Tone::Good))
     /// ```
     ///
     /// Of several that hold the later one wins, line by line.
@@ -70,7 +68,7 @@ pub trait Alive: Painted {
         self
     }
 
-    /// A look with a name, `fn tile(own: Style) -> Style`: `.styled(tile)`.
+    /// A look with a name, `fn tile(look: Style) -> Style`: `.styled(tile)`.
     #[must_use]
     fn styled(self, look: impl FnOnce(Style) -> Style) -> Self {
         self.when(true, look)
@@ -85,7 +83,7 @@ pub trait Alive: Painted {
     }
 
     /// Comes from this look when it was not there before:
-    /// `.appears(160, |own| own.opacity(0.0).shift(0.0, 6.0))`.
+    /// `.appears(160, |look| look.opacity(0.0).shift(0.0, 6.0))`.
     #[must_use]
     fn appears(self, ease: impl Into<Ease>, from: impl FnOnce(Paints) -> Paints) -> Self {
         self.appears_after(0, ease, from)
@@ -126,7 +124,7 @@ pub trait Alive: Painted {
     fn on<G: Trigger, T: 'static, M: 'static>(
         mut self,
         trigger: G,
-        reaction: impl Action<T, G::Brings, M>,
+        reaction: impl Hears<T, G::Brings, M>,
     ) -> Self {
         let (handler, does) = parts(reaction);
         react(&mut self, trigger.into_gesture(), handler, does);
@@ -155,9 +153,8 @@ pub trait Alive: Painted {
     /// `.drags_as(chip(&own.name))`. No hand reaches it there.
     #[must_use]
     fn drags_as(mut self, what: impl IntoView) -> Self {
-        let what: View = what.into_view();
         let parts = self.parts();
-        parts.look.drags_as = Some(Box::new(what.into_node(parts.handlers)));
+        parts.look.drags_as = Some(Box::new(waits(what.into_view(), parts.handlers)));
         self
     }
 
@@ -167,7 +164,7 @@ pub trait Alive: Painted {
     fn takes_items<T: 'static, M: 'static>(
         mut self,
         says: impl Into<String>,
-        action: impl Action<T, Carried, M>,
+        action: impl Hears<T, Carried, M>,
     ) -> Self {
         takes(&mut self).items = says.into();
         takes_carried(&mut self, action);
@@ -188,7 +185,7 @@ pub trait Alive: Painted {
     fn takes_order<T: 'static, M: 'static>(
         mut self,
         says: impl Into<String>,
-        action: impl Action<T, Carried, M>,
+        action: impl Hears<T, Carried, M>,
     ) -> Self {
         takes(&mut self).beside = says.into();
         takes_carried(&mut self, action);
@@ -220,7 +217,7 @@ pub trait Alive: Painted {
     fn takes_clips<T: 'static, M: 'static>(
         mut self,
         says: impl Fn(usize) -> String,
-        action: impl Action<T, Vec<ClipId>, M>,
+        action: impl Hears<T, Vec<ClipId>, M>,
     ) -> Self {
         takes(&mut self).clips = counted(says);
         let read =
@@ -232,10 +229,10 @@ pub trait Alive: Painted {
     /// Takes clips the user moves here with Shift, out of what the wall shows
     /// ([`View::shows`](super::View::shows)): `Move 3 clips to Aces`.
     #[must_use]
-    fn moves_clips<T: 'static, M: 'static>(
+    fn takes_moved_clips<T: 'static, M: 'static>(
         mut self,
         says: impl Fn(usize) -> String,
-        action: impl Action<T, Moved, M>,
+        action: impl Hears<T, Moved, M>,
     ) -> Self {
         takes(&mut self).moves = counted(says);
         let read = |own: Dropped| own.from.map(|from| Moved { clips: own.clips, from });
@@ -300,26 +297,27 @@ fn react(
     does: Option<Effect>,
 ) {
     let parts = own.parts();
-    // One that says the same runs after the one before.
-    if let Some(same) = parts.look.hands.iter_mut().find(|own| own.what == what && own.held == held)
-    {
-        same.does.extend(does);
-        if let Some(handler) = handler {
-            match same.action.and_then(|at| parts.handlers.get_mut(at as usize)) {
-                Some(before) => *before = both(before.clone(), handler),
-                None => same.action = Some(keep(parts.handlers, handler)),
-            }
-        }
-        return;
-    }
     let action = handler.map(|own| keep(parts.handlers, own));
-    parts.look.hands.push(Hand { what, held, action, does: does.into_iter().collect() });
+    take_on(parts, Hand { what, held, action, does: does.into_iter().collect() });
+}
+
+/// One more thing a hand does. One that says the same as one before runs after it.
+pub(super) fn take_on(Parts { look, handlers }: Parts<'_>, hand: Hand) {
+    let is_same = |own: &&mut Hand| own.what == hand.what && own.held == hand.held;
+    let Some(same) = look.hands.iter_mut().find(is_same) else { return look.hands.push(hand) };
+    same.does.extend(hand.does);
+    let Some(second) = hand.action.and_then(|own| handlers.get(own as usize)).cloned() else {
+        return;
+    };
+    match same.action.and_then(|own| handlers.get_mut(own as usize)) {
+        Some(first) => *first = both(first.clone(), second),
+        None => same.action = hand.action,
+    }
 }
 
 fn opens_over<A: Alive>(mut own: A, above: Above, what: impl IntoView) -> A {
-    let what: View = what.into_view();
     let parts = own.parts();
-    let node = what.into_node(parts.handlers);
+    let node = waits(what.into_view(), parts.handlers);
     parts.look.above = Some(Box::new(Above { node, ..above }));
     own
 }

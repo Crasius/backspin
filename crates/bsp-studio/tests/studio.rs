@@ -21,7 +21,7 @@ use bsp_ipc::test_support::{self, Side};
 use bsp_ipc::{Asked, ExportFailure, ExportNotice, MediaNotice, ToWorker, Worker};
 use bsp_media::sound::SoundReader;
 use bsp_media::test_support::{TempDir, write_clip};
-use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar};
+use bsp_model::clip::{AudioTrackKind, ClipKind, InputOverlay, Sidecar};
 use bsp_model::media_job::{MediaJob, MediaMade, PlacedPart};
 use bsp_model::time::{ManualClock, TimeSpan};
 use bsp_model::units::ByteSize;
@@ -89,7 +89,20 @@ fn clip(dir: &Path, id: u128, facets: &str) -> ClipEntry {
         kill(10_000_000),
         kill(20_000_000),
     );
-    write_new(&serde_json::from_str(&text).unwrap(), &video).unwrap()
+    let clips = video.with_file_name("");
+    let paths = AppPaths::new(clips.join("config"), clips.join("local"), clips);
+    write_new(&Catalogue::of(&paths), &serde_json::from_str(&text).unwrap(), &video).unwrap()
+}
+
+/// `clip` with a picture over it.
+fn with_film(mut clip: ClipEntry) -> ClipEntry {
+    let films = r#"{"all":[{"id":"0000000a","of":"beside/picture","title":"Logo","on":true,
+        "place":{"x":8600,"y":1700,"height":2200},"size":[512,256],"source":{"picture":{}}}]}"#;
+    let films = serde_json::from_str(films).unwrap();
+    clip.sidecar.overlay = Some(InputOverlay { films, ..InputOverlay::default() });
+    fs::write(&clip.sidecar_path, serde_json::to_vec(&clip.sidecar).unwrap()).unwrap();
+    fs::write(clip.video_path.with_extension("film-0000000a"), "logo").unwrap();
+    clip
 }
 
 type Act = dyn Fn() -> io::Result<Worker> + Send + Sync;
@@ -157,7 +170,8 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
         r#"{"kind":"map","value":"Ancient"},{"kind":"result","value":"won"}"#,
         "",
     );
-    let clips = [clip(dir.path(), 1, a), clip(dir.path(), 2, map), clip(dir.path(), 3, b)];
+    let clips =
+        [with_film(clip(dir.path(), 1, a)), clip(dir.path(), 2, map), clip(dir.path(), 3, b)];
     let jobs: Arc<Mutex<Vec<MediaJob>>> = Arc::default();
     let seen = Arc::clone(&jobs);
     let video = clips[0].sidecar.video;
@@ -234,6 +248,7 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     assert_eq!(sidecar.title.as_deref(), Some("Highlights"));
     assert_eq!((sidecar.favourite, sidecar.tags.len(), sidecar.audio.len()), (false, 0, 1));
     assert_eq!((sidecar.source_clip, sidecar.began), (Some(clips[0].id), None), "at no one time");
+    assert!(sidecar.films().is_empty(), "each lies over the clip it was laid over");
     let moments: Vec<_> =
         sidecar.markers.iter().map(|marker| (marker.kind.as_str(), marker.at)).collect();
     assert_eq!(moments, [("kill", hns(2_500)), ("kill", hns(3_500))]);
@@ -288,7 +303,7 @@ fn a_cancel_ends_the_video_and_leaves_nothing() {
 #[test]
 fn a_copy_gets_the_sound_an_addon_wrote_and_keeps_its_own_where_it_wrote_none() {
     let dir = TempDir::new("studio-sound");
-    let clips = [clip(dir.path(), 1, "")];
+    let clips = [with_film(clip(dir.path(), 1, ""))];
     let id = ClipId(1);
     let video = clips[0].sidecar.video;
     let sounds: Arc<Mutex<Vec<Vec<f32>>>> = Arc::default();
@@ -350,6 +365,8 @@ fn a_copy_gets_the_sound_an_addon_wrote_and_keeps_its_own_where_it_wrote_none() 
     assert_eq!(ClipId(entry.id.as_u128()), made);
     assert_eq!(entry.sidecar.markers, clips[0].sidecar.markers);
     assert_eq!(entry.sidecar.began, clips[0].sidecar.began);
+    assert_eq!(entry.sidecar.films(), clips[0].sidecar.films());
+    assert_eq!(fs::read(dir.join("Clean.film-0000000a")).unwrap(), b"logo");
     assert_eq!((entry.sidecar.tags.len(), entry.sidecar.favourite), (1, false));
     assert_eq!(files(&dir.join("on its way").join(ADDON)), NOTHING);
 }
@@ -410,7 +427,9 @@ fn what_was_made_while_another_clip_took_the_name_is_no_clip() {
     }
     assert!(library.added.lock().unwrap().is_empty());
     let left = files(dir.path());
-    assert_eq!(left, ["away.json", "away.mp4", "clip 1.json", "clip 1.mp4", "on its way"]);
+    // `local` is the catalogue's.
+    let clips = ["away.json", "away.mp4", "clip 1.json", "clip 1.mp4"];
+    assert_eq!(left, [&clips[..], &["local", "on its way"]].concat());
     assert_eq!(files(&dir.join("on its way").join(ADDON)), NOTHING);
 }
 

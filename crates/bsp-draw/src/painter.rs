@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing;
+use backspin_contract::link::Cause;
 use backspin_contract::view::{
     Align, Axis, Cursor, Icon, Keys, Kind, Node, Picture, Shows, TextStyle, Tone, Value, WordLine,
 };
@@ -376,6 +377,9 @@ impl<'d> Stage<'d> for Drawer<'_> {
                     self.canvas.edge(area(rect), corners(round), (width, ink(color)));
                 }
             }
+            Paint::Card { rect } => {
+                self.canvas.rect(area(rect), f32::from(look::SURFACE_CORNER), dark::PANEL);
+            }
             Paint::Line { from, to, color } => {
                 let line = Rect::new([from.x, from.y - 0.5], [to.x - from.x, 1.0]);
                 self.canvas.rect(line, 0.0, ink(color));
@@ -560,7 +564,7 @@ impl<'d> Stage<'d> for Drawer<'_> {
         format!("{own:.*}", usize::from(digits))
     }
 
-    fn send(&mut self, _: u32, _: Value, _: bool) {}
+    fn send(&mut self, _: u32, _: Value, _: Cause) {}
 
     fn keep_typed(&mut self, (): &(), _: &[String]) {}
 

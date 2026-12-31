@@ -10,7 +10,9 @@
 //!   (`--ignored --test-threads=1`).
 
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+
+use bsp_gpu::GpuDevice;
 
 use crate::error::DecodeError;
 use crate::gpu::Gpu;
@@ -42,6 +44,19 @@ pub fn refusing(error: DecodeError) -> Gpu {
 /// is updated.
 pub fn gone_for(opens: &'static AtomicUsize) -> Gpu {
     Gpu::pattern(Plan { gone: Some(opens), ..Plan::default() })
+}
+
+/// The device of a GPU that is the pattern backend: Windows' software renderer, one for the process. It decodes
+/// nothing, but whoever draws a picture of their own beside the video needs one.
+pub(crate) fn software() -> Result<Arc<GpuDevice>, DecodeError> {
+    static ONE: Mutex<Weak<GpuDevice>> = Mutex::new(Weak::new());
+    let mut one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(device) = one.upgrade() {
+        return Ok(device);
+    }
+    let device = bsp_gpu::software_device().map_err(|_| DecodeError::NoAdapter)?;
+    *one = Arc::downgrade(&device);
+    Ok(device)
 }
 
 /// bsp-media's synthetic fixture streams whose frame hashes `FFmpeg` listed

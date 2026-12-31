@@ -52,6 +52,7 @@ use super::clip::stream::Opened;
 use super::clip::{Site, actions, stream};
 use super::hands::Told;
 use super::mailbox::{Mail, Post};
+use crate::claims::Claims;
 use crate::export::InFront;
 use crate::threads::NetworkThreads;
 
@@ -63,6 +64,8 @@ pub struct Facts {
     pub(crate) threads: NetworkThreads,
     /// Whether a game is in front; the recorder's link keeps it.
     pub(crate) in_front: Arc<InFront>,
+    /// The clips somebody works at, and who does.
+    pub(crate) claims: Arc<Claims>,
     clips: Mutex<HashMap<ClipId, PathBuf>>,
     copying: Mutex<Vec<ClipId>>,
 }

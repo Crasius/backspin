@@ -69,7 +69,6 @@
     "keys": "Keys"
   },
   "tray": {
-    "keys": "{set}, {count, plural, one {# key} other {# keys}}",
     "keys_shown": "Keys shown",
     "keys_spoken": "Keys shown, {line}",
     "hint": {

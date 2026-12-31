@@ -168,5 +168,7 @@ pub use page::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use save::SAVE_DELAY;
 pub use ui::art::GamePicture;
 pub use ui::bind::backdrop::Frames;
+pub use ui::bind::overlay::open_overlay;
+pub use ui::bind::overlay::pictures::tidy_pictures;
 pub use ui::export::open_export;
 pub use ui::game::{Tab as GameTab, part_head};

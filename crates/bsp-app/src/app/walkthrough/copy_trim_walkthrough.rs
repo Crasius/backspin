@@ -82,8 +82,10 @@ fn copy_of(entry: &ClipEntry) -> ClipCopy {
 fn rig(name: &str) -> Rig {
     let world = World::new(name);
     let entry = Clip::new(2).real().write(&world.scratch.paths());
-    let entry =
-        library::update_sidecar(&entry, |sidecar| sidecar.copies = vec![copy_of(&entry)]).unwrap();
+    let entry = library::update_sidecar(&world.library(), &entry, |sidecar| {
+        sidecar.copies = vec![copy_of(&entry)];
+    })
+    .unwrap();
     let bucket = Arc::new(Mutex::new(std::fs::read(&entry.video_path).unwrap()));
     std::fs::remove_file(&entry.video_path).unwrap();
     let dial = dial(entry.video_path.clone());
@@ -233,7 +235,10 @@ fn a_trim_of_a_clip_on_its_copy_fetches_cuts_uploads_and_removes() {
 
     // The add-on checked the upload: the object is the cut file, the sidecar names it.
     *rig.bucket.lock().unwrap() = std::fs::read(&cut.video_path).unwrap();
-    library::update_sidecar(&cut, |sidecar| sidecar.copies = vec![copy_of(&cut)]).unwrap();
+    library::update_sidecar(&rig.stage.library(), &cut, |sidecar| {
+        sidecar.copies = vec![copy_of(&cut)];
+    })
+    .unwrap();
     rig.dial.push(FromStorage::ClipChanged { clip: rig.id().to_string() });
     rig.dial.push(FromStorage::Slots(Vec::new()));
     rig.stage.until("the video to leave this PC", |_| !cut.video_path.exists());

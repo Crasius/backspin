@@ -36,6 +36,8 @@
 
 mod about_shots;
 mod addon_sheet_walkthrough;
+mod addon_stage_walkthrough;
+mod addons_shots;
 mod addons_walkthrough;
 mod areas_walkthrough;
 mod audit_walkthrough;
@@ -54,6 +56,7 @@ mod host_circle;
 mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
+mod layers_walkthrough;
 mod link_walkthrough;
 mod media_shots;
 mod memory_walkthrough;
@@ -62,6 +65,7 @@ mod moving_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
 mod organised;
+mod others_walkthrough;
 mod overlay_circle;
 mod overlay_walkthrough;
 mod pictures_walkthrough;
@@ -82,6 +86,7 @@ mod start_walkthrough;
 mod storage_page_walkthrough;
 mod support_walkthrough;
 mod tip_walkthrough;
+mod updates_walkthrough;
 mod upload_walkthrough;
 mod viewer_walkthrough;
 mod wall_size_walkthrough;
@@ -96,6 +101,8 @@ use std::time::Duration;
 use bsp_i18n::t;
 use bsp_model::settings::Settings;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::{AppPaths, json_file, settings_file};
 use egui::accesskit::Role;
 use egui::{Vec2, vec2};
@@ -194,6 +201,11 @@ impl World {
         json_file::save_json(&self.scratch.paths().ui_state_file(), state).unwrap();
     }
 
+    /// A hold of the world's library, for what a test does to its clips beside the app.
+    pub fn library(&self) -> Arc<Catalogue> {
+        Catalogue::of(&self.scratch.paths())
+    }
+
     pub fn write_settings(&self, settings: &Settings) {
         settings_file::save(&self.scratch.paths(), settings).unwrap();
     }
@@ -207,14 +219,20 @@ impl World {
     pub fn parts(&self) -> Parts {
         let paths = self.scratch.paths();
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
+        let library = Catalogue::of(&paths);
         Parts {
+            library: Arc::clone(&library),
             settings: settings_file::load(&paths),
             ui_state: json_file::load_json(&paths.ui_state_file()),
             clock: Arc::new(clock),
             utc_offset_minutes: || 0,
             pictures: clips::plain_pictures(),
-            writes: Arc::new(DiskWrites),
-            editor_files: Arc::new(DiskFiles { paths: paths.clone(), export: no_worker() }),
+            writes: Arc::new(DiskWrites { library: Arc::clone(&library) }),
+            editor_files: Arc::new(DiskFiles {
+                library,
+                shelf: Shelf::of(&paths),
+                export: no_worker(),
+            }),
             paths,
             layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
@@ -235,9 +253,14 @@ impl World {
                 answer.send(ui_base::platform::PickedExe::Cancelled).unwrap();
                 answered
             }),
-            pick_picture: Box::new(|_| {
+            pick_picture: Rc::new(|_| {
                 let (answer, answered) = std::sync::mpsc::channel();
                 answer.send(ui_base::platform::PickedPicture::Cancelled).unwrap();
+                answered
+            }),
+            pick_package: Box::new(|_| {
+                let (answer, answered) = std::sync::mpsc::channel();
+                answer.send(ui_base::platform::PickedPackage::Cancelled).unwrap();
                 answered
             }),
             steam: None,
@@ -307,6 +330,11 @@ fn later_wake(later: &Arc<AtomicBool>) -> Wake {
 }
 
 impl Stage {
+    /// The library the app has in its hand.
+    pub fn library(&self) -> Arc<Catalogue> {
+        Arc::clone(&self.harness.state().sources.library)
+    }
+
     /// Ends the app and keeps its world, for a test that starts the app again on the same files.
     pub fn into_world(self) -> World {
         let Self { harness, world, .. } = self;

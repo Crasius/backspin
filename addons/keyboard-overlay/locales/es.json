@@ -69,7 +69,6 @@
     "keys": "Teclas"
   },
   "tray": {
-    "keys": "{set}, {count, plural, one {# tecla} many {# teclas} other {# teclas}}",
     "keys_shown": "Teclas visibles",
     "keys_spoken": "Teclas visibles, {line}",
     "hint": {

@@ -32,6 +32,7 @@
 mod collections;
 mod core;
 mod files;
+mod install;
 mod keep;
 mod library;
 pub mod manners;
@@ -43,11 +44,18 @@ mod runner;
 #[cfg(test)]
 mod scratch;
 mod seams;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;
 mod takeover;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod work;
 mod world;
+
+// What the tests in `tests/` stand on, and those in here too, names this crate from outside.
+#[cfg(test)]
+extern crate self as bsp_host;
 
 use std::convert::Infallible;
 use std::io;
@@ -59,6 +67,7 @@ use std::thread::{self, JoinHandle};
 use bsp_cloud::KeyStore;
 use bsp_i18n::Language;
 use bsp_ipc::{HostServer, IpcError, host_pipe_name};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, settings_file};
 use bsp_wasm::{Engine, Limits};
 
@@ -146,9 +155,12 @@ impl Made {
         // Before anything is read; the app says a change (`library`).
         bsp_i18n::set_language(language);
         let Seams { mut media, storages, behave, rests_after, .. } = seams;
-        #[cfg_attr(not(feature = "test-support"), expect(unused_mut, reason = "a test has doors"))]
+        #[cfg_attr(
+            not(any(test, feature = "test-support")),
+            expect(unused_mut, reason = "a test has doors")
+        )]
         let mut world = World::of(storages.as_ref());
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         {
             world.doors = seams.in_test.doors;
         }
@@ -161,15 +173,21 @@ impl Made {
             // It fails only when the host ends.
             let _ending = heard.send(Event::Client(client, message));
         })?;
-        let library = Library::default();
+        // The host's one hold of the clips, for everybody in it who reads or changes them.
+        let (library, catalogue) = (Library::default(), Catalogue::of(&paths));
         let (alive, gone) = channel();
-        let (heard, folders) = (events.clone(), (paths.clone(), programs.clone()));
+        let (heard, folders) = (events.clone(), (Arc::clone(&catalogue), programs.clone()));
         let librarian =
             Librarian::start(folders, library.clone(), Alive::clone(&alive), move |changed| {
                 let _ending = heard.send(Event::Clips(changed));
             })?;
-        let pictures = Pictures::new(paths.clone(), library.clone());
-        media.begin(paths.clone(), library.clone(), librarian.clone(), pictures.clone());
+        let pictures = Pictures::new((paths.clone(), Arc::clone(&catalogue)), library.clone());
+        media.begin(
+            (paths.clone(), Arc::clone(&catalogue)),
+            library.clone(),
+            librarian.clone(),
+            pictures.clone(),
+        );
         let shared = Arc::new(Shared {
             paths: paths.clone(),
             codes: Codes::new(engine, paths.compiled_addons_dir(), compiler),
@@ -178,17 +196,19 @@ impl Made {
             running: RwLock::default(),
             wall: RwLock::default(),
             guests: RwLock::default(),
-            language: RwLock::new(language.tag.to_owned()),
+            working: RwLock::default(),
+            language: Arc::new(RwLock::new(language.tag.to_owned())),
             limits,
             lines: Lines::new(world.clone()),
             pictures,
             world,
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             native: seams.in_test.native,
             alive,
         });
         let core = Core::new(Parts {
             paths,
+            catalogue,
             programs,
             shared,
             librarian,

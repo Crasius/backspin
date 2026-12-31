@@ -1,9 +1,9 @@
 //! A share's failures in the target contract's classes (`super`, module doc, Errors).
 //!
 //! Windows reports a share's trouble as Win32 codes inside `io::Error`; [`of_io`] sorts them by
-//! what the user can do about it: wait (the server is not reachable, a file is in use, the
-//! share is full), fix the access (Windows refused it, the user name or password is wrong, or
-//! Windows already holds another sign-in to that server), or nothing (the file is not there).
+//! what the user can do about it: wait (the server is not reachable, a file is in use), make room, fix the
+//! access (Windows refused it, the user name or password is wrong, or Windows already holds another
+//! sign-in to that server), or nothing (the file is not there).
 //! The sentence is ours with the system's text after it; it names the path, never a password.
 
 use std::io;
@@ -61,6 +61,7 @@ pub(crate) fn problem_of(error: &io::Error) -> Problem {
     match error.raw_os_error() {
         Some(code::FILE_NOT_FOUND | code::PATH_NOT_FOUND) => Problem::Missing,
         Some(code::FILE_EXISTS | code::ALREADY_EXISTS) => Problem::Taken,
+        Some(code::DISK_FULL | code::HANDLE_DISK_FULL) => Problem::Full,
         Some(
             code::ACCESS_DENIED
             | code::NETWORK_ACCESS_DENIED
@@ -83,13 +84,7 @@ pub(crate) fn problem_of(error: &io::Error) -> Problem {
             | code::HOST_UNREACHABLE
             | code::NOT_CONNECTED,
         ) => Problem::Unreachable,
-        Some(
-            code::SHARING_VIOLATION
-            | code::LOCK_VIOLATION
-            | code::NETWORK_BUSY
-            | code::DISK_FULL
-            | code::HANDLE_DISK_FULL,
-        ) => Problem::Busy,
+        Some(code::SHARING_VIOLATION | code::LOCK_VIOLATION | code::NETWORK_BUSY) => Problem::Busy,
         _ => match error.kind() {
             io::ErrorKind::NotFound => Problem::Missing,
             io::ErrorKind::PermissionDenied => Problem::KeysRefused,
@@ -118,7 +113,8 @@ mod tests {
             (code::LOGON_FAILURE, Problem::KeysRefused),
             (code::ACCOUNT_LOCKED_OUT, Problem::KeysRefused),
             (code::SESSION_CREDENTIAL_CONFLICT, Problem::KeysRefused),
-            (code::DISK_FULL, Problem::Busy),
+            (code::DISK_FULL, Problem::Full),
+            (code::HANDLE_DISK_FULL, Problem::Full),
             (code::SHARING_VIOLATION, Problem::Busy),
             (code::FILE_NOT_FOUND, Problem::Missing),
             (code::PATH_NOT_FOUND, Problem::Missing),

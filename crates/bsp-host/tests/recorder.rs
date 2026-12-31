@@ -5,7 +5,9 @@
 
 mod support;
 
-use backspin_contract::link::{About, FromHost, GAME_ASK, GAME_INTERFACE, ToHost, Who, Whose};
+use backspin_contract::link::{
+    About, Cause, FromHost, GAME_ASK, GAME_INTERFACE, ToHost, Who, Whose,
+};
 use backspin_contract::message::{FromAddon, GameRun, RunId, Ticket, ViewId};
 use backspin_contract::op::{FaultKind, Op, RecorderOp};
 use backspin_contract::package::{Permission, Setup, Wish};
@@ -140,7 +142,7 @@ fn a_recording_is_let_go_by_its_own_name_when_its_add_on_is_switched_off() {
         revision,
         action: 0,
         value: Value::None,
-        by_itself: false,
+        cause: Cause::User,
     });
 
     let order = recorder.until(|notice| match notice {

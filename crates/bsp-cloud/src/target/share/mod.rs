@@ -29,8 +29,8 @@
 //!
 //! # Deleting
 //! From the look at a file to its end nobody can write to it or put another one in its place: it is
-//! held open for that long and deleted through the same handle ([`HeldFile`]). It has to be the file
-//! that was recorded:
+//! held open for that long and deleted through the same handle (`bsp_store::library::HeldFile`). It has to
+//! be the file that was recorded:
 //! - by which file it is, how long, and when it was changed last (`files::version_of`), which was
 //!   recorded as its version; or
 //! - where that differs, for a backup or a move to another disk changes it too, by all of its bytes,
@@ -50,12 +50,14 @@
 //! earlier build has the `ETag` an S3 target gives the same bytes ([`crate::verify::expected_etag`]
 //! over [`PartPlan::cut`]) and is held against that.
 //! - **The look right after an upload** ([`Target::stat`] after [`Target::finish`]) is at the file's
-//!   length and time. Every step of it was answered by the share and all of it flushed, and nothing is
-//!   deleted because of this look.
+//!   length and time (`publish::Made`). Every step of it was answered by the share and all of it
+//!   flushed, and nothing is deleted because of this look.
 //! - **Any other** reads the whole file back past Windows' cache, so what it sums up is what the share
 //!   holds and not this PC's cached pages. So a video leaves this PC only after its copy was opened
 //!   anew and read back whole, and a file changed since its copy was made is found then. It costs one
 //!   read of the file over the network.
+//! - **Before another copy goes** because of this one ([`Target::prove`]) the file is read back the same
+//!   way, and held from before that read until the other copy is gone.
 //!
 //! **No conditional read.** A share cannot refuse a read of a replaced file the way S3's
 //! `If-Match` does, so [`Target::read`] reads the file as it is. A file replaced on the share
@@ -79,17 +81,19 @@
 //! Later calls run as before.
 //!
 //! # Errors
-//! In the contract's classes by what the user can do (`errors`): the share or the folder
-//! cannot be reached and the share is full are tried again later; refused access stops the
-//! target until the user tests again; a missing object is [`Problem::Missing`], unless the
-//! folder itself is gone, which is the share's trouble, not the object's.
+//! In the contract's classes by what the user can do (`errors`): a share or a folder that
+//! cannot be reached is tried again later; one that is full needs room ([`Problem::Full`]); refused
+//! access stops the target until the user tests again; a missing object is [`Problem::Missing`], unless
+//! the folder itself is gone, which is the share's trouble, not the object's.
 
 mod errors;
 mod files;
 mod login;
 mod publish;
 mod unfinished;
+mod which;
 
+pub(crate) use files::{Going, read_back};
 pub use login::ShareLogin;
 
 use std::collections::HashMap;
@@ -98,13 +102,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
 
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
-use bsp_store::library::{FileIdentity, HeldFile};
-use serde::Deserialize;
 
 use super::{
     ByteRange, HeldPiece, Hold, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
@@ -112,25 +113,14 @@ use super::{
     names,
 };
 use crate::limit::Limits;
+use crate::target::word::Word;
 use crate::transfer::{PART_SIZE, PartPlan};
-use crate::verify::{Crc64Nvme, bare_etag, expected_etag, md5_kind};
+use crate::verify::Crc64Nvme;
 use errors::of_io;
-use files::Going;
+use files::Named;
+use publish::Made;
 
 const DELETE: Text = text!("share.delete");
-
-/// A file as it was written (module doc, Proof).
-struct Made {
-    own: Recorded,
-    /// When the share says it was written last.
-    modified: SystemTime,
-}
-
-/// Whose clip a sidecar is.
-#[derive(Deserialize)]
-struct Named {
-    id: ClipId,
-}
 
 /// A folder on a share (module doc).
 pub struct ShareTarget {
@@ -147,8 +137,8 @@ pub struct ShareTarget {
     hang_ups: AtomicU64,
     /// The part size of each upload this target began or resumed, by its id.
     cuts: Mutex<HashMap<String, u64>>,
-    /// The file the last `finish` made, for the look at it that follows.
-    made: Mutex<Option<Made>>,
+    /// The files made, each for the look at it that follows.
+    made: Mutex<Vec<Made>>,
     /// The user's; none of its own holds a folder on this PC.
     limits: Limits,
 }
@@ -190,6 +180,13 @@ impl ShareTarget {
             self.limits = limits.clone();
         }
         self
+    }
+
+    /// [`Self::held_to`] for a folder of this PC that stands for one on another computer.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn far_away_held_to(self, limits: &Limits) -> Self {
+        Self { limits: limits.clone(), ..self }
     }
 
     /// The same target cutting proofs with `part_size`, which must be the transfer's (tests
@@ -252,57 +249,6 @@ impl ShareTarget {
         Ok(parts.iter().fold(self.root.clone(), |path, part| path.join(part)))
     }
 
-    /// The recorded file `own`, held so that nobody writes to it or takes its name (module doc,
-    /// Deleting); [`Problem::Replaced`] when another one has the name.
-    fn held_as(&self, own: &Recorded, what: Text) -> Result<HeldFile, TargetError> {
-        self.held_if(own, what, |_file| true)
-    }
-
-    /// The same for a file that `may_be` it, which is asked before any of it is read back.
-    fn held_if(
-        &self,
-        own: &Recorded,
-        what: Text,
-        may_be: impl Fn(&File) -> bool,
-    ) -> Result<HeldFile, TargetError> {
-        let path = self.path_of(&own.object)?;
-        let failed = |error| self.failed(&error, what);
-        let held = HeldFile::open(&path).map_err(failed)?;
-        let len = held.file().metadata().map_err(failed)?.len();
-        let may_be = len == own.stat.size.as_bytes() && may_be(held.file());
-        let version = files::version_of(held.file()).filter(|_| may_be);
-        let is_known = version.is_some() && version == own.stat.version;
-        let is_it =
-            is_known || may_be && own.stat.matches(&self.read_back(&path, Some(&own.stat.etag))?);
-        if is_it {
-            return Ok(held);
-        }
-        Err(TargetError::of_call(Problem::Replaced, what, text!("s3.replaced")))
-    }
-
-    /// What the file at `path` holds, all of it read back past Windows' cache (module doc, Proof),
-    /// named the way `etag` is.
-    fn read_back(&self, path: &Path, etag: Option<&str>) -> Result<RemoteStat, TargetError> {
-        let failed = |error| self.failed(&error, text!("share.read_back"));
-        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
-        let file = File::open(path).map_err(failed)?;
-        let version = files::version_of(&file);
-        // A copy of an earlier build is named by the MD5s of its parts.
-        let is_by_md5 = etag.is_some_and(|etag| md5_kind(&bare_etag(etag)));
-        let size = ByteSize::from_bytes(file.metadata().map_err(failed)?.len());
-        let plan = PartPlan::cut(size, self.part_size);
-        let cut = is_by_md5.then(|| plan.part_size().as_bytes());
-        let back = files::read_back(path, cut, &going)
-            .map_err(|error| self.stepped(&error, text!("share.read_back")))?;
-        let etag = if is_by_md5 {
-            expected_etag(&back.parts, plan.is_single())
-        } else {
-            mark_of(back.crc64nvme)
-        };
-        let size = ByteSize::from_bytes(back.size);
-        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version })
-    }
-
     /// Whether the target hung up since now.
     fn hung_up(&self) -> impl Fn() -> bool + '_ {
         let before = self.hang_ups.load(Ordering::Acquire);
@@ -321,7 +267,7 @@ impl ShareTarget {
         self.cuts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn made(&self) -> MutexGuard<'_, Option<Made>> {
+    fn made(&self) -> MutexGuard<'_, Vec<Made>> {
         self.made.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -403,6 +349,11 @@ impl Target for ShareTarget {
         Proof::Checksum
     }
 
+    /// Every folder of an add-on goes by one id.
+    fn place(&self) -> Option<String> {
+        Some(self.root.to_string_lossy().into_owned())
+    }
+
     fn traits(&self) -> TargetTraits {
         TargetTraits {
             reads_ranges: true,
@@ -432,7 +383,7 @@ impl Target for ShareTarget {
             }
             Err(error) => return Err(self.failed(&error, kept!("share.opening", folder))),
         }
-        let probe = self.root.join(format!(".backspin-test-{}.tmp", names::new_id()));
+        let probe = self.root.join(format!(".backspin-test-{}.tmp", names::new_id()?));
         let bytes: Vec<u8> = (0..=255_u8).cycle().take(64 << 10).collect();
         let is_hung_up = &self.hung_up();
         let (up, down) = (&*self.limits.up, &*self.limits.down);
@@ -456,8 +407,7 @@ impl Target for ShareTarget {
         let can_delete = std::fs::remove_file(&probe).is_ok();
         match read {
             Ok(back) if back.size == len && back.crc64nvme == Crc64Nvme::of(&bytes) => {
-                let (proof, guard) = (self.proof(), self.guard());
-                Ok(Probe { can_delete, stores_crc64nvme: true, proof, guard })
+                Ok(Probe { can_delete, stores_crc64nvme: true, proof: self.proof() })
             }
             Ok(_) => Err(TargetError::new(Problem::Damaged, kept!("share.test_differs", folder))),
             Err(error) => Err(self.stepped(&error, kept!("share.reading_test", folder))),
@@ -491,7 +441,7 @@ impl Target for ShareTarget {
             std::fs::create_dir_all(folder)
                 .map_err(|error| self.failed(&error, text!("share.make_folder")))?;
         }
-        let id = names::new_id();
+        let id = names::new_id()?;
         files::open_for_piece(&unfinished::temp_of(&place, &id), true, false)
             .map_err(|error| self.failed(&error, text!("share.start")))?;
         self.cuts().insert(id.clone(), object.part_size.as_bytes());
@@ -547,7 +497,7 @@ impl Target for ShareTarget {
         self.cuts().remove(id);
         let RemoteStat { etag, version, .. } = made.own.stat.clone();
         let object = session.object.clone();
-        *self.made() = Some(made);
+        made.keep_in(&mut self.made());
         Ok(RemoteRef { object, etag: Some(etag), version })
     }
 
@@ -568,12 +518,8 @@ impl Target for ShareTarget {
         let path = self.path_of(&remote.object)?;
         let found = std::fs::metadata(&path);
         let found = found.map_err(|error| self.failed(&error, text!("share.read")))?;
-        let made = self.made().take_if(|made| made.own.object == remote.object);
-        let is_as_made = |made: &Made| {
-            made.own.stat.size.as_bytes() == found.len()
-                && found.modified().is_ok_and(|now| now == made.modified)
-        };
-        if let Some(made) = made.filter(is_as_made) {
+        let made = Made::take_from(&mut self.made(), &remote.object);
+        if let Some(made) = made.filter(|made| made.is_still(&found)) {
             return Ok(made.own.stat);
         }
         self.read_back(&path, remote.etag.as_deref())
@@ -635,11 +581,11 @@ impl Target for ShareTarget {
             }
             lying => lying.map_err(|error| self.failed(&error, text!("share.list_folder")))?,
         };
-        Ok(names::free_among(name, |stem| {
+        names::free_among(name, |stem| {
             let file = stem.rsplit_once('/').map_or(stem, |(_, file)| file);
             let own = format!("{}.", file.to_lowercase());
             lying.iter().any(|there| there.starts_with(&own))
-        }))
+        })
     }
 
     /// By the sidecar beside it (module doc, Deleting). A video that is gone is nobody's.
@@ -658,12 +604,7 @@ impl Target for ShareTarget {
 
     fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
         self.connect()?;
-        let which = |name| match FileIdentity::at(&self.path_of(name)?) {
-            Ok(own) => Ok(Some(own)),
-            Err(error) if errors::problem_of(&error) == Problem::Missing => Ok(None),
-            Err(error) => Err(self.failed(&error, text!("share.read"))),
-        };
-        let (one, other) = (which(one)?, which(other)?);
+        let (one, other) = (self.which(&self.path_of(one)?)?, self.which(&self.path_of(other)?)?);
         Ok(one.is_some() && one == other)
     }
 
@@ -671,15 +612,46 @@ impl Target for ShareTarget {
     fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
         self.connect()?;
         match self.held_as(own, text!("share.read")) {
-            Ok(held) => Ok(Some(Hold { _file: Some(held) })),
+            Ok(held) => Ok(Some(Hold { file: Some(held) })),
             Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
+    fn prove(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
+        self.connect()?;
+        self.proves(own)
+    }
+
+    fn reads_to_prove(&self) -> bool {
+        true
+    }
+
+    fn is_at(&self, own: &str, path: &Path) -> Result<bool, TargetError> {
+        self.connect()?;
+        let here = self.which(path)?;
+        Ok(here.is_some() && here == self.which(&self.path_of(own)?)?)
+    }
+
+    fn meets(&self, folder: &Path) -> Result<bool, TargetError> {
+        self.connect()?;
+        Ok(self.lies_in(folder, &self.root)? || self.lies_in(&self.root, folder)?)
+    }
+
+    fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {
+        self.connect()?;
+        let words = files::words_in(&self.root, start);
+        words.map_err(|error| self.failed(&error, text!("share.list_folder")))
+    }
+
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.connect()?;
         self.held_as(own, DELETE)?.delete().map_err(|error| self.failed(&error, DELETE))
+    }
+
+    /// Any may: what goes is told by the very file it is, not by its name.
+    fn retires(&self, _object: &str) -> bool {
+        true
     }
 
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {

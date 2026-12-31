@@ -2,6 +2,7 @@
 //! their own (crate doc, Seams): [`Parts::for_user`] builds the shipped app's.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bsp_i18n::Language;
@@ -9,10 +10,12 @@ use bsp_model::profile::named;
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
 use bsp_store::json_file::{self, JsonLoad};
+use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::picture::Moment;
 use bsp_store::packages::{self, Missing};
 use bsp_store::settings_file::{self, SettingsLoad};
-use ui_base::platform::{PickExe, PickFolder, PickPicture};
+use ui_base::platform::{PickExe, PickFolder, PickPackage, PickPicture};
 use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier};
 use ui_editor::{ClipFiles, DiskFiles};
 use ui_library::{PictureSource, Sources, Unplayable, Writes};
@@ -59,6 +62,8 @@ impl AddonParts {
 pub struct Parts {
     /// The data folders without the settings' clips folder (the pages apply it).
     pub paths: AppPaths,
+    /// The app's one hold of the library, for all in it that read or change clips.
+    pub library: Arc<Catalogue>,
     pub settings: SettingsLoad,
     pub ui_state: JsonLoad<UiState>,
     pub clock: Arc<dyn Clock>,
@@ -97,6 +102,9 @@ pub struct Parts {
     /// A game's own picture's picker, as the folder picker: the walkthroughs answer Cancel or the
     /// picture a walkthrough chose.
     pub pick_picture: PickPicture,
+    /// The picker for an add-on in a file, as the folder picker: the walkthroughs answer Cancel or
+    /// the file a walkthrough chose.
+    pub pick_package: PickPackage,
     /// The Steam client's folder, whose pictures of a game the settings' Games pages show; the
     /// walkthroughs pass none or a temp folder, never the user's.
     pub steam: Option<PathBuf>,
@@ -181,17 +189,19 @@ impl Parts {
             .ok()
             .map(Arc::new);
         let layers = Layers::default();
+        let shelf = Shelf::of(&paths);
         let export =
             super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
-            paths: paths.clone(),
+            paths,
+            library: Arc::clone(&disk.library),
             settings,
             ui_state,
             clock,
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            editor_files: Arc::new(DiskFiles { paths, export }),
+            editor_files: Arc::new(DiskFiles { library: disk.library, shelf, export }),
             layers,
             delete: retention::delete_for_good,
             addons: AddonParts::none(),
@@ -203,7 +213,8 @@ impl Parts {
             text_scale: ui_base::platform::text_scale(),
             pick_folder: Box::new(ui_base::platform::pick_folder),
             pick_exe: Box::new(ui_base::platform::pick_exe),
-            pick_picture: Box::new(ui_base::platform::pick_picture),
+            pick_picture: Rc::new(ui_base::platform::pick_picture),
+            pick_package: Box::new(ui_base::platform::pick_package),
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,

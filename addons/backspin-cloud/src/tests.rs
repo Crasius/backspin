@@ -99,8 +99,6 @@ fn a_clip_goes_through_the_service() {
 
     let object = format!(r#"{{"id":"{UPLOAD}","name":"CS2/Ace.mp4","size":9000000,"etag":"e-2"}}"#);
     app.answer_http(200, object);
-    app.answer_http(200, ACCOUNT);
-    app.answer_http(200, NO_LINKS);
     app.answer_http(200, ROOM.replace("5000000000", "5009000000"));
     assert_eq!(app.other(Signs.finish(UPLOAD.into())).unwrap().etag, "e-2");
     let used = app.storage().unwrap().space.unwrap().used;
@@ -109,6 +107,28 @@ fn a_clip_goes_through_the_service() {
     app.answer_http(404, "");
     let gone = app.other(Signs.read(UPLOAD.into())).unwrap_err();
     assert_eq!(gone.kind(), Some(FaultKind::Missing));
+}
+
+/// Thousands of clips that leave one after another do not each ask what is used now.
+#[test]
+fn files_that_go_one_after_another_share_the_reads_of_the_space() {
+    let mut app = signed_in();
+    let before = asked(&app).len();
+    app.answer_http(204, "");
+    app.answer_http(200, ROOM.replace("5000000000", "4000000000"));
+    app.other(Signs.delete(UPLOAD.into())).unwrap();
+    assert_eq!(app.storage().unwrap().space.unwrap().used, 4_000_000_000, "at once");
+    for _ in 0..3 {
+        app.answer_http(204, "");
+        app.other(Signs.delete(UPLOAD.into())).unwrap();
+    }
+    app.answer_http(200, ROOM.replace("5000000000", "1000000000"));
+    app.passes(secs(5));
+    assert_eq!(app.storage().unwrap().space.unwrap().used, 1_000_000_000, "the last one counts");
+    app.passes(secs(60));
+    let asked = asked(&app).split_off(before);
+    let reads = asked.iter().filter(|own| *own == "GET storage").count();
+    assert_eq!((asked.len(), reads), (6, 2), "{asked:?}");
 }
 
 #[test]

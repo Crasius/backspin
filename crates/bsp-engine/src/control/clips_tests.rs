@@ -8,6 +8,7 @@
 //!   and engine stop announces a clip whose report came just before.
 //! - A drive that hangs (`clips::disk`, A drive that hangs): engine stop leaves the clip and the
 //!   recording it holds, and the next engine tells once what came of each.
+//! - A program that dies while it writes a clip (`recording::state`): the clip is one at the next start.
 //! - The disk queue (`clips::disk`, The queue): a cut of every pending auto clip fits beside a
 //!   manual clip while the disk thread writes another one.
 //! - Auto clips per day (`clips::budget`): a game at its limit drops its due clip, and saves the
@@ -38,6 +39,7 @@ use bsp_model::units::ByteSize;
 use bsp_ring::{FrameKind, RamLimit, ReplayRing, SlotStore};
 use bsp_store::AppPaths;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::super::detect_tests::{
     CAPTURE, Harness, NEWER_GAME, OBJECTIVE, OWN_GAME, at, edit_rules, live_on, moments, near,
@@ -46,6 +48,7 @@ use super::super::detect_tests::{
 use super::super::session::Input;
 use super::super::{Control, Scope, effects, games};
 use crate::clips::disk::writes::Writes;
+use crate::recording::state;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 use crate::recording::{Feeds, RecordingRun};
 use crate::ring::SharedRing;
@@ -83,6 +86,33 @@ fn an_auto_clip_file_is_named_after_its_events_and_the_sidecar_holds_the_same_ma
     harness.end();
 }
 
+/// Regression: a program told the library of its clips only while it had the catalogue open itself, and
+/// the recorder never had, so its clip waited for somebody's next look at all folders.
+#[test]
+fn a_saved_clip_is_told_to_another_program_without_a_look() {
+    let mut harness = Harness::session("clip-told", "the-finals", settings());
+    // A clips folder that comes into being is no news of one clip.
+    fs::create_dir_all(harness.control.paths.clips_dir()).unwrap();
+    let other = Catalogue::of(&harness.control.paths);
+    other.look();
+    let before = other.read(None);
+    assert!(before.is_whole && before.clips.is_empty() && before.mark.is_some());
+
+    harness.stream();
+    kill(&mut harness, 20);
+    kill(&mut harness, 25);
+    harness.run_to(at(120));
+    while harness.saved().is_empty() {
+        harness.take_next();
+    }
+
+    let news = other.read(before.mark);
+    let told: Vec<_> = news.clips.iter().map(|own| own.entry.video_path.clone()).collect();
+    assert_eq!((news.is_whole, told), (false, harness.saved()));
+    drop(other);
+    harness.end();
+}
+
 #[test]
 fn a_clip_whose_clips_folder_cannot_be_made_lands_in_the_fallback_folder_and_says_so() {
     let mut harness = Harness::session("fallback", "the-finals", settings());
@@ -94,6 +124,7 @@ fn a_clip_whose_clips_folder_cannot_be_made_lands_in_the_fallback_folder_and_say
     let folder = unplugged.join("Clips");
     let (config, local) = (base.config_dir().to_owned(), base.local_dir().to_owned());
     harness.control.paths = AppPaths::new(config, local, folder.clone());
+    harness.control.library = Catalogue::of(&harness.control.paths);
     let fallback = harness.control.paths.fallback_clips_dir();
 
     // Two kills make one auto clip (the minimum of kills is 2).
@@ -349,6 +380,42 @@ fn what_a_drive_holds_past_a_stop_is_told_once_by_the_next_engine() {
     }
 }
 
+/// Regression (30 December): a program that died after a clip's last byte and before its sidecar left a
+/// video that the library does not know.
+#[test]
+fn a_clip_whose_program_dies_before_its_sidecar_is_one_at_the_next_start() {
+    let mut harness = Harness::session("died-saving", "the-finals", settings());
+    let drive = Arc::new(HangingDrive::default());
+    harness.control.holder_run_mut().live = Some(live_on(Arc::new(drive.ring())));
+    kill(&mut harness, 20);
+    harness.run_to(at(30));
+    super::save_manual(&mut harness.control, None, at(30)).unwrap();
+    drive.await_read();
+    let paths = harness.control.paths.clone();
+    let on_record = paths.clip_state_file();
+    let left = fs::read(&on_record).expect("a clip that is being written is on record");
+    drive.let_go(false);
+    let saved = harness.clips(ClipKind::Manual, 1).remove(0);
+    let video = harness.saved_files().remove(0);
+    assert!(!on_record.exists(), "it has its sidecar");
+    assert_eq!(saved.markers.len(), 1);
+
+    let name = video.file_name().unwrap().to_str().unwrap().to_owned();
+    let hidden = format!(".{name}.4711-0.part");
+    for left_as in [name, hidden] {
+        fs::remove_file(video.with_extension("json")).unwrap();
+        fs::rename(&video, video.with_file_name(&left_as)).unwrap();
+        fs::write(&on_record, &left).unwrap();
+        let clip = state::recover(&Catalogue::of(&paths)).remove(0).unwrap();
+        assert_eq!(clip.video_path, video, "{left_as}");
+        let own = clip.sidecar;
+        assert_eq!((own.id, own.kind, &own.markers), (saved.id, saved.kind, &saved.markers));
+        assert!(near(own.duration, saved.duration), "{left_as}: {}", own.duration);
+        assert!(!on_record.exists());
+    }
+    harness.end();
+}
+
 /// Regression: while the disk was busy the clips that waited for it were not counted, and a game got
 /// more than its auto clips per day.
 #[test]
@@ -469,7 +536,11 @@ fn deleted_clips_free_a_games_auto_clips_per_day() {
         let _no_picture = fs::remove_file(first.with_extension(extension));
     }
     assert!(!first.exists());
-    assert_eq!(library::scan(&harness.control.paths).entries.len(), 1, "the manual clip");
+    assert_eq!(
+        library::scan(&Catalogue::of(&harness.control.paths)).entries.len(),
+        1,
+        "the manual clip"
+    );
     fight(&mut harness, 60);
     let clips = harness.auto_clips(2);
     assert_eq!(clips.len(), 1, "the deleted clip is gone, the next one is saved");
@@ -569,13 +640,13 @@ fn writer(
     let run = control.holder_run();
     let draft = control.draft(run.game(), &run.settings, ClipKind::Recording);
     let tracks = Arc::clone(run.live.as_ref().expect("the holder's pipeline").specs());
-    let paths = control.paths.clone();
+    let library = Arc::clone(&control.library);
     let build = |video, audio, markers| WriterParts {
         video,
         audio,
         specs: tracks,
         draft,
-        paths,
+        library,
         utc_offset_minutes: 0,
         markers,
         rate_changed: Arc::default(),

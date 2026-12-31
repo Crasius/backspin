@@ -15,6 +15,8 @@ use crate::{Filing, Organise, collections_of};
 /// The most rows it lists at once.
 const MOST_ROWS: u32 = 8;
 
+/// The list for these clips.
+#[component]
 struct PickCollections {
     clip_ids: Vec<ClipId>,
 }
@@ -29,7 +31,7 @@ impl Organise {
     pub(crate) fn pick_collections(&self, clips: Vec<Clip>) {
         if self.can_change() {
             let clip_ids = clips.iter().map(|clip| clip.id).collect();
-            sheet::popup("", PickCollections { clip_ids });
+            sheet::popup("", PickCollections::new(clip_ids));
         }
     }
 }
@@ -57,7 +59,7 @@ impl PickCollections {
     }
 }
 
-impl Sheet for PickCollections {
+impl Component for PickCollections {
     fn view(&self) -> View {
         let clips = self.filed_clips();
         let now = app::now();
@@ -75,6 +77,8 @@ impl Sheet for PickCollections {
             .into_view()
     }
 }
+
+impl Sheet for PickCollections {}
 
 fn collection_row(tree: &Tree, collection: &Collection, clips: &[FiledClip], now: Time) -> PickRow {
     let id = collection.id;

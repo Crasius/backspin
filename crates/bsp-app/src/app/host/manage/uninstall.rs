@@ -1,8 +1,8 @@
 //! "Uninstall" on the Add-ons page (`super::list`): the question, and what a yes does.
 //!
 //! - **The question** says how many clips live only at the add-on's storage, since those play no
-//!   more without it. Nothing is deleted there, and the add-on's settings and keys stay on this PC
-//!   for a later install.
+//!   more without it, and which add-ons rest without it. Nothing is deleted there, and the add-on's
+//!   settings and keys stay on this PC for a later install.
 //! - **A yes** has the host switch the add-on off and take its package off this PC
 //!   (`bsp_store::packages::uninstall`). Once the host's list is without it, it is off the page and
 //!   the sidebar, and a toast says so; a package that does not go stays as it is, and the toast
@@ -16,6 +16,7 @@ use egui::{Context, Id};
 use ui_theme::toasts::{ToastAction, WaysOut};
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
+use super::others;
 use crate::app::App;
 use crate::app::nav::Page;
 
@@ -66,9 +67,11 @@ pub fn ask(app: &mut App, id: &str) {
         .sum();
     let alone = (only_there > 0).then(|| t!("uninstall.only_there", count = only_there));
     // The setup has only what came with Backspin.
+    let is_in_setup = addon.is_ours && !addon.is_loaded;
     let stays =
-        if addon.is_ours { t!("uninstall.stays") } else { t!("uninstall.stays_without_setup") };
-    let lines = alone.into_iter().chain([stays.to_owned()]).collect();
+        if is_in_setup { t!("uninstall.stays") } else { t!("uninstall.stays_without_setup") };
+    let rests = others::rest_without(&addons, id);
+    let lines = alone.into_iter().chain(rests).chain([stays.to_owned()]).collect();
     let (id, name) = (id.to_owned(), addon.package.name.clone());
     app.host.uninstalls.asking = Some(Asking { id, name, lines, is_new: true });
 }

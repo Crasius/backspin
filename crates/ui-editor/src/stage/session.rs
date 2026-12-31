@@ -20,6 +20,8 @@ use super::overlay::Overlay;
 use super::{Neighbour, Shows};
 use crate::logic::frames::Grid;
 use crate::logic::moments::{self, Group, Moment, Tells};
+use ui_widgets::time_text::tenths;
+
 use crate::logic::timecode::{self, Form, TimeText};
 use crate::logic::trim::TrimRange;
 use crate::logic::words::{self, Step};
@@ -135,8 +137,7 @@ impl Readout {
     pub fn span(&mut self, start: TimeSpan, end: TimeSpan) -> &str {
         let key = (start.as_millis().max(0) / 100, end.as_millis().max(0) / 100);
         if self.shown != Some(key) {
-            self.text =
-                t!("time.span", start = timecode::tenths(start), end = timecode::tenths(end));
+            self.text = t!("time.span", start = tenths(start), end = tenths(end));
             self.shown = Some(key);
         }
         &self.text
@@ -447,7 +448,11 @@ impl Session {
             OpKind::Rename => self.pending_title = None,
             OpKind::Favourite => self.pending_favourite = None,
             OpKind::Cut => self.cut = Cut::Idle,
-            OpKind::Label | OpKind::Delete | OpKind::Overlay | OpKind::RemoveInput => {}
+            OpKind::Label
+            | OpKind::Delete
+            | OpKind::Overlay
+            | OpKind::Films
+            | OpKind::RemoveInput => {}
         }
     }
 

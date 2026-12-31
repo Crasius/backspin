@@ -12,10 +12,7 @@
 //! frames of 320x180 at [`FPS`] fps, a keyframe every 30), as clips through [`write_nal_clip`].
 
 use std::fs;
-use std::io::{BufRead as _, BufReader, Read as _};
-use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
@@ -359,48 +356,4 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _cleanup = fs::remove_dir_all(&self.0);
     }
-}
-
-/// The folder of a test that [`killed_at_work`] starts.
-const DIR: &str = "BSP_TEST_DIR";
-
-/// Starts the ignored test `test` of this test program in a process of its own, which works in `dir`
-/// ([`work_dir`]), and kills it once it is [`at_work`]. What `look` says of the folder just before.
-pub fn killed_at_work<T>(test: &str, dir: &TempDir, look: impl FnOnce() -> T) -> T {
-    /// `CREATE_NO_WINDOW`.
-    const NO_WINDOW: u32 = 0x0800_0000;
-    let mut own = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--ignored", "--nocapture"])
-        .env(DIR, dir.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .creation_flags(NO_WINDOW)
-        .spawn()
-        .unwrap();
-    let mut says = BufReader::new(own.stdout.take().unwrap());
-    let mut line = String::new();
-    while !line.contains(AT_WORK) {
-        line.clear();
-        assert_ne!(says.read_line(&mut line).unwrap(), 0, "{test} came to its end");
-    }
-    let seen = look();
-    own.kill().unwrap();
-    own.wait().unwrap();
-    seen
-}
-
-/// Where a test that [`killed_at_work`] started works.
-pub fn work_dir() -> PathBuf {
-    std::env::var_os(DIR).expect("another test starts this one").into()
-}
-
-const AT_WORK: &str = "at work";
-
-/// Says that this test is in the middle of its work, and waits there for its end.
-#[expect(clippy::print_stdout, reason = "the test that started this one reads it")]
-pub fn at_work() -> ! {
-    println!("{AT_WORK}");
-    // It ends with whoever started it, too.
-    let _ended = std::io::stdin().read_to_end(&mut Vec::new());
-    std::process::exit(1)
 }

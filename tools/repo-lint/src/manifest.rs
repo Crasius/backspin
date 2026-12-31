@@ -35,12 +35,14 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("bsp-sqlite", &[], &[]),
     (
         "bsp-store",
-        &["backspin-contract", "bsp-model", "bsp-integration", "bsp-sqlite"],
+        &["backspin-contract", "bsp-model", "bsp-integration", "bsp-signed", "bsp-sqlite"],
         &["bsp-testkit"],
     ),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
-    ("bsp-integration", &["bsp-model"], &[]),
+    ("bsp-integration", &["backspin-contract", "bsp-model"], &[]),
+    // What we sign, and the check of it, for the programs and for the release tool on Linux.
+    ("bsp-signed", &["backspin-contract"], &[]),
     // What several add-ons put into one place, merged by their groups: for the app and the tray.
     ("bsp-groups", &["backspin-contract"], &[]),
     // The add-ons' side: the macros and the SDK. An add-on knows `backspin` and nothing else here,
@@ -175,6 +177,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-ipc",
             "bsp-model",
             "bsp-process",
+            "bsp-signed",
             "bsp-storage",
             "bsp-store",
             "bsp-studio",
@@ -202,10 +205,18 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-gpu", "bsp-model", "bsp-media", "bsp-decode", "ui-shell", "ui-theme", "ui-base"],
         &["bsp-testkit"],
     ),
-    // How the user moves and sizes a layer on the player's picture: no window, no player, no store.
+    // How the user moves and sizes a layer on the player's picture: no player, no store.
     (
         "ui-overlay",
-        &["backspin-contract", "bsp-model", "bsp-input", "ui-theme", "ui-view", "ui-widgets"],
+        &[
+            "backspin-contract",
+            "bsp-model",
+            "bsp-input",
+            "ui-theme",
+            "ui-base",
+            "ui-view",
+            "ui-widgets",
+        ],
         &["bsp-addon-stage", "bsp-draw", "bsp-store"],
     ),
     (
@@ -224,7 +235,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-widgets",
             "ui-player",
         ],
-        &["bsp-addon-stage", "bsp-testkit"],
+        &["backspin", "bsp-addon-stage", "bsp-testkit"],
     ),
     (
         "ui-editor",
@@ -291,8 +302,14 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.
-    ("bsp-setup", &["backspin-contract", "bsp-model", "bsp-store", "ui-theme", "ui-widgets"], &[]),
+    (
+        "bsp-setup",
+        &["backspin-contract", "bsp-model", "bsp-store", "ui-theme", "ui-widgets"],
+        &["bsp-signed"],
+    ),
     ("repo-lint", &[], &[]),
+    // Brings an add-on out alone, on the pipeline's Linux runner.
+    ("addon-release", &["backspin-contract", "bsp-signed"], &[]),
     ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games", "bsp-integration"], &[]),
     ("render-icon", &[], &[]),
     // The anti-cheat proof: the product's reads through bsp-capture, run against the

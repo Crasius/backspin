@@ -13,6 +13,9 @@
   },
   "custom": "Custom",
   "whose": {
+    "keeps": "{name} keeps its own look.",
+    "both_keep": "{one} and {other} keep their own look.",
+    "many_keep": "{count} games keep their own look.",
     "own": "Own look",
     "built_in": "Built-in look",
     "reset_built_in": "Reset to the built-in look",
@@ -45,7 +48,38 @@
       "undo": "Undo; Ctrl+Y redoes",
       "back": "A list or a drag, then Layout, then back",
       "name": "Shortcuts"
-    },
-    "size": "Size {percent}"
+    }
+  },
+  "film": {
+    "corner": "Size {title}",
+    "size": "Size",
+    "corners": "Corners",
+    "time": "Time",
+    "whole": "Whole clip",
+    "from": "From",
+    "to": "To",
+    "from_here": "From here",
+    "to_here": "To here",
+    "back": "Send back",
+    "forward": "Bring forward",
+    "change": "Change picture",
+    "remove": "Remove",
+    "end": "End"
+  },
+  "picture_file": {
+    "unread": "The file could not be read: {error}.",
+    "heavy": "The file is too large. A picture can have up to {most} MB.",
+    "large": "The picture is too large. It can be up to {most} pixels wide and high.",
+    "none": "This file is no PNG or JPEG picture, or it is damaged.",
+    "no_picker": "Windows did not open the file picker: {why}.",
+    "stopped": "The file picker ended without an answer.",
+    "unkept": "The picture could not be saved: {error}."
+  },
+  "list": {
+    "edit": "Edit {title}",
+    "gone": "File missing",
+    "add": "Add: {kind}",
+    "full": "A clip can have up to {most} pictures.",
+    "look": "Look"
   }
 }

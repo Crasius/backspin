@@ -91,6 +91,8 @@ bsp-wasm = { workspace = true, features = ["compile"] }
 # The export worker as the host's studio uses it, on generated clips (tests/studio.rs).
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-studio.workspace = true
+# No test gets the folders of the user's own Backspin (`AppPaths::for_user`).
+bsp-store = { workspace = true, features = ["test-support"] }
 # The tray menu's offscreen shots through WIC
 # (src/platform/menu/shot_tests.rs).
 windows = { workspace = true, features = [

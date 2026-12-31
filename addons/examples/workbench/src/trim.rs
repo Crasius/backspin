@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{Workbench, page_intro};
+use crate::page_intro;
 
 // All times here are in seconds.
 const TOTAL_TIME: f32 = 60.0;
@@ -60,8 +60,23 @@ const TRACKS: [Track; 3] = [
     },
 ];
 
-impl Workbench {
-    pub fn trim_page(&self) -> View {
+/// The part of a clip that stays. All times are in seconds.
+#[component]
+pub struct TrimPlan {
+    #[default(10.0)]
+    start: State<f32>,
+    #[default(44.0)]
+    end: State<f32>,
+    #[default(22.0)]
+    playhead: State<f32>,
+    #[default(1.0)]
+    zoom: State<f32>,
+    #[default(true)]
+    snaps: State<bool>,
+}
+
+impl Component for TrimPlan {
+    fn view(&self) -> View {
         let intro = page_intro(
             "Multi-Track Trim Plan",
             "Drag trim handles (snapping to clip edges), scrub the playhead, hover for time, Ctrl+wheel to zoom.",
@@ -69,7 +84,7 @@ impl Workbench {
         let ruler = column(ruler()).width(self.timeline_width());
         let timeline =
             scroll(column((ruler, self.lanes())).gap(6.0)).scrolls(Scrolls::across()).grow();
-        let snap_hint = if self.trim_snaps.get() {
+        let snap_hint = if self.snaps.get() {
             "Snapping active (within 1.5s of clip boundaries)."
         } else {
             "Free trim mode (snapping off)."
@@ -77,7 +92,7 @@ impl Workbench {
         scroll(
             column((
                 intro,
-                self.trim_toolbar(),
+                self.toolbar(),
                 card(row((track_names(), timeline)).gap(Space::Medium).align(Align::Start)),
                 small(snap_hint).muted(),
             ))
@@ -85,19 +100,21 @@ impl Workbench {
             .pad(Space::Large),
         )
     }
+}
 
-    fn trim_toolbar(&self) -> View {
-        let start = self.trim_start.get();
-        let end = self.trim_end.get();
+impl TrimPlan {
+    fn toolbar(&self) -> View {
+        let start = self.start.get();
+        let end = self.end.get();
         let window = format!("Window {} – {}", clock_time(start), clock_time(end));
         let length = format!("Length {}", clock_time(end - start));
-        let playhead = format!("Playhead {}", clock_time(self.trim_playhead.get()));
+        let playhead = format!("Playhead {}", clock_time(self.playhead.get()));
         row((
             chip(window).number().tone(Tone::Accent),
             chip(length).number(),
             chip(playhead).number(),
             spacer(),
-            check("Snap to cuts", &self.trim_snaps),
+            check("Snap to cuts", &self.snaps),
             self.timeline_zoom_controls(),
         ))
         .gap(Space::Small)
@@ -105,7 +122,7 @@ impl Workbench {
     }
 
     fn timeline_zoom_controls(&self) -> View {
-        let zoom = format!("{:.1}x", self.trim_zoom.get());
+        let zoom = format!("{:.1}x", self.zoom.get());
         let zoom_out = button("")
             .icon(Icon::MINUS)
             .quiet()
@@ -120,15 +137,15 @@ impl Workbench {
 
     /// The lanes with the trim window, the playhead and the pointer over them.
     fn lanes(&self) -> View {
-        let start = share_of_total(self.trim_start.get());
-        let end = share_of_total(self.trim_end.get());
+        let start = share_of_total(self.start.get());
+        let end = share_of_total(self.end.get());
         stack((
             column(TRACKS.iter().map(lane)).gap(6.0).width(share(1.0)),
             cut_away(start).at(0.0, 0.0),
             cut_away(1.0 - end).at(1.0, 0.0),
             trim_handle("Trim start handle", start).on(Drag, Self::drag_trim_start),
             trim_handle("Trim end handle", end).on(Drag, Self::drag_trim_end),
-            self.playhead(),
+            self.playhead_line(),
             pointer_line(),
             pointer_time(),
         ))
@@ -140,7 +157,7 @@ impl Workbench {
     }
 
     /// The line at the time that plays, with a cap to drag it by.
-    fn playhead(&self) -> View {
+    fn playhead_line(&self) -> View {
         let cap = column(())
             .size(12.0)
             .corners(Corners::Round)
@@ -152,14 +169,14 @@ impl Workbench {
             .height(share(1.0))
             .cursor(Cursor::SizeAcross)
             .named("Playhead")
-            .at(share_of_total(self.trim_playhead.get()), 0.0)
+            .at(share_of_total(self.playhead.get()), 0.0)
             .by(0.5, 0.0)
             .on(Drag, Self::drag_playhead)
     }
 
     /// How wide the timeline is at the zoom it has, in points.
     fn timeline_width(&self) -> f32 {
-        (720.0 * self.trim_zoom.get()).clamp(480.0, 2400.0)
+        (720.0 * self.zoom.get()).clamp(480.0, 2400.0)
     }
 
     /// The seconds a drag went, on a timeline as wide as it is now.
@@ -169,27 +186,27 @@ impl Workbench {
     }
 
     fn drag_trim_start(&self, hand: HandAt) {
-        let latest_start = self.trim_end.get() - SHORTEST_WINDOW;
-        let dragged_to = self.trim_start.get() + self.dragged_seconds(&hand);
+        let latest_start = self.end.get() - SHORTEST_WINDOW;
+        let dragged_to = self.start.get() + self.dragged_seconds(&hand);
         let start = self.snapped(dragged_to.clamp(0.0, latest_start));
-        self.trim_start.set(start.min(latest_start));
+        self.start.set(start.min(latest_start));
     }
 
     fn drag_trim_end(&self, hand: HandAt) {
-        let earliest_end = self.trim_start.get() + SHORTEST_WINDOW;
-        let dragged_to = self.trim_end.get() + self.dragged_seconds(&hand);
+        let earliest_end = self.start.get() + SHORTEST_WINDOW;
+        let dragged_to = self.end.get() + self.dragged_seconds(&hand);
         let end = self.snapped(dragged_to.clamp(earliest_end, TOTAL_TIME));
-        self.trim_end.set(end.max(earliest_end));
+        self.end.set(end.max(earliest_end));
     }
 
     fn drag_playhead(&self, hand: HandAt) {
-        let dragged_to = self.trim_playhead.get() + self.dragged_seconds(&hand);
-        self.trim_playhead.set(dragged_to.clamp(0.0, TOTAL_TIME));
+        let dragged_to = self.playhead.get() + self.dragged_seconds(&hand);
+        self.playhead.set(dragged_to.clamp(0.0, TOTAL_TIME));
     }
 
     /// The edge of a clip that is near, when snapping is on; the time itself otherwise.
     fn snapped(&self, time: f32) -> f32 {
-        if !self.trim_snaps.get() {
+        if !self.snaps.get() {
             return time;
         }
         let is_near = |edge: &f32| (edge - time).abs() <= SNAP_DISTANCE;
@@ -210,7 +227,7 @@ impl Workbench {
     }
 
     fn change_timeline_zoom(&self, change: f32) {
-        self.trim_zoom.update(|zoom| *zoom = (*zoom + change).clamp(LEAST_ZOOM, MOST_ZOOM));
+        self.zoom.update(|zoom| *zoom = (*zoom + change).clamp(LEAST_ZOOM, MOST_ZOOM));
     }
 }
 

@@ -197,6 +197,8 @@ impl Harness {
         let mut control = Control::new(paths, clock_handle, sink, shared, sender, host);
         control.catalog = scope.listed();
         (control.scope, control.finishing) = (scope, left);
+        // A stop waits for all that is being written, however long the disk thread takes.
+        control.patience = TimeSpan::from_secs(24 * 60 * 60);
         // The start-up scan found an empty library.
         let local_now = control.local_now();
         control.budget.set(local_day(local_now), Vec::new(), local_now);
@@ -451,7 +453,7 @@ impl Harness {
             self.seen.iter().filter(|e| matches!(e, PipelineEvent::CommandFailed { .. })).collect();
         assert!(failed.is_empty(), "{failed:?}");
         let videos = self.saved_of(kind);
-        let scan = library::scan(&self.control.paths);
+        let scan = library::scan(&Catalogue::of(&self.control.paths));
         let mut sidecars: Vec<Sidecar> = scan
             .entries
             .into_iter()
@@ -481,7 +483,7 @@ impl Harness {
             }
             self.take_next();
         }
-        let entries = library::scan(&self.control.paths).entries;
+        let entries = library::scan(&Catalogue::of(&self.control.paths)).entries;
         let sidecar = |video: &PathBuf| {
             let entry = entries.iter().find(|entry| &entry.video_path == video);
             entry.expect("the clip's sidecar").sidecar.clone()

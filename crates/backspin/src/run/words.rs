@@ -2,19 +2,13 @@
 
 use backspin_contract::op::{Answer, Question, Words};
 
-use super::{InUse, Outside, ask, with};
+use super::{InUse, Source, ask, reads, with};
 use crate::words::Learned;
 
 /// The words of the user's language, or `None` in English; a view that says one is drawn again
 /// when the language changes.
 pub(crate) fn words() -> Option<&'static Learned> {
-    with(|own| {
-        if let Some(view) = own.drawing.get()
-            && own.reads_words.replace(Some(view)) != Some(view)
-        {
-            own.readers.borrow_mut().entry(Outside::Words).or_default().insert(view);
-        }
-    });
+    reads(Source::Words);
     if let InUse::Is(words) = with(|own| own.words.get()) {
         return words;
     }

@@ -7,8 +7,8 @@
 //!    describes this upload is picked up when the target holds its parts as it recorded them;
 //!    the upload goes on with exactly the parts the journal lacks, wherever the gaps are. Any
 //!    other journal is aborted at the target and removed, and the upload starts over
-//!    (`crate::journal`, Resume). An upload that starts fresh first aborts what is unfinished
-//!    of its object (`super::leftovers`) and takes a name that is free ([`crate::Target::free_name`]).
+//!    (`crate::journal`, Resume). An upload that starts fresh takes a name of its own
+//!    ([`crate::Target::free_name`]).
 //! 2. sends the missing parts side by side (below, Side by side). The journal is written when
 //!    the upload begins and after every part, in the order the parts finish.
 //! 3. stamps the file again: a file that changed meanwhile is no copy; the upload is aborted.
@@ -20,10 +20,14 @@
 //! (`crate::journal`, What it leaves).
 //!
 //! # Under a name of its own
-//! Nothing is written over something that is there (`crate::target`, A name that is taken). When
-//! somebody else takes the name before the object is made, what is there stays and the caller starts
-//! over under another name (`super::clip`). An answer that was lost is no such case: what is there is
-//! looked at, and when it is what was sent in this upload, it is the upload's own object.
+//! In a bucket the name was given once (`crate::target`, A name that is given once), so what lies there is
+//! this upload's. When the last answer was lost, the object is asked for, and only one that is not there or
+//! not whole goes again.
+//!
+//! In a folder on a share somebody else may take the name before the file has it (`crate::target`, A name
+//! that is taken). What is there stays and the caller starts over under another name (`super::clip`). So
+//! does an upload whose last answer was lost: what is there may be its own file, and may as well be another
+//! PC's of the same clip (`crate::journal`, Whose the object is).
 //!
 //! # Side by side
 //! The thread that uploads the file walks the missing parts in rising order. For each it takes
@@ -36,6 +40,8 @@
 //! and the upload at the target stay, so the next try of the clip resumes with the parts that are
 //! missing (`super::retry`, Giving up), unless it is stuck (below).
 //!
+//! A part whose connection is far slower than the others goes a second time at the end (`sending`).
+//!
 //! # Sums
 //! What proves a part is the target's to show ([`Proof`]):
 //! - **Its own checksum of the object**: the CRC64NVME of a part is made of the bytes as they go
@@ -46,6 +52,16 @@
 //!
 //! A resumed upload reads the parts that are at the target already once more and holds them against
 //! the sums they went with: a file whose length and time are the same may still be another one.
+//!
+//! # From another target
+//! A video that is not on this PC goes up right from a copy of it elsewhere ([`Transfer::reading`],
+//! `super::stored`), through the same journal and the same parts. The copy names its object, so nothing
+//! has to be read again when the upload goes on.
+//!
+//! # A video that has to be a certain one
+//! Before the object is made, and before one that was made earlier counts, the parts are held against the
+//! sums of the copy the video has to be of ([`Transfer::like`]). The journal names that copy too, so an
+//! upload goes on only for the same one.
 //!
 //! # A stuck upload
 //! A target can refuse the parts of one upload for good while it answers that upload's other calls
@@ -92,29 +108,27 @@
 //! their sums: 2 MiB from an SSD, 32 MiB from a hard disk (`super::file`).
 
 mod book;
+mod bytes;
 mod resume;
+mod sending;
+mod twice;
 
-use std::io;
 use std::path::Path;
 
-use crate::TargetId;
+use crate::{CloudCopy, TargetId};
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
-use self::book::Book;
+use self::bytes::Bytes;
 use self::resume::{Resuming, Start};
-use super::file::Source;
-use super::summing::{Sum, Summing, unread_as};
-use super::{Lane, PartPlan, Transfer, TransferError, abort_leftovers, is_over, spawn};
+use super::stored::{cut_of, holds};
+use super::{PartPlan, Transfer, TransferError};
 use crate::journal::{self, Journal, Opening};
-use crate::pace::Watched;
-use crate::target::there;
 use crate::target::{
-    ByteRange, ErrorClass, Guard, ObjectPlan, Piece, PieceDone, Problem, Proof, RemoteRef, Session,
-    TargetError,
+    ErrorClass, ObjectPlan, PieceDone, Problem, Proof, RemoteRef, Session, TargetError,
 };
 use crate::transfer::Backoff;
-use crate::verify::{FileStamp, Sent, Verdict, bare_etag, crc64_of_parts, etag_of_parts, judge};
+use crate::verify::{FileStamp, Mismatch, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +136,7 @@ pub struct FileUpload<'a> {
     /// The clip the file belongs to; the journal names it.
     pub clip: ClipId,
     pub target: &'a TargetId,
+    /// The file, unless its bytes come from another target.
     pub path: &'a Path,
     /// The name the object is to have under the target's root (module doc, Under a name of its own).
     pub name: &'a str,
@@ -155,7 +170,7 @@ struct Run {
     parts: Vec<PieceDone>,
     kept: u32,
     proof: Proof,
-    /// It goes on with an earlier one: what lies under its name may be its own.
+    /// It goes on with an earlier one, whose last answer may have been lost.
     is_resumed: bool,
 }
 
@@ -191,8 +206,8 @@ impl Uploading<'_, '_> {
     /// Uploads one file (module doc, One file); [`Problem::Taken`] when somebody else took the name
     /// it had chosen.
     pub(super) fn upload_file(&self, upload: &FileUpload<'_>) -> Result<Uploaded, TransferError> {
-        let file = Source::open(upload.path).map_err(TransferError::file(text!("file.open")))?;
-        let stamp = file.stamp().map_err(TransferError::file(text!("file.stamp")))?;
+        let file = Bytes::of(upload, self.stored)?;
+        let stamp = file.stamp()?;
         let mut backoff = self.backoff();
         let (mut run, before) = match self.start(upload, stamp, &mut backoff)? {
             Start::Run(run) => (*run, None),
@@ -207,6 +222,8 @@ impl Uploading<'_, '_> {
         {
             note_stalled(upload, &mut run);
         }
+        // Also of an upload that was finished before: the program may have ended before this look.
+        let sent = sent.and_then(|()| self.like.map_or(Ok(()), |copy| holds(copy, &run.parts)));
         let finished = sent.and_then(|()| {
             before.map_or_else(|| self.finish(upload, stamp, &run, &mut backoff), Ok)
         });
@@ -232,11 +249,17 @@ impl Uploading<'_, '_> {
             journal::remove(upload.journal)
                 .map_err(TransferError::file(text!("file.remove_journal")))?;
         }
-        let plan = PartPlan::cut(stamp.size, self.part_size.as_bytes());
+        let part_size = self.part_size.as_bytes();
+        let plan = match self.like {
+            Some(copy) if copy.size != stamp.size => {
+                return Err(TransferError::OtherVideo(Mismatch::Size));
+            }
+            Some(copy) => {
+                cut_of(copy, part_size).ok_or(TransferError::OtherVideo(Mismatch::Etag))?
+            }
+            None => PartPlan::cut(stamp.size, part_size),
+        };
         let proof = self.proof_of(&plan);
-        if !plan.is_single() {
-            self.abort_strays(upload, backoff)?;
-        }
         let free = || self.target.free_name(upload.name);
         let object = self.attempt_on_lane(backoff, text!("call.objects"), free)?;
         let object = object_plan(upload, object, &plan);
@@ -245,11 +268,14 @@ impl Uploading<'_, '_> {
         let journal = Journal::open(Opening {
             clip: upload.clip,
             target: upload.target.clone(),
+            place: self.target.place(),
             name: upload.name.to_owned(),
             object: session.object.clone(),
+            is_once: self.target.is_once(&session.object),
             upload_id: session.upload_id.clone(),
             part_size: plan.part_size().as_bytes(),
             file: stamp,
+            like: self.like.map(CloudCopy::video),
             started: self.pace.clock.wall_now(),
             checksum: upload.checksum,
             proof,
@@ -263,171 +289,13 @@ impl Uploading<'_, '_> {
     /// What proves the parts of `plan`. One piece alone goes with its sums: they cost it little, and
     /// the target refuses it before there is an object.
     fn proof_of(&self, plan: &PartPlan) -> Proof {
-        if plan.is_single() { Proof::Ahead } else { self.target.proof() }
-    }
-
-    /// Aborts what is unfinished of this upload's object and nobody goes on with
-    /// (`super::leftovers`). A target that cannot list them keeps them until they expire there.
-    fn abort_strays(
-        &self,
-        upload: &FileUpload<'_>,
-        backoff: &mut Backoff,
-    ) -> Result<(), TransferError> {
-        let now = self.pace.clock.wall_now();
-        let sweep =
-            || abort_leftovers(self.target, Some(upload.name), &|other| is_over(other, now));
-        match self.attempt_on_lane(backoff, text!("call.sweep"), sweep) {
-            Err(TransferError::Target(error)) if error.is(Problem::Unsupported) => Ok(()),
-            other => other.map(|_aborted| ()),
+        match self.stored {
+            Some(stored) => stored.proof(plan, self.target),
+            // The copy it has to be like is known by its `ETag` alone, which takes MD5s.
+            None if self.like.is_some_and(|copy| copy.crc64nvme.is_none()) => Proof::Ahead,
+            None if plan.is_single() => Proof::Ahead,
+            None => self.target.proof(),
         }
-    }
-
-    /// Sends the parts the run does not have yet, side by side, and sums up what has to be (module
-    /// doc, Side by side; Sums; One file, steps 2 and 3).
-    fn send_parts(
-        &self,
-        upload: &FileUpload<'_>,
-        file: &Source,
-        stamp: FileStamp,
-        run: &mut Run,
-    ) -> Result<(), TransferError> {
-        let (session, is_resumed) = (&run.session, run.is_resumed);
-        let sending = Sending { file, plan: run.plan, session, proof: run.proof, is_resumed };
-        let held: Vec<u32> = run.parts.iter().map(|part| part.number).collect();
-        let missing: Vec<u32> =
-            (1..=run.plan.count()).filter(|number| !held.contains(number)).collect();
-        let is_ahead = run.proof == Proof::Ahead;
-        // First those that wait for their sums.
-        let summed = [if is_ahead { missing.as_slice() } else { &[] }, &held].concat();
-        let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, self.lanes.cap());
-        let is_over = || book.failed();
-        let summing = Summing {
-            source: file,
-            plan: run.plan,
-            is_md5: is_ahead,
-            is_crc: !is_ahead || upload.checksum,
-            is_over: &is_over,
-        };
-        let sums = || {
-            let is_near = |group: &[u32]| group.first().is_some_and(|own| book.waits_for(*own));
-            let ended = summing.run(&summed, &is_near, &mut |part, sum| book.summed(part, sum));
-            if let Err(error) = ended {
-                book.fail(error);
-            }
-        };
-        if let [only] = *missing {
-            book.sends(u32::MAX);
-            sums();
-            if let Some(_lane) = self.lane(&book) {
-                self.send_part(&sending, &book, only);
-            }
-        } else {
-            std::thread::scope(|scope| {
-                let (book, sending, sums) = (&book, &sending, &sums);
-                let failed = &|error| book.fail(error);
-                if !summed.is_empty() {
-                    let sums = move || {
-                        self.lanes.entered();
-                        sums();
-                    };
-                    spawn(scope, ("bsp-upload-sums", sums), failed);
-                }
-                for number in missing {
-                    let Some(lane) = self.lane(book) else { break };
-                    book.sends(number);
-                    let send = move || {
-                        self.lanes.entered();
-                        self.send_part(sending, book, number);
-                        drop(lane);
-                    };
-                    spawn(scope, ("bsp-upload-part", send), failed);
-                }
-                book.sends(u32::MAX);
-            });
-        }
-        book.ended()?;
-        let now = file.stamp().map_err(TransferError::file(text!("file.stamp")))?;
-        if now == stamp { Ok(()) } else { Err(TransferError::FileChanged) }
-    }
-
-    /// A lane for one more part, unless the upload ended.
-    fn lane(&self, book: &Book<'_>) -> Option<Lane<'_>> {
-        let lane = self.lanes.take(self.pace.wait, self.first);
-        if lane.is_none() {
-            book.fail(TransferError::Stopped);
-        }
-        lane.filter(|_| !book.failed())
-    }
-
-    /// Sends part `number` on the lane its caller holds and records it, or notes why it did not go.
-    fn send_part(&self, sending: &Sending<'_>, book: &Book<'_>, number: u32) {
-        let sum = if sending.proof == Proof::Ahead {
-            // None: the upload ended.
-            let Some(sum) = book.sum_of(number) else { return };
-            sum
-        } else {
-            Sum::default()
-        };
-        let Some(range) = sending.plan.part(number) else {
-            return book.fail(TransferError::FileChanged);
-        };
-        let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ u64::from(number);
-        let mut backoff = Backoff::new(seed);
-        let mut unread = None;
-        let mut may_be_there = sending.is_resumed;
-        let sent = self.attempt(&mut backoff, text!("call.part"), || {
-            // The name of a whole object.
-            if sending.session.upload_id.is_none() {
-                let looks = may_be_there || self.target.guard() == Guard::Versions;
-                let found =
-                    if looks { self.lying(sending.session, (range.len, sum))? } else { None };
-                match found {
-                    Some(own) if may_be_there => return Ok(own),
-                    Some(_) => return Err(TargetError::taken(text!("call.object"))),
-                    None => may_be_there = true,
-                }
-            }
-            let (sent, failed) = self.send_once(sending, (number, range), sum);
-            unread = failed;
-            sent
-        });
-        match (sent, unread) {
-            (Ok(done), _) => book.record(done),
-            // A file that does not read says so itself.
-            (Err(_), Some(error)) => book.fail(unread_as(error)),
-            (Err(error), None) => book.fail(error),
-        }
-    }
-
-    /// One try of a part; with it why the file could not be read, if it was that.
-    fn send_once(
-        &self,
-        sending: &Sending<'_>,
-        (number, range): (u32, ByteRange),
-        sum: Sum,
-    ) -> (Result<PieceDone, TargetError>, Option<io::Error>) {
-        let ByteRange { start, len } = range;
-        let is_after = sending.proof == Proof::Checksum;
-        let bytes = sending.file.body((start, start + len), is_after);
-        let mut body = Watched::new(bytes, self.pace, self.progress);
-        let Sum { md5, crc64nvme } = sum;
-        let piece = Piece { number, len, md5, crc64nvme, body: &mut body };
-        let sent = self.target.send(sending.session, piece);
-        let passed = body.passed();
-        let mut bytes = body.into_inner();
-        let sent = sent.and_then(|done| match bytes.crc64nvme() {
-            // What the target says it got is not what went.
-            Some(own) if done.crc64nvme.is_some_and(|came| came != own) => {
-                let why = text!("s3.damaged");
-                Err(TargetError::of_call(Problem::Damaged, text!("call.part"), why))
-            }
-            Some(own) => Ok(PieceDone { crc64nvme: Some(own), ..done }),
-            None => Ok(done),
-        });
-        if sent.is_err() {
-            self.progress.take_back(passed);
-        }
-        (sent, bytes.failed())
     }
 
     /// Makes the object and holds it against what was sent (module doc, One file, step 4).
@@ -441,34 +309,31 @@ impl Uploading<'_, '_> {
         // A session the target began without checksums is proven by size and ETag alone.
         let crc64nvme = run.crc64nvme();
         let sent_too = crc64nvme.filter(|_| run.session.checksum);
-        let mut tries = 0;
+        let is_once = self.target.is_once(&run.session.object);
         let finished = self.attempt_on_lane(backoff, text!("call.finish"), || {
-            tries += 1;
             self.target.finish(&run.session, &run.parts, sent_too)
         });
-        let (remote, may_be_anothers) = match finished {
-            Ok(remote) => (remote, false),
-            // An earlier try finished it and its answer was lost; the object decides.
-            Err(TransferError::Target(error))
-                if error.is(Problem::Missing) || tries > 1 && error.is(Problem::Taken) =>
-            {
-                (RemoteRef::named(run.session.object.clone()), true)
+        let remote = match finished {
+            Ok(remote) => {
+                if !is_once {
+                    note_made(upload, &run.journal, &remote);
+                }
+                remote
+            }
+            // An earlier try finished it (module doc, Under a name of its own).
+            Err(TransferError::Target(error)) if error.is(Problem::Missing) && is_once => {
+                RemoteRef::named(run.session.object.clone())
+            }
+            // It may have, and the file there may be another one's.
+            Err(TransferError::Target(error)) if error.is(Problem::Missing) => {
+                return Err(TargetError::taken(text!("call.finish")).into());
             }
             Err(error) => return Err(error),
         };
-        let asked = self.attempt_on_lane(backoff, text!("call.ask"), || self.target.stat(&remote));
-        let stat = match asked {
-            Err(TransferError::Target(error)) if error.is(Problem::Replaced) => {
-                // It was made, and another one came right after and has the name.
-                return Err(TargetError::taken(text!("call.ask")).into());
-            }
-            asked => asked?,
-        };
+        let stat =
+            self.attempt_on_lane(backoff, text!("call.ask"), || self.target.stat(&remote))?;
         let sent = Sent { size: stamp.size, etag: run.etag(), crc64nvme };
         let verdict = judge(&sent, &stat);
-        if may_be_anothers && verdict != Verdict::Verified {
-            return Err(TargetError::taken(text!("call.finish")).into());
-        }
         if let Verdict::Wrong(mismatch) = verdict {
             return Err(TransferError::WrongCopy(mismatch));
         }
@@ -487,28 +352,6 @@ impl Uploading<'_, '_> {
             parts_sent: parts.saturating_sub(run.kept),
             parts_kept: run.kept,
         })
-    }
-
-    /// The whole object under the name of `session`, when it is what is sent there: `len` bytes with
-    /// `sum`. `None` when none is there; [`Problem::Taken`] when it is another one.
-    pub(super) fn lying(
-        &self,
-        session: &Session,
-        (len, sum): (u64, Sum),
-    ) -> Result<Option<PieceDone>, TargetError> {
-        let Some(now) = there(self.target, &session.object)? else { return Ok(None) };
-        if session.over.as_ref().is_some_and(|over| over.matches(&now)) {
-            return Ok(None);
-        }
-        let Sum { md5, crc64nvme } = sum;
-        let is_same = now.size.as_bytes() == len
-            && (md5.is_some_and(|md5| bare_etag(&now.etag) == md5.to_string())
-                || crc64nvme.is_some() && crc64nvme == now.crc64nvme);
-        if !is_same {
-            return Err(TargetError::taken(text!("call.object")));
-        }
-        let (etag, version) = (now.etag, now.version);
-        Ok(Some(PieceDone { number: 1, len, md5, etag, crc64nvme, version }))
     }
 
     /// Aborts an upload that is given up and removes its journal, so the next try starts fresh. Both are
@@ -542,16 +385,6 @@ impl Uploading<'_, '_> {
     }
 }
 
-/// What the threads of a file's parts send.
-struct Sending<'a> {
-    file: &'a Source,
-    plan: PartPlan,
-    session: &'a Session,
-    proof: Proof,
-    /// As [`Run::is_resumed`].
-    is_resumed: bool,
-}
-
 /// A round that reached the parts landed none (module doc, A stuck upload): the journal
 /// counts it for the next resume.
 fn note_stalled(upload: &FileUpload<'_>, run: &mut Run) {
@@ -571,6 +404,17 @@ fn note_stalled(upload: &FileUpload<'_>, run: &mut Run) {
     }
 }
 
+/// Notes which file `remote` is, which a share just made of the upload of `journal` (`crate::journal`,
+/// Whose the object is).
+fn note_made(upload: &FileUpload<'_>, journal: &Journal, remote: &RemoteRef) {
+    let mut journal = journal.clone();
+    journal.made(remote);
+    if let Err(error) = journal.save(upload.journal) {
+        // Only a next try would miss it.
+        tracing::warn!("The journal of clip {} was not written: {error}", upload.clip);
+    }
+}
+
 /// Whether `error` is a call's last try of a failure that may pass (`super::retry`, Giving
 /// up), not a stop or a failure of another class.
 fn ran_out_of_tries(error: &TransferError) -> bool {
@@ -583,8 +427,12 @@ fn ran_out_of_tries(error: &TransferError) -> bool {
 /// `crate::journal::MAX_AGE` is not resumed, and its upload is aborted then.
 fn gives_up(error: &TransferError) -> bool {
     match error {
-        TransferError::Target(error) => error.class() == ErrorClass::Clip,
-        TransferError::FileChanged | TransferError::WrongCopy(_) => true,
+        TransferError::Target(error) | TransferError::Source(error) => {
+            error.class() == ErrorClass::Clip
+        }
+        TransferError::FileChanged | TransferError::WrongCopy(_) | TransferError::OtherVideo(_) => {
+            true
+        }
         TransferError::File { .. } | TransferError::Stopped => false,
     }
 }

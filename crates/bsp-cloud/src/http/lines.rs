@@ -180,6 +180,14 @@ struct Busy {
     lines: Vec<(u64, Agent)>,
 }
 
+impl Busy {
+    /// The line `number`, which is not busy from now on; none when it was hung up.
+    fn take(&mut self, number: u64) -> Option<Agent> {
+        let own = self.lines.iter().position(|(own, _)| *own == number)?;
+        Some(self.lines.swap_remove(own).1)
+    }
+}
+
 impl Calls {
     /// A line for one call to `server` (host and port); it goes back when it is dropped, which is
     /// after the answer was read.
@@ -222,14 +230,21 @@ impl Line {
     pub const fn agent(&self) -> &Agent {
         &self.agent
     }
+
+    /// Closes the connection of this call alone, from whatever thread; nothing once the call is over.
+    pub fn ends(&self) -> impl FnOnce() + Send + use<> {
+        let (busy, number) = (Arc::clone(&self.busy), self.number);
+        move || {
+            if let Some(agent) = lock(&busy).take(number) {
+                agent.shutdown();
+            }
+        }
+    }
 }
 
 impl Drop for Line {
     fn drop(&mut self) {
-        let mut busy = lock(&self.busy);
-        let own = busy.lines.iter().position(|(number, _)| *number == self.number);
-        let agent = own.map(|at| busy.lines.swap_remove(at).1);
-        drop(busy);
+        let agent = lock(&self.busy).take(self.number);
         // One that was hung up is closed for good.
         if let Some(agent) = agent {
             self.lines.give_back(std::mem::take(&mut self.server), agent);
@@ -291,6 +306,40 @@ mod tests {
             }
             // Until here: a server that closes would end them too.
             drop(open);
+        });
+    }
+
+    /// One call of a job ends alone, and what ends it does nothing to a later call over its line.
+    #[test]
+    fn a_call_is_ended_alone_and_only_while_it_lasts() {
+        let day = Duration::from_hours(24);
+        let unbound =
+            Timeouts { resolve: day, connect: day, send_head: day, answer: day, per_io: day };
+        let lines = Lines::made(move || agent(false, unbound, &Limits::default()), 2);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}/", listener.local_addr().unwrap());
+        let calls = lines.calls();
+        let call = |line: &Line| line.agent().get(&at).call().map(drop);
+        std::thread::scope(|scope| {
+            let (one, other) = (calls.line("here"), calls.line("here"));
+            let ends = one.ends();
+            let one = scope.spawn(move || call(&one));
+            let mut silent = listener.accept().unwrap().0;
+            silent.read_exact(&mut [0]).unwrap();
+            let other = scope.spawn(move || call(&other));
+            let answering = listener.accept().unwrap().0;
+            ends();
+            one.join().unwrap().unwrap_err();
+            scope.spawn(move || answers(answering));
+            other.join().unwrap().unwrap();
+            // The other one's line, which is the only one left.
+            let line = calls.line("here");
+            let late = line.ends();
+            call(&line).unwrap();
+            drop(line);
+            late();
+            call(&calls.line("here")).unwrap();
+            lines.let_go();
         });
     }
 

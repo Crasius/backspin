@@ -40,7 +40,7 @@ fn a_clip_into_a_folder() {
     let target = ShareTarget::new(&folder.to_string_lossy(), None).unwrap();
     let video = bench.path("clip.mp4");
     fs::write(&video, bytes(len)).unwrap();
-    fs::write(video.with_extension("json"), Bench::SIDECAR).unwrap();
+    fs::write(video.with_extension("json"), Bench::sidecar()).unwrap();
     println!("{} MB", len / MB);
     for round in 1..=3 {
         let (stop, progress) = (StopSignal::new(), Progress::new());
@@ -49,12 +49,9 @@ fn a_clip_into_a_folder() {
         let transfer = Transfer::new(&target, &pace, &progress).sharing(lanes, true);
         let began = mark().unwrap();
         let copy = transfer.upload_clip(&ClipUpload {
-            clip: Bench::CLIP,
+            clip: Bench::clip(),
             target: &Bench::target_id(),
             video: &video,
-            picture: None,
-            input: None,
-            sidecar: &video.with_extension("json"),
             recording: false,
             journal: &bench.journal(),
             checksum: true,

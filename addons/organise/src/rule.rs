@@ -85,7 +85,7 @@ impl EditRule {
     }
 }
 
-impl Sheet for EditRule {
+impl Component for EditRule {
     fn view(&self) -> View {
         let rules = self.rules();
         let rows = match self.part.get() {
@@ -95,6 +95,8 @@ impl Sheet for EditRule {
         options(rows).on_pick(Self::pick).on_set(Self::set_number).width(WIDTH).into_view()
     }
 }
+
+impl Sheet for EditRule {}
 
 /// The rules that are not there yet.
 fn rows_to_add(rules: &Rules) -> Vec<PickRow> {

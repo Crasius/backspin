@@ -72,6 +72,7 @@ use bsp_model::stats::{PipelineStats, RecorderState};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::Bitrate;
 use bsp_ring::{FrameKind, PacketKind};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, library};
 use bsp_testkit::gpu::dedicated_counter;
 
@@ -460,7 +461,7 @@ fn saved(multi: &mut Multi, expected: usize) -> Vec<(PathBuf, ClipKind)> {
 }
 
 fn sidecars(paths: &AppPaths) -> Vec<(PathBuf, Sidecar)> {
-    let scan = library::scan(paths);
+    let scan = library::scan(&Catalogue::of(paths));
     scan.entries.into_iter().map(|e| (e.video_path, e.sidecar)).collect()
 }
 

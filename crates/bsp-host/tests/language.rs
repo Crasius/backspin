@@ -6,6 +6,7 @@
 mod support;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
 use backspin_contract::Blob;
@@ -16,6 +17,7 @@ use backspin_contract::package::Setup;
 use backspin_contract::place::{Contribution, Place as ContractPlace};
 use bsp_host::{Librarian, Library, MediaWork, Pictures, Seams, Work};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{PACKAGE_FILE, SHIPPED_FOLDER};
 use bsp_wasm::Limits;
 use support::module::{Module, page};
@@ -28,7 +30,13 @@ const CLIP: u128 = 0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d;
 struct Shelf(Sender<(Library, Librarian)>);
 
 impl MediaWork for Shelf {
-    fn begin(&mut self, _: AppPaths, library: Library, librarian: Librarian, _: Pictures) {
+    fn begin(
+        &mut self,
+        _: (AppPaths, Arc<Catalogue>),
+        library: Library,
+        librarian: Librarian,
+        _: Pictures,
+    ) {
         self.0.send((library, librarian)).unwrap();
     }
     fn run(&self, _: MediaOp, _: &Work) -> Result<Blob, Fault> {

@@ -3,17 +3,18 @@
 //! program.
 //!
 //! - **Windows deletes it.** It is marked for that as soon as it is there ([`set_doomed`]), and goes with
-//!   its handle, however the program ends. Only a whole file loses the mark, and gets its name while
-//!   it is still open. Until then nobody else opens it.
+//!   its handle, however the program ends. Only a whole file loses the mark ([`Unfinished::keep`]), and gets
+//!   its name while it is still open. Until then nobody else opens it.
 //! - **What stays after all** was left by a PC that lost its power, by a drive that does not know the mark,
 //!   or by a version before this one. Its name tells it ([`is_one`]): whoever looks at the folder
-//!   may delete it, unless somebody has it open.
+//!   may delete it, unless somebody has it open or it is a whole video ([`is_whole`]). That one only
+//!   lacks its name, and nobody may have its moment a second time.
 //! - **What has to outlive its program is none of these**: a download that goes on where it was, or
 //!   the old video of a clip while a new one takes its place. Both have the hidden names of
 //!   `bsp_store::atomic`, `.<name>.<process>-<number>.tmp`, which nobody may delete by the name.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,7 +35,18 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub struct Unfinished {
     file: File,
     path: PathBuf,
-    is_doomed: bool,
+    goes: Goes,
+}
+
+/// Who deletes an [`Unfinished`] in its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Goes {
+    /// Windows, with its handle.
+    ByItself,
+    /// This program, on a drive that does not know the mark.
+    ByUs,
+    /// Nobody: it is whole.
+    Never,
 }
 
 impl Unfinished {
@@ -57,8 +69,8 @@ impl Unfinished {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 file => {
                     let file = file?;
-                    let is_doomed = set_doomed(&file, true).is_ok();
-                    return Ok(Self { file, path, is_doomed });
+                    let goes = set_doomed(&file, true).map_or(Goes::ByUs, |()| Goes::ByItself);
+                    return Ok(Self { file, path, goes });
                 }
             }
         }
@@ -72,13 +84,19 @@ impl Unfinished {
         &self.path
     }
 
-    /// It is whole: it gets the name `target` in its folder, in the place of a file that has it. On an
-    /// error it goes.
-    pub fn becomes(mut self, target: &Path) -> io::Result<()> {
-        if self.is_doomed {
+    /// It is whole: from now on nobody deletes it, whatever becomes of the program.
+    pub fn keep(&mut self) -> io::Result<()> {
+        if self.goes == Goes::ByItself {
             set_doomed(&self.file, false)?;
-            self.is_doomed = false;
         }
+        self.goes = Goes::Never;
+        Ok(())
+    }
+
+    /// It is whole ([`Self::keep`]) and gets the name `target` in its folder, in the place of a file that has
+    /// it. One that cannot get it stays under its own.
+    pub fn becomes(mut self, target: &Path) -> io::Result<()> {
+        self.keep()?;
         fs::rename(&self.path, target)
     }
 }
@@ -95,8 +113,7 @@ impl Write for Unfinished {
 
 impl Drop for Unfinished {
     fn drop(&mut self) {
-        if !self.is_doomed {
-            // One that has its name by now is not there under this one.
+        if self.goes == Goes::ByUs {
             let _gone = fs::remove_file(&self.path);
         }
     }
@@ -109,6 +126,51 @@ pub fn is_one(name: &str) -> bool {
     let is_new_or_half = |own| target_of(own).is_some() || is_of_a_clip(own);
     name.strip_suffix(ENDING).is_some_and(is_new_or_half)
         || name.strip_suffix(".tmp").and_then(target_of).is_some_and(is_of_a_clip)
+}
+
+/// The clip that a file called `name` was to become ([`is_one`]).
+pub fn clip_of(name: &str) -> &str {
+    let mut own = name;
+    while let Some(rest) = own.strip_suffix(ENDING).or_else(|| own.strip_suffix(".tmp")) {
+        own = target_of(rest).unwrap_or(rest);
+    }
+    own.strip_suffix(".mp4").unwrap_or(own)
+}
+
+/// Whether `file` is a video that was written to its end: an MP4 whose parts, its index among them, fill
+/// it to the last byte. The room for all of it is there from the start, in whole blocks, and is cut back at
+/// the end (`bsp_media`, moov-first writer), so a half one is too long or too short.
+pub fn is_whole(file: &File) -> io::Result<bool> {
+    match has_all_parts(file) {
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        told => told,
+    }
+}
+
+fn has_all_parts(mut file: &File) -> io::Result<bool> {
+    let len = file.metadata()?.len();
+    let (mut at, mut has_index) = (0_u64, false);
+    while at < len {
+        file.seek(SeekFrom::Start(at))?;
+        let mut head = [[0; 4]; 2];
+        file.read_exact(head.as_flattened_mut())?;
+        let [size, kind] = head;
+        let size = match u32::from_be_bytes(size) {
+            // It needs more room.
+            1 => {
+                let mut long = [0; 8];
+                file.read_exact(&mut long)?;
+                u64::from_be_bytes(long)
+            }
+            size => size.into(),
+        };
+        if size < 8 || at == 0 && kind != *b"ftyp" {
+            return Ok(false);
+        }
+        has_index |= kind == *b"moov";
+        at = at.saturating_add(size);
+    }
+    Ok(has_index && at == len)
 }
 
 /// The target of `.<target>.<process>-<number>`.
@@ -166,9 +228,33 @@ mod tests {
         // As on a drive that does not know the mark.
         let mut own = beside(&clip);
         set_doomed(&own.file, false).unwrap();
-        own.is_doomed = false;
+        own.goes = Goes::ByUs;
         drop(own);
         assert_eq!(names(&dir), ["Ace.mp4"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Regression (30 December): a clip that was whole went when it could not get its name, or when the program
+    /// died before that. Up to 0.7.3 it stayed under the hidden one.
+    #[test]
+    fn a_whole_one_that_gets_no_name_stays() {
+        let (dir, clip) = folder("nameless");
+        for knows_the_mark in [true, false] {
+            let mut own = beside(&clip);
+            own.write_all(b"whole").unwrap();
+            if !knows_the_mark {
+                set_doomed(&own.file, false).unwrap();
+                own.goes = Goes::ByUs;
+            }
+            let hidden = own.path().to_owned();
+            own.becomes(&dir.join("gone").join("Ace.mp4")).unwrap_err();
+            assert_eq!(fs::read(hidden).unwrap(), b"whole", "{knows_the_mark}");
+        }
+        let mut own = beside(&clip);
+        own.keep().unwrap();
+        // Its handle goes with the program.
+        drop(own);
+        assert_eq!(names(&dir).len(), 4);
         fs::remove_dir_all(dir).unwrap();
     }
 

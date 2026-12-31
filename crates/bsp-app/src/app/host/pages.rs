@@ -37,6 +37,7 @@ use super::parts::AppParts;
 use super::{Host, Slot};
 use crate::app::App;
 use crate::app::addons::ui::move_card::{self, Card};
+use crate::app::addons::ui::move_pictures::Sources;
 use crate::app::nav::Page;
 
 /// The width a word in the head takes at most; the state line needs its own.
@@ -353,7 +354,9 @@ pub fn settings_page(
     let added = added(&app.host, slot);
     let mut moves = None;
     if let Some(card) = card {
-        (below, moves) = move_card::show(ui, below, card);
+        let sources = Sources { library: &app.library, shelf: &mut app.pictures };
+        let pictures = (&mut app.moves.pictures, sources);
+        (below, moves) = move_card::show(ui, below, card, pictures);
     }
     let Some(added) = added else {
         say(ui, below, t!("addons.page_off"));
@@ -366,6 +369,11 @@ pub fn settings_page(
         // Nothing answers what the user would do in the view it showed last.
         Some(Condition::Paused(why) | Condition::Stopped(why)) => {
             stopped(ui, below, (&added.addon, why))
+        }
+        Some(Condition::Cannot(why)) => {
+            let mended = addon.and_then(|own| own.rests.as_ref()?.lack.mended_by());
+            let asked = Asked::Switch(added.addon.clone(), true);
+            say_with(ui, below, why, mended.map(|_| (t!("others.switch_it_on"), asked)))
         }
         _ if !shows => {
             say(ui, below, t!("addons.page_starting"));
@@ -381,11 +389,18 @@ pub fn settings_page(
 
 /// Why the add-on shows nothing, with the way to start it again under it.
 fn stopped(ui: &mut Ui, rect: Rect, (addon, why): (&str, &str)) -> Option<Asked> {
-    say(ui, rect, &t!("link.stopped", reason = why));
+    let again = (t!("start_again"), Asked::Restart(addon.to_owned()));
+    say_with(ui, rect, &t!("link.stopped", reason = why), Some(again))
+}
+
+/// [`say`] with a button under it, and what the user asks with that.
+fn say_with(ui: &mut Ui, rect: Rect, words: &str, way: Option<(&str, Asked)>) -> Option<Asked> {
+    say(ui, rect, words);
+    let (label, asked) = way?;
     let size = vec2(160.0, tokens::ROW_CONTROL);
     let below = Rect::from_center_size(rect.center() + vec2(0.0, 40.0), size);
-    let again = ui_widgets::within(ui, below, |ui| Button::secondary(t!("start_again")).show(ui));
-    again.clicked().then(|| Asked::Restart(addon.to_owned()))
+    let button = ui_widgets::within(ui, below, |ui| Button::secondary(label).show(ui));
+    button.clicked().then_some(asked)
 }
 
 /// Words in the middle of the page's place.

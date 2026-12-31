@@ -28,7 +28,8 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Split { .. } => Kind::Columns { least: 200.0 },
         Kind::Columns { .. } => Kind::Scroll,
         Kind::Scroll => Kind::Card,
-        Kind::Card => Kind::Section { title: "section".into() },
+        Kind::Card => Kind::Surface,
+        Kind::Surface => Kind::Section { title: "section".into() },
         Kind::Section { .. } => Kind::Setting { label: "setting".into() },
         Kind::Setting { .. } => Kind::Message { text: "message".into() },
         Kind::Message { .. } => {
@@ -132,7 +133,8 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::Original => Kind::Added,
         Kind::Added => Kind::Arranged(Arranged::default()),
         Kind::Arranged(_) => Kind::Guest("notes/own".into()),
-        Kind::Guest(_) => Kind::Titled { title: "titled".into() },
+        Kind::Guest(_) => Kind::Sheet(Box::default()),
+        Kind::Sheet(_) => Kind::Titled { title: "titled".into() },
         Kind::Titled { .. } => Kind::Board {
             size: [16.0, 9.0],
             step: 0.0,
@@ -160,6 +162,7 @@ const fn holds(kind: &Kind) -> bool {
             | Kind::Columns { .. }
             | Kind::Scroll
             | Kind::Card
+            | Kind::Surface
             | Kind::Section { .. }
             | Kind::Setting { .. }
             | Kind::Empty { .. }

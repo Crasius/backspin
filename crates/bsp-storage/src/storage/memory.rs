@@ -22,7 +22,7 @@ use bsp_cloud::settings::{
     UploadAge, UploadKinds, Weekdays,
 };
 use bsp_cloud::{CloudSettings, TargetId};
-use bsp_i18n::Kept;
+use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
@@ -282,6 +282,15 @@ impl Standing {
         limits
     }
 
+    /// Why no clip can go there at the moment ([`Self::missing`]).
+    pub(super) fn takes_none(&self) -> Option<Kept> {
+        match self.missing()? {
+            WaitReason::ModuleOff => self.said.closed.clone().map(Into::into),
+            WaitReason::NotTested => Some(text!("storage.testing").into()),
+            _ => self.why_not(),
+        }
+    }
+
     /// Why nothing is reached at the moment.
     pub(super) fn why_not(&self) -> Option<Kept> {
         let words = words_of(&self.said);
@@ -324,7 +333,7 @@ pub(super) fn rules(own: &Rules) -> CloudSettings {
 #[cfg(test)]
 mod tests {
     use backspin_contract::storage::{Age, Days, Folder, S3, Signed};
-    use bsp_cloud::target::{Guard, Proof};
+    use bsp_cloud::target::Proof;
     use bsp_model::time::WallTime;
 
     use super::*;
@@ -365,7 +374,6 @@ mod tests {
                     can_delete: true,
                     stores_crc64nvme: false,
                     proof: Proof::Ahead,
-                    guard: Guard::Condition,
                 }),
                 ..File::default()
             };
@@ -404,7 +412,6 @@ mod tests {
             can_delete: true,
             stores_crc64nvme: false,
             proof: Proof::Ahead,
-            guard: Guard::Condition,
         };
         standing.passed(check);
         assert!(standing.declare(Storage::new("Bucket", of("clips", "games"))));

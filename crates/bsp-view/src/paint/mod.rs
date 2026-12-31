@@ -263,7 +263,7 @@ impl Seen {
             around: rect,
             fills: self.fills.unwrap_or_else(|| own.fill.map(Filled::Color).into_iter().collect()),
             line: line.map(|(width, color)| Along::Sides { width, color }),
-            shade: self.shade.unwrap_or_default(),
+            shade: self.shade.unwrap_or(own.shade),
         }
     }
 }
@@ -274,6 +274,8 @@ pub(crate) struct Ground {
     pub fill: Option<Rgba>,
     pub edge: Option<([f32; 4], Rgba)>,
     pub corners: [f32; 4],
+    /// See [`Surface::shade`].
+    pub shade: f32,
 }
 
 fn faded(own: &Filled, by: f32) -> Filled {

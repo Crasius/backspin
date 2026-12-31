@@ -5,6 +5,7 @@ use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
@@ -48,13 +49,19 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     let third = Clip::new(3).write(&paths);
     for entry in [&first, &second] {
         let copy = copy_at(entry, AddonId::new(S3).unwrap(), b2);
-        bsp_store::library::update_sidecar(entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+        bsp_store::library::update_sidecar(&Catalogue::of(&paths), entry, |sidecar| {
+            sidecar.copies.push(copy);
+        })
+        .unwrap();
     }
     let nas = copy_at(&third, AddonId::new("share").unwrap(), ("nas", "Network share · NAS"));
-    bsp_store::library::update_sidecar(&third, |sidecar| sidecar.copies.push(nas)).unwrap();
+    bsp_store::library::update_sidecar(&Catalogue::of(&paths), &third, |sidecar| {
+        sidecar.copies.push(nas);
+    })
+    .unwrap();
     std::fs::remove_file(&second.video_path).unwrap();
     // The page holds the stand-in view, so it answers and rests.
-    let (mut stage, _dials) = yard::start(world, &Yard::new(), &[S3]);
+    let (mut stage, _dials, _host) = yard::start(world, &Yard::default(), &[S3]);
     let size = |bytes| bsp_model::units::ByteSize::from_bytes(bytes);
     let there = format!("2 clips, {}", size(kept + gone));
     let line =

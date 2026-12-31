@@ -19,17 +19,19 @@ use ureq::{Body, SendBody};
 
 use super::answer::{describe, error_in, problem_of};
 use crate::http::{
-    Calls, Line, Lines, fetch_range, read_range, read_text, retry_after, transport_error,
+    Calls, Line, Lines, Ranged, fetch_range, read_range, read_text, retry_after, transport_error,
 };
 use crate::secret::S3Keys;
-use crate::target::{ByteRange, Problem, Sink, TargetError};
+use crate::target::{ByteRange, Cut, Problem, Sink, TargetError};
 
 /// What a request sends after its head.
 pub(super) enum Payload<'a> {
     None,
+    /// Nothing, and what ends the call.
+    Until(&'a Cut),
     Bytes(&'a [u8]),
-    /// A reader and the number of bytes it gives.
-    Stream(&'a mut (dyn Read + Send), u64),
+    /// A reader, the number of bytes it gives, and what ends the call.
+    Stream(&'a mut (dyn Read + Send), u64, Option<&'a Cut>),
 }
 
 /// One request: its method, its signed URL, and the headers that were signed with it.
@@ -81,6 +83,25 @@ impl Answer {
         let fetched = fetch_range(what, (status, &headers), body, (range, into));
         drop(line);
         fetched
+    }
+
+    /// The object's bytes of `range`, read as they are wanted.
+    pub fn opened(self, what: Text, range: ByteRange) -> Result<Opened, TargetError> {
+        let Self { status, headers, body, line } = self;
+        let bytes = Ranged::new(what, (status, &headers), (body, range))?;
+        Ok(Opened { bytes, _line: line })
+    }
+}
+
+/// Bytes that are being read. The line goes back after them.
+pub(super) struct Opened {
+    bytes: Ranged,
+    _line: Line,
+}
+
+impl Read for Opened {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.bytes.read(into)
     }
 }
 
@@ -150,11 +171,18 @@ impl Wire {
         };
         let response = match payload {
             Payload::None => run(request, SendBody::none()),
+            Payload::Until(cut) => {
+                cut.holds(line.ends());
+                run(request, SendBody::none())
+            }
             Payload::Bytes(bytes) => {
                 request = request.header("content-length", bytes.len());
                 run(request, SendBody::from_reader(&mut Cursor::new(bytes)))
             }
-            Payload::Stream(reader, len) => {
+            Payload::Stream(reader, len, cut) => {
+                if let Some(cut) = cut {
+                    cut.holds(line.ends());
+                }
                 request = request.header("content-length", len);
                 run(request, SendBody::from_reader(reader))
             }

@@ -1,5 +1,6 @@
 //! Notes to a match, at the time they are about. It has no page of its own: a field for them stands
-//! in the match on the page of `match-timeline`, and what was written goes on the timeline there.
+//! in the match on the page of `match-timeline`, and what was written goes on the timeline there. So
+//! it needs that add-on, and says so: without it, it rests, and the user reads why.
 
 use backspin::prelude::*;
 use match_marks::{Happened, MatchId, MatchMarks};
@@ -14,6 +15,7 @@ pub struct MatchNotes {
 
 impl Addon for MatchNotes {
     fn setup(app: &mut Setup<Self>) {
+        app.needs("match-timeline", "0.1", t!("needs_timeline"));
         app.beside("match-timeline/match", Self::write).title(t!("notes"));
         app.gives::<MatchMarks>(Self::marks);
     }

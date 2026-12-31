@@ -54,7 +54,7 @@ fn the_owners_bring_back_goes(
     let copy = CloudCopy::on(&Rig::sidecar(video), &rig.target).expect("the clip is up");
     let was = std::fs::read(video).expect("the video is here");
     std::fs::remove_file(video).expect("the test's own file");
-    let before = proxy.now().opened;
+    let before = proxy.now().passed.len();
     app.invoke(BRING_BACK, Some(own));
     let sentence_of = |message| match message {
         FromStorage::Done { sentence, .. } => Some(sentence.unwrap_or_default()),
@@ -63,7 +63,8 @@ fn the_owners_bring_back_goes(
     };
     let moved = "The clip is on this PC again and gone from the cloud storage.";
     assert_eq!(app.message(sentence_of), moved);
-    assert!(proxy.now().opened > before, "the user's Bring back went through the proxy");
+    // It may go over a connection the stream left open.
+    assert!(proxy.now().passed.len() > before, "the user's Bring back went through the proxy");
     assert!(std::fs::read(video).expect("the video is back") == was, "the clip's own bytes");
     assert_eq!(Rig::sidecar(video).copies, [], "moved back: the sidecar names no copy");
     let gone = |object: String| target.stat(&RemoteRef::named(object)).is_err();

@@ -20,6 +20,8 @@ fn storage(addon: &AddonState) -> Option<Storage> {
         // Nobody can switch it on: it is no place to pick.
         (Condition::Cannot(_), false) => return None,
         (_, false) => Standing::Off,
+        // Its engine goes on while the add-on rests, so the clips there still play.
+        (_, true) if addon.storage.is_some() && addon.rests.is_some() => Standing::On,
         (Condition::Cannot(_), true) => Standing::Broken,
         (_, true) if addon.storage.is_some() => Standing::On,
         (_, true) => Standing::Unset,

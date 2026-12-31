@@ -1,9 +1,6 @@
 //! The order of what the app hears. The test stands in for the core's thread and takes the events
 //! itself, so everything a new start can do before the core gets to tell has happened.
 
-#[path = "../../tests/support/module.rs"]
-mod module;
-
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt as _;
@@ -13,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who, Whose};
+use backspin_contract::link::{About, Cause, Condition, FromHost, SPEAKS, ToHost, Who, Whose};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
 use backspin_contract::op::Question;
 use backspin_contract::package::{Package, Permission, Setup, Wish};
@@ -37,6 +34,7 @@ use crate::runner::code::{Codes, Kept};
 use crate::runner::mail::Letter;
 use crate::runner::seam as after;
 use crate::scratch::Scratch;
+use crate::support::module;
 use crate::{Compile, Launch, Made, RESTS_AFTER, Seams, Storages};
 
 struct Here;
@@ -240,6 +238,61 @@ fn an_add_on_rests_a_while_after_its_last_word() {
     until_quiet(core);
     after_a_while(core);
     assert!(!runs(core));
+}
+
+/// Regression: what the user had half typed on a page was gone when they came back a minute later,
+/// since the `State` of an add-on goes when it rests.
+#[test]
+fn what_the_user_did_keeps_an_add_on_while_a_window_is_open() {
+    let mut stage = with_one("used", module::page(), &module::showing(1, ""));
+    let Stage { core, arrived, pipe, .. } = &mut stage;
+    core.parts.rests_after = RESTS_AFTER;
+    core.switch("bad", true);
+    let (_app, _notices) = window(core, arrived, pipe);
+    let window = *core.clients.keys().next().unwrap();
+    // Shows its page, where something happens, and leaves it: which start that was.
+    let visit = |core: &mut Core, cause: Cause| {
+        let (view, about) = (ViewId(1), About::None);
+        let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
+        core.told(window, ToHost::Show { view, addon, contribution, about });
+        let run = core.addons["bad"].up.as_ref().unwrap().run;
+        let (revision, value) = (run << 32 | 1, Value::None);
+        core.told(window, ToHost::Act { view, revision, action: 0, value, cause });
+        core.told(window, ToHost::Hide(view));
+        run
+    };
+    // It has read all its letters, and nothing comes for an hour: the start that is still there.
+    let an_hour_later = |core: &mut Core| {
+        let up = core.addons["bad"].up.as_ref().unwrap();
+        let (run, is_last) = (up.run, |letter: &u64| up.mail.is_quiet_since(*letter));
+        let last = (0..100).find(is_last).unwrap();
+        core.rest_later("bad", run, last);
+        let then = core.now() + TimeSpan::from_secs(3600);
+        while let Some(due) = core.times.take(then) {
+            if let Then::Rest { addon, run, until } = due {
+                core.rest(&addon, run, until);
+            }
+        }
+        core.addons["bad"].up.as_ref().map(|up| up.run)
+    };
+
+    for (cause, why) in [
+        (Cause::Page, "a clock ran on its page, and nobody did anything"),
+        (Cause::Arrival, "its page loaded a list as the user came, and they only looked"),
+    ] {
+        visit(core, cause);
+        assert_eq!(an_hour_later(core), None, "{why}");
+        while !core.leaving.is_empty() {
+            core.take(arrived.recv().unwrap());
+        }
+    }
+
+    let used = visit(core, Cause::User);
+    assert!(!core.needs_clips(), "it is awake for its `State` alone");
+    assert_eq!(an_hour_later(core), Some(used));
+
+    core.gone(window);
+    assert_eq!(an_hour_later(core), None, "nobody comes back to it");
 }
 
 /// Regression: a storage works in the background, so with one switched on some add-on was always awake,
@@ -646,7 +699,7 @@ fn a_storage_that_starts_again_is_up_by_the_word_of_its_new_engine_alone() {
         _ => None,
     };
     core.switch("bad", true);
-    assert!(core.is_on("bad"));
+    assert!(core.works("bad"));
     let mut first = None;
     while !is_up(core) {
         let event = arrived.recv().unwrap();
@@ -693,7 +746,7 @@ fn an_add_on_that_works_in_the_background_holds_no_host_that_nobody_uses() {
     let app = HostClient::connect(pipe, |_| {}).unwrap();
     app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
     app.send(&ToHost::Switch { addon: "bad".to_owned(), is_on: true }).unwrap();
-    while !core.is_on("bad") {
+    while !core.works("bad") {
         core.take(arrived.recv().unwrap());
     }
     core.leave();
@@ -740,7 +793,7 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
         _ => None,
     });
     let revision = revision.unwrap();
-    app.send(&ToHost::Act { view, revision, action: 0, value: Value::None, by_itself: false })
+    app.send(&ToHost::Act { view, revision, action: 0, value: Value::None, cause: Cause::User })
         .unwrap();
 
     // The next start is up before the core is done with the end of this one.
@@ -783,21 +836,17 @@ fn a_pick_goes_to_the_package_that_was_read_or_its_window_hears_that_it_is_gone(
     let (view, about) = (ViewId(1), About::None);
     let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
     core.told(client, ToHost::Show { view, addon, contribution, about });
-    let act = |revision: u64, by_itself: bool| ToHost::Act {
-        view,
-        revision,
-        action: 0,
-        value: Value::None,
-        by_itself,
-    };
+    let value = Value::None;
+    let act =
+        |revision, cause| ToHost::Act { view, revision, action: 0, value: value.clone(), cause };
     // The start before this one drew it, and starts are counted above an add-on's own revisions.
-    core.told(client, act((run - 1) << 32 | 1, false));
+    core.told(client, act((run - 1) << 32 | 1, Cause::User));
     assert!(is_gone());
 
     core.addons.get_mut("bad").unwrap().found.stamp += 1;
     core.close("bad");
     core.addons.get_mut("bad").unwrap().condition = Condition::Paused("it broke".to_owned());
-    core.told(client, act(run << 32 | 1, true));
+    core.told(client, act(run << 32 | 1, Cause::Page));
     runs(core, stamp + 1);
     assert!(core.addons["bad"].up.is_none());
     assert!(is_gone(), "a paused one says so too");

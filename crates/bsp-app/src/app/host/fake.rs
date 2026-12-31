@@ -14,16 +14,18 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{
-    Matter, Package, Permission, Rule, Setting, SettingChoice, SettingKind, SettingValue,
+    Matter, Other, Package, Permission, Rule, Setting, SettingChoice, SettingKind, SettingValue,
     SettingValues, Setup, Wish,
 };
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Icon, Node};
 use backspin_contract::{Blob, decode, encode};
+use bsp_store::packages::needs;
 use ui_view::Link;
 
 use super::HostParts;
 use super::line::{Line, State, kept, needs_host};
+use super::manage::others::stands;
 
 /// The host a test plays; clones are the same one.
 #[derive(Clone, Default)]
@@ -112,6 +114,12 @@ impl FakeHost {
         self.0.is_up.get()
     }
 
+    /// These are its add-ons from now on.
+    pub fn is_now(&self, addons: Vec<AddonState>) {
+        *self.0.addons.borrow_mut() = addons;
+        self.list();
+    }
+
     pub fn say(&self, message: FromHost) {
         self.0.says.borrow_mut().push_back(message);
     }
@@ -149,12 +157,34 @@ impl FakeHost {
         if self.0.is_held.get() {
             return;
         }
+        self.say(FromHost::Addons(self.said()));
+    }
+
+    /// The add-ons as the host says them: in the app's language, and those that lack another one rest.
+    fn said(&self) -> Vec<AddonState> {
         let mut addons = self.0.addons.borrow().clone();
         let language = self.0.language.borrow();
         for own in &mut addons {
             own.package = own.package.in_language(&language);
         }
-        self.say(FromHost::Addons(addons));
+        let name = |id: &str| {
+            let own = addons.iter().find(|own| own.package.id == id)?;
+            Some(own.package.name.clone())
+        };
+        let resting = needs::resting(&stands(&addons)).into_iter();
+        let resting: Vec<_> = resting
+            .map(|(id, rests)| {
+                let line = needs::line(&id, &rests, name);
+                (id, rests, line)
+            })
+            .collect();
+        for (id, rests, line) in resting {
+            for own in addons.iter_mut().filter(|own| own.package.id == id) {
+                own.condition = Condition::Cannot(line.clone());
+                own.rests = Some(rests.clone());
+            }
+        }
+        addons
     }
 
     fn change(&self, id: &str, change: impl FnOnce(&mut AddonState)) {
@@ -262,7 +292,7 @@ impl Line for FakeHost {
     fn start(&self) {
         if self.0.down.borrow().is_none() && !self.0.is_up.replace(true) {
             self.is_another();
-            let addons = self.0.addons.borrow().clone();
+            let addons = self.said();
             self.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
         }
     }
@@ -276,7 +306,7 @@ fn may(permission: Permission, reason: &str) -> Wish {
     Wish { permission, reason: reason.to_owned() }
 }
 
-fn addon(id: &str, (name, icon): (&str, &str), description: &str, setup: Setup) -> AddonState {
+pub fn addon(id: &str, (name, icon): (&str, &str), description: &str, setup: Setup) -> AddonState {
     let package = Package {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -345,6 +375,23 @@ fn game(id: &str, name: &str, description: &str) -> AddonState {
         ..Setup::default()
     };
     addon(id, (name, "game-controller"), description, setup)
+}
+
+/// Notes to a match, which stand in another add-on and may go to a third.
+pub fn notes() -> AddonState {
+    let other = |[addon, name, from, why]: [&str; 4]| {
+        let [addon, name, from, why] = [addon, name, from, why].map(str::to_owned);
+        Other { addon, name, from, why }
+    };
+    let league = ["league", "League of Legends", "1.2", "to show your notes beside each match"];
+    let discord = ["discord", "Discord", "1.0", "to send a note with its clip"];
+    let setup = Setup {
+        contributions: vec![Contribution::new("notes", Place::Region("league/match".into()), "")],
+        needs_addons: vec![other(league)],
+        goes_with: vec![other(discord)],
+        ..Setup::default()
+    };
+    addon("notes", ("Match Notes", "pencil-simple"), "Your notes to each match.", setup)
 }
 
 /// The settings of Highlights: one of every kind.

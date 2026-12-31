@@ -17,7 +17,7 @@ use bsp_cloud::settings::{Addressing, CloudPlayback, S3Provider, S3Target as S3S
 use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::s3::{self, S3Target};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
-use bsp_cloud::target::{Guard, Probe, Problem, Proof, Target, TargetError};
+use bsp_cloud::target::{Probe, Problem, Proof, Target, TargetError};
 use bsp_cloud::verify::{bare_etag, md5_kind};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, Text, text};
@@ -31,7 +31,7 @@ use super::desk::Mail;
 use super::memory::Standing;
 use super::missing::Known;
 use super::signed::{Shared, SignedTarget};
-use super::{Alive, Ground, Secrets};
+use super::{Alive, Ground, Secrets, Title};
 use crate::copies::{Files, Kind, Place, Words, run};
 use crate::uploads::line::Address;
 
@@ -59,7 +59,7 @@ impl Reach {
         }
     }
 
-    fn into_target(self) -> Arc<dyn Target> {
+    pub(super) fn into_target(self) -> Arc<dyn Target> {
         match self {
             Self::Bucket(own) => own,
             Self::Folder(own) => own,
@@ -72,6 +72,7 @@ impl Reach {
 #[derive(Clone)]
 pub(super) struct Way {
     pub(super) id: AddonId,
+    pub(super) title: Title,
     pub(super) standing: Arc<Mutex<Standing>>,
     secret: Secrets,
     signed: Shared,
@@ -97,9 +98,10 @@ impl Way {
         let gone = Box::new(move || post.own(Mail::Gone));
         let clock = Arc::clone(&own.clock);
         let signed = Shared::new(signs, clock, notes, (Arc::clone(&known), gone));
-        let (id, secret) = (ground.id.clone(), Arc::clone(&ground.secret));
+        let (id, title) = (ground.id.clone(), Arc::clone(&ground.title));
+        let secret = Arc::clone(&ground.secret);
         let (limits, alive, lines) = (ground.limits.clone(), ground.alive.clone(), Arc::default());
-        let way = Self { id, standing, secret, signed, known, lines, limits, alive };
+        let way = Self { id, title, standing, secret, signed, known, lines, limits, alive };
         way.look_for_secrets();
         way
     }
@@ -164,19 +166,25 @@ impl Way {
 
     /// The same by its kind.
     pub(super) fn reach(&self) -> Result<Reach, Kept> {
-        let (target, check, name) = {
+        self.named().map(|(_, reach)| reach)
+    }
+
+    /// The same with the id copies there are recorded under: both of one moment, for the user may set up
+    /// another place at any.
+    pub(super) fn named(&self) -> Result<(TargetId, Reach), Kept> {
+        let (id, target, check, name) = {
             let standing = self.standing();
             if let Some(why) = standing.why_not() {
                 return Err(why);
             }
-            (standing.said.target.clone(), standing.memory.check(), standing.said.name.clone())
+            let (said, check) = (&standing.said, standing.memory.check());
+            (standing.target_id(), said.target.clone(), check, said.name.clone())
         };
-        Ok(match &target {
+        let reach = match &target {
             said::Target::S3(own) => {
                 let stores = check.is_some_and(|check| check.stores_crc64nvme);
                 let proof = check.map_or(Proof::Ahead, |check| check.proof);
-                let guard = check.map(|check| check.guard).unwrap_or_default();
-                let bucket = self.bucket(own, stores)?.proving(proof).guarded_by(guard);
+                let bucket = self.bucket(own, stores)?.proving(proof);
                 Reach::Bucket(Arc::new(bucket.over(&self.lines(&target))))
             }
             said::Target::Folder(own) => Reach::Folder(Arc::new(self.folder(own)?)),
@@ -184,7 +192,8 @@ impl Way {
                 let lines = self.lines(&target);
                 Reach::Signed(Arc::new(SignedTarget::new(self.signed.clone(), name, &lines)))
             }
-        })
+        };
+        Ok((id, reach))
     }
 
     fn bucket(&self, own: &said::S3, stores: bool) -> Result<S3Target, Kept> {
@@ -221,8 +230,8 @@ impl Way {
         // A folder's checksum is read from the file itself.
         let stores_crc64nvme = probe.stores_crc64nvme || folder.is_some();
         let free = folder.and_then(|own| self.folder(&own).ok()?.free_space().ok());
-        let Probe { can_delete, proof, guard, .. } = probe;
-        Ok(Found { can_delete, stores_crc64nvme, proof, guard, free })
+        let Probe { can_delete, proof, .. } = probe;
+        Ok(Found { can_delete, stores_crc64nvme, proof, free })
     }
 
     /// Whether a clip did not fit since this was asked last.
@@ -254,7 +263,6 @@ pub(super) struct Found {
     pub(super) can_delete: bool,
     pub(super) stores_crc64nvme: bool,
     pub(super) proof: Proof,
-    pub(super) guard: Guard,
     pub(super) free: Option<ByteSize>,
 }
 
@@ -288,6 +296,21 @@ impl Reached {
     pub(super) fn new(way: Way) -> Self {
         let words = words_of(&way.standing().said);
         Self { way, words }
+    }
+
+    /// The way to the place `copy` is at, while that is the one that is set up: both of one moment, so
+    /// what is asked for is never asked of another place, where an object may have the same name.
+    fn reach_of(&self, copy: &CloudCopy) -> Result<Reach, Kept> {
+        let label = {
+            let standing = self.way.standing();
+            if let Some(why) = standing.why_not() {
+                return Err(why);
+            }
+            standing.said.name.clone()
+        };
+        let named = self.way.named().map_err(|error| self.words.unusable(&label, error));
+        let (id, reach) = named?;
+        if copy.target == id { Ok(reach) } else { Err(self.words.another_place()) }
     }
 
     /// The copy of `entry` where the next one would go.
@@ -351,22 +374,11 @@ impl Place for Reached {
     }
 
     fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, Kept> {
-        let label = {
-            let standing = self.way.standing();
-            if let Some(why) = standing.why_not() {
-                return Err(why);
-            }
-            if self.words.kind() == Kind::Service && copy.target != standing.target_id() {
-                return Err(self.words.other_account());
-            }
-            standing.said.name.clone()
-        };
-        let reached = self.way.reach().map_err(|error| self.words.unusable(&label, error))?;
-        Ok(reached.into_target())
+        self.reach_of(copy).map(Reach::into_target)
     }
 
     fn unshare(&self, clip: ClipId, copy: &CloudCopy) -> Result<(), Kept> {
-        match self.way.reach()? {
+        match self.reach_of(copy)? {
             Reach::Signed(own) => own.unshare(clip, &copy.object),
             Reach::Bucket(_) | Reach::Folder(_) => Ok(()),
         }
@@ -391,6 +403,8 @@ mod tests {
     use backspin_contract::op::Fault;
     use bsp_cloud::KeyStore;
     use bsp_cloud::secret::Secret;
+    use bsp_i18n::kept;
+    use bsp_media::test_support::TempDir;
     use bsp_model::time::{ManualClock, Timestamp, WallTime};
     use bsp_store::AppPaths;
 
@@ -413,22 +427,20 @@ mod tests {
         }
     }
 
-    /// Regression (a share refused the right password): a space at its start or end is part of it.
-    #[test]
-    fn a_shares_password_is_the_one_the_user_typed() {
-        let dir = std::env::temp_dir().join(format!("bsp-login-{}", std::process::id()));
+    /// The way to what `said` leads to, with a secret for every name.
+    fn way_to(dir: &TempDir, said: said::Storage) -> Way {
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
-        let id = AddonId::new("share").unwrap();
-        let (user, password) = ("ada".to_owned(), "password".to_owned());
-        let own = said::Folder { path: r"\\nas\clips".to_owned(), user, password };
-        let memory = Memory::load(&paths, &id, &own.clone().into());
-        let standing = Standing::new(said::Storage::new("NAS", own.clone()), memory);
+        let id = AddonId::new("place").unwrap();
+        let memory = Memory::load(&paths, &id, &said.target);
+        let mut standing = Standing::new(said, memory);
+        standing.has_secrets = true;
         let known = Arc::new(Known::load(&paths, &id));
         let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
         let notes = (dir.join("journals"), dir.join("speed-test.json"));
         let gone = (Arc::clone(&known), Box::new(|| {}) as Box<dyn Fn() + Send + Sync>);
-        let way = Way {
+        Way {
             id,
+            title: Arc::new(|| "Place".to_owned()),
             standing: Arc::new(Mutex::new(standing)),
             secret: Arc::new(|_name| Ok(Some(Secret::new(" hush ".to_owned())))),
             signed: Shared::new(Arc::new(NoSigns), Arc::new(clock), notes, gone),
@@ -436,7 +448,52 @@ mod tests {
             lines: Arc::default(),
             limits: Limits::default(),
             alive: std::sync::mpsc::channel().0,
+        }
+    }
+
+    /// Regression: a job that asked for a clip in the bucket the user had just left got the way to the new
+    /// one, where another object may have the same name. A move could delete that.
+    #[test]
+    fn a_copy_is_never_asked_for_in_another_bucket_than_its_own() {
+        let bucket = |name: &str| {
+            let endpoint = "s3.eu-central-003.backblazeb2.com".to_owned();
+            let own = said::S3 { endpoint, bucket: name.to_owned(), ..said::S3::default() };
+            said::Storage::new("Private Cloud", own)
         };
+        let dir = TempDir::new("place-buckets");
+        let way = way_to(&dir, bucket("first"));
+        let place = Reached::new(way.clone());
+        let copy = |target: TargetId| CloudCopy {
+            target,
+            object: "cs2/clip.mp4".to_owned(),
+            beside: std::collections::BTreeMap::new(),
+            sent: std::collections::BTreeMap::new(),
+            objects: bsp_cloud::Objects::default(),
+            size: ByteSize::from_bytes(1),
+            file_modified: WallTime::from_unix_millis(1),
+            etag: String::new(),
+            crc64nvme: None,
+            uploaded: WallTime::from_unix_millis(1),
+            verified: true,
+            left: Vec::new(),
+        };
+        let own = copy(way.standing().target_id());
+        assert!(place.reach(&own).is_ok() && place.unshare(ClipId::from_u128(1), &own).is_ok());
+        assert!(way.standing().declare(bucket("second")));
+        let why = kept!("storage.another_place", name = "Private Cloud");
+        assert_eq!(place.reach(&own).err(), Some(why.clone()));
+        assert_eq!(place.unshare(ClipId::from_u128(1), &own), Err(why));
+        let now = way.standing().target_id();
+        assert!(place.reach(&copy(now)).is_ok());
+    }
+
+    /// Regression (a share refused the right password): a space at its start or end is part of it.
+    #[test]
+    fn a_shares_password_is_the_one_the_user_typed() {
+        let (user, password) = ("ada".to_owned(), "password".to_owned());
+        let own = said::Folder { path: r"\\nas\clips".to_owned(), user, password };
+        let dir = TempDir::new("place-login");
+        let way = way_to(&dir, said::Storage::new("NAS", own.clone()));
         let (keys, share) = (KeyStore::in_memory(), TargetId::new("share").unwrap());
         way.login(&own).unwrap().expect("the user signs in").store(&keys, &share).unwrap();
         assert_eq!(keys.load_secret("share").unwrap().unwrap().expose(), "ada\n hush ");

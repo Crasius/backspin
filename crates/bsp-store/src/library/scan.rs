@@ -23,13 +23,15 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use super::{ClipEntry, LibraryScan, catalogue};
-use crate::{AppPaths, at_path};
+use super::catalogue::{self, Catalogue};
+use super::proven::sidecar_by;
+use super::{ClipEntry, ClipFiles, LibraryScan};
+use crate::at_path;
 
 /// The library in the clips folder and the fallback folder (module doc of [`crate::library`]);
 /// never fails.
-pub fn scan(paths: &AppPaths) -> LibraryScan {
-    catalogue::whole(paths)
+pub fn scan(library: &Catalogue) -> LibraryScan {
+    catalogue::whole(library)
 }
 
 /// One clip by its video, as a scan would list it in [`LibraryScan::entries`]: a clip saved
@@ -56,17 +58,28 @@ pub fn is_anothers(video: &Path, clip: ClipId) -> bool {
 
 /// [`read_entry`], and [`read_listed`] with `on_copy`.
 fn read_at(video_path: &Path, on_copy: bool) -> io::Result<ClipEntry> {
-    let sidecar_path = video_path.with_extension("json");
-    let bytes = fs::read(&sidecar_path).map_err(|e| at_path(e, &sidecar_path))?;
+    let (sidecar_path, read) = sidecar_by(video_path, |path| fs::read(path));
+    let bytes = read.map_err(|e| at_path(e, &sidecar_path))?;
     let sidecar: Sidecar = serde_json::from_slice(&bytes)
         .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), &sidecar_path))?;
-    let placed = match fs::metadata(video_path) {
-        Ok(video) => of_video(&video),
-        Err(e) => match sidecar.standing_copy().filter(|_| on_copy) {
-            Some(copy) => (copy.size, copy.file_modified),
-            None => return Err(at_path(e, video_path)),
-        },
-    };
+    match sidecar.standing_copy().filter(|_| on_copy && !video_path.exists()) {
+        Some(copy) => {
+            let placed = (copy.size, copy.file_modified, ClipFiles::at(video_path)?);
+            Ok(listed(sidecar, (video_path.to_owned(), sidecar_path), placed))
+        }
+        None => with_video(sidecar, (video_path, sidecar_path)),
+    }
+}
+
+/// The clip of `sidecar`, which is, or will be, at `sidecar_path` beside its video at `video_path`, as its files
+/// are now.
+pub(super) fn with_video(
+    sidecar: Sidecar,
+    (video_path, sidecar_path): (&Path, PathBuf),
+) -> io::Result<ClipEntry> {
+    let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
+    let (size, modified) = of_video(&video);
+    let placed = (size, modified, ClipFiles::at(video_path)?);
     Ok(listed(sidecar, (video_path.to_owned(), sidecar_path), placed))
 }
 
@@ -76,13 +89,13 @@ pub(super) fn of_video(video: &Metadata) -> (ByteSize, WallTime) {
 }
 
 /// The entry of `sidecar` at its video and sidecar paths, with the size and time it is listed
-/// with (the video's, or the copy's of a clip only on one).
+/// with (the video's, or the copy's of a clip only on one) and the files it was read with.
 pub(super) fn listed(
     sidecar: Sidecar,
     (video_path, sidecar_path): (PathBuf, PathBuf),
-    (size, modified): (ByteSize, WallTime),
+    (size, modified, files): (ByteSize, WallTime, ClipFiles),
 ) -> ClipEntry {
-    ClipEntry { id: sidecar.id, sidecar, video_path, sidecar_path, size, modified }
+    ClipEntry { id: sidecar.id, sidecar, video_path, sidecar_path, size, modified, files }
 }
 
 /// A file time as wall time; times before 1970 clamp to the epoch.

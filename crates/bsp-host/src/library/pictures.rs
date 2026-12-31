@@ -14,6 +14,7 @@ use backspin_contract::view::Picture;
 use bsp_i18n::t;
 use bsp_model::game::GameId;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 
 use crate::library::{Library, fault};
@@ -25,14 +26,15 @@ const MOST_SIDE: u32 = 4_096;
 #[derive(Clone)]
 pub struct Pictures {
     paths: AppPaths,
+    catalogue: Arc<Catalogue>,
     library: Library,
     /// The packages' folders by the add-ons' ids.
     folders: Arc<RwLock<HashMap<String, PathBuf>>>,
 }
 
 impl Pictures {
-    pub(crate) fn new(paths: AppPaths, library: Library) -> Self {
-        Self { paths, library, folders: Arc::default() }
+    pub(crate) fn new((paths, catalogue): (AppPaths, Arc<Catalogue>), library: Library) -> Self {
+        Self { paths, catalogue, library, folders: Arc::default() }
     }
 
     pub(crate) fn package(&self, addon: &str, folder: &Path) {
@@ -88,7 +90,9 @@ impl Pictures {
         let stamp = Stamp { moment, video_bytes: entry.size.as_bytes() };
         let seen = picture::decode(&bytes, PICTURE_WIDTH).map_err(failed)?;
         let jpeg = picture::encode(seen.width, seen.height, &seen.pixels, stamp).map_err(failed)?;
-        picture::write_picture(&held.video, &jpeg).map(drop).map_err(failed)
+        picture::write_picture(self.catalogue.now(), entry.id, &held.video, &jpeg)
+            .map(drop)
+            .map_err(failed)
     }
 }
 
@@ -103,7 +107,10 @@ mod tests {
     #[test]
     fn a_picture_of_an_add_on_is_used_only_up_to_a_size() {
         let scratch = Scratch::new("pictures");
-        let own = Pictures::new(scratch.paths.clone(), Library::default());
+        let own = Pictures::new(
+            (scratch.paths.clone(), Catalogue::of(&scratch.paths)),
+            Library::default(),
+        );
         let folder = scratch.paths.local_dir().join("own");
         std::fs::create_dir_all(&folder).unwrap();
         own.package("own", &folder);

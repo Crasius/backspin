@@ -7,7 +7,7 @@ mod support;
 
 use std::time::Duration;
 
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, Cause, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, Level, ViewId};
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
@@ -27,7 +27,7 @@ fn started(place: &Place, limits: Limits, size: usize, act: &str) -> (Host, App)
 
 fn click(app: &App, revision: u64) {
     let (view, value) = (ViewId(1), Value::None);
-    app.send(ToHost::Act { view, revision, action: 0, value, by_itself: false });
+    app.send(ToHost::Act { view, revision, action: 0, value, cause: Cause::User });
 }
 
 /// The words of its end, after a click on what `revision` shows.
@@ -57,6 +57,14 @@ fn is_caught(place: &Place, limits: Limits, act: &str, why: &str) {
 #[test]
 fn an_add_on_that_traps_starts_again_and_waits_for_the_user_after_the_third_time() {
     is_caught(&Place::new("trap"), Limits::default(), "unreachable", "unreachable");
+}
+
+/// Its author read "wasm trap: out of bounds memory access" before.
+#[test]
+fn a_function_that_calls_itself_without_an_end_is_named() {
+    let act = "(call $_ZN5coach5Coach6thread17h0123456789abcdefE)";
+    let why = "its stack is full, because `coach::Coach::thread` called itself 17 times";
+    is_caught(&Place::new("deep"), Limits::default(), act, why);
 }
 
 #[test]

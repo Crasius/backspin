@@ -34,9 +34,11 @@
 //! source's, re-made as a trimmed copy's is: a new id, kind [`ClipKind::Export`], `source_clip`
 //! set, created now, no favourite, no labels, no cloud copies. Its own `overlay` is the one burnt in,
 //! switched off: a clip without one follows its game's, which would be drawn over the picture that
-//! has it already. Its name is an edit's.
+//! has it already. It has no films either. Its name is an edit's.
 //!
 //! Both lossless saves:
+//! - **Films** ([`bsp_model::clip::overlay::films`]) stay with the pictures they lie over: they move by what the
+//!   trim reports ([`written`]), which may begin before the in point's frame.
 //! - **Audio**: a lossless trim copies samples and cannot change a track's volume, so the volume
 //!   the user set is for listening; a track whose keep switch is off is left out.
 //! - **Labels** are recorded only when the user opted in ([`Labels`]) and only on auto clips:
@@ -51,7 +53,7 @@ use std::path::{Path, PathBuf};
 
 use bsp_media::TrimReport;
 use bsp_model::clip::{
-    AudioTrackInfo, ClipKind, ClipMarker, InputOverlay, Label, SIDECAR_VERSION, Sidecar,
+    AudioTrackInfo, ClipKind, ClipMarker, Films, InputOverlay, Label, SIDECAR_VERSION, Sidecar,
     clip_file_stem,
 };
 use bsp_model::ids::ClipId;
@@ -128,6 +130,7 @@ impl ExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ..source.clone()
         };
@@ -176,6 +179,7 @@ impl ExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ..source.clone()
         };
@@ -213,7 +217,7 @@ pub struct OverlayExportPlan {
     pub stem: String,
     /// The new clip's sidecar; its duration is the source's until the export reports its own.
     pub sidecar: Sidecar,
-    /// The overlay burnt in: what the clip shows now.
+    /// What is burnt in: what the clip shows now.
     pub overlay: InputOverlay,
 }
 
@@ -233,9 +237,10 @@ impl OverlayExportPlan {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             // Burnt in (module doc).
-            overlay: Some(InputOverlay { on: false, ..overlay.clone() }),
+            overlay: Some(InputOverlay { on: false, films: Films::default(), ..overlay.clone() }),
             ..source.clone()
         };
         Self {
@@ -313,8 +318,7 @@ impl CutPlan {
 
 /// Says in `sidecar` what the trim of `report` really cut and wrote.
 pub fn written(sidecar: &mut Sidecar, report: &TrimReport) {
-    sidecar.cut_front(report.from);
-    sidecar.duration = report.duration;
+    sidecar.cut_to(report.from, report.duration);
 }
 
 /// The tracks of `audio` whose flag in `keep` is on; a track without a flag stays.
@@ -351,12 +355,16 @@ pub(crate) mod tests {
 
     use bsp_media::test_support::TempDir;
     use bsp_model::clip::kinds;
+    use bsp_model::clip::overlay::Place;
+    use bsp_model::clip::overlay::films::{Entry, Film, FilmId, Source};
     use bsp_model::clip::{AudioTrackKind, Trim, VideoCodec, VideoInfo};
     use bsp_model::event::{Confidence, EventSource, Mark};
     use bsp_model::game::GameId;
     use bsp_model::settings::OverlaySettings;
     use bsp_model::units::{Bitrate, ByteSize, FrameRate};
+    use bsp_store::AppPaths;
     use bsp_store::library;
+    use bsp_store::library::catalogue::Catalogue;
 
     use super::*;
 
@@ -426,6 +434,7 @@ pub(crate) mod tests {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
@@ -558,6 +567,58 @@ pub(crate) mod tests {
         assert_eq!(same, before, "id, kind, time, title, favourite and tags stay");
     }
 
+    /// The trimmer's word counts, not the in point: a cut that begins at a keyframe before it keeps more.
+    #[test]
+    fn every_save_moves_the_films_by_what_the_trim_cut_and_an_export_with_them_has_none() {
+        let ms = TimeSpan::from_millis;
+        let film = |id, source, shown| {
+            Entry::Film(Box::new(Film {
+                id: FilmId::from_u32(id),
+                of: "beside/video".to_owned(),
+                title: "friend".to_owned(),
+                on: true,
+                round: 0,
+                place: Place { x: 8_200, y: 2_000, height: 3_000 },
+                size: [1920, 1080],
+                shown,
+                source,
+            }))
+        };
+        let video = |start| Source::Video { start: ms(start), length: ms(60_000) };
+        let films = |start, shown: [i64; 2]| Films {
+            all: vec![
+                film(1, video(start), None),
+                film(2, Source::Picture {}, Some(shown.map(ms))),
+            ],
+            order: Vec::new(),
+        };
+        let look =
+            InputOverlay { films: films(-1_250, [12_000, 40_000]), ..InputOverlay::default() };
+        let source = Sidecar { overlay: Some(look.clone()), ..source(ClipKind::Manual) };
+        let grid = Grid::new(FrameRate::fps(30), 45 * 30);
+        let mut range = TrimRange::full(&grid);
+        range.set_in(TimeSpan::from_secs(10), &grid);
+        range.set_out(TimeSpan::from_secs(31), &grid);
+        let path = Path::new(r"C:\Clips\cs2\clip.mp4");
+
+        let (span, report) = ((ms(10_000), ms(31_000)), report(ms(9_500), ms(21_500)));
+        let new = ExportPlan::new((&source, path), (range, &grid), vec![], made(), Labels::Off);
+        let part = ExportPlan::part((&source, path), span, made());
+        for mut sidecar in [new.sidecar, part.sidecar] {
+            written(&mut sidecar, &report);
+            assert_eq!(*sidecar.films(), films(-10_750, [2_500, 21_500]));
+        }
+        let plan = CutPlan::new(&source, (range, &grid), vec![], Labels::Off);
+        let mut cut = source.clone();
+        plan.apply(&mut cut, &report);
+        assert_eq!(*cut.films(), films(-10_750, [2_500, 21_500]));
+
+        let burnt = OverlayExportPlan::new((&source, path), look.clone(), made());
+        let own =
+            burnt.sidecar.overlay.as_ref().expect("it follows no look, or they would show again");
+        assert!(own.films.is_empty() && burnt.overlay == look, "they are in the picture");
+    }
+
     /// The version 5 fixture of the library's tests: a round of Counter-Strike 2 as the build
     /// before the clips' own kinds wrote it. Saved as a new clip, its kept part is a file of
     /// version 6 that describes its markers and shows the title and marks the source shows.
@@ -582,7 +643,9 @@ pub(crate) mod tests {
             (sidecar.event_title(), marks.collect())
         };
         let new = place("export");
-        library::write_new(&plan.sidecar, &new).unwrap();
+        let own = |name| dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
+        library::write_new(&Catalogue::of(&paths), &plan.sidecar, &new).unwrap();
         let read = library::read_entry(&new).unwrap().sidecar;
         assert_eq!(read, plan.sidecar, "what the file holds is all the clip needs");
         assert_eq!(read.version, SIDECAR_VERSION);

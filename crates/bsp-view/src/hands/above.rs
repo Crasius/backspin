@@ -6,11 +6,12 @@
 
 use backspin_contract::view::{Above, Align, Effect, Side, State};
 
+use crate::alive::ABOVE;
 use crate::geometry::{Pos, Rect, Size};
 use crate::id::Id;
 use crate::look;
 use crate::stage::Stage;
-use crate::view::View;
+use crate::view::{View, root_id};
 
 /// So long the pointer rests before a tip comes, in seconds.
 const RESTS: f64 = 0.35;
@@ -48,7 +49,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if !is_open {
             return;
         }
-        let (anchor, id) = (self.seen_at(rect), entry.id.with("above"));
+        let (anchor, place_id) = (self.seen_at(rect), entry.id.with(ABOVE));
+        let id = root_id(place_id, &above.node);
         // It stands over the view, and nothing that is done to what is around the node is done to it.
         let given = self.given;
         let groups = std::mem::take(&mut self.groups);
@@ -64,7 +66,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let size = Size::new(width, high.min(window.height() - 2.0 * INSIDE));
         let place = placed(above, anchor, size, window);
         let takes_hands = !is_tip;
-        let floating = Floating { id, rect: place, anchor, is_bare: above.is_bare, takes_hands };
+        let is_bare = above.is_bare;
+        let floating = Floating { id: place_id, rect: place, anchor, is_bare, takes_hands };
         let before = self.under.stops();
         S::above(self, on, floating, |view, on| {
             view.draw(on, &above.node, id, place.shrink(pad));

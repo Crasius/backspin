@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, MatchDay, page};
+use crate::{BLUE, page};
 
 struct CupMatch {
     arena: &'static str,
@@ -87,8 +87,14 @@ struct TeamBox {
 
 const BOX_HEIGHT: f32 = 38.0;
 
-impl MatchDay {
-    pub fn bracket(&self) -> View {
+/// The draw, and under it the match the user picked.
+#[component]
+pub struct CupDraw {
+    picked_team: State<Option<CupTeam>>,
+}
+
+impl Component for CupDraw {
+    fn view(&self) -> View {
         let mut cup = drawing(round_names());
         for line in &RUN_LINES {
             cup = cup.area(line.key, |area| self.run_line(area, line));
@@ -97,7 +103,7 @@ impl MatchDay {
             cup = cup.area(&team_box.id, |area| self.team_box(area, team_box));
         }
         let cup = cup.ratio(500.0 / 278.0).width(share(1.0)).max_width(850.0);
-        let picked = self.picked_cup_team.get();
+        let picked = self.picked_team.get();
         let result = picked.map(|team| result_card(&CUP_MATCHES[team.match_index]));
         page(
             "Winter Cup",
@@ -106,7 +112,9 @@ impl MatchDay {
         )
         .max_width(882.0)
     }
+}
 
+impl CupDraw {
     fn run_line(&self, area: Area, line: &RunLine) -> Area {
         let [start, corners @ ..] = line.points;
         area.path(path(start).lines(corners))
@@ -136,15 +144,15 @@ impl MatchDay {
     }
 
     fn is_picked_team(&self, name: &str) -> bool {
-        self.picked_cup_team.get().is_some_and(|team| team.name == name)
+        self.picked_team.get().is_some_and(|team| team.name == name)
     }
 
     fn show_cup_match(&self, team: CupTeam) {
-        self.picked_cup_team.set(Some(team));
+        self.picked_team.set(Some(team));
     }
 
     fn close_cup_match(&self) {
-        self.picked_cup_team.set(None);
+        self.picked_team.set(None);
     }
 }
 
@@ -185,7 +193,7 @@ fn team_boxes() -> Vec<TeamBox> {
 
 fn result_card(cup_match: &CupMatch) -> View {
     let CupMatch { arena, home, home_wins, away, away_wins, .. } = cup_match;
-    let close = button("Close").quiet().on_click(MatchDay::close_cup_match);
+    let close = button("Close").quiet().on_click(CupDraw::close_cup_match);
     card((
         row((heading(*arena), spacer(), close)),
         label(format!("{home}   {home_wins} – {away_wins}   {away}")),

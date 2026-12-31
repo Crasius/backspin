@@ -2,10 +2,13 @@
 //!
 //! - **The account is read** (its plan and its space, and the links with it) when Backspin starts,
 //!   when the page opens, when the pointer comes back to the page after a trip to the account's own,
-//!   after what takes or frees space, when a clip's menu opens and the last word is older than
-//!   [`MENU`], every [`ROUND`], and [`SOONEST`] after a read that failed, or as much later as the
-//!   service asks. No read waits for a game: only the uploads that start by themselves do. What
-//!   asks while one is on its way gets one of its own after it.
+//!   when a clip's menu opens and the last word is older than [`FRESH`], every [`ROUND`], and
+//!   [`SOONEST_RETRY`] after a read that failed, or as much later as the service asks. No read waits for a
+//!   game: only the uploads that start by themselves do. What asks while one is on its way gets one of
+//!   its own after it.
+//! - **The space alone is read** after what takes or frees some, at once and then every [`SPACE_PAUSE`]
+//!   while more follows: thousands of files that go one after another share those reads, because the
+//!   service takes few calls of an account at the same time.
 //! - **The last word is kept** ([`Seen`]): the page shows the plan at once and a clip can be shared
 //!   before any answer. The service still answers each upload and link by the plan as it is. It
 //!   names the user's address, so it goes with the sign-in; whose the copies are stays
@@ -28,10 +31,12 @@ use crate::{Cloud, links};
 
 /// The normal round of the account (our own).
 const ROUND: Span = mins(15);
-/// How old its last word may be when a menu asks, and the shortest wait after a read that failed
-/// (our own).
-const MENU: Span = mins(1);
-const SOONEST: Span = mins(1);
+/// How old its last word may be when a menu asks (our own).
+const FRESH: Span = mins(1);
+/// The shortest wait after a read that failed (our own).
+const SOONEST_RETRY: Span = mins(1);
+/// How far apart the space is read while files come and go (our own).
+const SPACE_PAUSE: Span = secs(5);
 
 /// What is kept of the account.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -50,33 +55,41 @@ pub struct Seen {
     pub storage: Room,
 }
 
-/// What nobody keeps: how the sign-in goes, and what the page has to say.
+/// What is forgotten when Backspin closes: how the sign-in goes, how the reads go, and what the page
+/// has to say.
 #[derive(Clone, Debug, Default)]
-pub struct Visit {
+pub struct AccountState {
     /// The sign-in is open in the browser.
-    pub in_browser: bool,
-    /// The user signed out, and the service has not answered yet; whether they want in again.
-    pub leaves: Option<bool>,
+    pub is_in_browser: bool,
+    /// The user signed out, and the service has not answered yet.
+    pub is_signing_out: bool,
+    /// They asked for a sign-in meanwhile.
+    signs_in_again: bool,
     /// What the last sign-in or sign-out came to, when it is worth a word.
     pub note: Option<Note>,
-    /// Why the last read failed.
-    pub trouble: String,
+    /// The page asks whether to sign out, because so many clips are only in the cloud.
+    pub sign_out_question: Option<u32>,
     /// The user went to the account's page and may come back with another plan.
-    pub is_away: bool,
-    /// The clips only in the cloud, while the page asks whether to sign out.
-    pub leaving: Option<u32>,
+    pub is_on_account_page: bool,
+
     pub shortage: Option<Shortage>,
-    /// The user asked for the missing clips and they are not all here yet; and that they came is
-    /// theirs to read until the page opens anew.
-    pub is_searching: bool,
-    pub has_added: bool,
+    /// The user asked for the missing clips and they are not all here yet.
+    pub is_adding_clips: bool,
+    /// They came, which is theirs to read until the page opens anew.
+    pub has_added_clips: bool,
+
+    /// Why the last read of the account failed.
+    pub trouble: String,
     /// A read is on its way, and another one was asked for since.
     is_reading: bool,
     is_read_due: bool,
+    /// The same for the space alone.
+    is_reading_space: bool,
+    is_space_due: bool,
     /// The reads that failed so far: the next one waits for the last of them.
-    failed: u32,
+    failed_reads: u32,
     /// No round reads before this: the last read failed.
-    rests_until: Option<Time>,
+    retry_at: Option<Time>,
     read_at: Option<Time>,
     /// The plan's end since which the copies were compared with the service's list.
     rechecked: Option<PlanEnd>,
@@ -85,7 +98,9 @@ pub struct Visit {
 
 /// That a plan ended, and when its clips are deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PlanEnd(Option<Time>);
+struct PlanEnd {
+    deleted_at: Option<Time>,
+}
 
 /// A word on a sign-in, in the language the app speaks when it is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,7 +126,7 @@ impl Note {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shortage {
     /// The bytes it needs, as the service counts them.
-    needs: u64,
+    needed_bytes: u64,
     /// Only uploads that never finished hold the space it needs.
     pub is_held: bool,
 }
@@ -136,58 +151,67 @@ pub fn short_digest(bytes: &[u8]) -> String {
 }
 
 impl Cloud {
-    /// Changes what is known for now, and what `change` found there.
-    fn visit<R>(&self, change: impl FnOnce(&mut Visit) -> R) -> R {
-        let Ok(found) = self.visit.try_update(|visit| Ok::<_, Infallible>(change(visit)));
+    /// Changes what is known for now, and returns what `change` found there.
+    fn change_state<R>(&self, change: impl FnOnce(&mut AccountState) -> R) -> R {
+        let Ok(found) = self.state.try_update(|state| Ok::<_, Infallible>(change(state)));
         found
     }
 
+    pub(crate) fn is_signed_in(&self) -> bool {
+        token().is_set() && !self.state.read(|state| state.is_signing_out)
+    }
+
     /// Reads the account now, in the background.
-    pub(crate) fn look(&self) {
-        if !token().is_set() || self.visit.read(|visit| visit.leaves.is_some()) {
+    pub(crate) fn read_account(&self) {
+        if !self.is_signed_in() {
             return;
         }
-        let is_first = self.visit(|visit| {
-            visit.is_read_due = true;
-            !std::mem::replace(&mut visit.is_reading, true)
+        let was_reading = self.change_state(|state| {
+            state.is_read_due = true;
+            std::mem::replace(&mut state.is_reading, true)
         });
-        if is_first {
-            spawn(self.clone().read());
+        if !was_reading {
+            spawn(self.clone().read_while_due());
         }
     }
 
     /// Reads as long as somebody asks for another read.
-    async fn read(self) -> Result {
-        while self.visit(|visit| std::mem::take(&mut visit.is_read_due)) {
+    async fn read_while_due(self) -> Result {
+        while self.change_state(|state| std::mem::take(&mut state.is_read_due)) {
             let read = self.read_once().await;
-            if !token().is_set() || self.visit.read(|visit| visit.leaves.is_some()) {
+            // The end of a sign-in is said by who ends it.
+            if !self.is_signed_in() {
                 break;
             }
-            // The end of a sign-in is said by who ends it.
-            let Err(Unread { why, wait }) = read else {
-                self.visit.update(|visit| {
-                    visit.trouble.clear();
-                    visit.rests_until = None;
-                });
-                continue;
-            };
-            self.visit.update(|visit| why.text().clone_into(&mut visit.trouble));
-            spawn(self.clone().read_again(wait.unwrap_or(SOONEST).max(SOONEST)));
+            match read {
+                Ok(()) => self.state.update(|state| {
+                    state.trouble.clear();
+                    state.retry_at = None;
+                }),
+                Err(Unread { why, wait }) => {
+                    self.state.update(|state| why.text().clone_into(&mut state.trouble));
+                    let wait = wait.unwrap_or(SOONEST_RETRY).max(SOONEST_RETRY);
+                    spawn(self.clone().read_again_after(wait));
+                }
+            }
         }
-        self.visit.update(|visit| visit.is_reading = false);
+        self.state.update(|state| state.is_reading = false);
         Ok(())
     }
 
     /// Reads once more after a read that failed, unless another one did since.
-    async fn read_again(self, wait: Span) -> Result {
-        let failed = self.visit(|visit| {
-            visit.failed += 1;
-            visit.rests_until = Some(app::now() + wait);
-            visit.failed
+    async fn read_again_after(self, wait: Span) -> Result {
+        let failed_reads = self.change_state(|state| {
+            state.failed_reads += 1;
+            state.retry_at = Some(app::now() + wait);
+            state.failed_reads
         });
         app::sleep(wait).await?;
-        if self.visit.read(|visit| visit.failed == failed && !visit.trouble.is_empty()) {
-            self.look();
+        let is_still_failed = self
+            .state
+            .read(|state| state.failed_reads == failed_reads && !state.trouble.is_empty());
+        if is_still_failed {
+            self.read_account();
         }
         Ok(())
     }
@@ -195,113 +219,148 @@ impl Cloud {
     async fn read_once(&self) -> Result<(), Unread> {
         let asked_at = app::now();
         let account = service::account().await?;
-        if account.can_share() || self.links.read(|own| own.has_any(&name_of(&account.email))) {
+        let account_name = name_of(&account.email);
+        if account.can_share() || self.links.read(|links| links.has_any(&account_name)) {
             // The links come with it; that they do not is no reason to know nothing.
-            if let Err(error) = links::refresh(self.links.clone(), name_of(&account.email)).await {
+            if let Err(error) = links::refresh(self.links.clone(), account_name).await {
                 warn(format!("The links were not listed: {error}"));
             }
         }
         let storage = service::room().await?;
-        self.take(account, storage);
-        self.visit.update(|visit| visit.read_at = Some(asked_at));
-        self.compare();
+        self.keep(account, storage);
+        self.state.update(|state| state.read_at = Some(asked_at));
+        self.recheck_once_deleted();
         Ok(())
     }
 
-    fn take(&self, account: Account, storage: Room) {
+    /// Keeps what the service said.
+    fn keep(&self, account: Account, storage: Room) {
         let is_other_plan = self.known.read(|known| {
             known.seen.as_ref().is_some_and(|seen| seen.account.plan != account.plan)
         });
-        let room = storage.limit_bytes.unwrap_or(0).saturating_sub(storage.used_bytes);
-        self.visit.update(|visit| {
-            visit.is_away &= !is_other_plan;
-            visit.shortage.take_if(|own| own.needs <= room);
+        let free_bytes = storage.limit_bytes.unwrap_or(0).saturating_sub(storage.used_bytes);
+        self.state.update(|state| {
+            if is_other_plan {
+                state.is_on_account_page = false;
+            }
+            state.shortage.take_if(|shortage| shortage.needed_bytes <= free_bytes);
         });
         let known =
             Known { account: name_of(&account.email), seen: Some(Seen { account, storage }) };
-        if self.known.read(|own| *own != known) {
+        if self.known.read(|known_before| *known_before != known) {
             self.known.set(known);
         }
     }
 
     /// Has the copies looked at whose clip the service deleted (module doc).
-    fn compare(&self) {
-        let ended = self.known.read(|known| {
-            let seen = known.of_user()?;
-            seen.account.running().is_none().then(|| seen.storage.deleted_at())
+    fn recheck_once_deleted(&self) {
+        let plan_end = self.known.read(|known| {
+            let Seen { account, storage } = known.of_user()?;
+            account.running().is_none().then(|| PlanEnd { deleted_at: storage.deleted_at() })
         });
-        let Some(at) = ended else {
-            return self.visit.update(|visit| visit.rechecked = None);
+        let Some(plan_end) = plan_end else {
+            return self.state.update(|state| state.rechecked = None);
         };
+        let is_deleted = plan_end.deleted_at.is_none_or(|deleted_at| deleted_at <= app::now());
         let is_done =
-            self.visit.read(|visit| visit.is_rechecking || visit.rechecked == Some(PlanEnd(at)));
-        if is_done || at.is_some_and(|at| app::now() < at) {
-            return;
+            self.state.read(|state| state.is_rechecking || state.rechecked == Some(plan_end));
+        if is_deleted && !is_done {
+            self.state.update(|state| state.is_rechecking = true);
+            spawn(self.clone().recheck(plan_end));
         }
-        self.visit.update(|visit| visit.is_rechecking = true);
-        let visit = self.visit.clone();
-        spawn(async move {
-            let compared = storage::recheck().await;
-            visit.update(|visit| {
-                visit.is_rechecking = false;
-                visit.rechecked = compared.is_ok().then_some(PlanEnd(at));
-            });
-            compared
-        });
     }
 
-    /// What lies there is another size now.
-    pub(crate) fn has_changed(&self) {
-        self.look();
+    async fn recheck(self, plan_end: PlanEnd) -> Result {
+        let result = storage::recheck().await;
+        self.state.update(|state| {
+            state.is_rechecking = false;
+            state.rechecked = result.is_ok().then_some(plan_end);
+        });
+        result
+    }
+
+    /// Files came or went, so the space is read again (module doc).
+    pub(crate) fn space_changed(&self) {
+        let was_reading = self.change_state(|state| {
+            state.is_space_due = true;
+            std::mem::replace(&mut state.is_reading_space, true)
+        });
+        if !was_reading {
+            spawn(self.clone().read_space_while_due());
+        }
+    }
+
+    /// Reads the space as long as it changes.
+    async fn read_space_while_due(self) -> Result {
+        while self.change_state(|state| std::mem::take(&mut state.is_space_due)) {
+            let storage = service::room().await;
+            let account = self.known.read(|known| Some(known.of_user()?.account.clone()));
+            match (account, storage) {
+                (Some(account), Ok(storage)) => self.keep(account, storage),
+                // The read of the account says what is wrong, and when to ask again.
+                _ => self.read_account(),
+            }
+            app::sleep(SPACE_PAUSE).await?;
+        }
+        self.state.update(|state| state.is_reading_space = false);
+        Ok(())
     }
 
     /// A clip's menu opens: it shows what is known, and the service is asked when that is old.
-    pub(crate) fn menu_opened(&self) {
-        let is_old = self.visit.read(|visit| {
-            let is_old = |at: Time| app::now() - at >= MENU;
-            visit.trouble.is_empty() && visit.read_at.is_some_and(is_old)
+    pub(crate) fn menu_opened(&self, _: MenuAsked) {
+        let is_old = self.state.read(|state| {
+            let is_old = |read_at: Time| app::now() - read_at >= FRESH;
+            state.trouble.is_empty() && state.read_at.is_some_and(is_old)
         });
         if is_old {
-            self.look();
+            self.read_account();
         }
     }
 
     /// Reads in rounds while Backspin runs (module doc).
-    pub(crate) async fn rounds(self) -> Result {
+    pub(crate) async fn read_in_rounds(self) -> Result {
         loop {
-            if self.visit.read(|visit| visit.rests_until.is_none_or(|until| until <= app::now())) {
-                self.look();
+            let may_read =
+                self.state.read(|state| state.retry_at.is_none_or(|at| at <= app::now()));
+            if may_read {
+                self.read_account();
             }
             app::sleep(ROUND).await?;
         }
     }
 
     pub(crate) async fn sign_in(&self) {
-        if self.visit(|visit| visit.leaves.as_mut().map(|own| *own = true)).is_some() {
+        let is_signing_out = self.change_state(|state| {
+            state.signs_in_again = state.is_signing_out;
+            state.is_signing_out
+        });
+        if is_signing_out {
             return;
         }
-        self.visit.update(|visit| {
-            visit.in_browser = true;
-            visit.note = None;
+        self.state.update(|state| {
+            state.is_in_browser = true;
+            state.note = None;
         });
-        let ended = token().sign_in(service::sign_in()).await;
-        self.visit.update(|visit| visit.in_browser = false);
-        match ended {
+        let result = token().sign_in(service::sign_in()).await;
+        self.state.update(|state| state.is_in_browser = false);
+        match result {
             Ok(()) => {
-                self.visit.update(|visit| {
-                    visit.trouble.clear();
+                self.state.update(|state| {
+                    state.trouble.clear();
                     // The browser goes on to the account's page when no plan runs.
-                    visit.is_away = true;
+                    state.is_on_account_page = true;
                 });
                 // It may be another one: until it is read, no copy counts as this account's.
                 self.known.set(Known::default());
                 self.first_read().await;
             }
-            Err(error) if error.is(FaultKind::Declined) => {
-                self.visit.update(|visit| visit.note = Some(Note::Cancelled));
-            }
             Err(error) => {
-                self.visit.update(|visit| visit.note = Some(Note::Failed(error.text().to_owned())));
+                let note = if error.is(FaultKind::Declined) {
+                    Note::Cancelled
+                } else {
+                    Note::Failed(error.text().to_owned())
+                };
+                self.state.update(|state| state.note = Some(note));
             }
         }
     }
@@ -309,16 +368,16 @@ impl Cloud {
     /// Reads the account while the browser waits, which goes on to its page when no plan runs.
     async fn first_read(&self) {
         let account = service::account().await;
-        let page = account.as_ref().ok().filter(|own| own.running().is_none());
-        let page = page.map(|own| own.page.clone()).filter(|page| service::is_own_page(page));
-        token().lead_on(page);
+        let without_plan = account.as_ref().ok().filter(|account| account.running().is_none());
+        let page = without_plan.map(|account| account.page.clone());
+        token().lead_on(page.filter(|page| service::is_own_page(page)));
         if let Ok(account) = account {
             // Its space comes with the read that follows.
             let storage = Room { limit_bytes: None, ..Room::default() };
-            self.take(account, storage);
+            self.keep(account, storage);
         }
         storage::show();
-        self.look();
+        self.read_account();
     }
 
     /// Opens the page of the sign-in once more.
@@ -327,10 +386,10 @@ impl Cloud {
     }
 
     /// Only a page of the service itself.
-    pub(crate) fn open_account(&self) {
+    pub(crate) fn open_account_page(&self) {
         let page = self.known.read(|known| Some(known.of_user()?.account.page.clone()));
         if let Some(page) = page.filter(|page| service::is_own_page(page)) {
-            self.visit.update(|visit| visit.is_away = true);
+            self.state.update(|state| state.is_on_account_page = true);
             app::open_url(page);
         }
     }
@@ -338,107 +397,135 @@ impl Cloud {
     /// Signs out, after a question when clips are only in the cloud.
     pub(crate) async fn sign_out(&self) -> Result {
         match storage::only_there().await.unwrap_or_default() {
-            0 => self.leave().await,
-            only => {
-                self.visit.update(|visit| visit.leaving = Some(only));
+            0 => self.sign_out_now().await,
+            clips_only_there => {
+                self.state.update(|state| state.sign_out_question = Some(clips_only_there));
                 Ok(())
             }
         }
     }
 
-    pub(crate) fn stay(&self) {
-        self.visit.update(|visit| visit.leaving = None);
+    pub(crate) fn stay_signed_in(&self) {
+        self.state.update(|state| state.sign_out_question = None);
     }
 
     /// Everything of the account goes from this PC's view of it; the clips and their copies stay.
-    pub(crate) async fn leave(&self) -> Result {
-        self.visit.set(Visit { leaves: Some(false), ..Visit::default() });
+    pub(crate) async fn sign_out_now(&self) -> Result {
+        self.state.set(AccountState { is_signing_out: true, ..AccountState::default() });
         self.known.update(|known| known.seen = None);
-        let ended = token().sign_out().await;
-        let wants_in = self.visit(|visit| visit.leaves.take()).unwrap_or(false);
-        if wants_in {
+        let result = token().sign_out().await;
+        let signs_in_again = self.change_state(|state| {
+            state.is_signing_out = false;
+            std::mem::take(&mut state.signs_in_again)
+        });
+        if signs_in_again {
             self.sign_in().await;
         }
-        ended
+        result
     }
 
-    /// The service ended the sign-in.
-    pub(crate) fn has_ended(&self) {
+    /// The token of the sign-in is among the settings: when it is gone and nobody here signed out,
+    /// the service ended the sign-in.
+    pub(crate) fn settings_changed(&self, _: SettingsChanged) {
         let is_known = self.known.read(|known| known.seen.is_some());
-        let is_leaving = self.visit.read(|visit| visit.leaves.is_some() || visit.in_browser);
-        if token().is_set() || !is_known || is_leaving {
+        let is_expected = self.state.read(|state| state.is_signing_out || state.is_in_browser);
+        if token().is_set() || !is_known || is_expected {
             return;
         }
         self.known.update(|known| known.seen = None);
-        self.visit.set(Visit { note: Some(Note::Ended), ..Visit::default() });
+        self.state.set(AccountState { note: Some(Note::Ended), ..AccountState::default() });
     }
 
-    /// The page opened, or the pointer came back to it.
-    pub(crate) fn arrived(&self, is_new: bool) {
-        if is_new {
-            self.page.opened();
-            self.visit.update(|visit| visit.has_added = false);
-            self.look();
-        } else if self.visit.read(|visit| visit.is_away) {
-            self.look();
+    pub(crate) fn page_opened(&self) {
+        storage::show();
+        self.state.update(|state| state.has_added_clips = false);
+        self.read_account();
+    }
+
+    /// The pointer is back on the page, maybe from the account's own in the browser.
+    pub(crate) fn came_back(&self) {
+        if self.state.read(|state| state.is_on_account_page) {
+            self.read_account();
         }
     }
 
     pub(crate) async fn add_clips(&self) {
-        if self.visit(|visit| std::mem::replace(&mut visit.is_searching, true)) {
+        if self.change_state(|state| std::mem::replace(&mut state.is_adding_clips, true)) {
             return;
         }
-        self.visit.update(|visit| visit.has_added = false);
+        self.state.update(|state| state.has_added_clips = false);
         // What it came to stands on the page.
         let _on_the_page = storage::bring_back().await;
-        self.visit.update(|visit| {
-            visit.is_searching = false;
-            visit.has_added = true;
+        self.state.update(|state| {
+            state.is_adding_clips = false;
+            state.has_added_clips = true;
         });
     }
 
     /// A file of `bytes` did not fit; `is_held` as in [`Shortage`].
     pub(crate) fn had_no_room(&self, bytes: u64, is_held: bool) {
-        self.visit.update(|visit| {
-            let needs = service::counted(bytes);
+        let needed_bytes = service::counted(bytes);
+        self.state.update(|state| {
             // Room for the smallest lets them go on.
-            let needs = visit.shortage.map_or(needs, |own| own.needs.min(needs));
-            visit.shortage = Some(Shortage { needs, is_held });
+            let smallest = state
+                .shortage
+                .map_or(needed_bytes, |shortage| shortage.needed_bytes.min(needed_bytes));
+            state.shortage = Some(Shortage { needed_bytes: smallest, is_held });
         });
-        self.look();
+        self.read_account();
     }
 }
 
 /// Where the user stands with Backspin Cloud.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stand {
-    Out,
+    SignedOut,
     /// The sign-in is open in the browser.
-    Browser,
+    InBrowser,
     /// Signed in; the account has not been read yet.
     Unread,
     NoPlan,
     Running {
-        payment_failed: bool,
-        used: u64,
-        limit: u64,
+        has_payment_failed: bool,
+        space: UsedSpace,
     },
     /// The plan ended. The clips are deleted then; `None` when none are left.
-    Ended(Option<Time>),
+    Ended {
+        deleted_at: Option<Time>,
+    },
+}
+
+/// How much of the plan's space is used, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsedSpace {
+    pub used: u64,
+    pub limit: u64,
+}
+
+impl UsedSpace {
+    /// Whether nine tenths of it are used.
+    pub fn is_almost_full(self) -> bool {
+        u128::from(self.used) * 10 >= u128::from(self.limit) * 9
+    }
 }
 
 impl Stand {
-    pub fn of(known: &Known, visit: &Visit) -> Self {
-        let is_in = token().is_set() && visit.leaves.is_none();
-        match known.of_user() {
-            _ if visit.in_browser => Self::Browser,
-            _ if !is_in => Self::Out,
-            None => Self::Unread,
-            Some(Seen { account, storage }) => match &account.plan {
-                None => Self::NoPlan,
-                Some(plan) if plan.status == Status::Ended => Self::Ended(storage.deleted_at()),
-                Some(plan) => Self::Running {
-                    payment_failed: plan.status == Status::PaymentFailed,
+    pub fn of(known: &Known, state: &AccountState) -> Self {
+        if state.is_in_browser {
+            return Self::InBrowser;
+        }
+        if !token().is_set() || state.is_signing_out {
+            return Self::SignedOut;
+        }
+        let Some(Seen { account, storage }) = known.of_user() else { return Self::Unread };
+        match &account.plan {
+            None => Self::NoPlan,
+            Some(plan) if plan.status == Status::Ended => {
+                Self::Ended { deleted_at: storage.deleted_at() }
+            }
+            Some(plan) => Self::Running {
+                has_payment_failed: plan.status == Status::PaymentFailed,
+                space: UsedSpace {
                     used: storage.used_bytes,
                     limit: storage.limit_bytes.unwrap_or(plan.gigabytes * 1_000_000_000),
                 },

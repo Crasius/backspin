@@ -31,6 +31,8 @@ ui-player.workspace = true
 # How the user moves and sizes a layer over the picture.
 ui-overlay.workspace = true
 egui.workspace = true
+# The pictures a user lays over a clip.
+image.workspace = true
 # TrackLevel's file form in the app's UI state.
 serde.workspace = true
 tracing.workspace = true
@@ -56,6 +58,7 @@ egui_kittest.workspace = true
 serde_json.workspace = true
 # The add-ons of the viewer as the app ships them: the two overlays, the collections and the tags.
 bsp-addon-stage.workspace = true
+beside.workspace = true
 keyboard-overlay.workspace = true
 mouse-overlay.workspace = true
 organise.workspace = true

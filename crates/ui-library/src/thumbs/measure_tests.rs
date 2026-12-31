@@ -72,7 +72,7 @@ fn make_step(entry: &ClipEntry) -> (TimeSpan, usize) {
         bsp_decode::stills::thumbnail(&entry.video_path, moment.at, moment.earliest, PICTURE_WIDTH)
             .unwrap();
     let jpeg = picture::encode(image.width, image.height, &image.pixels, stamp).unwrap();
-    picture::write_picture(&entry.video_path, &jpeg).unwrap();
+    bsp_store::atomic::write(&picture::picture_path(&entry.video_path), &jpeg).unwrap();
     (QpcClock.now() - started, jpeg.len())
 }
 

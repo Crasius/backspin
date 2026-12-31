@@ -20,13 +20,7 @@ pub(super) fn joined(place: &Place, stands: Stands, handler: &str) -> String {
         (Place::Region(_), _) => "Beside",
         _ => &name_of(place),
     };
-    let mut id = String::new();
-    for letter in word.chars() {
-        if letter.is_ascii_uppercase() && !id.is_empty() {
-            id.push('-');
-        }
-        id.push(letter.to_ascii_lowercase());
-    }
+    let mut id = dashed(word);
     let region = match place {
         Place::Region(name) => name.as_str(),
         // Without its version: it is the same thing the user knows.
@@ -69,11 +63,28 @@ fn plain_path(mut name: &str) -> String {
     plain
 }
 
-/// A method's own name in its path: `discord::Discord::badge` as `badge`. A closure has none; one
-/// written in `install` is called after that, one written in `setup` stays without.
-pub(super) fn handler_name(path: &str) -> &str {
-    let own = path.rsplit("::").find(|part| !part.is_empty() && !part.starts_with('{'));
-    own.filter(|own| *own != "setup").unwrap_or_default()
+/// A method's own name in its path: `discord::Discord::badge` as `badge`, and what makes a
+/// component, `league::MatchNotes::new`, as `match-notes`. A closure has none; one written in
+/// `install` is called after that, one written in `setup` stays without.
+pub(super) fn handler_name(path: &str) -> String {
+    let mut parts = path.rsplit("::").filter(|part| !part.is_empty() && !part.starts_with('{'));
+    match parts.next() {
+        None | Some("setup") => String::new(),
+        Some("new") => dashed(parts.next().unwrap_or_default()),
+        Some(own) => own.to_owned(),
+    }
+}
+
+/// `ClipMenu` as `clip-menu`.
+fn dashed(word: &str) -> String {
+    let mut words = String::new();
+    for letter in word.chars() {
+        if letter.is_ascii_uppercase() && !words.is_empty() {
+            words.push('-');
+        }
+        words.push(letter.to_ascii_lowercase());
+    }
+    words
 }
 
 /// A method as its author searches it: `glow::Glow::details` as `Glow::details`; empty for a
@@ -99,10 +110,11 @@ mod tests {
             ("kit::install<league::League, i32>::{{closure}}", "clip-menu-install"),
             ("backspin::action::Bound<a::A::open, alloc::vec::Vec<u8>>", "clip-menu-open"),
             ("<a::A as kit::Card<b::B>>::face", "clip-menu-face"),
+            ("league::notes::MatchNotes::new", "clip-menu-match-notes"),
         ];
         for (name, id) in cases {
             let path = plain_path(name);
-            let joined = joined(&Place::ClipMenu, Stands::Beside, handler_name(&path));
+            let joined = joined(&Place::ClipMenu, Stands::Beside, &handler_name(&path));
             assert_eq!(joined, id, "{name}");
         }
         let region = Place::Region("league/match".into());

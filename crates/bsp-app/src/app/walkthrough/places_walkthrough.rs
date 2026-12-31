@@ -181,7 +181,10 @@ fn copied(world: &World, n: u128, id: &str, only_there: bool) {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+    bsp_store::library::update_sidecar(&world.library(), &entry, |sidecar| {
+        sidecar.copies.push(copy);
+    })
+    .unwrap();
     if only_there {
         std::fs::remove_file(&entry.video_path).unwrap();
     }

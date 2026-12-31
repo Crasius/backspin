@@ -42,10 +42,10 @@ pub(super) use self::hovered::preview_at;
 pub(super) use self::states::say;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::TileSize;
 use bsp_store::library::ClipEntry;
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{Context, Id, Pos2, Rect, Role, ScrollArea, Ui, UiBuilder, vec2};
@@ -95,8 +95,9 @@ pub struct DrawnCard {
 #[derive(Default)]
 pub(crate) struct GridState {
     anchor: Option<scroll::Anchor>,
-    /// What the last frame laid out: the filter, then everything a tile's place hangs on.
-    laid_out: Option<(Filter, Laid)>,
+    /// What the last frame showed: the filter, and the geometry, which is another one whenever a tile
+    /// may have another place ([`arrange`]).
+    laid_out: Option<(Filter, Rc<Layout>)>,
     pub drawn: Vec<DrawnCard>,
     /// The clips add-ons drew their own way last frame (`super::card::rows`).
     pub rows: Vec<Row>,
@@ -135,10 +136,6 @@ pub(crate) struct GridState {
     sliding: HashMap<u64, f32>,
 }
 
-/// What the tiles' places hang on: the order's version and that of the headings' heights, the
-/// width and the tile size.
-type Laid = (u64, u64, u32, TileSize);
-
 /// Where the user's hand is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hand {
@@ -150,6 +147,11 @@ pub(crate) enum Hand {
 }
 
 impl GridState {
+    /// Whether the wall stood for another filter than `filter` last.
+    fn is_of_another(&self, filter: &Filter) -> bool {
+        self.laid_out.as_ref().is_some_and(|(of, _)| of != filter)
+    }
+
     /// Which arrivals wait (module doc): those before the last tile in view while the wall is
     /// scrolled down; on one with groups all while the user's `hand` is on it, since an arrival can
     /// move its whole group. The same where an add-on shows the clips its own way: how far its page is
@@ -223,6 +225,10 @@ fn wall(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Option<ClipId>
     page.state.grid.drawn.clear();
     page.state.grid.has_menu = false;
     let area = ui.available_rect_before_wrap();
+    // What stood there before is in nobody's view any more, and the wall starts at its top.
+    if page.derived.order().is_empty() || page.state.grid.is_of_another(page.filter) {
+        page.state.grid.in_view.clear();
+    }
     if !page.model.is_scanned() || page.state.added.lists.is_waiting() {
         page.state.rail.set_shown(false);
         skeleton::show(ui, page, area, view.library);
@@ -237,8 +243,6 @@ fn wall(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Option<ClipId>
     let (layout, has_rail) = arrange::lay_out(page, area, view.library);
     page.state.rail.set_shown(has_rail);
     let wall = if has_rail { area.with_max_x(area.right() - rail::WIDTH) } else { area };
-    let width = wall.width();
-    let size = view.library.tile_size;
     let (ends, tiles_height) = scroll::ends(&layout, wall.height());
     let mut wall_scroll = ScrollArea::vertical()
         .id_salt("library wall")
@@ -246,7 +250,7 @@ fn wall(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Option<ClipId>
         .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
         .content_margin(scroll::margin());
     let wheeled = overlay::wheel(ui.ctx(), &page.state.overlay, page.state.grid.offset);
-    if let Some(offset) = scroll::scroll_to(page, &layout, (width, size, ends.end)).or(wheeled) {
+    if let Some(offset) = scroll::scroll_to(page, &layout, ends.end).or(wheeled) {
         wall_scroll = wall_scroll.vertical_scroll_offset(offset);
     }
     let mut hovered = None;

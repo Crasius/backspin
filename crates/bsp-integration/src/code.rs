@@ -19,6 +19,11 @@
 //! - **One step, one answer.** What a payload, a round or a line of a log means comes back as one
 //!   [`Said`] or [`LogSaid`]: its events, its round, the match and its facts, which the recorder
 //!   takes as one.
+//! - **Two versions meet here.** A game's add-on updates by itself, so the code may be older or newer
+//!   than the recorder. A question it does not know has no answer ([`GameAnswer::Gone`]), and a
+//!   field the other side does not know is passed over, so with a default the rest goes on without
+//!   it. A new variant in an answer, or a field without a default, loses the whole answer: such an
+//!   add-on says that it needs a later Backspin (`bsp_signed`).
 //! - **Times are the recorder's.** The machinery stamps what it hands over on arrival, on the
 //!   clock every process of this PC shares (`bsp_model::time`, QPC), and an event's time comes
 //!   back on the same one.

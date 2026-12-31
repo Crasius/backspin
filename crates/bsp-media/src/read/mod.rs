@@ -52,7 +52,7 @@ use std::ops::RangeInclusive;
 use bsp_model::time::TimeSpan;
 
 use crate::edit::Edit;
-use crate::track::{MediaTime, TrackSpec};
+use crate::track::{MediaTime, Rounding, TrackSpec, rescale};
 use file::order::Order;
 
 /// One sample in the file: where its bytes are and when it plays, in track ticks on the media
@@ -143,6 +143,21 @@ impl Track {
     /// The sample presented at media tick `pts`: the last one starting at or before it.
     pub fn sample_at(&self, pts: i64) -> Option<usize> {
         self.samples.partition_point(|s| s.pts <= pts).checked_sub(1)
+    }
+
+    /// The picture that shows `at` this time from the file's presentation start, for a video that lies
+    /// over another one: none before its first, none from its end on.
+    ///
+    /// A time comes rounded to 100 ns, so it may lie half of that before the picture it means. That half
+    /// is added before the ticks are counted, rounded down: never the picture before, also where a tick is
+    /// as long as a picture.
+    pub fn shown_at(&self, at: TimeSpan) -> Option<usize> {
+        const HALVES: u32 = 20_000_000;
+        let halves = at.as_hns().saturating_mul(2).saturating_add(1);
+        let ticks = rescale(halves, HALVES, self.timescale(), Rounding::Floor);
+        let tick = ticks.saturating_sub(self.shift());
+        let (start, end) = self.presented_range();
+        (start..end).contains(&tick).then(|| self.sample_at(tick)).flatten()
     }
 
     /// The keyframe at or before sample `index`.

@@ -224,6 +224,7 @@
     "by": "Von"
   },
   "activity": {
+    "open_folder": "Ordner öffnen",
     "info": "Info",
     "warning": "Warnung",
     "error": "Fehler",
@@ -586,6 +587,7 @@
   },
   "overlay": {
     "edit": "Overlay-Editor öffnen",
+    "back_clip": "Clip",
     "picture": "Overlay-Vorschau",
     "for": "Overlay für",
     "all_games": "Alle Spiele",

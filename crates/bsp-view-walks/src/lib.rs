@@ -73,6 +73,7 @@ macro_rules! walks {
             what_the_add_on_says_anew_takes_the_place_of_what_the_user_made_of_it
             a_part_of_a_drawing_is_pressed_where_it_is_drawn
             a_part_of_a_drawing_is_pressed_by_a_key_wherever_the_pointer_is
+            a_straight_line_in_a_drawing_is_pressed_beside_it
             a_link_among_words_is_pressed_alone
             what_opens_over_a_view_takes_the_hand_and_gives_it_back
             the_keyboard_goes_into_what_opens_and_back_to_what_opened_it

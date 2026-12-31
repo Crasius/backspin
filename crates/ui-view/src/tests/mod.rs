@@ -18,8 +18,9 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::{Drawing, Outline, Part, Shape};
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    Axis, Behaviour, BoardPart, Counted, Drop, Icon, Kind, Look, Node, On, Picture, Point,
-    Reaction, Refuses, Room, Scrolls, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
+    Amount, Axis, Behaviour, BoardPart, Counted, Drop, Form, Icon, Kind, Look, Node, On, Picture,
+    Point, Reaction, Refuses, Room, Run, Says, Scrolls, Shows, Sizing, Spot, Takes, TextStyle,
+    Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -828,4 +829,24 @@ fn a_part_of_a_board_is_dragged_to_a_free_place_and_goes_back_from_a_taken_one()
     assert_eq!(done(&harness), [(1, Value::Picked { key: "book".into(), is_on: true })]);
     let book = harness.get_by_label("book");
     assert!(book.accesskit_node().is_focused(), "the arrows move the one clicked");
+}
+
+/// Regression: the parts of a second stood behind a point in every language, beside the times of the app, which
+/// has a comma for them in German.
+#[test]
+fn a_time_has_the_decimal_sign_of_the_users_language() {
+    bsp_i18n::set_language(bsp_i18n::Language::of_tag("de").expect("the app speaks German"));
+    let says = |form| {
+        let number = Amount { at: 12.5, ..Amount::default() };
+        Run { text: "{}".into(), says: Some(Says { number, form }), ..Run::default() }
+    };
+    let words = |form| {
+        let runs = vec![says(form)];
+        node(Kind::Text { text: String::new(), style: TextStyle::Body, runs }, Vec::new())
+    };
+    let all = [Form::Time(2), Form::Time(0), Form::Number(1)].map(words);
+    let harness = bench(node(Kind::Column, all.into()));
+    for words in ["0:12,50", "0:12", "12,5"] {
+        assert!(harness.query_by_label(words).is_some(), "{words}");
+    }
 }

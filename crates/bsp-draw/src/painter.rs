@@ -564,6 +564,10 @@ impl<'d> Stage<'d> for Drawer<'_> {
         format!("{own:.*}", usize::from(digits))
     }
 
+    fn point(&self) -> char {
+        '.'
+    }
+
     fn send(&mut self, _: u32, _: Value, _: Cause) {}
 
     fn keep_typed(&mut self, (): &(), _: &[String]) {}

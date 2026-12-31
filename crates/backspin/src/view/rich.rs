@@ -96,7 +96,8 @@ impl Piece {
         self.said_as(if is_time { Form::Time(digits) } else { Form::Number(digits) })
     }
 
-    /// Seconds as `1:05`, and as `1:02:05` once there are hours; with `.decimals(2)` as `1:05.40`.
+    /// Seconds as `1:05`, and as `1:02:05` once there are hours; with `.decimals(2)` as `1:05.40`, or as
+    /// `1:05,40` where the user's language writes it so.
     #[must_use]
     pub fn in_minutes(self) -> Self {
         let digits = if let Some(Form::Number(digits)) = self.form() { *digits } else { 0 };

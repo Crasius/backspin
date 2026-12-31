@@ -29,7 +29,8 @@ impl Coach {
     fn player(&self, clip: &Clip) -> View {
         let notes = ClipNotes::new(clip.id, self.notes.clone());
         let notes_side = column((
-            heading(t!("notes")),
+            // The words of quiet buttons begin that far in: all on the left stands on one line.
+            heading(t!("notes")).pad(Pads::left(Space::Medium)),
             region("notes").about(&clip.id).or(notes).grow(),
             region(area::PLAYER_ACTIONS),
         ));
@@ -65,7 +66,7 @@ impl Component for ClipNotes {
             text_field("").placeholder(t!("what")).on_submit(Self::add_note).into_view()
         } else {
             let begins = (player.pause(), player.with_time(Self::begin_note));
-            button(t!("new")).icon(Icon::PLUS).on_click(begins).into_view()
+            button(t!("new")).icon(Icon::PLUS).quiet().on_click(begins).into_view()
         };
         column((scroll(note_lines).grow(), new_note))
     }

@@ -5,10 +5,10 @@
 //! [`Strip::paint`] draws, bottom to top, in one of two looks ([`Look`]):
 //!
 //! - the cells: [`tokens::FILMSTRIP_FRAMES`] frames side by side, each cropped to its cell
-//!   (`object-fit: cover`) with a 1 px line at its right, the last cell's too (the strip ends a
-//!   pixel inside its edge); a frame that has not arrived shows the cell's ground. In the panel the
-//!   line is the window's colour and the outer corners 6 px; on the picture the line is black at
-//!   55 %, the corners 8 px and a 1 px white ring at 16 % runs round the strip;
+//!   (`object-fit: cover`) with a 1 px line between two of them, so that the strip fills its room
+//!   at both ends; a frame that has not arrived shows the cell's ground. In the panel the line is
+//!   the window's colour and the outer corners 6 px; on the picture the line is black at 55 %, the
+//!   corners 8 px and a 1 px white ring at 16 % runs round the strip;
 //! - the Viewer's blue tint up to the playhead and the dimmed frames ahead. During a cut the
 //!   tint stays inside the selection and only discarded frames are dimmed.
 //! - the kept part's border: 3 px at its top and bottom in the panel, a 2 px white ring on the
@@ -277,8 +277,7 @@ impl Strip<'_> {
                 ),
             };
             painter.add(shape);
-            // Every cell, the last too, ends in the line (`border-right` on each frame).
-            if self.look == Look::Panel || index + 1 < count {
+            if index + 1 < count {
                 painter.vline(cell.right() - 0.5, cell.y_range(), Stroke::new(1.0, line));
             }
         }

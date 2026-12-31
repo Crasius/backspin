@@ -499,7 +499,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.hint(words: impl Into<String>)` |  |
 | `.on_click(a handler)` | A link in the words. |
 | `.decimals(digits: u8)` | With so many digits behind the point, for a number or a time that is read in the app (`Read::says`). |
-| `.in_minutes()` | Seconds as `1:05`, and as `1:02:05` once there are hours; with `.decimals(2)` as `1:05.40`. |
+| `.in_minutes()` | Seconds as `1:05`, and as `1:02:05` once there are hours; with `.decimals(2)` as `1:05.40`, or as `1:05,40` where the user's language writes it so. |
 | `.one_of(words: impl IntoIterator<Item = impl Into<String>>)` | The one of these at the number's place, the first at 0: the names of a chart's points. |
 
 ## What stands between things and around them: `.gap(..)`, `.pad(..)`

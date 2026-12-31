@@ -27,6 +27,10 @@ const LANES: Make = || {
     let lanes = scroll((text("lane").width(700.0), text("next"))).scrolls(Scrolls::across());
     column(row((text("name").width(60.0), lanes.grow())).gap(0.0).width(200.0).height(16.0))
 };
+const ZOOMED: Make = || {
+    let zoomed = row((text("from").grow(), text("to"))).width(share(2.0));
+    column(scroll(zoomed).scrolls(Scrolls::across()).width(200.0))
+};
 const LEVEL: Make = || {
     let level = value("level", 75.0, 0.0..=100.0);
     let ends = [Color::Rgba(0, 0, 0, 255), Color::Rgba(200, 100, 0, 255)];
@@ -52,6 +56,7 @@ impl Addon for Any {
             ("stack", STACK),
             ("board", BOARD),
             ("lanes", LANES),
+            ("zoomed", ZOOMED),
             ("level", LEVEL),
             ("framed", FRAMED),
             ("opened", OPENED),
@@ -98,6 +103,13 @@ fn what_scrolls_across_stays_beside_what_names_it() {
         (lane.min.y.to_bits(), 60_f32.to_bits())
     );
     assert!(next.min.x > 700.0, "as wide as it likes");
+}
+
+/// Regression: a share was as wide as what is in it, so a drawing was as wide as its units.
+#[test]
+fn a_share_of_what_scrolls_across_is_one_of_what_is_seen() {
+    let to = drawn("zoomed").at("to").expect("it is drawn");
+    assert_eq!(to.max.x, 400.0, "twice the 200 points that are seen");
 }
 
 #[test]

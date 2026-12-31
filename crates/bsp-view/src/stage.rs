@@ -247,6 +247,9 @@ pub trait Stage<'d>: Sized {
     /// A number in the user's language, with so many digits behind the point.
     fn number(&self, own: f64, digits: u8) -> String;
 
+    /// What stands between a number and its decimals in the user's language.
+    fn point(&self) -> char;
+
     /// Sends the add-on its own number of what happened, with what goes with it and who caused it.
     fn send(&mut self, action: u32, value: Value, cause: Cause);
 

@@ -154,7 +154,8 @@ impl Player {
         self.part(PlayerPart::Picture)
     }
 
-    /// The row of the clip's pictures with the playhead, which the user drags.
+    /// The row of the clip's pictures with the playhead, which the user drags. The pictures are as
+    /// wide as the strip, and 7 points above and below them are the playhead's.
     #[track_caller]
     pub fn strip(&self) -> View {
         self.part(PlayerPart::Strip)

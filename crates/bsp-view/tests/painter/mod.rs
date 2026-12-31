@@ -387,6 +387,10 @@ impl<'d> Stage<'d> for Tiny {
         format!("{own:.*}", usize::from(digits))
     }
 
+    fn point(&self) -> char {
+        '.'
+    }
+
     fn send(&mut self, action: u32, value: Value, cause: Cause) {
         self.sent.push((action, value));
         self.causes.push(cause);

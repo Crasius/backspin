@@ -201,6 +201,13 @@ fn bounds<'a>(points: impl Iterator<Item = &'a Pos>) -> Rect {
 }
 
 impl Traced {
+    /// The box in which the pointer finds it: the one of a line without an inside reaches as far
+    /// beside it as the pointer does, also where the line is straight and has no width itself.
+    pub fn found_in(&self) -> Rect {
+        let reach = if matches!(self.form, Form::Open) { self.reach.max(1.0) } else { 0.0 };
+        self.around.shrink(-reach)
+    }
+
     /// Whether the pointer at `at` is on it: in an area, or near enough to a line without one.
     pub fn holds(&self, at: Pos) -> bool {
         match &self.form {

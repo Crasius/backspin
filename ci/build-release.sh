@@ -1,12 +1,11 @@
 #!/bin/sh
-# Cross-builds the release programs on the Linux runner into dist/windows-x64/, one folder per
-# portable download that ci/publish-creative-downloads.sh publishes: `BackspinPortable` holds the
-# programs with the add-ons in `addons2\<id>\`, as scripts/ship.ps1 places them, but without the
-# paid Backspin Cloud, and `BackspinPortableWithCloud` is the same with every add-on.
+# Cross-builds the release programs on the Linux runner into dist/windows-x64/: `BackspinPortable`,
+# the portable download that ci/publish-creative-downloads.sh publishes, holds the programs with
+# every add-on in `addons2\<id>\`, as scripts/ship.ps1 places them.
 # docs/release.md says why it is built this way.
-# `SetupProgram` holds the setup without a payload. The publish appends the portable folders to
-# it: packed here, each setup would carry its folder a second time, and the job's artifact would
-# be too large for GitLab.
+# `SetupProgram` holds the setup without a payload. The publish appends the portable folder to it:
+# packed here, the setup would carry the folder a second time, and the job's artifact would be too
+# large for GitLab.
 # `BackspinStore` is the portable folder with the store build of the app, which shows no tip link.
 # Each part is built in the merge request that sets a new version, in jobs side by side
 # (.gitlab-ci.yml, release-part), and the tag's publish takes the parts from there
@@ -43,12 +42,9 @@ if [ "${1:-}" = assemble ]; then
     output=dist/windows-x64
     rm -rf "$output"
     base="$output/BackspinPortable"
-    with_cloud="$output/BackspinPortableWithCloud"
     mkdir -p "$base"
     cp -R "$parts/app/." "$parts/recorder/." "$parts/host/." "$parts/compiler/." "$base/"
     cp -R "$parts/addons" "$base/addons2"
-    cp -R "$base" "$with_cloud"
-    rm -r "$base/addons2/backspin-cloud"
     # The setup's program, still without a payload (header).
     cp -R "$parts/setup" "$output/SetupProgram"
     # The store folder: only Backspin.exe differs from the portable folder (docs/release.md). Not

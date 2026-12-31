@@ -1,6 +1,6 @@
 # Release builds and CI
 
-The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`, scripts in `ci/`) checks every merge request, builds the release programs in the one that sets a new version, and checks a push to `main` only when no merge request pipeline passed its tree. A pipeline runs only what verifies something not yet verified. A release tag publishes the programs of its merge request to Creative Downloads, in one release with four downloads: the setup and the portable folder, each without and with the paid Backspin Cloud.
+The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`, scripts in `ci/`) checks every merge request, builds the release programs in the one that sets a new version, and checks a push to `main` only when no merge request pipeline passed its tree. A pipeline runs only what verifies something not yet verified. A release tag publishes the programs of its merge request to Creative Downloads, in one release with two downloads: the setup and the portable folder.
 
 ## Cut a release
 
@@ -39,25 +39,23 @@ There is no Windows arm64 build: the recorder encodes only through the runtimes 
 
 ## Packages
 
-The programs lie beside each other and every add-on is a package in `addons2\`, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds each program in a build of its own, so that its features never unify into another's. An add-on's package from the pipeline holds no machine code, because that would be the runner's: the add-on compiler, which ships beside the host, makes it on the user's PC. The publish appends the payload to the setup, because an artifact with the packed setups is too large for GitLab. The downloads come out in `dist/windows-x64/`:
+The programs lie beside each other and every add-on is a package in `addons2\`, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds each program in a build of its own, so that its features never unify into another's. An add-on's package from the pipeline holds no machine code, because that would be the runner's: the add-on compiler, which ships beside the host, makes it on the user's PC. The publish appends the payload to the setup, because an artifact with the packed setup is too large for GitLab. The downloads come out in `dist/windows-x64/`:
 
 ```text
 BackspinSetup/       Backspin Setup.exe (the payload appended), THIRD-PARTY-NOTICES.txt
 BackspinPortable/    Backspin.exe, Backspin Recorder.exe, Backspin Host.exe,
                        Backspin Add-on Compiler.exe, THIRD-PARTY-NOTICES.txt
                        addons2/<id>/  the add-on's package
-BackspinSetupWithCloud/, BackspinPortableWithCloud/
-                     the same two with the add-on backspin-cloud
 BackspinStore/       BackspinPortable with the store build of Backspin.exe; not published
 ```
 
 - **The setup** installs per user into `%LOCALAPPDATA%\Programs\Backspin` with the add-ons you pick, all of them unless you switch some off. Run again (the download, Modify in Apps & Features, or "Add or remove" in Settings, Add-ons), it adds and removes add-ons, updates everything to its version, or uninstalls. An update keeps your choice and adds what is new. Headless: `"Backspin Setup.exe" [--install-dir <dir>] [--addons <id,...>] --quiet` and `--uninstall --quiet`. An uninstall started from the install folder hands over to a copy in the temp folder and returns before the folder is gone.
-- **Without and with Backspin Cloud.** The two downloads with the plain names hold nothing of the add-on `backspin-cloud`. A setup without it leaves an installed Backspin Cloud at its old version, so its users update with the setup that carries it.
+- **Backspin Cloud** comes with every download, like the other storages: in the setup you pick it or leave it out, and it is off until you sign in. Up to 0.8.0 the plain downloads came without it, beside two named "WithCloud". A setup from then leaves an installed Backspin Cloud at its old version.
 - **The portable folder** runs where it lies and writes no registry entry and no shortcut.
 - **The payload** is the portable folder as a ustar archive under `gzip -9` with a trailer (`bsp_setup::payload`). To pack a local `dist\`: `sh ci/pack-setup.sh <backspin-setup.exe> <folder> <output exe>`. Deflate was chosen over zstd: zstd packs about a fifth smaller but takes about four times as long, flate2 is already in the dependency tree, and `gzip` is in every image.
 - **The store folder** holds `Backspin.exe` built with `BSP_CHANNEL=store`, which shows no tip link. The tag's pipeline builds that program beside the publish (`store-build`); a pipeline by hand on `main` lays out the whole folder (`build-windows-x64`).
 
-The download page hands out each download as a `.zip`. A new add-on in `addons/` joins every download by itself; the publish stops when one is missing from a portable folder or when `BackspinPortable` holds Backspin Cloud.
+The download page hands out each download as a `.zip`. A new add-on in `addons/` joins every download by itself; the publish stops when one is missing from the portable folder.
 
 ## Checks
 

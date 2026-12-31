@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ac-proof"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-capture",
  "bsp-model",
@@ -502,7 +502,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "backspin"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "backspin-macros",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-contract"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "quote",
  "rmp-serde",
@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-macros"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-words",
  "proc-macro2",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-tool"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin",
  "backspin-contract",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-words"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "serde_json",
 ]
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-addon-compile"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-wasm",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-addon-stage"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin",
  "backspin-cloud",
@@ -725,7 +725,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-app"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-cloud",
  "backspin-contract",
@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-audio"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-model",
  "bsp-testkit",
@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-capture"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-capture",
  "bsp-games",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-cloud"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64 0.23.1",
  "bsp-i18n",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-decode"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-decode",
  "bsp-gpu",
@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-detect"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-games",
  "bsp-i18n",
@@ -854,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-draw"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin",
  "backspin-contract",
@@ -874,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-encode"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-decode",
  "bsp-encode",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-engine"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-events"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-games",
  "bsp-i18n",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-games"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-detect",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-gpu"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-model",
  "bsp-testkit",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-groups"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-i18n",
@@ -990,7 +990,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-host"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-i18n"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-words",
  "fixed_decimal",
@@ -1034,7 +1034,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-input"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-i18n",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-integration"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-i18n",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-ipc"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-i18n",
@@ -1069,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-media"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-media",
  "bsp-model",
@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-model"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "serde",
@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-policy"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-model",
@@ -1098,14 +1098,14 @@ dependencies = [
 
 [[package]]
 name = "bsp-process"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "bsp-recorder"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-cloud",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-ring"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-model",
  "bsp-testkit",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-sdk"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-model",
  "thiserror 2.0.21",
@@ -1150,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-setup"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-i18n",
@@ -1169,11 +1169,11 @@ dependencies = [
 
 [[package]]
 name = "bsp-sqlite"
-version = "0.8.0"
+version = "0.8.1"
 
 [[package]]
 name = "bsp-storage"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-cloud",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-store"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-i18n",
@@ -1216,7 +1216,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-studio"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-draw",
@@ -1231,7 +1231,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-testkit"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-model",
  "windows",
@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-view"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin",
  "backspin-contract",
@@ -1248,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-view-walks"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin",
  "backspin-contract",
@@ -1257,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "bsp-wasm"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "ring",
@@ -1869,7 +1869,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "demo-library"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-input",
  "bsp-model",
@@ -1900,7 +1900,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "detect-eval"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-detect",
  "bsp-games",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "game-aimlab"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "game-apex-legends"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "game-battlefield-6"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "game-cs2"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2559,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "game-deadlock"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2568,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "game-dota2"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "game-kovaaks"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2588,7 +2588,7 @@ dependencies = [
 
 [[package]]
 name = "game-league"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2601,7 +2601,7 @@ dependencies = [
 
 [[package]]
 name = "game-overwatch"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2610,7 +2610,7 @@ dependencies = [
 
 [[package]]
 name = "game-the-finals"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-integration",
@@ -2619,7 +2619,7 @@ dependencies = [
 
 [[package]]
 name = "game-valorant"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64 0.23.1",
  "bsp-i18n",
@@ -4768,7 +4768,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "render-icon"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "image",
  "resvg",
@@ -4782,7 +4782,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repo-lint"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "serde_json",
 ]
@@ -5040,7 +5040,7 @@ dependencies = [
 
 [[package]]
 name = "sample-clips"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-engine",
  "bsp-model",
@@ -5828,7 +5828,7 @@ dependencies = [
 
 [[package]]
 name = "ui-base"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-model",
@@ -5842,7 +5842,7 @@ dependencies = [
 
 [[package]]
 name = "ui-editor"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
@@ -5873,7 +5873,7 @@ dependencies = [
 
 [[package]]
 name = "ui-library"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin",
  "backspin-contract",
@@ -5899,7 +5899,7 @@ dependencies = [
 
 [[package]]
 name = "ui-overlay"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-addon-stage",
@@ -5922,7 +5922,7 @@ dependencies = [
 
 [[package]]
 name = "ui-player"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "bsp-decode",
@@ -5943,7 +5943,7 @@ dependencies = [
 
 [[package]]
 name = "ui-settings"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin-contract",
  "beside",
@@ -5970,7 +5970,7 @@ dependencies = [
 
 [[package]]
 name = "ui-shell"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-gpu",
  "bsp-model",
@@ -5987,7 +5987,7 @@ dependencies = [
 
 [[package]]
 name = "ui-theme"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-model",
@@ -6000,7 +6000,7 @@ dependencies = [
 
 [[package]]
 name = "ui-view"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "backspin",
  "backspin-contract",
@@ -6023,7 +6023,7 @@ dependencies = [
 
 [[package]]
 name = "ui-widgets"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "bsp-i18n",
  "bsp-model",

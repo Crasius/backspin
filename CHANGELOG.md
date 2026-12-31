@@ -2,6 +2,10 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.8.1
+
+- **One download with everything.** The setup and the portable version bring Backspin Cloud too, so the downloads called "WithCloud" are gone. In the setup you pick it or leave it out, like every other add-on, and it stays off until you sign in. If you used "WithCloud" before, just take the normal download from now on.
+
 ## v0.8.0
 
 - **Playing a clip takes far less of your PC.** A clip in 1440p at 144 fps needs about a fifth of the processor time it needed in 0.7.3, and a quarter of the memory.

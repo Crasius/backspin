@@ -23,7 +23,7 @@
   },
   "account": {
     "title": "Account",
-    "invited": "In a closed test for now. You need an invitation or a gift.",
+    "start_hint": "Sign in with your email and pick a plan in your browser.",
     "start": "Get started",
     "in_browser": "Finish in your browser. This page follows by itself.",
     "open_again": "Open again",

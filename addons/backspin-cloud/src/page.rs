@@ -110,7 +110,7 @@ fn stand_rows(stand: &Stand, state: &AccountState) -> Vec<View> {
     match *stand {
         Stand::SignedOut => {
             let start_button = button(t!("account.start")).primary().on_click(Cloud::sign_in);
-            vec![setting(t!("addon.name"), start_button).hint(t!("account.invited")).one_line()]
+            vec![setting(t!("addon.name"), start_button).hint(t!("account.start_hint")).one_line()]
         }
         Stand::InBrowser => {
             let again_button = button(t!("account.open_again")).on_click(Cloud::open_again);

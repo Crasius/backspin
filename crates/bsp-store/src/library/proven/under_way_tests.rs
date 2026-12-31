@@ -411,6 +411,27 @@ fn a_video_that_was_written_to_its_end_is_there_for_the_user() {
     assert_eq!(kept, [mp4(b"cut"), mp4(b"the moment")]);
 }
 
+/// Who has a video on record asks for it alone, and only what is known to be nowhere is said to be.
+#[test]
+fn a_video_without_its_name_is_there_nowhere_or_nobody_can_tell() {
+    let scratch = Scratch::new("under-way-nameless");
+    let video = |stem: &str| scratch.path().join(format!("{stem}.mp4"));
+    let part = |stem: &str| scratch.path().join(format!(".{stem}.mp4.4711-2.part"));
+    fs::write(part("Ace"), mp4(b"the moment")).unwrap();
+    fs::write(part("Half"), &mp4(b"a half")[..30]).unwrap();
+    fs::write(part("Knife"), mp4(b"another's")).unwrap();
+    // As its writer has it, or a scanner.
+    let writer = HeldFile::open(&part("Ace")).unwrap();
+    end_nameless(&video("Ace")).unwrap_err();
+    drop(writer);
+    assert!(end_nameless(&video("Ace")).unwrap());
+    assert_eq!(fs::read(video("Ace")).unwrap(), mp4(b"the moment"));
+    assert!(end_nameless(&video("Ace")).unwrap(), "it has its name");
+    assert!(!end_nameless(&video("Half")).unwrap());
+    assert!(!part("Half").exists() && part("Knife").exists());
+    end_nameless(&scratch.path().join("away").join("Ace.mp4")).unwrap_err();
+}
+
 /// Regression (review of 30 December): a part was given to whatever clip has the name, when that was
 /// made of another one too. So one clip got the keys of another.
 #[test]

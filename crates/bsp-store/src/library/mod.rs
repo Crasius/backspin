@@ -83,7 +83,7 @@ pub use ops::{
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
 pub use proven::{
-    ClipFiles, FileIdentity, HeldClip, HeldFile, KnownFile, NotProven, while_it_stays,
+    ClipFiles, FileIdentity, HeldClip, HeldFile, KnownFile, NotProven, end_nameless, while_it_stays,
 };
 pub use replace::{VideoChanged, cut_video, replace_video};
 pub use scan::{is_anothers, read_entry, read_listed, scan, wall_time};

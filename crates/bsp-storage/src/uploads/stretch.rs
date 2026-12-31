@@ -193,7 +193,7 @@ impl Line {
     fn seconds(&self, left: u64) -> Option<f64> {
         #[expect(clippy::cast_precision_loss, reason = "a time for the user's eyes")]
         let left = left as f64;
-        (self.samples >= SAMPLES && self.slow >= 1.0).then(|| left / self.slow)
+        (self.samples >= SAMPLES && self.slow >= 1.0).then_some(left / self.slow)
     }
 }
 

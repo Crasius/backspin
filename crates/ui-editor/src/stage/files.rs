@@ -196,7 +196,7 @@ pub(super) fn file(editor: &mut Editor, intent: &Intent) {
     match intent {
         Intent::Reopen => opening::try_again(editor),
         Intent::OpenFolder => {
-            let folder = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            let folder = path.parent().map_or_default(std::path::Path::to_path_buf);
             editor.actions.push(EditorAction::OpenFolder(folder));
         }
         Intent::CopyFile => editor.actions.push(EditorAction::CopyFile(path.clone())),

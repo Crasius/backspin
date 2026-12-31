@@ -226,7 +226,7 @@ impl<'d> Step<'d> {
             OnDisk::Foreign { why, .. } => (None, Some(why.as_str())),
             OnDisk::Nothing | OnDisk::Unreadable(_) => return Ok(()),
         };
-        let files = clip.map(|clip| clip.files).unwrap_or_default();
+        let files = clip.map_or_default(|clip| clip.files);
         let [video, input] =
             [files.video, files.input].map(|own| columns(own.map(FileStamp::of_known)));
         let [video_file, input_file] =

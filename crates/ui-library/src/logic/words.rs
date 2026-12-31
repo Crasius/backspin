@@ -25,7 +25,7 @@ pub fn left_out(notes: &[ScanNote]) -> Vec<(Kept, PathBuf)> {
     }
     let named = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let said = |(folder, notes): (&Path, Vec<&ScanNote>)| {
-        let name = notes.first().map(|own| named(&own.path)).unwrap_or_default();
+        let name = notes.first().map_or_default(|own| named(&own.path));
         let said = match notes.as_slice() {
             [ScanNote { problem, .. }] => match problem {
                 ScanProblem::Unreadable(_) => kept!("left_out.unreadable", name),

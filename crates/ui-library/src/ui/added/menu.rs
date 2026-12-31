@@ -117,7 +117,7 @@ pub(in crate::ui) fn heading(
 ) -> bool {
     let places = target.places;
     let make = || {
-        let own = group.map(|group| own_entries(places, group)).unwrap_or_default().into_iter();
+        let own = group.map_or_default(|group| own_entries(places, group)).into_iter();
         let whose = |line| (group.map_or_else(String::new, |own| own.added.addon.clone()), line);
         let own = own.map(whose).collect();
         let mut stood = Stood::of(Some(target), Vec::new(), own);

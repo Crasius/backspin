@@ -524,7 +524,7 @@ pub fn full_chroma_block(
 /// The codecs the Codec row offers: the ones `encoder` has, and all three while the app does not
 /// know the GPU (no recorder answered yet), so a choice is never locked away.
 pub fn codec_choices(encoder: Option<EncodeSupport>) -> Vec<VideoCodec> {
-    let offered: Vec<VideoCodec> = encoder.map(|e| e.offered().collect()).unwrap_or_default();
+    let offered: Vec<VideoCodec> = encoder.map_or_default(|e| e.offered().collect());
     if offered.is_empty() { EncodeSupport::PREFERENCE.to_vec() } else { offered }
 }
 

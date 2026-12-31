@@ -186,10 +186,7 @@ fn migrate_cloud_switch(sections: &mut Map<String, Value>) {
 /// The switch of every game's auto clips as each game's own (module doc, Older shapes).
 fn migrate_auto_clips_switch(sections: &mut Map<String, Value>) {
     let keys = |value: Option<&Value>| -> Vec<String> {
-        value
-            .and_then(Value::as_object)
-            .map(|map| map.keys().cloned().collect())
-            .unwrap_or_default()
+        value.and_then(Value::as_object).map_or_default(|map| map.keys().cloned().collect())
     };
     let own_games = keys(sections.get("per_game"));
     let Some(Value::Object(auto_clips)) = sections.get_mut("auto_clips") else { return };
@@ -442,7 +439,7 @@ mod tests {
         save(&paths, &loaded.settings).unwrap();
         let file: Value =
             serde_json::from_slice(&fs::read(paths.settings_file()).unwrap()).unwrap();
-        let auto_clips = file.pointer("/auto_clips").map(Value::to_string).unwrap_or_default();
+        let auto_clips = file.pointer("/auto_clips").map_or_default(Value::to_string);
         assert!(!auto_clips.contains("bookmark"), "{auto_clips}");
         assert_eq!(load(&paths).settings, loaded.settings, "and the next load is the same");
     }

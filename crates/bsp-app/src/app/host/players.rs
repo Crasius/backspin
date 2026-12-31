@@ -300,7 +300,7 @@ impl ClipPlayers {
             open.copy = Some(Remote::start(stage.copy_of(entry), wake));
         } else {
             // One that is gone fails with the player's own words for it.
-            let video = open.file.as_ref().map(|file| file.path.clone()).unwrap_or_default();
+            let video = open.file.as_ref().map_or_default(|file| file.path.clone());
             self.player.open(&video);
             self.player.seek(one.at);
         }
@@ -450,7 +450,7 @@ impl Players for ClipPlayers {
         if is_there {
             self.follow(whose.own);
         }
-        let still = self.all.get(&name).map(One::now).unwrap_or_default();
+        let still = self.all.get(&name).map_or_default(One::now);
         if !is_open {
             return Some(still);
         }

@@ -118,7 +118,7 @@ impl LayerOf {
     pub fn values(&self, style: &Style) -> LookValues {
         let looks = &self.layer.looks;
         let ready = looks.get(self.preset(style).unwrap_or(0));
-        let mut values = ready.map(|look| look.values.clone()).unwrap_or_default();
+        let mut values = ready.map_or_default(|look| look.values.clone());
         if let Style::Custom(own) = style {
             values.extend(own.iter().filter_map(|(key, value)| {
                 Some((key.clone(), serde_json::from_value::<Value>(value.clone()).ok()?))

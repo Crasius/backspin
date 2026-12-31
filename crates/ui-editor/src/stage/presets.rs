@@ -128,7 +128,7 @@ pub(super) fn list(ui: &Ui, stage: &mut Stage<'_>, owner: &Response, clicked: bo
     }
     let blocks = [
         presets_of(stage.presets, &taken),
-        places.map(|places| added(ui, owner, &target(places, stage))).unwrap_or_default(),
+        places.map_or_default(|places| added(ui, owner, &target(places, stage))),
         vec![Line::new(t!("export.edit_presets"), Way::EditPresets)],
     ];
     let pick =

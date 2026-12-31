@@ -291,7 +291,7 @@ impl Store {
     /// The versions under `name`, the oldest first; a delete marker is one.
     pub fn versions(&self, name: &str) -> Vec<String> {
         let inside = self.inside();
-        let under = inside.objects.get(name).map(Vec::as_slice).unwrap_or_default();
+        let under = inside.objects.get(name).map_or_default(Vec::as_slice);
         under.iter().filter_map(|own| own.version.clone()).collect()
     }
 

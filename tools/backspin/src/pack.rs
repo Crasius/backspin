@@ -401,8 +401,8 @@ fn added(own: &Contribution) -> String {
         place => words(&name_of(place)),
     };
     let title = if own.title.is_empty() { String::new() } else { format!(": {}", own.title) };
-    let game = own.game.as_ref().map(|game| format!(" (for {game})")).unwrap_or_default();
-    let key = own.key.as_ref().map(|key| format!(", {key}")).unwrap_or_default();
+    let game = own.game.as_ref().map_or_default(|game| format!(" (for {game})"));
+    let key = own.key.as_ref().map_or_default(|key| format!(", {key}"));
     format!("{place}{title}{game}{key}  [{}]", own.id)
 }
 

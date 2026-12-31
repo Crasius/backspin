@@ -258,13 +258,13 @@ fn clips_that_go_into_a_folder_leave_the_library() {
     carrier.rest();
     let shown = carrier.shown().unwrap();
     assert_eq!((shown.done, shown.stand), (4, Stand::Ended), "{:?}", shown.failed);
-    for at in 0..4 {
+    for (at, clip) in town.clips.iter().enumerate() {
         let video = folder.join(format!("cs2/clip {at}.mp4"));
         assert_eq!(fs::read(&video).unwrap(), bytes(u32::try_from(at).unwrap()));
         let text = fs::read_to_string(video.with_extension("json")).unwrap();
         let there: Sidecar = serde_json::from_str(&text).unwrap();
         assert!(there.brought_back && there.copies.is_empty(), "{there:?}");
-        assert!(!is_here(&town.clips[at].1), "clip {at} stays in the library");
+        assert!(!is_here(&clip.1), "clip {at} stays in the library");
     }
     assert_eq!(town.x.objects().len(), 0);
 }

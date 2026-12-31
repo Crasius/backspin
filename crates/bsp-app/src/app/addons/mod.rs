@@ -402,7 +402,7 @@ impl Addons {
         let mut offers = Vec::new();
         for link in &self.links {
             let board = link.board();
-            for action in board.actions.get(clip).map(Vec::as_slice).unwrap_or_default() {
+            for action in board.actions.get(clip).map_or_default(Vec::as_slice) {
                 offers.push((link.storage.id.to_string(), action.clone()));
             }
         }

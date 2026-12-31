@@ -82,7 +82,7 @@ impl NetworkThreads {
 /// tell.
 fn recorder_sets() -> Vec<u32> {
     let processors = bsp_process::Processors::read();
-    processors.map(|own| own.ids().to_vec()).unwrap_or_default()
+    processors.map_or_default(|own| own.ids().to_vec())
 }
 
 /// Selects `ids` for the calling thread; none lifts the selection.

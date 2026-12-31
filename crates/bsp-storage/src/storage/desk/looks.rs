@@ -115,7 +115,7 @@ impl PlaceDesk {
             return;
         }
         self.looks.bringing = None;
-        self.looks.because = why.map(Kept::said).unwrap_or_default();
+        self.looks.because = why.map_or_default(Kept::said);
         if !self.looks.waiting.is_empty() {
             self.looks.brought = Some(count(added));
         }

@@ -137,7 +137,7 @@ impl Known {
         let facts = match self.reads {
             Some(number) if number < self.last => {
                 let step = self.steps.iter().rev().find(|step| step.number <= number);
-                step.map(|step| Arc::clone(&step.facts)).unwrap_or_default()
+                step.map_or_default(|step| Arc::clone(&step.facts))
             }
             _ => Arc::clone(&self.now),
         };
@@ -158,7 +158,7 @@ impl Known {
     /// What was true for `game` at `at`.
     pub(crate) fn at(&self, game: &GameId, at: Timestamp) -> Ext {
         let step = self.steps.iter().rev().find(|step| step.at <= at);
-        step.map(|step| of_game(&step.facts, game)).unwrap_or_default()
+        step.map_or_default(|step| of_game(&step.facts, game))
     }
 
     /// What is true for `game` now.

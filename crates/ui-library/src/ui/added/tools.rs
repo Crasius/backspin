@@ -60,7 +60,7 @@ pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
 /// ([`Contribution::needs_filter`](backspin_contract::place::Contribution::needs_filter)).
 pub(in crate::ui) fn on_filter(page: &Page<'_>) -> Vec<(Rc<Added>, bool)> {
     let game = page.filter.game.as_ref().map(bsp_model::game::GameId::as_str);
-    let mut own = page.places.map(|places| places.at(&Place::WallTool, game)).unwrap_or_default();
+    let mut own = page.places.map_or_default(|places| places.at(&Place::WallTool, game));
     own.retain(|added| added.contribution.needs_filter);
     let is_narrowed = page.filter.narrowings().next().is_some();
     let lists = &page.state.added.lists;

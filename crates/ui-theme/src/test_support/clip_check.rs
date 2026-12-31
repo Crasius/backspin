@@ -240,8 +240,7 @@ fn widened_widgets(captured: &Captured, is_exempt: &dyn Fn(Rect) -> bool) -> Vec
                 rect.expand(TOLERANCE).contains_rect(text.ink)
                     || rect.intersects(text.ink) && text.ink.width() <= rect.width()
             })
-            .map(|text| short(&text.text))
-            .unwrap_or_default();
+            .map_or_default(|text| short(&text.text));
         findings
             .push(format!("widget {inside:?} {} is wider than its room of {room}", show(*rect)));
     }

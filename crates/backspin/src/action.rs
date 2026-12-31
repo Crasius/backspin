@@ -317,7 +317,7 @@ pub(crate) fn listed<T: 'static, M: 'static>(clips: impl Lists<T, M>) -> Listed 
         if this.is_none() {
             crate::warn(stranger::<T>().to_string());
         }
-        this.map(|this| clips.list(&this)).unwrap_or_default()
+        this.map_or_default(|this| clips.list(&this))
     })
 }
 

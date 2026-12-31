@@ -196,8 +196,7 @@ fn file_of(file: SettingFile, roots: &Roots, app: Option<u32>) -> Option<PathBuf
 /// then those `libraryfolders.vdf` lists.
 fn steam_manifest(steam: &Path, app: u32) -> Option<PathBuf> {
     let listed = text_of(&steam.join("steamapps").join("libraryfolders.vdf"))
-        .map(|text| bsp_integration::language::steam_library_paths(&text))
-        .unwrap_or_default();
+        .map_or_default(|text| bsp_integration::language::steam_library_paths(&text));
     let libraries =
         std::iter::once(steam.to_path_buf()).chain(listed.into_iter().map(PathBuf::from));
     let name = format!("appmanifest_{app}.acf");

@@ -78,7 +78,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 has_typed = true;
                 let said = self.does(&hand.does);
                 if let Some(action) = hand.action {
-                    let at = self.under.places.get(&at).map(Place::middle).unwrap_or_default();
+                    let at = self.under.places.get(&at).map_or_default(Place::middle);
                     let (did, button) = (Did::Click, Button::Left);
                     let act = Act { who: own.id, did, at, from: at, button, keys };
                     let hand = Value::Hand(self.hand_at(&act, Phase::Whole, 0));
@@ -105,7 +105,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// The arrows that do something in the view while `node`, a control of the painter's own, has the keyboard:
     /// those of a walk it stands in.
     pub fn arrows_at(&self, node: &Node) -> Arrows {
-        self.alive.find(node).map(|at| self.arrows_of(at)).unwrap_or_default()
+        self.alive.find(node).map_or_default(|at| self.arrows_of(at))
     }
 
     /// The same for the entry `at` ([`Self::arrows`]).

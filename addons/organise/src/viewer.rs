@@ -331,7 +331,7 @@ impl Organise {
         match viewed.undo.take() {
             None => Ok(()),
             Some(Undo::Tags(old_tags)) => {
-                let tags = clips::get(clip_id).map(|clip| clip.tags).unwrap_or_default();
+                let tags = clips::get(clip_id).map_or_default(|clip| clip.tags);
                 tags::change_tags(vec![clip_id], old_tags, tags);
                 Ok(())
             }

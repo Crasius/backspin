@@ -163,7 +163,7 @@ impl<T: Addon> TestApp<T> {
     pub fn sound_of(&self, clip: ClipId, track: Track) -> Vec<f32> {
         let sounds = self.library.sounds.borrow();
         let own = sounds.iter().find(|(id, own, _)| *id == clip && *own == track);
-        own.map(|(_, _, samples)| samples.clone()).unwrap_or_default()
+        own.map_or_default(|(_, _, samples)| samples.clone())
     }
 
     /// The folder the user picks when the add-on asks for one; until then they pick none.

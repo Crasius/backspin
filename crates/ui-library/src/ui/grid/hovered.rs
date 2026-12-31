@@ -64,8 +64,7 @@ pub(super) fn show(
         .order()
         .get(place)
         .and_then(|&index| page.derived.texts(index))
-        .map(|texts| texts.title.clone())
-        .unwrap_or_default();
+        .map_or_default(|texts| texts.title.clone());
     let mode = view.library.hover_preview;
     let response = overlay::show(
         ui,

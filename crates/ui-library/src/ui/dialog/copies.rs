@@ -43,7 +43,7 @@ pub fn places<'e>(
     let mut places: Vec<Place<'_>> = Vec::new();
     for entry in entries {
         let is_here = page.model.is_here(entry.id);
-        let offers = view.copies.map(|copies| copies.offers(entry.id)).unwrap_or_default();
+        let offers = view.copies.map_or_default(|copies| copies.offers(entry.id));
         let mut seen: Vec<&str> = Vec::new();
         for copy in &entry.sidecar.copies {
             let addon = copy.addon.as_str();

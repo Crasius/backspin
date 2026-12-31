@@ -339,9 +339,8 @@ fn show(app: &App, window: &Window, (this_pc, in_folder): Grounds) -> Shown {
 }
 
 fn target(app: &App, window: &Window, (this_pc, in_folder): Grounds) -> Target {
-    let free = |ground: Option<Ground>| {
-        ground.and_then(|ground| ground.free).map(free_words).unwrap_or_default()
-    };
+    let free =
+        |ground: Option<Ground>| ground.and_then(|ground| ground.free).map_or_default(free_words);
     let icon = window.to.as_ref().map_or(icons::FOLDER_SIMPLE, |to| goes_icon(app, to));
     let (name, line, button) = match &window.to {
         Some(Goes::Place(id)) => (name_of(&app.addons, id), stand(app, id).0, None),
@@ -397,7 +396,7 @@ fn tiles(app: &App, window: &Window, (storages, pc): (&[Storage], Option<Ground>
         Tile {
             icon: icons::MONITOR,
             name: t!("moves.this_pc").to_owned(),
-            line: free.map(free_words).unwrap_or_default(),
+            line: free.map_or_default(free_words),
             is_picked: window.to == Some(Goes::THIS_PC),
             asks: Asked::To(Goes::THIS_PC),
         },

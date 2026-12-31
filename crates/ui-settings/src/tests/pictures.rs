@@ -229,6 +229,6 @@ fn a_file_that_is_no_picture_is_refused_into_the_activity_log() {
     assert!(has_button(&harness, "Choose picture of League of Legends"), "nothing to remove");
     let page = harness.state().page();
     let said = page.activity().newest_first().find(|entry| entry.level == Level::Error);
-    let said = said.map(|entry| entry.text.clone()).unwrap_or_default();
+    let said = said.map_or_default(|entry| entry.text.clone());
     assert!(said.contains("notes.png") && said.contains("no JPEG or PNG"), "{said}");
 }

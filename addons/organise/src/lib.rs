@@ -252,7 +252,7 @@ impl Organise {
 
 /// Where the user put a clip by hand.
 fn collections_of(clip: &Clip) -> Vec<Id> {
-    clip.fact::<Filed>().map(|filed| filed.collections).unwrap_or_default()
+    clip.fact::<Filed>().map_or_default(|filed| filed.collections)
 }
 
 /// Which collections are deleted with the one they are in; empty when there are none.

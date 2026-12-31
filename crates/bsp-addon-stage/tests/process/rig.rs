@@ -412,7 +412,7 @@ fn look(board: &Board, said: &[FromAddon], answers: &dyn Fn(Question) -> Answer)
     });
     board.set(|now| {
         now.known = known;
-        now.storage = storage.map(|own| *own).unwrap_or_default();
+        now.storage = storage.map_or_default(|own| *own);
         now.is_placed = placed.unwrap_or(now.is_placed);
     });
 }

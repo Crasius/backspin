@@ -206,7 +206,7 @@ mod tests {
             let own = Package { id: id.into(), ..package(&[internet(), permission.clone()]) };
             let sends = Package {
                 id: id.into(),
-                ..package(&[internet(), permission.clone(), Permission::SendClips])
+                ..package(&[internet(), permission, Permission::SendClips])
             };
             let keep =
                 || Keep::open((&scratch.paths, &World::default()), &own, KeyStore::in_memory());

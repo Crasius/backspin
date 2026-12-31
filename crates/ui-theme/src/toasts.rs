@@ -259,7 +259,7 @@ impl Toasts {
     }
 
     pub fn warning(&mut self, now: f64, text: impl Into<Words>, ways_out: Option<WaysOut>) {
-        let actions = ways_out.map(|ways_out| ways_out.0).unwrap_or_default();
+        let actions = ways_out.map_or_default(|ways_out| ways_out.0);
         self.show(now, Severity::Warning, (text.into(), None), actions);
     }
 

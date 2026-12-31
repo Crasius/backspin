@@ -85,7 +85,7 @@ impl<T> Merged<T> {
     /// submenu.
     pub fn take(&mut self, known: Known) -> Vec<Row<T>> {
         let own = self.parts.iter_mut().find(|own| own.known == Some(known));
-        own.map(|own| std::mem::take(&mut own.rows)).unwrap_or_default()
+        own.map_or_default(|own| std::mem::take(&mut own.rows))
     }
 
     /// The place has a menu of its own for `known`, so its word stands over what is in it, also

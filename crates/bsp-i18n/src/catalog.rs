@@ -65,7 +65,7 @@ impl Catalog {
         let read = self.read.get(language.place())?;
         Some(read.get_or_init(|| {
             let file = self.files.iter().find(|(tag, _)| *tag == language.tag);
-            file.map(|(_, json)| parse(json)).unwrap_or_default()
+            file.map_or_default(|(_, json)| parse(json))
         }))
     }
 

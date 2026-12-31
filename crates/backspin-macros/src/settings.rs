@@ -117,7 +117,7 @@ fn said(field: &Field) -> syn::Result<Says> {
     let mut says = Says::default();
     for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("setting")) {
         attr.parse_nested_meta(|meta| {
-            let name = meta.path.get_ident().map(ToString::to_string).unwrap_or_default();
+            let name = meta.path.get_ident().map_or_default(ToString::to_string);
             match name.as_str() {
                 "default" => says.default = Some(meta.value()?.parse()?),
                 "range" => {
@@ -165,7 +165,7 @@ fn said(field: &Field) -> syn::Result<Says> {
 /// The last name of a type's path: `Secret` of `backspin::settings::Secret`.
 fn last_name(ty: &Type) -> String {
     let Type::Path(path) = ty else { return String::new() };
-    path.path.segments.last().map(|last| last.ident.to_string()).unwrap_or_default()
+    path.path.segments.last().map_or_default(|last| last.ident.to_string())
 }
 
 const DRAWN: &[&str] =

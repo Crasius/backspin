@@ -27,8 +27,8 @@ impl From<File> for InputOverlay {
 
 impl From<InputOverlay> for File {
     fn from(InputOverlay { on, mut layers, films }: InputOverlay) -> Self {
-        let mouse = layers.remove(MOUSE).map(|own| to_mouse(&own)).unwrap_or_default();
-        let keys = layers.remove(KEYS).map(to_keys).unwrap_or_default();
+        let mouse = layers.remove(MOUSE).map_or_default(|own| to_mouse(&own));
+        let keys = layers.remove(KEYS).map_or_default(to_keys);
         Self { on, mouse, keys, layers, films }
     }
 }

@@ -175,7 +175,7 @@ impl Tongue for Language {
 /// The forms `language` has for amounts or ranks; none for a choice by a word.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn forms(language: &Language, by: By) -> Vec<&'static str> {
-    rules(language, by).map(|rules| rules.categories().map(form).collect()).unwrap_or_default()
+    rules(language, by).map_or_default(|rules| rules.categories().map(form).collect())
 }
 
 /// The rules of `language` for amounts or ranks; `None` for a choice by a word.

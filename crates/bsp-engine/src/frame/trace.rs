@@ -44,7 +44,7 @@ pub(crate) fn start(capacity: usize, clock: SharedClock) {
 
 /// Ends the trace and returns its events.
 pub(crate) fn take() -> Vec<Event> {
-    trace().take().map(|trace| trace.events).unwrap_or_default()
+    trace().take().map_or_default(|trace| trace.events)
 }
 
 /// Records the event `of` makes of the trace's time now, while a trace runs.

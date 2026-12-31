@@ -515,7 +515,7 @@ impl Layer {
         Drawn {
             size,
             scale: high / 1080.0,
-            values: look.map(|own| own.values.clone()).unwrap_or_default(),
+            values: look.map_or_default(|own| own.values.clone()),
             pieces: shown,
             grid,
             ..Drawn::default()

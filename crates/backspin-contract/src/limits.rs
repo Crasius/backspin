@@ -666,7 +666,7 @@ mod tests {
     fn what_one_shape_holds_counts_wherever_a_drawing_stands() {
         let drawn = |shapes: Vec<Shape>| Drawing { shapes, ..Drawing::new(9.0, 9.0) };
         for ((name, small), (_, large)) in long(POINTS / 2).into_iter().zip(long(NODES * WORDS)) {
-            let two = drawn(vec![small.clone(), small.clone()]);
+            let two = drawn(vec![small.clone(), small]);
             assert_eq!(content(&Content::Frames(vec![two.clone(), two])), Ok(()), "{name}");
             let inside = Shape::Cut { at: [0.0; 2], size: [9.0; 2], shapes: vec![large] };
             let layer = Content::Frames(vec![drawn(vec![inside.clone()])]);

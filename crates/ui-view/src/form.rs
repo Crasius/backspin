@@ -115,7 +115,7 @@ pub fn control(
             let look = Look::Panel(tokens::PANEL_DROPDOWN_WIDTH.min(width));
             let changed = dropdown::choose(ui, look, &labels, &mut at, label);
             changed.then(|| {
-                SettingValue::Text(choices.get(at).map(|own| own.value.clone()).unwrap_or_default())
+                SettingValue::Text(choices.get(at).map_or_default(|own| own.value.clone()))
             })
         }
         SettingKind::Text { placeholder } => drafts

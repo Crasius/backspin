@@ -368,7 +368,7 @@ mod tests {
         let steps =
             vec![Step::Start([0.0, 0.0]), Step::Curve([0.0, 100.0], [100.0, 100.0], [100.0, 0.0])];
         let own = traced(&Outline::Path { steps, reach: 0.0 });
-        let line = own.lines.first().map(Vec::as_slice).unwrap_or_default();
+        let line = own.lines.first().map_or_default(Vec::as_slice);
         assert!((8..60).contains(&line.len()), "{}", line.len());
         // Its lowest point is three quarters of the way to what pulls it.
         assert!((own.around.max.y - (10.0 + 150.0)).abs() < 0.5, "{:?}", own.around);

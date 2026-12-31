@@ -235,7 +235,7 @@ impl Part {
     /// the add-on that asks; the one the add-on `nas` made so is `Group::named("nas/export", ..)`.
     pub fn is_in(&self, group: Group) -> bool {
         let steps = group::Group::from(group).0;
-        let own = self.0.group.as_ref().map(|own| own.0.as_slice()).unwrap_or_default();
+        let own = self.0.group.as_ref().map_or_default(|own| own.0.as_slice());
         let its = self.0.name.split_once('/').map_or("", |(addon, _)| addon);
         let me = run::id();
         let is_same =

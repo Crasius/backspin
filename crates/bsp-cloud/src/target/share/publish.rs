@@ -94,7 +94,7 @@ pub(super) fn publish(
     let crc64nvme = crc64_of_parts(pieces.iter().map(|piece| (piece.crc64nvme, piece.len)));
     let stat = RemoteStat {
         size: ByteSize::from_bytes(meta.len()),
-        etag: crc64nvme.map(mark_of).unwrap_or_default(),
+        etag: crc64nvme.map_or_default(mark_of),
         crc64nvme,
         version: files::version_of(&file),
     };

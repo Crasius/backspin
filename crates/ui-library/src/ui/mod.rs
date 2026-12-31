@@ -401,7 +401,7 @@ pub(crate) struct Page<'p> {
 impl<'p> Page<'p> {
     /// The page with what add-ons put into it.
     pub fn with_places(self, places: Option<&'p Places>) -> Self {
-        let taken = places.map(|places| places.taken(areas::LIBRARY)).unwrap_or_default();
+        let taken = places.map_or_default(|places| places.taken(areas::LIBRARY));
         Self { places, taken, ..self }
     }
 }

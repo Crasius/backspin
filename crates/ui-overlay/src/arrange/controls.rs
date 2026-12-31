@@ -51,7 +51,7 @@ pub fn piece_rows<T: Target>(
     let (Some(key), Some(picture)) = (picked, ctx.edit.canvas.fit) else { return false };
     let Some(cell) = of.cell_on_stage(&shows, key) else { return false };
     let board = ctx.edit.texts.board(layer, source);
-    let name = board.map(|board| board.name(key, true).to_owned()).unwrap_or_default();
+    let name = board.map_or_default(|board| board.name(key, true).to_owned());
     let at = (picture, key, cell);
     panel::section(ui, &name, is_first, |_| {}, |ui| rows(ui, ctx, of, at, &shows));
     true

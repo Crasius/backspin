@@ -391,7 +391,7 @@ mod tests {
         let strength: Vec<u8> = middle.map(|vertex| vertex.colour[3]).collect();
         assert_eq!(strength, [0, 100, 200], "a point that is there twice counts once");
         let one = Drawing::new(10.0, 10.0).shape(trail(points[..1].to_vec()));
-        assert_eq!(built(&one, 1.0).0.indices, []);
+        assert_eq!(built(&one, 1.0).0.indices, [] as [u32; 0]);
     }
 
     #[test]

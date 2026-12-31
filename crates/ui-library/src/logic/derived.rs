@@ -451,12 +451,10 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
             ("", name(game.map(|game| choices.game_name(game).unwrap_or(game.as_str()))))
         }
         Field::Facet(kind) => (field.label(), name(sub.facet(kind).map(|value| said(kind, value)))),
-        Field::Moment => (field.label(), sub.moment.as_ref().map(moment).unwrap_or_default()),
+        Field::Moment => (field.label(), sub.moment.as_ref().map_or_default(moment)),
         Field::SavedAs => (field.label(), name(sub.saved_as.map(ClipKind::label))),
         Field::Tag => (field.label(), name(filter.tag.as_deref())),
-        Field::Place => {
-            (field.label(), filter.place.map(Where::label).unwrap_or_default().to_owned())
-        }
+        Field::Place => (field.label(), filter.place.map_or_default(Where::label).to_owned()),
         Field::Favourites => ("", field.label().to_owned()),
     };
     let remove = if prefix.is_empty() {

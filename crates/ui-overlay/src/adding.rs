@@ -181,7 +181,7 @@ impl<W> Laid<W> {
         let film = match self.wants {
             Wants::New(kind) => {
                 let layer = kind.contribution.layer.as_ref();
-                let spot = layer.map(|layer| layer.spot).unwrap_or_default();
+                let spot = layer.map_or_default(|layer| layer.spot);
                 Film {
                     id,
                     of: format!("{}/{}", kind.addon, kind.contribution.id),

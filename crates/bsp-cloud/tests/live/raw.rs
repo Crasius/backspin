@@ -79,7 +79,7 @@ pub fn authorize(keys: &S3Keys) -> Result<Account, String> {
     // Version 4 groups the key's limits under `allowed`; older answers had them beside it.
     let allowed = if storage["allowed"].is_object() { &storage["allowed"] } else { storage };
     let names = |list: &Value, field: Option<&str>| -> Vec<String> {
-        let items = list.as_array().map(Vec::as_slice).unwrap_or_default();
+        let items = list.as_array().map_or_default(Vec::as_slice);
         let name =
             |item: &Value| field.map_or(item, |field| &item[field]).as_str().map(str::to_owned);
         items.iter().map(|item| name(item).unwrap_or_else(|| "(no name)".to_owned())).collect()

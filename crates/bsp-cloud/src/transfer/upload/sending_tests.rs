@@ -164,7 +164,7 @@ impl Target for Roads<'_> {
             Comes::TooLate => {
                 stands_still(piece.cut);
                 let Piece { number, len, md5, crc64nvme, .. } = piece;
-                let etag = md5.map(|md5| md5.to_string()).unwrap_or_default();
+                let etag = md5.map_or_default(|md5| md5.to_string());
                 return Ok(PieceDone { number, len, md5, etag, crc64nvme, version: None });
             }
             Comes::Never => {

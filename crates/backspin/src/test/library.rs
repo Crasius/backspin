@@ -110,7 +110,7 @@ impl Library {
     /// Notes where the texts lead that the user changed; those of the add-on lead nowhere.
     pub(super) fn note_texts(&self, next: &Blob, is_user: bool) {
         let read = |own: &Blob| decode::<SettingValues>(&own.0).unwrap_or_default();
-        let now = self.settings.borrow().get(&None).map(read).unwrap_or_default();
+        let now = self.settings.borrow().get(&None).map_or_default(read);
         for (key, value) in read(next) {
             let SettingValue::Text(text) = &value else { continue };
             if now.get(&key) != Some(&value) && !self.secrets.borrow().contains_key(&key) {

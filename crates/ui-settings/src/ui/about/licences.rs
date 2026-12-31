@@ -350,7 +350,7 @@ fn source_lines(ui: &mut Ui, package: &Package) {
         }
         let small = TypeRole::Small.font();
         let room = (ui.available_width() - META_LABEL - tokens::SPACE_M).max(0.0);
-        let name = text::line(ui, label, small.clone(), palette.text_secondary, META_LABEL);
+        let name = text::line(ui, label, small, palette.text_secondary, META_LABEL);
         let words = text::line(ui, value, TypeRole::Chip.font(), palette.text_control, room);
         let (rect, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), words.size().y.max(name.size().y)),

@@ -315,6 +315,46 @@ fn a_start_from_apps_and_features_opens_on_the_uninstall_question_and_cancel_clo
     assert!(fake.asked.lock().unwrap().is_empty());
 }
 
+/// Every page but the one with the choice, by the name of its picture.
+fn other_pages() -> [(&'static str, Page); 10] {
+    let refused = t!("refusal.foreign_folder", folder = r"D:\Apps");
+    let runs = t!("failed.still_running", program = r"D:\Apps\Backspin\Backspin.exe");
+    [
+        ("asks-uninstall", Page::ConfirmUninstall),
+        ("broken", Page::Broken(t!("archive.damaged").to_owned())),
+        ("installs", Page::Working(Work::Install, Progress::Copying(0.5))),
+        ("changes", Page::Working(Work::Change, Progress::Stopping)),
+        ("uninstalls", Page::Working(Work::Uninstall, Progress::Finishing)),
+        ("installed", Page::Done(Work::Install)),
+        ("changed", Page::Done(Work::Change)),
+        ("removed", Page::Done(Work::Uninstall)),
+        ("not-installed", Page::Failed(Work::Install, refused)),
+        ("not-removed", Page::Failed(Work::Uninstall, runs)),
+    ]
+}
+
+/// The window is as high as the choice needs. From page to page the title and what the foot holds, the
+/// buttons or the progress, stay where they are there.
+#[test]
+fn the_title_and_the_foot_of_every_page_stand_where_the_choice_has_them() {
+    let fake = Fake::with(Existing { addons: all_but(&[]), ..Existing::default() });
+    let mut harness = harness(&fake, false);
+    harness.run();
+    let title = |harness: &Harness<'_, Setup>| harness.get_by_role(Role::Heading).rect().left_top();
+    let place = title(&harness);
+    let line = harness.get_by_role_and_label(Role::Button, "Apply").rect().center().y;
+    for (name, page) in other_pages() {
+        let is_working = matches!(page, Page::Working(..));
+        harness.state_mut().page = page;
+        harness.run();
+        assert_eq!(title(&harness), place, "{name}");
+        let role = if is_working { Role::ProgressIndicator } else { Role::Button };
+        let foot: Vec<f32> =
+            harness.get_all_by_role(role).map(|own| own.rect().center().y).collect();
+        assert!(foot.iter().all(|own| (own - line).abs() < 0.5), "{name}: {foot:?}, not {line}");
+    }
+}
+
 /// The words are the add-ons' own, and the app has more room for them.
 #[test]
 fn every_add_on_of_ours_has_its_name_and_its_line_whole_in_every_language() {
@@ -357,21 +397,7 @@ fn every_page_holds_its_german_words() {
         click(&mut harness, Role::Switch, Group::Storages.title());
         findings.extend(inspect(&mut harness).into_iter().map(|own| format!("question: {own}")));
         click(&mut harness, Role::Button, "Weglassen");
-        let asked = t!("refusal.foreign_folder", folder = r"D:\Apps");
-        for page in [
-            Page::Choose,
-            Page::ConfirmUninstall,
-            Page::Broken(t!("archive.damaged").to_owned()),
-            Page::Working(Work::Install, Progress::Copying(0.5)),
-            Page::Working(Work::Change, Progress::Stopping),
-            Page::Working(Work::Uninstall, Progress::Finishing),
-            Page::Done(Work::Install),
-            Page::Done(Work::Change),
-            Page::Done(Work::Uninstall),
-            Page::Failed(Work::Install, asked.clone()),
-            Page::Failed(Work::Uninstall, asked),
-        ] {
-            let name = format!("{page:?}");
+        for (name, page) in [("choice", Page::Choose)].into_iter().chain(other_pages()) {
             harness.state_mut().page = page;
             harness.run();
             let found = inspect(&mut harness);
@@ -417,6 +443,10 @@ fn the_pages_in_both_looks() {
         goes.run();
         click(&mut goes, Role::Switch, &package((Group::Storages, SHARE)).1.name);
         shoot(&mut goes, "storage-goes");
+        for (name, page) in other_pages() {
+            update.state_mut().page = page;
+            shoot(&mut update, name);
+        }
     }
     set_language(english);
 }

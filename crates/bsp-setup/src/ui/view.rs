@@ -1,8 +1,9 @@
 //! The pages of the setup's window (module `ui`): the dialog's parts of `ui-widgets` (title, lines,
 //! foot) and the settings card with its rows, on the page colour, 24 in from the window's edges.
-//! The add-ons scroll between the folder and the foot, a card for each group. Each page has one
-//! primary action at the foot's right end; Uninstall, the destructive one, stands apart at the left
-//! end of the maintenance page's foot and asks first.
+//! The add-ons scroll between the folder and the foot, a card for each group. The foot stands on the
+//! window's lower edge on every page ([`foot`]), so its buttons do not move from page to page. Each
+//! page has one primary action at the foot's right end; Uninstall, the destructive one, stands apart at
+//! the left end of the maintenance page's foot and asks first.
 
 use bsp_i18n::t;
 use bsp_store::packages::groups::only_there;
@@ -28,6 +29,9 @@ const PAD: i8 = 24;
 const FIELD_WIDTH: f32 = 390.0;
 /// What the rows of a card stand in from its outside: its line and its inner margin.
 const CARD_EDGE: f32 = 2.0;
+
+/// What the foot takes of a page's height.
+const FOOT: f32 = tokens::SPACE_L + tokens::ROW_CONTROL;
 
 /// Draws the current page into `ui` and acts on its buttons.
 pub fn show(setup: &mut Setup, ui: &mut Ui) {
@@ -96,7 +100,7 @@ fn choose(setup: &mut Setup, ui: &mut Ui) {
     dialog::gap(ui);
     addons(setup, ui);
     let is_installed = existing.is_some();
-    let (apply, uninstall) = dialog::foot(ui, |ui| {
+    let (apply, uninstall) = foot(ui, |ui| {
         let words = if is_installed { t!("choose.apply") } else { t!("choose.install") };
         let enabled = !setup.dir_text.trim().is_empty() && !setup.leaving.is_counting();
         let apply = ui.add_enabled_ui(enabled, |ui| Button::primary(words).show(ui)).inner;
@@ -124,7 +128,7 @@ fn told(setup: &Setup, line: String) -> String {
 
 /// The add-ons in the room the foot leaves (module doc).
 fn addons(setup: &mut Setup, ui: &mut Ui) {
-    let room = ui.available_height() - tokens::SPACE_L - tokens::ROW_CONTROL;
+    let room = ui.available_height() - FOOT;
     let mut switched = None;
     let area = ScrollArea::vertical().max_height(room).auto_shrink(false);
     area.show(ui, |ui| {
@@ -213,7 +217,7 @@ fn confirm_uninstall(setup: &mut Setup, ui: &mut Ui) {
     dialog::title(ui, t!("uninstall.title"));
     dialog::text(ui, &t!("uninstall.removes", folder));
     dialog::text(ui, t!("uninstall.stays"));
-    let (yes, no) = dialog::foot(ui, |ui| {
+    let (yes, no) = foot(ui, |ui| {
         let yes = Button::danger(t!("choose.uninstall")).show(ui).clicked();
         let no = Button::secondary(t!("uninstall.cancel")).show(ui).clicked();
         (yes, no)
@@ -242,7 +246,7 @@ fn done(setup: &mut Setup, ui: &mut Ui, work: Work) {
     let title = if is_new { t!("done.installed") } else { t!("done.changed") };
     dialog::title(ui, title);
     dialog::text(ui, t!("done.find"));
-    let (start, close) = dialog::foot(ui, |ui| {
+    let (start, close) = foot(ui, |ui| {
         let start = Button::primary(t!("done.start")).show(ui).clicked();
         let close = Button::secondary(t!("window.close")).show(ui).clicked();
         (start, close)
@@ -261,7 +265,7 @@ fn failed(setup: &mut Setup, ui: &mut Ui, work: Work, reason: &str) {
     };
     dialog::title(ui, title);
     dialog::text(ui, reason);
-    let (back, close) = dialog::foot(ui, |ui| {
+    let (back, close) = foot(ui, |ui| {
         let back = Button::primary(t!("failed.back")).show(ui).clicked();
         let close = Button::secondary(t!("window.close")).show(ui).clicked();
         (back, close)
@@ -286,12 +290,19 @@ fn working(ui: &mut Ui, work: Work, progress: Progress) {
     };
     dialog::title(ui, title);
     dialog::text(ui, step);
-    dialog::gap(ui);
-    let width = ui.available_width();
-    progress_bar(ui, fraction, width, title);
+    foot(ui, |ui| {
+        let width = ui.available_width();
+        progress_bar(ui, fraction, width, title);
+    });
+}
+
+/// The foot of a page (module doc), under the room its words leave.
+fn foot<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.add_space((ui.available_height() - FOOT).max(0.0));
+    dialog::foot(ui, add)
 }
 
 /// A foot with Close alone; whether it was clicked.
 fn foot_close(ui: &mut Ui) -> bool {
-    dialog::foot(ui, |ui| Button::primary(t!("window.close")).show(ui).clicked())
+    foot(ui, |ui| Button::primary(t!("window.close")).show(ui).clicked())
 }

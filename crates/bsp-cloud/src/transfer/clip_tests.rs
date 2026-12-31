@@ -16,7 +16,7 @@ use crate::target::s3::store::{Act, Asked, Reply, Store, Ways};
 use crate::target::{Piece, Recorded, Target as _};
 use crate::transfer::file::Source;
 use crate::transfer::test_support::{Bench, bytes};
-use crate::transfer::{BesideUpload, sweep_leftovers};
+use crate::transfer::{BesideUpload, Bringing, sweep_leftovers};
 use crate::verify::Md5;
 
 /// The name every build before this one gave the clip.
@@ -361,6 +361,27 @@ fn a_changed_file_goes_over_the_one_before_without_a_look() {
     }
 }
 
+/// Regression: a `200` with the text of an error in the place of the video, as a service or a proxy before it
+/// may answer, became the first bytes of a clip that nothing else proves. The read is tried again.
+#[test]
+fn an_error_in_the_place_of_the_video_never_becomes_a_file() {
+    let store = bucket(false);
+    let (bench, video) = pc("read-error", 3500);
+    let target = way(&store);
+    let copy = CloudCopy { verified: false, ..bench.upload_to(&target, &video) };
+    let is_first = AtomicBool::new(true);
+    store.meets(move |asked| {
+        if asked.method == "GET" && is_first.swap(false, Ordering::SeqCst) {
+            return Act::Answer(Reply::error("200 OK", "InternalError"));
+        }
+        Act::Serve
+    });
+    let back = bench.path("back/Ace.mp4");
+    let bringing = Bringing { copy: &copy, dest: &back, map: None, held: None };
+    bench.with(&target, |transfer| transfer.download(bringing, &|_, _| {})).unwrap();
+    assert_eq!(fs::read(&back).unwrap(), bytes(3500));
+}
+
 /// The sweep leaves an upload under a name of this build alone that another PC has on its way.
 #[test]
 fn a_sweep_leaves_what_is_on_its_way_alone() {
@@ -390,6 +411,76 @@ fn a_sweep_leaves_what_is_on_its_way_alone() {
     assert_eq!((parts, store.unfinished()), (4, 0), "it went on");
 }
 
+/// One try to send the clip at `video` as it lies there.
+fn a_try(bench: &Bench, store: &Store, video: &Path) -> Result<CloudCopy, TransferError> {
+    let (id, journal) = (Bench::target_id(), bench.journal());
+    let upload = ClipUpload {
+        clip: Bench::clip(),
+        target: &id,
+        video,
+        recording: false,
+        journal: &journal,
+        checksum: false,
+    };
+    bench.with(&way(store), |transfer| transfer.upload_clip(&upload))
+}
+
+/// Regression, seen at Backblaze: a move was stopped while a picture was on its way. The picture was there,
+/// nobody had heard so, and the upload that went on sent it once more without a look: the bucket had it
+/// twice, and a delete of the recorded one left the other. For each file beside the video, as it was, changed
+/// or removed meanwhile.
+#[test]
+fn what_a_stopped_try_never_heard_of_is_not_there_twice() {
+    type Change = fn(&Path);
+    let same = |_: &Path| {};
+    let other = |file: &Path| fs::write(file, b"changed meanwhile").unwrap();
+    let gone = |file: &Path| fs::remove_file(file).unwrap();
+    let cases: [(&str, Change); 6] = [
+        (PICTURE, same),
+        (PICTURE, other),
+        (INPUT, same),
+        (INPUT, other),
+        (INPUT, gone),
+        (SIDECAR, same),
+    ];
+    for (at, (extension, change)) in cases.into_iter().enumerate() {
+        let store = bucket(true);
+        let (bench, video) = pc("once-unheard", 700);
+        fs::write(video.with_extension(PICTURE), b"picture").unwrap();
+        fs::write(video.with_extension(SIDECAR), Bench::sidecar()).unwrap();
+        bench.file("cs2/Ace.bspinput", 2500);
+        let is_over = AtomicBool::new(false);
+        store.meets(move |asked| {
+            if is_over.load(Ordering::SeqCst) {
+                return Act::HangUp;
+            }
+            let makes = asked.finishes() || asked.method == "PUT" && asked.part().is_none();
+            if !makes || !asked.object.ends_with(extension) {
+                return Act::Serve;
+            }
+            is_over.store(true, Ordering::SeqCst);
+            Act::ServeAndHangUp
+        });
+        a_try(&bench, &store, &video).unwrap_err();
+        let noted = Journal::load(&bench.journal()).unwrap().objects;
+        assert!(!noted.contains_key(extension), "{at}: nobody heard that it went");
+
+        change(&video.with_extension(extension));
+        store.meets(|_| Act::Serve);
+        let copy = a_try(&bench, &store, &video).unwrap();
+        assert_whole(&store, &copy, &video);
+        for extension in [PICTURE, INPUT, SIDECAR] {
+            let object = copy.sibling(extension).unwrap();
+            let here = fs::read(video.with_extension(extension)).ok();
+            let there = store.object(&object).map(|own| own.to_vec());
+            assert_eq!(there, here, "{at}: {extension} as it is here");
+            let count = usize::from(here.is_some());
+            assert_eq!(store.versions(&object).len(), count, "{at}: {extension} once");
+        }
+        assert_eq!(store.unfinished(), 0, "{at}");
+    }
+}
+
 /// Regression: what the journal named beside the video counted as there. A picture that somebody deleted
 /// between two tries of one upload was recorded in a copy that did not have it.
 #[test]
@@ -403,17 +494,8 @@ fn a_file_that_went_between_two_tries_goes_again() {
         let refused = || Act::Answer(Reply::error("403 Forbidden", "AccessDenied"));
         if is_sidecar { refused() } else { Act::Serve }
     });
-    let (id, journal) = (Bench::target_id(), bench.journal());
-    let upload = ClipUpload {
-        clip: Bench::clip(),
-        target: &id,
-        video: &video,
-        recording: false,
-        journal: &journal,
-        checksum: false,
-    };
-    bench.with(&way(&store), |transfer| transfer.upload_clip(&upload)).unwrap_err();
-    let noted = Journal::load(&journal).unwrap().objects;
+    a_try(&bench, &store, &video).unwrap_err();
+    let noted = Journal::load(&bench.journal()).unwrap().objects;
     let picture = noted.keys().next().expect("the picture is noted").clone();
     assert_eq!((noted.len(), picture.as_str()), (1, PICTURE));
     let is_picture = |asked: &Asked| asked.method == "PUT" && asked.object.ends_with(PICTURE);

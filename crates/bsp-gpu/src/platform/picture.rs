@@ -7,8 +7,8 @@
 //!   shown ([`PictureArray::take`]): one command, nothing waits. The decoder may write its slot again
 //!   at once, so the array holds what the stream refers to and nothing more.
 //! - **A lease** ([`PictureLease`]) keeps such a texture until it drops, on any thread. Its owner says
-//!   how many there are at most, and one is made when a picture first needs it: a player may hold thirty
-//!   and plays with nine, which is 50 MB in place of 166 at 1440p. The copy, whoever reads it and the
+//!   how many there are at most, and one is made when a picture first needs it: a player may hold
+//!   eighteen and plays with nine, which is 50 MB in place of 100 at 1440p. The copy, whoever reads it and the
 //!   next copy into the same texture go through the one immediate context, which keeps their order.
 //! - **The end.** The device counts the decoders with pictures, until the last picture of each went
 //!   ([`Counted`]): then the driver is asked for what it keeps (`GpuDevice::tidy`).

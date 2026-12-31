@@ -31,9 +31,10 @@ pub struct ComposeJob {
     /// Stands before the first part.
     #[serde(default)]
     pub cover: Option<ComposeCover>,
-    /// The sound tracks to keep, each a track of its own; none named means all.
+    /// The sound tracks to keep, each a track of its own: `None` for all, an empty list for a video
+    /// without sound.
     #[serde(default)]
-    pub tracks: Vec<AudioTrackKind>,
+    pub tracks: Option<Vec<AudioTrackKind>>,
     /// How long picture and sound take to go out at the end.
     #[serde(default)]
     pub fade_out: TimeSpan,

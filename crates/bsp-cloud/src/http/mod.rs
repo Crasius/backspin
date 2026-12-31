@@ -29,6 +29,18 @@
 //! only then \[seen in `ureq` 3.5.1, `run.rs`: `BodyHandler::do_read`\]. [`read_into`] therefore
 //! asks once more behind the bytes it wants.
 //!
+//! # An answer proves itself
+//! The bytes of an answer go into a clip, so an answer to a read says itself what it holds, or nothing of it
+//! is handed on:
+//! - It is a `206` that names the place that was asked for, or it is the whole object: a `200` to a read from
+//!   the first byte on, as long as the object is known to be. A service, or a proxy before it, may answer
+//!   `200` with the text of an error in the place of the video, and that would become the first bytes of the
+//!   clip.
+//! - It names the `ETag` of the object, where that is known.
+//!
+//! What names another `ETag` is another object ([`Problem::Replaced`]). What proves nothing is a fault of
+//! the storage, which may pass ([`Problem::Busy`]).
+//!
 //! # IPv4 first
 //! `ureq` tries a host's addresses one after another, not side by side (no Happy Eyeballs), and an
 //! address that does not answer keeps the next one waiting for its share of [`CONNECT`]. So an
@@ -57,6 +69,7 @@ use std::time::Duration;
 
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::time::TimeSpan;
+use bsp_model::units::ByteSize;
 use ureq::config::Config;
 use ureq::http::{HeaderMap, StatusCode, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -68,7 +81,8 @@ pub use self::lines::{Calls, Line, Lines};
 use crate::limit::Limits;
 use crate::pace::is_stopped;
 pub use crate::platform::hang_up;
-use crate::target::{ByteRange, Problem, Sink, TargetError};
+use crate::target::{ByteRange, Problem, RemoteRef, Sink, TargetError};
+use crate::verify::bare_etag;
 
 /// Resolving a name (module doc, Timeouts).
 pub const RESOLVE: Duration = Duration::from_secs(10);
@@ -235,31 +249,30 @@ pub fn read_into(what: impl Into<Kept>, body: Body, into: &mut [u8]) -> Result<u
     Ok(filled)
 }
 
-/// Fills `into` with the bytes from `start` on that an answer to a ranged request holds
+/// Fills `into` with the bytes of an object from `start` on that an answer to a ranged request holds
 /// (`held_from`); how many came.
 pub fn read_range(
     what: impl Into<Kept> + Clone,
     (status, headers): (StatusCode, &HeaderMap),
     body: Body,
-    (start, into): (u64, &mut [u8]),
+    (asked, into): ((&RemoteRef, u64), &mut [u8]),
 ) -> Result<usize, TargetError> {
-    let said = held_from(what.clone(), (status, headers), &body, start)?;
-    let said = said.map(|said| usize::try_from(said).unwrap_or(usize::MAX).min(into.len()));
-    let room = said.unwrap_or(into.len());
-    let read = read_into(what.clone(), body, into.get_mut(..room).unwrap_or_default())?;
-    if said.is_some_and(|said| read < said) { Err(broke_off(what)) } else { Ok(read) }
+    let said = held_from(what.clone(), (status, headers), &body, asked)?;
+    let said = usize::try_from(said).unwrap_or(usize::MAX).min(into.len());
+    let read = read_into(what.clone(), body, into.get_mut(..said).unwrap_or_default())?;
+    if read < said { Err(broke_off(what)) } else { Ok(read) }
 }
 
-/// Hands the bytes of `range` that an answer to a ranged request holds (`held_from`) to `into` as
-/// they come; how many did.
+/// Hands the bytes of the range of an object that an answer to a ranged request holds (`held_from`) to
+/// `into` as they come; how many did.
 pub fn fetch_range(
     what: impl Into<Kept> + Clone,
     (status, headers): (StatusCode, &HeaderMap),
     body: Body,
-    (range, into): (ByteRange, &mut dyn Sink),
+    ((remote, range), into): ((&RemoteRef, ByteRange), &mut dyn Sink),
 ) -> Result<u64, TargetError> {
-    let said = held_from(what.clone(), (status, headers), &body, range.start)?;
-    let most = said.unwrap_or(u64::MAX).min(range.len);
+    let said = held_from(what.clone(), (status, headers), &body, (remote, range.start))?;
+    let most = said.min(range.len);
     let mut reader = body.into_reader();
     let mut came = 0;
     while came < most {
@@ -268,7 +281,7 @@ pub fn fetch_range(
         let read = reader.read(room.get_mut(..left).unwrap_or_default());
         let count = read.map_err(|error| io_error(what.clone(), &error))?;
         if count == 0 {
-            return if said.is_some() { Err(broke_off(what)) } else { Ok(came) };
+            return Err(broke_off(what));
         }
         into.came(count).map_err(|_told_by_the_sink| TargetError::stopped(what.clone()))?;
         came += u64::try_from(count).unwrap_or(0);
@@ -282,20 +295,19 @@ pub fn fetch_range(
 /// them at a pace of their own. They end early only with an error.
 pub struct Ranged {
     body: BodyReader<'static>,
-    /// Bytes still to come, and whether the server said how many there are.
+    /// Bytes still to come.
     left: u64,
-    is_said: bool,
 }
 
 impl Ranged {
     pub fn new(
-        what: impl Into<Kept>,
+        what: impl Into<Kept> + Clone,
         (status, headers): (StatusCode, &HeaderMap),
-        (body, range): (Body, ByteRange),
+        body: Body,
+        (remote, range): (&RemoteRef, ByteRange),
     ) -> Result<Self, TargetError> {
-        let said = held_from(what, (status, headers), &body, range.start)?;
-        let left = said.unwrap_or(u64::MAX).min(range.len);
-        Ok(Self { body: body.into_reader(), left, is_said: said.is_some() })
+        let said = held_from(what, (status, headers), &body, (remote, range.start))?;
+        Ok(Self { body: body.into_reader(), left: said.min(range.len) })
     }
 }
 
@@ -306,7 +318,7 @@ impl Read for Ranged {
             return Ok(0);
         }
         let read = self.body.read(into.get_mut(..room).unwrap_or_default())?;
-        if read == 0 && self.is_said {
+        if read == 0 {
             return Err(ErrorKind::UnexpectedEof.into());
         }
         self.left -= u64::try_from(read).unwrap_or(0);
@@ -322,25 +334,45 @@ fn broke_off(what: impl Into<Kept>) -> TargetError {
     TargetError::of_call(Problem::Unreachable, what, text!("why.answer_broke_off"))
 }
 
-/// How many bytes from `start` on an answer to a ranged request says it holds; `None` when it does
-/// not say how long it is. A server may answer with fewer than it was asked for (the object ends
-/// there, or it hands on less at once) or with the whole object, which is taken for a range from its
-/// beginning. An answer that begins elsewhere or does not say where is [`Problem::Unsupported`]:
-/// bytes of another place are never handed on.
+/// How many bytes of the object `remote` from `start` on an answer to a ranged request proves that it
+/// holds (module doc, An answer proves itself). A server may answer with fewer than it was asked for (the
+/// object ends there, or it hands on less at once) or with the whole object, which is taken for a range from
+/// its beginning. An answer that begins elsewhere or does not say where is [`Problem::Unsupported`]: bytes
+/// of another place are never handed on.
 fn held_from(
-    what: impl Into<Kept>,
+    what: impl Into<Kept> + Clone,
     (status, headers): (StatusCode, &HeaderMap),
     body: &Body,
-    start: u64,
-) -> Result<Option<u64>, TargetError> {
-    let range = headers.get("content-range").and_then(|own| own.to_str().ok()).and_then(range_in);
-    match range {
-        Some((first, last)) if status == StatusCode::PARTIAL_CONTENT && first == start => {
-            Ok(Some(last - first + 1))
-        }
-        _ if status != StatusCode::PARTIAL_CONTENT && start == 0 => Ok(body.content_length()),
-        _ => Err(TargetError::of_call(Problem::Unsupported, what, text!("why.other_range"))),
+    (remote, start): (&RemoteRef, u64),
+) -> Result<u64, TargetError> {
+    if let Some(etag) = &remote.etag {
+        is_of(what.clone(), headers, etag)?;
     }
+    let header = headers.get("content-range").and_then(|own| own.to_str().ok());
+    if status == StatusCode::PARTIAL_CONTENT || start > 0 {
+        let held = header.and_then(range_in).filter(|_| status == StatusCode::PARTIAL_CONTENT);
+        return match held.filter(|(first, _)| *first == start) {
+            Some((first, last)) => Ok(last - first + 1),
+            None => Err(TargetError::of_call(Problem::Unsupported, what, text!("why.other_range"))),
+        };
+    }
+    let size = remote.size.map(ByteSize::as_bytes);
+    size.filter(|size| body.content_length() == Some(*size)).ok_or_else(|| unproven(what))
+}
+
+/// Whether an answer is of the object with this `etag` (module doc, An answer proves itself).
+pub fn is_of(what: impl Into<Kept>, headers: &HeaderMap, etag: &str) -> Result<(), TargetError> {
+    let found = headers.get("etag").and_then(|own| own.to_str().ok()).map(bare_etag);
+    match found.filter(|found| !found.is_empty()) {
+        Some(found) if found == bare_etag(etag) => Ok(()),
+        Some(_) => Err(TargetError::of_call(Problem::Replaced, what, text!("s3.replaced"))),
+        None => Err(unproven(what)),
+    }
+}
+
+/// The answer to `what` does not say that it is of what was asked for.
+pub fn unproven(what: impl Into<Kept>) -> TargetError {
+    TargetError::of_call(Problem::Busy, what, text!("why.unproven"))
 }
 
 /// First and last byte in `bytes 0-9/100`, or in `bytes 0-9/*` of a server that does not say the

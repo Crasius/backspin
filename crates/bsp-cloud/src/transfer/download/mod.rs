@@ -9,6 +9,11 @@
 //! behind (`share`). The bytes go from the line to their place in the file as they come, through one
 //! buffer. After a failure a run goes on where it was.
 //!
+//! # Threads
+//! A clip has a thread for each run that is on its way, which holds the lane, and one more that waits for the
+//! next lane as long as there are runs nobody fetches. So of a hundred clips that come at once there are as
+//! many threads and buffers as there are lanes, and one thread more for each clip.
+//!
 //! # The file on the way
 //! It lies beside the target path (`partial`) and takes its place only once it is whole and proven,
 //! and only where no other file is. Then it gets the modified time the copy records, so the library
@@ -33,7 +38,7 @@
 //! progress for the app.
 //!
 //! # Memory
-//! One buffer of `ROOM` and one connection's for each run on its way, and the sums' (`super::sums`).
+//! One buffer of `ROOM` and one connection's for each run on its way, and the sums' (`super::summing`).
 
 mod board;
 mod partial;
@@ -42,6 +47,7 @@ mod share;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::thread::Scope;
 
 use bsp_i18n::text;
 use bsp_model::time::WallTime;
@@ -52,7 +58,7 @@ use self::board::{Board, Worker};
 use self::partial::Partial;
 pub use self::partial::{forget_download, forget_expired_downloads};
 use super::summing::{Sum, Summing};
-use super::{Backoff, PartPlan, Transfer, TransferError, spawn};
+use super::{Backoff, Lane, PartPlan, Transfer, TransferError, spawn};
 use crate::CloudCopy;
 use crate::pace::stopped_error;
 use crate::pages::Pages;
@@ -147,8 +153,8 @@ impl Downloading<'_, '_> {
         std::thread::scope(|scope| {
             let (board, md5s) = (&board, &mut md5s);
             let failed = &|error| board.fail(error);
-            // Counted before the sums ask whether anybody still fetches.
-            let workers = board.workers();
+            // It counts before the sums ask whether anybody still fetches.
+            self.one_more(scope, board, bringing);
             if copy.crc64nvme.is_none() {
                 let sums = move || {
                     self.lanes.entered();
@@ -158,13 +164,6 @@ impl Downloading<'_, '_> {
                     }
                 };
                 spawn(scope, ("bsp-download-sums", sums), failed);
-            }
-            for worker in workers {
-                let fetches = move || {
-                    self.lanes.entered();
-                    self.fetch_runs(&worker, bringing);
-                };
-                spawn(scope, ("bsp-download-part", fetches), failed);
             }
             board.watch(&|done| told(done.min(total), total));
         });
@@ -186,21 +185,37 @@ impl Downloading<'_, '_> {
         if is_over() { Err(TransferError::Stopped) } else { Ok(lost) }
     }
 
-    /// Fetches one run after another until none is left or the download ended, and then the ends of those
-    /// that are far behind (`share`), while nobody else waits for the lane.
-    fn fetch_runs(&self, worker: &Worker<'_, '_>, bringing: Bringing<'_>) {
-        let mut pages = Pages::default();
-        while worker.takes_next() {
+    /// Has one more thread wait for a lane when there is a run for it (module doc, Threads).
+    fn one_more<'scope>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        board: &'scope Board<'scope>,
+        bringing: Bringing<'scope>,
+    ) {
+        let Some(worker) = board.joins() else { return };
+        let fetches = move || {
+            self.lanes.entered();
             let Some(lane) = self.lanes.take(self.pace.wait, self.first) else {
-                return worker.board().fail(TransferError::Stopped);
+                return board.fail(TransferError::Stopped);
             };
-            loop {
-                if let Err(error) = self.fetch_run(worker, bringing, &mut pages) {
-                    return worker.board().fail(error);
-                }
-                if lane.is_wanted() || !worker.helps() {
-                    break;
-                }
+            if worker.takes_next() {
+                self.one_more(scope, board, bringing);
+                self.fetch_runs(&worker, bringing, &lane);
+            }
+        };
+        spawn(scope, ("bsp-download-part", fetches), &|error| board.fail(error));
+    }
+
+    /// Fetches the run of `worker`, and then the ends of those that are far behind (`share`), while nobody
+    /// else waits for the `lane`.
+    fn fetch_runs(&self, worker: &Worker<'_, '_>, bringing: Bringing<'_>, lane: &Lane<'_>) {
+        let mut pages = Pages::default();
+        loop {
+            if let Err(error) = self.fetch_run(worker, bringing, &mut pages) {
+                return worker.board().fail(error);
+            }
+            if lane.is_wanted() || !worker.helps() {
+                return;
             }
         }
     }
@@ -217,17 +232,29 @@ impl Downloading<'_, '_> {
         let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ piece.start;
         let mut backoff = Backoff::new(seed);
         let mut into = Writing::new(worker, pages, piece);
-        let fetched = self.attempt(&mut backoff, text!("call.read"), || {
-            into.fill(self.target, &remote, bringing.held)
-        });
+        let fetched = loop {
+            let from = into.piece.start;
+            let fetched = self.attempt(&mut backoff, text!("call.read"), || {
+                match into.fill(self.target, &remote, bringing.held) {
+                    // A piece came before it broke: the line carries, and the tries begin anew.
+                    Err(error) if into.piece.start > from && error.class() == ErrorClass::Later => {
+                        tracing::debug!("A run goes on where it broke: {error}");
+                        Ok(false)
+                    }
+                    ended => ended.map(|()| true),
+                }
+            });
+            if !matches!(fetched, Ok(false)) {
+                break fetched;
+            }
+        };
         match (fetched, into.failed) {
-            (Ok(()), _) => Ok(()),
-            (Err(_), Some(error)) => Err(TransferError::file(text!("file.write"))(error)),
+            (_, Some(error)) => Err(TransferError::file(text!("file.write"))(error)),
             // The object ends before the copy does.
-            (Err(TransferError::Target(error)), _) if error.is(Problem::PastEnd) => {
+            (Err(TransferError::Target(error)), None) if error.is(Problem::PastEnd) => {
                 Err(TransferError::WrongCopy(Mismatch::Size))
             }
-            (Err(error), None) => Err(error),
+            (fetched, None) => fetched.map(|_whole| ()),
         }
     }
 }
@@ -306,9 +333,24 @@ impl<'a, 'b, 'p> Writing<'a, 'b, 'p> {
         Self { worker, pages, piece, crc: Crc64Nvme::new(), at, held: 0, until, cut, failed: None }
     }
 
-    /// Fetches what is left of the run, which another connection may shorten meanwhile. A target may hand
-    /// on less at once than it was asked for. What is `held` is not asked for.
+    /// Fetches what is left of the run, which another connection may shorten meanwhile. What is `held` is
+    /// not asked for. A file that does not take what came is no failure of the target: nothing is asked for
+    /// again.
     fn fill(
+        &mut self,
+        target: &dyn Target,
+        remote: &RemoteRef,
+        held: Option<&HeldParts>,
+    ) -> Result<(), TargetError> {
+        let filled = self.brings(target, remote, held);
+        if self.failed.is_some() {
+            return Err(TargetError::new(Problem::Rejected, text!("call.read")));
+        }
+        filled
+    }
+
+    /// The same, whatever ends it. A target may hand on less at once than it was asked for.
+    fn brings(
         &mut self,
         target: &dyn Target,
         remote: &RemoteRef,

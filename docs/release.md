@@ -56,21 +56,16 @@ Two files in the project's generic package registry, package `addons`, version `
 
 ### The keys
 
-Ed25519, two pairs. The public halves are the files `crates/bsp-signed/keys/daily.der` and `reserve.der`; while they are empty no signature counts. The maintainer makes both pairs, on a PC of theirs, and nobody else ever sees a private half:
+Ed25519, two pairs. The public halves are the files `crates/bsp-signed/keys/daily.der` and `reserve.der`; while they are empty no signature counts. The maintainer makes both pairs once, with `sh scripts/addon-keys.sh` in a terminal of their own, and nobody else ever sees a private half. The script shows none and writes none into a file.
 
-```sh
-openssl genpkey -algorithm ed25519 -outform DER -out daily.private.der
-openssl pkey -inform DER -in daily.private.der -pubout -outform DER -out daily.der
-```
-
-- **Daily**: its private half is the CI variable `ADDON_KEY`, one line (`openssl base64 -A -in daily.private.der`), masked, protected and for the environment `addons` alone, so only `addon-publish` on a protected tag gets it.
-- **Reserve**: its private half stays offline with the maintainer. Every Backspin takes its signature as it takes the daily one's.
-- **The daily key is lost**: make a new pair and put its public half into the source. Until that Backspin is out, `ADDON_KEY` holds the reserve key.
-- **The daily key is stolen**: the same, and call the old one back at once. Fetch `addons.list`, write the next one with `addon-release call-back addons.list <old daily.der> .`, sign `addons.json` with the reserve key (`openssl pkeyutl -sign -rawin -keyform DER -inkey reserve.private.der -in addons.json -out addons.sig`), and publish what `addon-release list addons.json addons.sig .` writes. Each Backspin that loads it takes nothing more by the old key, for good.
+- **Daily**: its private half is the CI variable `ADDON_KEY`, one line of base64 over its DER, hidden, protected and for the environment `addons` alone, so only `addon-publish` on a protected tag gets it.
+- **Reserve**: its private half, a line of the same kind, lies in the maintainer's key vault. Every Backspin takes its signature as it takes the daily one's.
+- **The daily key is lost**: make a new pair (`openssl genpkey -algorithm ed25519 -outform DER`, its public half with `openssl pkey -inform DER -pubout -outform DER`) and put its public half into the source. Until that Backspin is out, `ADDON_KEY` holds the reserve key.
+- **The daily key is stolen**: the same, and call the old one back at once. Fetch `addons.list`, write the next one with `addon-release call-back addons.list <old daily.der> .`, sign `addons.json` with the reserve key (its line from the vault through `openssl base64 -d -A` is `reserve.private.der`; `openssl pkeyutl -sign -rawin -keyform DER -inkey reserve.private.der -in addons.json -out addons.sig`; then delete that file), and publish what `addon-release list addons.json addons.sig .` writes. Each Backspin that loads it takes nothing more by the old key, for good.
 
 ### Set up once
 
-1. Both public halves in `crates/bsp-signed/keys`, and `ADDON_KEY` as above.
+1. `sh scripts/addon-keys.sh`, and the commit of the two public halves it leaves in `crates/bsp-signed/keys`.
 2. Protect the tags `addon/*` as `v*` are.
 3. Let everybody read the package registry: Settings, General, Visibility, "Allow anyone to pull from package registry". It holds nothing but the add-ons.
 4. For the first add-on that ever comes out, set the CI variable `ADDONS_FIRST` to `1` and delete it afterwards. Without it a missing list is a fault, because a new one would forget every other add-on.

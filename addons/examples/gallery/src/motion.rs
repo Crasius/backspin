@@ -35,6 +35,7 @@ impl Gallery {
         card("A new clip").appears(300, |look| look.opacity(0.0).shift(0.0, 24.0))
     }
 
+    /// As the one above, so many milliseconds later: `.appears_after(30 * at, ..)` for row after row.
     fn appears_after(&self) -> View {
         let map = |name: &str, wait: u16| {
             card(name).appears_after(wait, 240, |look| look.opacity(0.0).shift(-24.0, 0.0))

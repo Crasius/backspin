@@ -17,7 +17,8 @@
 //! # Under the video's name
 //! What lies beside a video whose name was given once is the clip's (`crate::target`, A name that is given
 //! once). A file goes there without a look, in the place of the one before if there is one; one whose
-//! answer was lost is asked for first ([`arrived`]).
+//! answer was lost is asked for before the same try sends it again ([`arrived`]), and an upload that goes on
+//! clears what the tries before it never heard of (`super::clip`, An upload that goes on).
 //!
 //! Under any other name another clip may have a file: in a folder on a share, or beside a video an earlier
 //! build sent to a bucket. An object there that is not the one it takes the place of is
@@ -215,7 +216,7 @@ impl Small<'_, '_> {
         if sent.is_err() {
             self.give_up(&session, &mut backoff);
         }
-        sent.map(|RemoteRef { object, etag, version }| {
+        sent.map(|RemoteRef { object, etag, version, .. }| {
             let etag = etag.unwrap_or_default();
             let stat = RemoteStat { size: plan.size(), etag, version, ..RemoteStat::default() };
             Sent { own: Recorded { object, stat }, mark: None }
@@ -321,7 +322,8 @@ impl Small<'_, '_> {
         }
         let object = session.object.clone();
         let version = now.version.filter(|_| self.target.is_once(&object));
-        Ok(is_same.then_some(RemoteRef { object, etag: Some(now.etag), version }))
+        let there = || RemoteRef { etag: Some(now.etag), version, ..RemoteRef::named(object) };
+        Ok(is_same.then(there))
     }
 }
 

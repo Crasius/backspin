@@ -30,7 +30,8 @@
     "no_request": "the request could not be built",
     "request_failed": "the request failed",
     "answer_broke_off": "the answer broke off",
-    "other_range": "the answer does not hold the bytes that were asked for"
+    "other_range": "the answer does not hold the bytes that were asked for",
+    "unproven": "the storage sent something else than the file"
   },
   "line": {
     "timed_out": "timed out",

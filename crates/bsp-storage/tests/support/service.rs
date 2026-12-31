@@ -234,7 +234,7 @@ impl Cloud {
                     own.eq_ignore_ascii_case(name).then(|| value.trim().to_owned())
                 })
             };
-            let mut more = String::new();
+            let mut more;
             let mut status = "200 Fine";
             let body = if head.first()?.starts_with("PUT") {
                 let mut body = vec![0; of("content-length")?.parse().ok()?];
@@ -251,6 +251,7 @@ impl Cloud {
                 Vec::new()
             } else {
                 let file = self.held(id)?;
+                more = format!("etag: \"{}\"\r\n", etag_of(&self.inside(), id, &file));
                 match of("range") {
                     None => file,
                     Some(range) => {
@@ -258,8 +259,8 @@ impl Cloud {
                         let (from, to): (usize, usize) = (from.parse().ok()?, to.parse().ok()?);
                         let end = file.len().min(to + 1);
                         status = "206 Partial";
-                        more =
-                            format!("content-range: bytes {from}-{}/{}\r\n", end - 1, file.len());
+                        let (last, all) = (end - 1, file.len());
+                        more = format!("{more}content-range: bytes {from}-{last}/{all}\r\n");
                         file.get(from..end)?.to_vec()
                     }
                 }
@@ -295,13 +296,6 @@ impl Cloud {
         let busy = || Fault { kind: FaultKind::Busy, text: "The service is busy".into() };
         let missing = || Fault { kind: FaultKind::Missing, text: "It is gone".into() };
         let len = |bytes: &[u8]| u64::try_from(bytes.len()).expect(OWN);
-        // As a store names an object of parts.
-        let etag = |inside: &Inside, object: &str, bytes: &[u8]| {
-            let size = inside.begun[object].part_bytes;
-            let parts: Vec<_> =
-                bytes.chunks(usize::try_from(size).expect(OWN)).map(Md5::of).collect();
-            expected_etag(&parts, false)
-        };
         let mut inside = self.inside();
         if inside.is_signed_out {
             let text = "`account` is not set yet".into();
@@ -349,7 +343,7 @@ impl Cloud {
                     inside.held.insert(object.clone(), whole);
                 }
                 let held = inside.held.get(&object).ok_or_else(missing)?;
-                let (bytes, etag) = (len(held), etag(&inside, &object, held));
+                let (bytes, etag) = (len(held), etag_of(&inside, &object, held));
                 self.changed.notify_all();
                 encode(&Stored { object, bytes, etag, ..Stored::default() })
             }
@@ -357,7 +351,7 @@ impl Cloud {
                 let object: String = only(args);
                 let held = inside.held.get(&object).ok_or_else(missing)?;
                 let (url, holds) = (self.address(&object, &inside), mins(10));
-                let etag = etag(&inside, &object, held);
+                let etag = etag_of(&inside, &object, held);
                 encode(&ReadAddress { url, bytes: len(held), etag, holds })
             }
             "reads" => {
@@ -376,7 +370,7 @@ impl Cloud {
                     object: object.clone(),
                     name: inside.begun[object].name.clone(),
                     bytes: len(held),
-                    etag: etag(&inside, object, held),
+                    etag: etag_of(&inside, object, held),
                     at: 0,
                 });
                 encode(&stored.collect::<Vec<_>>())
@@ -447,4 +441,11 @@ impl Heads {
             }
         }
     }
+}
+
+/// As a store names an object of parts.
+fn etag_of(inside: &Inside, object: &str, bytes: &[u8]) -> String {
+    let size = inside.begun[object].part_bytes;
+    let parts: Vec<_> = bytes.chunks(usize::try_from(size).expect(OWN)).map(Md5::of).collect();
+    expected_etag(&parts, false)
 }

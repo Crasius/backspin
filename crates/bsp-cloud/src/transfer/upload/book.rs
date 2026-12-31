@@ -14,6 +14,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::super::TransferError;
 use super::super::summing::Sum;
+use super::gives_up;
 use super::twice::{Going, Took, Way};
 use crate::journal::{self, Journal};
 use crate::target::PieceDone;
@@ -101,11 +102,11 @@ impl<'r> Book<'r> {
             sum.md5.is_some_and(differs)
                 || sum.crc64nvme.is_some_and(|crc| went.crc64nvme.is_some_and(|went| went != crc))
         });
-        if is_other {
-            kept.failure.get_or_insert(TransferError::FileChanged);
-        }
         kept.sums.insert(number, sum);
         drop(kept);
+        if is_other {
+            self.fail(TransferError::FileChanged);
+        }
         self.changed.notify_all();
     }
 
@@ -125,14 +126,21 @@ impl<'r> Book<'r> {
         self.changed.notify_all();
     }
 
-    /// [`Going::goes`] of a part.
+    /// [`Going::goes`] of a part; its call ends when the upload was given up before.
     pub(super) fn goes(&self, part: (u32, u64), since: Option<Timestamp>, way: &Arc<Way>) {
-        self.kept().going.goes(part, since, way);
+        let mut kept = self.kept();
+        kept.going.goes(part, since, way);
+        let is_given_up = kept.failure.as_ref().is_some_and(gives_up);
+        drop(kept);
+        if is_given_up {
+            way.ends();
+        }
     }
 
     /// [`Going::slowest`] of the parts, once all are on their way.
     pub(super) fn slowest(&self, now: Timestamp, took: Took) -> Option<(u32, Arc<Way>)> {
         let mut kept = self.kept();
+        let took = kept.going.counts(took);
         let is_last = kept.failure.is_none() && kept.sending == u32::MAX;
         if is_last { kept.going.slowest(now, took) } else { None }
     }
@@ -146,10 +154,17 @@ impl<'r> Book<'r> {
         kept.unwrap_or_else(PoisonError::into_inner).failure.is_none()
     }
 
-    /// Notes why the upload ends; the first failure stays.
+    /// Notes why the upload ends; the first failure stays. Of one that is given up the parts on their way
+    /// end too: nobody goes on with them.
     pub(super) fn fail(&self, error: TransferError) {
-        self.kept().failure.get_or_insert(error);
+        let mut kept = self.kept();
+        let ways = if gives_up(&error) { kept.going.ways() } else { Vec::new() };
+        kept.failure.get_or_insert(error);
+        drop(kept);
         self.changed.notify_all();
+        for way in ways {
+            way.ends();
+        }
     }
 
     pub(super) fn failed(&self) -> bool {

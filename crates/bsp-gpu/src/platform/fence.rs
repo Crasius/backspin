@@ -13,7 +13,7 @@ use std::time::Duration;
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_FENCE_FLAG_NONE, ID3D11Device5, ID3D11DeviceContext4, ID3D11Fence,
+    D3D11_FENCE_FLAG, D3D11_FENCE_FLAG_NONE, ID3D11Device5, ID3D11DeviceContext4, ID3D11Fence,
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{Interface, Owned, PCWSTR};
@@ -42,18 +42,22 @@ unsafe impl Send for Fence {}
 impl Fence {
     pub fn new(device: &GpuDevice) -> Result<Self, GpuError> {
         let context = device.context().cast().context("QueryInterface(ID3D11DeviceContext4)")?;
-        let maker: ID3D11Device5 =
-            device.device().cast().context("QueryInterface(ID3D11Device5)")?;
-        let mut fence: Option<ID3D11Fence> = None;
-        // SAFETY: a valid device; the out pointer is a valid local.
-        unsafe { maker.CreateFence(0, D3D11_FENCE_FLAG_NONE, &raw mut fence) }
-            .context("CreateFence")?;
+        let count = Self::counting(device, D3D11_FENCE_FLAG_NONE)?;
         // SAFETY: no security attributes, no name; auto-reset and unsignalled.
         let handle = unsafe { CreateEventW(None, false, false, PCWSTR::null()) };
         let handle = handle.context("CreateEventW")?;
         // SAFETY: the handle was just created and has no other owner.
         let reached = unsafe { Owned::new(handle) };
-        Ok(Self { context, count: created("CreateFence", fence)?, reached, marks: 0 })
+        Ok(Self { context, count, reached, marks: 0 })
+    }
+
+    fn counting(device: &GpuDevice, flags: D3D11_FENCE_FLAG) -> Result<ID3D11Fence, GpuError> {
+        let maker: ID3D11Device5 =
+            device.device().cast().context("QueryInterface(ID3D11Device5)")?;
+        let mut fence: Option<ID3D11Fence> = None;
+        // SAFETY: a valid device; the out pointer is a valid local.
+        unsafe { maker.CreateFence(0, flags, &raw mut fence) }.context("CreateFence")?;
+        created("CreateFence", fence)
     }
 
     /// Waits until the card is past all that is queued on `device`, for `patience` at most: for a caller
@@ -61,6 +65,23 @@ impl Fence {
     pub fn catch_up(&mut self, device: &GpuDevice, patience: TimeSpan) -> Result<(), GpuError> {
         let mark = self.mark(device)?;
         self.wait(mark, patience)
+    }
+
+    /// What was queued on `device` since the last call is one piece of work. Waits until the card has at
+    /// most `most` of them to do, for `patience` at most: for a caller each of whose pieces keeps memory
+    /// until it is done.
+    pub fn follow(
+        &mut self,
+        device: &GpuDevice,
+        most: u64,
+        patience: TimeSpan,
+    ) -> Result<(), GpuError> {
+        let due = self.queue_mark()?.saturating_sub(most);
+        if self.is_past(due) {
+            return Ok(());
+        }
+        device.flush();
+        self.wait(due, patience)
     }
 
     /// A short wait (module doc).
@@ -89,10 +110,14 @@ impl Fence {
         Ok(self.marks)
     }
 
+    fn is_past(&self, mark: u64) -> bool {
+        // SAFETY: a valid fence; the call only reads it.
+        unsafe { self.count.GetCompletedValue() >= mark }
+    }
+
     /// Waits until the card is past `mark`, for `patience` at most.
     pub(crate) fn wait(&self, mark: u64, patience: TimeSpan) -> Result<(), GpuError> {
-        // SAFETY: a valid fence; the call only reads it.
-        let is_past = || unsafe { self.count.GetCompletedValue() } >= mark;
+        let is_past = || self.is_past(mark);
         if is_past() {
             return Ok(());
         }
@@ -133,8 +158,66 @@ mod tests {
     use std::cell::Cell;
 
     use bsp_model::time::{ManualClock, Timestamp, WallTime};
+    use windows::Win32::Foundation::GENERIC_ALL;
+    use windows::Win32::Graphics::Direct3D11::D3D11_FENCE_FLAG_SHARED;
 
     use super::*;
+    use crate::platform::software_device;
+
+    /// Keeps a device from its queue until it opens: that waits for a count of another device.
+    struct Gate {
+        context: ID3D11DeviceContext4,
+        count: ID3D11Fence,
+    }
+
+    impl Gate {
+        fn before(device: &GpuDevice) -> Self {
+            let other = software_device().expect("Windows' software renderer");
+            let count = Fence::counting(&other, D3D11_FENCE_FLAG_SHARED).expect("a fence");
+            // SAFETY: a fence made to be shared; no security attributes, no name.
+            let shared = unsafe { count.CreateSharedHandle(None, GENERIC_ALL.0, PCWSTR::null()) };
+            // SAFETY: the call gives the caller a handle of its own to close.
+            let shared = unsafe { Owned::new(shared.expect("a handle")) };
+            let maker: ID3D11Device5 = device.device().cast().expect("a device of today");
+            let mut own: Option<ID3D11Fence> = None;
+            // SAFETY: a live handle of a fence; the out pointer is a valid local.
+            unsafe { maker.OpenSharedFence(*shared, &raw mut own) }.expect("the same fence");
+            let queue: ID3D11DeviceContext4 = device.context().cast().expect("a device of today");
+            // SAFETY: a fence of this context's device.
+            unsafe { queue.Wait(&own.expect("the same fence"), 1) }.expect("the queue waits");
+            Self { context: other.context().cast().expect("a device of today"), count }
+        }
+
+        fn open(&self) {
+            // SAFETY: a fence of this context's device.
+            unsafe { self.context.Signal(&self.count, 1) }.expect("the count goes up");
+            // SAFETY: a live context.
+            unsafe { self.context.Flush() };
+        }
+    }
+
+    /// Regression: on the way to a frame late in its group the driver got a hundred pictures at once, and
+    /// kept a buffer for each.
+    #[test]
+    fn whoever_follows_the_card_has_no_more_than_so_many_pieces_before_it() {
+        const MOST: u64 = 4;
+        let device = software_device().expect("Windows' software renderer");
+        let gate = Gate::before(&device);
+        let (tell, told) = std::sync::mpsc::channel();
+        let follower = std::thread::spawn(move || {
+            let mut fence = Fence::new(&device).expect("a fence");
+            for piece in 1..=20_u64 {
+                tell.send(piece).expect("the test listens");
+                fence.follow(&device, MOST, PATIENCE).expect("the card gets there");
+                assert!(fence.is_past(piece.saturating_sub(MOST)), "piece {piece}");
+            }
+        });
+        // The first ones are let through while the card stands.
+        let first: Vec<_> = told.iter().take(5).collect();
+        assert_eq!(first, [1, 2, 3, 4, MOST + 1]);
+        gate.open();
+        follower.join().expect("it followed");
+    }
 
     #[test]
     fn a_wake_by_an_earlier_mark_ends_no_wait() {

@@ -219,7 +219,8 @@ impl<'a> Files<'a> {
 
     fn small(&self, file: &File) -> Result<Option<Vec<u8>>, TargetError> {
         let etag = (!file.etag.is_empty()).then(|| file.etag.clone());
-        let remote = RemoteRef { etag, ..RemoteRef::named(file.object.clone()) };
+        let size = Some(ByteSize::from_bytes(file.bytes));
+        let remote = RemoteRef { etag, size, ..RemoteRef::named(file.object.clone()) };
         let mut bytes = vec![0; usize::try_from(file.bytes).unwrap_or_default()];
         let range = ByteRange { start: 0, len: file.bytes };
         let read = self.reach.target().read(&remote, range, &mut bytes)?;

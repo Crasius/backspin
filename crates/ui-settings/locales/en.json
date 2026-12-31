@@ -790,6 +790,8 @@
     "system": "Windows language"
   },
   "setup": {
+    "keys": "Hotkeys",
+    "change_key": "Click the key to use another one.",
     "recommended": "Recommended for this PC.",
     "recommended_codec": "Recommended. Also {others}.",
     "recommends": "Recommended: {value}.",
@@ -819,6 +821,10 @@
     "quality": "What decides the size of your files. With Bitrate, every minute takes the same space. The other choices adapt to the game.",
     "bitrate": "How much detail the video keeps. More looks cleaner when a lot moves, and takes more space.",
     "save_clip": "Press this key while you play, right after something good happened. To use another key, click it here and press the new one.",
+    "save_short_clip": "Saves only the last few moments, for a quick kill you don't want to trim later.",
+    "bookmark": "Marks this moment, so you find it again in a long recording.",
+    "toggle_recording": "Records a whole session, from the first press to the second.",
+    "toggle_replay_buffer": "Turns off the memory of your last minutes and on again. While it is off, there is nothing for Save clip to save.",
     "clip_length": "How much a clip shows. With 2 minutes, the key saves the last 2 minutes you played.",
     "keep_last": "How far back Backspin remembers while you play. A clip cannot be longer than this.",
     "keep_it_in": "Your last minutes wait here until you save them. With your settings they take {size}.\n\nRAM is better with 32 GB or more. The SSD is not written to all the time, so it wears less.\n\nThe SSD is better with 16 GB or less, or when you keep many minutes. The game has all the RAM to itself.\n\nYour clips look the same with both.",

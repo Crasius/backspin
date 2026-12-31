@@ -790,6 +790,8 @@
     "system": "Sprache von Windows"
   },
   "setup": {
+    "keys": "Tasten",
+    "change_key": "Klick auf die Taste, um sie zu ändern.",
     "recommended": "Empfohlen für diesen PC.",
     "recommended_codec": "Empfohlen. Auch {others}.",
     "recommends": "Empfohlen: {value}.",
@@ -819,6 +821,10 @@
     "quality": "Das bestimmt, wie groß deine Dateien werden. Mit Bitrate braucht jede Minute gleich viel Platz. Die anderen passen sich dem Spiel an.",
     "bitrate": "So viele Details behält das Video. Mehr sieht sauberer aus, wenn sich viel bewegt, und braucht mehr Platz.",
     "save_clip": "Drück diese Taste beim Spielen, gleich nachdem etwas Gutes passiert ist. Für eine andere Taste klick hier darauf und drück die neue.",
+    "save_short_clip": "Speichert nur die letzten paar Momente, etwa für einen schnellen Kill, den du später nicht zuschneiden willst.",
+    "bookmark": "Markiert diesen Moment, damit du ihn in einer langen Aufnahme wiederfindest.",
+    "toggle_recording": "Nimmt eine ganze Sitzung auf, vom ersten Drücken bis zum zweiten.",
+    "toggle_replay_buffer": "Schaltet den Speicher deiner letzten Minuten aus und wieder an. Solange er aus ist, gibt es für „Clip speichern“ nichts zu speichern.",
     "clip_length": "So viel zeigt ein Clip. Mit 2 Minuten speichert die Taste die letzten 2 Minuten, die du gespielt hast.",
     "keep_last": "So weit erinnert sich Backspin beim Spielen zurück. Länger kann ein Clip nicht sein.",
     "keep_it_in": "Hier warten deine letzten Minuten, bis du sie speicherst. Mit deinen Einstellungen brauchen sie {size}.\n\nRAM ist besser ab 32 GB. Die SSD wird nicht ständig beschrieben und nutzt sich weniger ab.\n\nDie SSD ist besser bei 16 GB oder weniger, oder wenn du viele Minuten behältst. Das Spiel hat dann den ganzen RAM für sich.\n\nDeine Clips sehen mit beiden gleich aus.",

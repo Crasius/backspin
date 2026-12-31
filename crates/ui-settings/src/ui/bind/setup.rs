@@ -4,9 +4,11 @@
 //! words what it does ([`explain`]), and some say what is recommended for this PC
 //! (`crate::page::encoder::recommended`) in the hint's place.
 //!
+//! - **The welcome** holds the language ([`language`]) and the key that saves a clip ([`save_key`]).
 //! - **Recording**: the PC and the presets ([`pc`]); under them the video on the left and the replay
-//!   buffer with the key that saves a clip on the right.
-//! - **Extras**: the sound and the app on the left; the clips' folder and their space on the right.
+//!   buffer on the right.
+//! - **Extras**: every hotkey and the sound on the left; the app, the clips' folder and their space
+//!   on the right.
 //! - **Games** (`crate::ui::games::setup`): the games with auto clips, those that need one step of the
 //!   user first.
 
@@ -16,7 +18,10 @@ mod pc;
 use bsp_i18n::{LANGUAGES, Language, t, text};
 use bsp_model::settings::{BufferStorage, HotkeyAction, LanguageChoice};
 use egui::{Rect, Ui, UiBuilder, pos2, vec2};
-use ui_theme::theme::tokens;
+use ui_theme::theme::{
+    self,
+    tokens::{self, TypeRole},
+};
 use ui_widgets::layout::panel;
 
 use crate::logic::fields::Field;
@@ -95,7 +100,6 @@ const VIDEO_ROWS: &[RowDef] = &[
 ];
 const REPLAY: GroupDef = group(text!("group.replay_buffer"), REPLAY_ROWS);
 const REPLAY_ROWS: &[RowDef] = &[
-    of(RowId::Key(HotkeyAction::SaveClip), text!("action.save_clip"), None),
     of(RowId::ClipLength, text!("row.clip_length"), None),
     of(RowId::KeepLast, text!("row.keep_last"), None),
     of(
@@ -108,6 +112,22 @@ const REPLAY_ROWS: &[RowDef] = &[
             recommended::hint(recording.buffer_storage == wanted, words)
         }),
     ),
+];
+const KEYS: GroupDef = group(text!("setup.keys"), KEYS_ROWS);
+const KEYS_ROWS: &[RowDef] = &[
+    of(
+        RowId::Key(HotkeyAction::SaveClip),
+        text!("action.save_clip"),
+        Some(|page| page.texts.save_hint.clone()),
+    ),
+    of(
+        RowId::Key(HotkeyAction::SaveShortClip),
+        text!("action.save_short_clip"),
+        Some(|page| page.texts.short_hint.clone()),
+    ),
+    of(RowId::Key(HotkeyAction::Bookmark), text!("action.bookmark"), None),
+    of(RowId::Key(HotkeyAction::ToggleRecording), text!("action.toggle_recording"), None),
+    of(RowId::Key(HotkeyAction::ToggleReplayBuffer), text!("action.toggle_replay_buffer"), None),
 ];
 const SOUND: GroupDef = group(text!("setup.sound"), SOUND_ROWS);
 const SOUND_ROWS: &[RowDef] = &[
@@ -136,8 +156,8 @@ const SPACE: GroupDef = GroupDef {
     ..group(text!("group.space"), SPACE_ROWS)
 };
 const SPACE_ROWS: &[RowDef] = &[
-    of(RowId::AutoBudget, text!("row.auto_budget"), None),
-    of(RowId::LongBudget, text!("row.long_budget"), None),
+    of(RowId::AutoBudget, text!("row.auto_budget"), Some(|page| super::used(page, true))),
+    of(RowId::LongBudget, text!("row.long_budget"), Some(|page| super::used(page, false))),
     of(RowId::CleanUp, text!("setup.clean_up"), Some(|_| t!("row.clean_up_hint").to_owned())),
 ];
 
@@ -166,6 +186,34 @@ pub(crate) fn language(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
     }
 }
 
+/// The key that saves a clip, for the welcome: a click takes another one. What speaks against that key
+/// stands under it.
+pub(crate) fn save_key(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
+    let action = HotkeyAction::SaveClip;
+    let field = Field::Hotkey(action);
+    let changed = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = tokens::SPACE_M;
+        let (_, changed) = super::hotkey::cap(ui, page, action, t!("action.save_clip"));
+        let ink = theme::palette(ui.ctx()).text_secondary;
+        let words = egui::RichText::new(t!("setup.change_key")).font(TypeRole::Small.font());
+        ui.add(egui::Label::new(words.color(ink)));
+        changed
+    });
+    if let Some(when) = changed.inner {
+        page.commit(field, when, now);
+    }
+    if page.message(field).is_some() {
+        // A message keeps a card's padding: its icon stands under the key, its button ends the column.
+        let at = ui.cursor().min;
+        let place = Rect::from_min_size(at, vec2(ui.available_width(), f32::INFINITY));
+        let place = place.expand2(vec2(panel::ROW_PAD_X, 0.0));
+        let mut child = ui.new_child(UiBuilder::new().id_salt("save key").max_rect(place));
+        crate::ui::export::message(&mut child, page, field, now);
+        let height = child.min_rect().height();
+        ui.advance_cursor_after_rect(Rect::from_min_size(at, vec2(ui.available_width(), height)));
+    }
+}
+
 /// Draws `which` at `ui`'s cursor, as wide as it allows.
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, which: SetupPage, now: f64) {
     match which {
@@ -177,7 +225,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, which: SetupPage, now: 
             ui.add_space(tokens::SPACE_XL);
             columns(ui, page, [&[&VIDEO], &[&REPLAY]], now);
         }
-        SetupPage::Extras => columns(ui, page, [&[&SOUND, &APP], &[&FOLDER, &SPACE]], now),
+        SetupPage::Extras => columns(ui, page, [&[&KEYS, &SOUND], &[&APP, &FOLDER, &SPACE]], now),
     }
 }
 

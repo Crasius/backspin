@@ -5,10 +5,10 @@
 # there. Both signatures are checked by the public keys in the tagged source before anything goes
 # out, and each file is fetched again after its upload: a registry that still hands out the one of
 # before fails the job. Run again, it publishes the same version again only while no list names it.
-# CI variables: ADDON_KEY, the daily private key as one line, `openssl pkey -outform DER | base64
-# -w 0` (masked, protected, for the environment `addons` alone); ADDONS_FIRST, set once by hand for
-# the first list there ever is: later a missing list is a fault, and a new one would forget every
-# other add-on.
+# CI variables: ADDON_KEY, the daily private key as one line of base64 over its DER (hidden,
+# protected, for the environment `addons` alone; scripts/addon-keys.sh makes it); ADDONS_FIRST, set
+# once by hand for the first list there ever is: later a missing list is a fault, and a new one would
+# forget every other add-on.
 # Usage: addon-publish.sh
 set -eu
 tag="${CI_COMMIT_TAG:?Runs for the tag of an add-on.}"

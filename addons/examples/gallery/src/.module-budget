@@ -1,0 +1,1 @@
+One file per chapter of the gallery: `scripts/catalog.py` cuts the documentation's code out of them by their names, and a sub-folder would only hide which chapters there are.

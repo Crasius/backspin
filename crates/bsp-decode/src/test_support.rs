@@ -18,7 +18,13 @@ use crate::error::DecodeError;
 use crate::gpu::Gpu;
 use crate::pattern::{Plan, hardware_held, hold_hardware};
 
-pub use crate::pattern::picture;
+pub use crate::pattern::{Scene, picture};
+
+/// The pattern backend draws `scene` from now on, in the whole process: for a test that makes
+/// pictures people look at, alone in its process.
+pub fn draw(scene: Scene) {
+    crate::pattern::draw(scene);
+}
 
 /// The pattern backend's GPU: it decodes every stream and hands each frame out at once.
 pub fn pattern() -> Gpu {

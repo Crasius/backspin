@@ -1,12 +1,14 @@
 """The catalogue of the SDK for its documentation: a picture of every building block together with
-the code that makes it, and a map of the app's own areas.
+the code that makes it, and a map of the app's window with its areas and places.
 
     python scripts/catalog.py <folder> [--released <rev>] [--sheet <folder>] [--tool <program>]
                               [--taken] [--check]
 
 The specimens are functions of the example add-on `addons/examples/gallery`. Its tests hand each of
 them over, `backspin shot` draws them, and this cuts them out, puts the code beside them and writes
-`catalog.json` last. It can be run again after every change of the SDK; a picture that is gone goes.
+`catalog.json` last. The window and the example add-ons in it are drawn by tests of the app
+(`map_walkthrough`, `examples_walkthrough`), which say where everything is on them. It can be run again
+after every change of the SDK; a picture that is gone goes.
 
 - `--released` is what users have (a tag): what its reference does not name is `next`.
 - `--sheet` also writes sheets with all pictures side by side, for somebody to look over.
@@ -30,7 +32,11 @@ ROOT = Path(__file__).resolve().parent.parent
 ADDONS = ROOT / "addons"
 GALLERY = ADDONS / "examples" / "gallery"
 SHOTS = ADDONS / "target" / "shots" / "gallery"
+SCREENS = ROOT / "target" / "screens"
+# The tests of the app that draw its window.
+WALKS = ("map_walkthrough", "examples_walkthrough")
 REFERENCE = "docs/addons/reference.md"
+SETUP = "crates/backspin/src/setup/mod.rs"
 SCALE = 2
 # Around a block, in points: enough for the shadow of what floats.
 ROOM = 16
@@ -53,23 +59,28 @@ def main():
     args = read_arguments()
     chapters = [read_chapter(own) for own in chapter_names()]
     specimens = [own for chapter in chapters for own in chapter]
+    places = read_places()
     reference = Reference((ROOT / REFERENCE).read_text(encoding="utf-8"))
-    missing = coverage(specimens, reference)
+    missing = coverage(specimens + places, reference)
     if args.check:
         sys.exit(1 if missing else 0)
+    out = Path(args.folder)
+    out.mkdir(parents=True, exist_ok=True)
     if not args.taken:
         draw(args.tool)
     released = Reference(git("show", f"{args.released}:{REFERENCE}"))
-    out = Path(args.folder)
-    out.mkdir(parents=True, exist_ok=True)
     before = named_in(out / "catalog.json")
     # Pillow lets go of the interpreter while it packs a picture.
     with ThreadPoolExecutor(6) as many:
         entries = list(many.map(lambda own: entry(own, reference, released, out), specimens))
     if wrong := [own for own in entries if isinstance(own, str)]:
         raise SystemExit("\n".join(wrong))
-    screens = [read_screen(own, out) for own in sorted((ROOT / "target/screens").glob("*.json"))]
-    catalog = {"commit": git("rev-parse", "HEAD").strip(), "specimens": entries, "screens": screens}
+    screens = [Screen(path) for path in sorted(SCREENS.glob("*.json"))]
+    entries += [entry_of_place(own, screens, released_places(args.released), out) for own in places]
+    window = [own.described(places, out) for own in screens if not own.told["of"]]
+    examples = [own.of_example(out) for own in screens if own.told["of"]]
+    catalog = {"commit": git("rev-parse", "HEAD").strip(), "specimens": entries, "screens": window,
+               "examples": examples}
     write_whole(out / "catalog.json", json.dumps(catalog, ensure_ascii=False, indent=2) + "\n")
     now = named_in(out / "catalog.json")
     for gone in before - now:
@@ -103,6 +114,10 @@ def draw(tool):
     for light in ([], ["--light"]):
         subprocess.run([*start, "shot", "gallery", "--states", "all", *light], cwd=ADDONS, check=True,
                        stdout=subprocess.DEVNULL)
+    for old in SCREENS.glob("*"):
+        old.unlink()
+    subprocess.run(["cargo", "test", "--quiet", "--locked", *manifest, "-p", "bsp-app", "--", *WALKS],
+                   env=os.environ | {"BSP_SHOTS": str(SCREENS)}, check=True, stdout=subprocess.DEVNULL)
 
 
 # The specimens and their code
@@ -127,13 +142,13 @@ def functions(lines):
     return all
 
 
-def types(lines):
-    """Every struct of a file by its name, with the `impl`s of it: their lines, first and last. The
-    functions in them belong to it and not to the chapter."""
+def types(lines, addon):
+    """Every struct of a file but the add-on by its name, with the `impl`s of it: their lines, first
+    and last. The functions in them belong to it."""
     all, at = {}, 0
     while at < len(lines):
         begins = re.match(r"(?:pub(?:\(crate\))? )?(?:struct|impl(?: \w+ for)?) (\w+)", lines[at])
-        if begins and begins[1] != "Gallery":
+        if begins and begins[1] != addon:
             last = at if lines[at].endswith(("}", ";")) else lines.index("}", at)
             first = at
             while re.match(r"///|#\[", lines[first - 1]):
@@ -144,10 +159,10 @@ def types(lines):
     return all
 
 
-def fields():
-    """What the gallery holds, by its name: the line that declares it."""
-    source = (GALLERY / "src/lib.rs").read_text(encoding="utf-8")
-    body = re.search(r"pub struct Gallery \{\n(.*?)\n\}", source, re.S)[1]
+def fields(file, addon):
+    """What an add-on holds, by its name: the line that declares it."""
+    source = (GALLERY / "src" / file).read_text(encoding="utf-8")
+    body = re.search(rf"pub struct {addon} \{{\n(.*?)\n\}}", source, re.S)[1]
     return {line.split(":")[0].strip(): line.strip().rstrip(",") for line in body.splitlines()}
 
 
@@ -155,39 +170,16 @@ def read_chapter(name):
     path = GALLERY / "src" / f"{name}.rs"
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines()
-    here, structs = functions(lines), types(lines)
-    of_structs = {line for blocks in structs.values() for first, last in blocks for line in range(first, last)}
-    here = {name: lasts for name, lasts in here.items() if lasts[0] not in of_structs}
-    held = fields()
+    here, structs = own_functions(lines, "Gallery")
+    held = fields("lib.rs", "Gallery")
     table = source[source.index("ALL:"):source.index("];")]
     all = []
     for own in re.finditer(r'specimen!\(\s*(\w+),\s*"([^"]+)"\s*\)((?:\s*\.\w+\([^)]*\))*)', table):
         make, title, more = own.groups()
         shows = re.search(r'\.of\("([^"]+)"\)', more)
         first, last = here[make]
-        above = first
-        while lines[above - 1].strip().startswith("///"):
-            above -= 1
-        says = " ".join(line.strip()[3:].strip() for line in lines[above:first])
         code = body_of(lines, first, last)
-        parts, seen = [], {make}
-        # What the picture is made of besides, by its name: a look, a part of the view, a handler
-        # with something in it.
-        waiting = [code]
-        while waiting:
-            text = waiting.pop()
-            for called in re.findall(r"(?:Self::|self\.)?\b(\w+)\b", text):
-                if called in here and called not in seen and is_called(called, text):
-                    seen.add(called)
-                    part = dedent(lines[here[called][0]:here[called][1] + 1])
-                    parts.append(part)
-                    waiting.append(part)
-            for struct, blocks in structs.items():
-                if struct not in seen and re.search(rf"\b{struct}\b", text):
-                    seen.add(struct)
-                    part = "\n\n".join("\n".join(lines[begins:ends + 1]) for begins, ends in blocks)
-                    parts.append(part)
-                    waiting.append(part)
+        parts = made_of(code, lines, here, structs, {make})
         constants = [line for line in lines if (word := re.match(r"const (\w+)", line)) and
                      re.search(rf"\b{word[1]}\b", code)]
         used = sorted(set(re.findall(r"self\.(\w+)", "\n".join([code, *parts]))) & held.keys())
@@ -197,12 +189,51 @@ def read_chapter(name):
             "name": shows[1] if shows else make,
             "title": title,
             "shown_state": state_word(shows[1] if shows else make),
-            "says": says,
+            "says": said_above(lines, first),
             "code": "\n\n".join(["\n".join([*constants, "", code]).strip("\n") if constants else code, *parts]),
             "fields": [held[own] for own in used],
             "source": f"{path.relative_to(ROOT).as_posix()}:{first + 1}-{last + 1}",
         })
     return all
+
+
+def said_above(lines, first):
+    """The words of the comment above a line."""
+    above = first
+    while re.match(r"\s*(///|#\[)", lines[above - 1]):
+        above -= 1
+    words = [line.strip()[3:].strip() for line in lines[above:first] if line.strip().startswith("///")]
+    return " ".join(words)
+
+
+def own_functions(lines, addon):
+    """The functions of an add-on's file that no struct beside the add-on has, and those structs."""
+    structs = types(lines, addon)
+    of_structs = {line for blocks in structs.values() for first, last in blocks for line in range(first, last)}
+    return {name: at for name, at in functions(lines).items() if at[0] not in of_structs}, structs
+
+
+def made_of(code, lines, here, structs, seen):
+    """What of the same file some code is made of besides, in the order it is met: a look, a part of
+    the view, a handler with something in it, a component."""
+    parts, waiting = [], [code]
+
+    def meet(part):
+        parts.append(part)
+        waiting.append(part)
+
+    while waiting:
+        text = waiting.pop(0)
+        for name in re.findall(r"(?:Self::|self\.)?\b(\w+)\b", text):
+            if name in seen:
+                continue
+            if name in here and is_called(name, text):
+                seen.add(name)
+                meet(dedent(lines[here[name][0]:here[name][1] + 1]))
+            elif name in structs:
+                seen.add(name)
+                meet("\n\n".join("\n".join(lines[first:last + 1]) for first, last in structs[name]))
+    return parts
 
 
 def state_word(name):
@@ -440,8 +471,183 @@ def moving(id, films, out):
     return all or None
 
 
-def read_screen(path, out):
-    raise SystemExit(f"{path}: no screens yet")
+# The window: its areas and places
+
+# What a method in an area takes, by what the area is about.
+ABOUT = {"Nothing": "", "Game": "&str", "Clip": "&Clip", "Clips": "&[Clip]", "Wall": "&OnWall"}
+BESIDE = {"Above": "above", "Below": "below", "InLine": "in line", None: None}
+# The room around a place in its picture, and the least its picture shows, in points.
+AROUND_PLACE = 36
+LEAST_PLACE = (420, 180)
+
+
+def read_places():
+    """The places as `src/place.rs` has them: the line of `setup` and what it names."""
+    path = GALLERY / "src" / "place.rs"
+    source = path.read_text(encoding="utf-8")
+    lines = source.splitlines()
+    here, structs = own_functions(lines, "Places")
+    held = fields("place.rs", "Places")
+    all = []
+    for call, title in re.findall(r'place\("(\w+)", "([^"]+)"', source):
+        added = re.search(rf"^ *app\.{call}\b.*?;$", source, re.S | re.M)
+        line = dedent(added[0].splitlines())
+        parts = made_of(line, lines, here, structs, {"setup"})
+        used = sorted(set(re.findall(r"self\.(\w+)", "\n".join(parts))) & held.keys())
+        all.append({
+            "id": f"place-{call.replace('_', '-')}",
+            "name": call,
+            "title": title,
+            "says": next(filter(None, said_of(line, lines, here, structs)), title),
+            "code": "\n\n".join([line, *parts]),
+            "fields": [held[own] for own in used],
+            "source": f"{path.relative_to(ROOT).as_posix()}:{source.count(chr(10), 0, added.start()) + 1}",
+        })
+    return all
+
+
+def said_of(line, lines, here, structs):
+    """The words above the first function or struct a line names that has some."""
+    for name in re.findall(r"\b(\w+)\b", line):
+        if name in structs:
+            first, last = structs[name][0]
+            yield said_above(lines, next(at for at in range(first, last) if "struct " in lines[at]))
+        elif name in here:
+            yield said_above(lines, here[name][0])
+
+
+def place_signature(call, source):
+    """`app.card(card: fn(&self, &Clip) -> ..)`, from the method of `Setup`; `None` where it has none."""
+    declared = re.search(rf"    pub fn {call}(<[^(]*>)?\(\s*&mut self,?", source)
+    if not declared:
+        return None
+    if call == "settings":
+        return "app.settings::<Prefs>()"
+    inputs = [" ".join(own.split()) for own in inputs_of(source[declared.end():])]
+    return f"app.{call}({', '.join(as_written(own) for own in inputs if own)})"
+
+
+def inputs_of(source):
+    """What stands before the end of the round brackets, cut at the commas between the inputs."""
+    depth, begin = 0, 0
+    for at, sign in enumerate(source.replace("->", "  ")):
+        if sign in "([<{":
+            depth += 1
+        elif sign == "," and depth == 0:
+            yield source[begin:at]
+            begin = at + 1
+        elif sign in ")]>}":
+            if depth == 0:
+                yield source[begin:at]
+                return
+            depth -= 1
+
+
+# What a type of `Setup` stands for.
+TYPES = {"V": "View", "impl IntoView": "View", "C": "CardFace", "Option<K>": "Option<String>"}
+
+
+def as_written(own):
+    """An input as an author thinks of it: the method they hand over, not the trait it has to be."""
+    name, kind = own.split(": ", 1)
+    kind = kind.removesuffix(" + 'static").replace("&'static ", "&")
+    if handed := re.match(r"impl Fn\(&T(?:, )?(.*)\) -> (.*)", kind):
+        about = ", ".join(filter(None, ["&self", handed[1]]))
+        gives = TYPES.get(handed[2], handed[2])
+        return f"{name}: fn({about}) -> {gives}"
+    if fills := re.match(r"impl Fills<T, (.*?), M", kind):
+        about = "&self" if fills[1] == "()" else f"&self, &{fills[1]}"
+        return f"{name}: fn({about}) -> View, or a component"
+    return f"{name}: a handler" if kind.startswith("impl Action<") else own
+
+
+def released_places(released):
+    return git("show", f"{released}:{SETUP}")
+
+
+class Screen:
+    """A screen of the app as the test drew it."""
+
+    def __init__(self, path):
+        self.told = json.loads(path.read_text(encoding="utf-8"))
+        self.id = self.told["id"]
+        self.images = {theme: Image.open(path.with_name(f"{self.id}-{theme}.png")).convert("RGB")
+                       for theme in ("dark", "light")}
+
+    def described(self, places, out):
+        """A screen of the map: the areas of the app on it, and the places of add-ons."""
+        says = {own["name"]: own["says"] for own in places}
+        stood = [{"call": f"app.{own['call']}(..)", "specimen": f"place-{own['call'].replace('_', '-')}",
+                  "says": says[own["call"]], **placed(own["rect"])} for own in self.told["places"]]
+        return {**self.written("screen", out), "places": stood}
+
+    def of_example(self, out):
+        """A picture of an example add-on: what of it is where, and the line of code that puts it there."""
+        parts = [{"call": own["call"], "says": own["title"], **placed(own["rect"])}
+                 for own in self.told["places"]]
+        return {"example": self.told["of"], **self.written("example", out), "parts": parts}
+
+    def written(self, group, out):
+        size = {"width": round(self.told["width"]), "height": round(self.told["height"])}
+        pictures = []
+        for theme, image in self.images.items():
+            name = f"{group}-{self.id}-{theme}.webp"
+            image.save(out / name, "WEBP", quality=84, method=4)
+            pictures.append({"file": name, "theme": theme, **size, "scale": SCALE})
+        constants = area_constants()
+        areas = [{"const": constants[own["name"]], "name": own["name"], "says": own["said"],
+                  **placed(own["rect"]), "beside": BESIDE[own["beside"]],
+                  "replace": own["is_replaced"], "about": ABOUT[own["gives"]]}
+                 for own in self.told["areas"]]
+        return {"id": self.id, "title": self.told["title"], "pictures": pictures, "areas": areas}
+
+    def rect_of(self, call):
+        return next((own["rect"] for own in self.told["places"] if own["call"] == call), None)
+
+
+def placed(rect):
+    return dict(zip("xywh", (round(side, 1) for side in rect)))
+
+
+def area_constants():
+    """The constant of each area by its name: `backspin/player` is `PLAYER`."""
+    source = (ROOT / "crates/backspin/src/area.rs").read_text(encoding="utf-8")
+    pairs = re.findall(r'pub const (\w+): AreaOf<.*?AreaOf::named\("([^"]+)"\)', source, re.S)
+    return {name: constant for constant, name in pairs}
+
+
+def entry_of_place(own, screens, released, out):
+    """What the catalogue has of a place: cut out of the first screen it is on."""
+    signature = place_signature(own["name"], (ROOT / SETUP).read_text(encoding="utf-8"))
+    pictures = []
+    on = [screen for screen in screens if screen.rect_of(own["name"])]
+    if on:
+        # The screen on which it is what the eye is to find: a page on its own one.
+        screen = next((screen for screen in on if screen.id == own["name"]), on[0])
+        room = around_place(screen.rect_of(own["name"]), screen.told)
+        for theme, image in screen.images.items():
+            name = f"{own['id']}-{theme}.webp"
+            box = [round(side * SCALE) for side in room]
+            save(image.crop(box), out / name)
+            pictures.append(described(name, theme, "rest", box))
+    return {
+        "id": own["id"], "group": "place", "name": own["name"], "title": own["title"],
+        "says": own["says"], "signature": signature, "code": own["code"], "fields": own["fields"],
+        "source": own["source"], "since": "0.8" if place_signature(own["name"], released) else "next",
+        "pictures": pictures, "frames": None,
+    }
+
+
+def around_place(rect, told):
+    """The part of the window that shows a place, in whole points."""
+    room = []
+    for at, least, most in zip((0, 1), LEAST_PLACE, (told["width"], told["height"])):
+        begin, size = rect[at] - AROUND_PLACE, rect[at + 2] + 2 * AROUND_PLACE
+        begin -= max(0, least - size) / 2
+        size = max(size, least)
+        begin = max(0, min(begin, most - size))
+        room.append((round(begin), round(min(begin + size, most))))
+    return room[0][0], room[1][0], room[0][1], room[1][1]
 
 
 def write_whole(path, text):
@@ -475,7 +681,7 @@ UNSEEN = {
         "snapping following markable cursor comes_into_view focused shortcut listed_as create_hint signs "
         "suggests stops picks",
     "it is seen in a place of the window or a region alone":
-        "keyed_list shows showing when_empty alone about titled arrange",
+        "keyed_list showing when_empty alone about titled arrange",
     "it takes something away that another specimen has":
         "no_fill flat closed off",
     "it is a bound, seen where it is reached":
@@ -483,7 +689,7 @@ UNSEEN = {
     "it is a word beside one that is shown, or the value behind it":
         "split_down in_one_line draws lay start each_part struck slanted in_minutes Corners::Tile "
         "Scrolls::down Pads::each Pads::top Pads::left Pads::right Fill::Along Fill::Around "
-        "Fill::Follows Fill::Turning Fill::Picture Color::Of Color::SCRIM Shape::Line Shape::Part "
+        "Fill::Follows Fill::Turning Fill::Picture Color::Of Shape::Line Shape::Part "
         "Fill::Color Turn::Across Turn::Around Turn::Cells Turn::Drag",
     "this version draws nothing for it":
         "Shape::Blur",

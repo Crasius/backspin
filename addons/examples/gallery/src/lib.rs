@@ -7,6 +7,7 @@
 //!   a function and a line there.
 //! - The add-on has a page for each chapter. [`Alone`] has one for each specimen: `backspin preview`
 //!   shows those, and the tests hand them over for pictures.
+//! - What an add-on can add to the app's window is in [`place`], an add-on of its own.
 //!
 //! `scripts/catalog.py` makes the pictures and the code for the documentation, and names what the
 //! SDK has and nothing here shows.
@@ -19,6 +20,7 @@ mod kit;
 mod layout;
 mod look;
 mod motion;
+pub mod place;
 mod specimen;
 mod state;
 mod widget;

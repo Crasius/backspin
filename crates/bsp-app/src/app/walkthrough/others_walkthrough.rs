@@ -3,10 +3,9 @@
 //! rests has the way out beside it, and the details say who has to do with whom.
 
 use backspin_contract::link::{AddonState, ToHost};
-use bsp_model::settings::Theme;
+use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_theme::test_support::shots;
 
 use super::{Stage, World};
 use crate::app::host::fake::{self, FakeHost};
@@ -16,7 +15,7 @@ const NOTES: &str = "Match Notes";
 const LEAGUE: &str = "League of Legends";
 
 /// Every add-on of the pictures and the notes; those named are off.
-fn addons(off: &[&str]) -> Vec<AddonState> {
+pub(super) fn addons(off: &[&str]) -> Vec<AddonState> {
     let mut all = fake::addons();
     all.push(fake::notes());
     for own in &mut all {
@@ -25,7 +24,7 @@ fn addons(off: &[&str]) -> Vec<AddonState> {
     all
 }
 
-fn started(name: &str, addons: Vec<AddonState>) -> (Stage, FakeHost) {
+pub(super) fn started(name: &str, addons: Vec<AddonState>) -> (Stage, FakeHost) {
     let host = FakeHost::new(addons);
     let world = World::new(name);
     let mut parts = world.parts();
@@ -40,7 +39,7 @@ fn shows(stage: &Stage, text: &str) -> bool {
     stage.harness.query_by_label_contains(text).is_some()
 }
 
-fn click(stage: &mut Stage, role: Role, name: &str) {
+pub(super) fn click(stage: &mut Stage, role: Role, name: &str) {
     stage.harness.get_by_role_and_label(role, name).click();
     stage.settle();
 }
@@ -55,17 +54,6 @@ fn switched(host: &FakeHost) -> Vec<(String, bool)> {
     switched.collect()
 }
 
-/// Both themes of what stands there, for the maintainer's eye.
-fn shot(stage: &mut Stage, name: &str) {
-    for (theme, name) in [(Theme::Light, format!("{name}-light")), (Theme::Dark, name.to_owned())] {
-        ui_theme::theme::activate(&stage.harness.ctx, theme);
-        stage.settle();
-        if let Some(path) = shots::save(&stage.harness, &name).unwrap() {
-            assert!(path.is_file(), "{}", path.display());
-        }
-    }
-}
-
 #[test]
 fn whom_an_add_on_needs_comes_on_with_it_after_a_question() {
     let (mut stage, host) = started("others-on", addons(&["league", "notes"]));
@@ -76,7 +64,7 @@ fn whom_an_add_on_needs_comes_on_with_it_after_a_question() {
     assert!(!shows(&stage, "Know when you get a kill."));
     click(&mut stage, Role::Button, "League of Legends, What it may do");
     assert!(shows(&stage, "Know when you get a kill."));
-    shot(&mut stage, "needs-switch-on");
+    stage.audit("the question before a switch that takes another add-on along");
     assert_eq!(switched(&host), [], "nothing before the answer");
     click(&mut stage, Role::Button, "Cancel");
     assert!(!shows(&stage, "Switch on Match Notes?") && switched(&host).is_empty());
@@ -95,8 +83,10 @@ fn whom_an_add_on_needs_comes_on_with_it_after_a_question() {
 fn a_chain_comes_on_as_a_whole_and_one_nobody_can_have_is_said() {
     let (mut stage, host) = started("others-chain", addons(&["matches", "league", "notes"]));
     click(&mut stage, Role::Switch, NOTES);
-    assert!(shows(&stage, "League of Legends needs Matches or another add-on for the same."));
-    shot(&mut stage, "needs-switch-on-chain");
+    assert!(shows(
+        &stage,
+        "League of Legends needs Matches, or another add-on that does the same."
+    ));
     click(&mut stage, Role::Button, "Switch on all 3");
     let order: Vec<_> = switched(&host).into_iter().map(|(id, _)| id).collect();
     assert_eq!(order, ["matches", "league", "notes"]);
@@ -105,12 +95,15 @@ fn a_chain_comes_on_as_a_whole_and_one_nobody_can_have_is_said() {
     without.retain(|own| own.package.id != "league");
     let (mut stage, host) = started("others-missing", without);
     click(&mut stage, Role::Switch, NOTES);
-    assert!(shows(&stage, "Match Notes would rest: League of Legends is not installed."));
-    let yes = stage.harness.get_by_role_and_label(Role::Button, "Switch on");
-    assert!(yes.accesskit_node().is_disabled(), "nobody can");
-    shot(&mut stage, "needs-missing");
-    click(&mut stage, Role::Button, "Cancel");
-    assert_eq!(switched(&host), []);
+    assert!(shows(&stage, "Match Notes needs League of Legends"));
+    assert!(shows(&stage, "League of Legends is not installed."));
+    assert!(!shows(&stage, "Cancel"), "there is nothing to ask");
+    stage.audit("what an add-on lacks");
+    // The one button has the focus.
+    stage.harness.key_press(Key::Enter);
+    stage.settle();
+    assert!(!shows(&stage, "Match Notes needs League of Legends"));
+    assert_eq!(switched(&host), [], "it stays off");
 }
 
 #[test]
@@ -118,7 +111,7 @@ fn who_rests_without_an_add_on_is_said_before_it_goes() {
     let (mut stage, host) = started("others-off", addons(&[]));
     click(&mut stage, Role::Switch, LEAGUE);
     assert!(shows(&stage, "Match Notes needs it and rests until it is on again."));
-    shot(&mut stage, "needed-switch-off");
+    stage.audit("the question before an add-on goes that another one needs");
     click(&mut stage, Role::Button, "Switch off");
     assert_eq!(switched(&host), [("league".to_owned(), false)]);
 
@@ -126,7 +119,7 @@ fn who_rests_without_an_add_on_is_said_before_it_goes() {
     assert!(shows(&stage, "Rests: League of Legends is off"));
     let own = stage.harness.get_by_role_and_label(Role::Switch, NOTES);
     assert!(!own.accesskit_node().is_disabled());
-    shot(&mut stage, "needs-rests");
+    stage.audit("an add-on that rests");
     click(&mut stage, Role::Button, "Switch on League of Legends");
     assert_eq!(switched(&host), [("league".to_owned(), true)], "its line said what is asked");
     assert!(!shows(&stage, "Rests: "));
@@ -143,7 +136,7 @@ fn the_details_say_who_has_to_do_with_whom() {
     click(&mut stage, Role::Switch, NOTES);
     assert!(shows(&stage, "Needs, League of Legends, to show your notes beside each match."));
     assert!(shows(&stage, "Goes well with, Discord, to send a note with its clip."));
-    shot(&mut stage, "goes-with");
+    stage.audit("whom an add-on goes well with");
     assert_eq!(switched(&host), [("notes".to_owned(), true)]);
     click(&mut stage, Role::Button, "Switch on Discord");
     assert_eq!(switched(&host), [("discord".to_owned(), true)]);

@@ -370,7 +370,7 @@ pub fn settings_page(
         Some(Condition::Cannot(why)) => {
             let mended = addon.and_then(|own| own.rests.as_ref()?.lack.mended_by());
             let asked = Asked::Switch(added.addon.clone(), true);
-            say_with(ui, below, why, mended.map(|_| (t!("others.switch_on"), asked)))
+            say_with(ui, below, why, mended.map(|_| (t!("others.switch_it_on"), asked)))
         }
         _ if !shows => {
             say(ui, below, t!("addons.page_starting"));

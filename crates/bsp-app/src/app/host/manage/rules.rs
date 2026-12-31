@@ -117,8 +117,8 @@ fn permission(permission: &Permission) -> String {
     }
 }
 
-/// An add-on's own reason, "to notice kills", as a sentence.
-fn sentence(reason: &str) -> String {
+/// The words of an add-on's own reason, "to notice kills", as a sentence.
+pub(super) fn sentence(reason: &str) -> String {
     let mut letters = reason.trim().chars();
     let mut said: String =
         letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();

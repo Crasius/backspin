@@ -3,9 +3,9 @@
 //!
 //! - **On.** Who needs others that are off asks first: whom it needs and what for, and under that,
 //!   folded up, what each of those may do. A yes switches all of them on, whom it needs first. When
-//!   one of them cannot be had, the question says so and has no yes.
+//!   nobody can have one of them, there is nothing to ask: it says so, and the switch stays off.
 //! - **Off.** While others that work need it, the question says who rests then.
-//! - **Else** a switch is a switch, and so is "Switch on" at a row that rests for one other alone:
+//! - **Else** a switch is a switch, and so is "Switch it on" at a row that rests for one other alone:
 //!   its line says already what the question would.
 //! - **Goes well with.** That line stands in the details, and they open by themselves when the user
 //!   switches the add-on on and the other one is not there: once for each while the app runs.
@@ -21,7 +21,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::layout::dialog;
 use ui_widgets::layout::panel::{self, card};
 
-use super::rules::Told;
+use super::rules::{Told, sentence};
 use super::{details, list};
 use crate::app::App;
 
@@ -36,10 +36,11 @@ pub struct Switches {
 struct Asking {
     title: String,
     lines: Vec<String>,
-    /// What a yes switches, in this order; nothing when it cannot be done.
+    /// What a yes switches, in this order.
     ids: Vec<String>,
     is_on: bool,
-    yes: String,
+    /// What the yes is called; none where nothing can be done, and all there is to do is to close it.
+    yes: Option<String>,
     /// Those that come on along with it.
     along: Vec<AddonState>,
     /// Whose rights are open.
@@ -107,7 +108,7 @@ fn names(addons: &[AddonState]) -> impl Fn(&str) -> Option<String> {
     move |id| names.get(id).cloned()
 }
 
-/// The question before the add-on `id` comes on, when that takes others.
+/// The question before the add-on `id` comes on, when that takes others, or whom nobody can have.
 fn asks_on(addons: &[AddonState], id: &str) -> Option<Asking> {
     let own = addons.iter().find(|own| own.package.id == id)?;
     let (along, lacks) = needs::along(&stands(addons), id);
@@ -115,23 +116,36 @@ fn asks_on(addons: &[AddonState], id: &str) -> Option<Asking> {
         return None;
     }
     let (name, called) = (&own.package.name, names(addons));
-    let mut lines: Vec<_> = along.iter().map(|rests| reason(id, rests, &called)).collect();
+    if let Some(rests) = lacks {
+        return Some(cannot(own, &rests, &called));
+    }
+    let lines = along.iter().map(|rests| reason(id, rests, &called)).collect();
     // Whom it needs comes first, and before that whom that one needs.
     let others = along.iter().rev().filter_map(|rests| rests.lack.mended_by());
-    let mut ids: Vec<_> = others.chain([id]).map(str::to_owned).collect();
-    let mut yes = match ids.len() {
+    let ids: Vec<_> = others.chain([id]).map(str::to_owned).collect();
+    let yes = match ids.len() {
         2 => t!("others.both").to_owned(),
         count => t!("others.all", count),
     };
-    if let Some(rests) = lacks {
-        lines.push(t!("others.would_rest", name, lack = needs::lack(id, &rests, &called)));
-        ids.clear();
-        t!("others.switch_on").clone_into(&mut yes);
-    }
     let is_along = |own: &&AddonState| ids.contains(&own.package.id) && own.package.id != id;
     let along = addons.iter().filter(is_along).cloned().collect();
-    let title = t!("others.on", name);
+    let (title, yes) = (t!("others.on", name), Some(yes));
     Some(Asking { title, lines, ids, is_on: true, yes, along, open: None, is_new: true })
+}
+
+/// What stands there when no switch brings `own` on: it stays off.
+fn cannot(own: &AddonState, rests: &Rests, called: impl Fn(&str) -> Option<String>) -> Asking {
+    let (id, name) = (own.package.id.as_str(), own.package.name.as_str());
+    let title = match rests.lack.other() {
+        Some(other) => {
+            let other = called(&other.addon).unwrap_or_else(|| other.name().to_owned());
+            t!("others.lacks", name, other)
+        }
+        None => t!("others.cannot", name),
+    };
+    let lines = vec![sentence(&needs::lack(id, rests, called))];
+    let (ids, along) = (Vec::new(), Vec::new());
+    Asking { title, lines, ids, is_on: true, yes: None, along, open: None, is_new: true }
 }
 
 /// Whom one of them needs and what for.
@@ -160,7 +174,7 @@ fn asks_off(addons: &[AddonState], id: &str) -> Option<Asking> {
         lines: vec![t!("others.rest_until", count, names)],
         ids: vec![id.to_owned()],
         is_on: false,
-        yes: t!("others.switch_off").to_owned(),
+        yes: Some(t!("others.switch_off").to_owned()),
         along: Vec::new(),
         open: None,
         is_new: true,
@@ -175,12 +189,12 @@ fn stopped_by(addons: &[AddonState], id: &str) -> Option<(usize, String)> {
     (!names.is_empty()).then(|| (names.len(), names.join(", ")))
 }
 
-/// "Switch on" at a row that rests, where that is all it lacks; whether it was clicked.
+/// "Switch it on" at a row that rests, where that is all it lacks; whether it was clicked.
 pub(super) fn mends(ui: &mut Ui, rests: &Rests) -> bool {
     if rests.lack.mended_by().is_none() {
         return false;
     }
-    let button = Button::secondary(t!("others.switch_on"));
+    let button = Button::secondary(t!("others.switch_it_on"));
     match rests.lack.other() {
         Some(other) => {
             let name = t!("others.switch_on_named", name = other.name());
@@ -229,7 +243,6 @@ pub(super) fn told(own: &AddonState, all: &[&AddonState]) -> Vec<Told> {
 /// Draws the question while one stands, and carries out a yes.
 pub fn show(app: &mut App, ctx: &Context) {
     let Some(mut asking) = app.host.switches.asking.take() else { return };
-    let is_possible = !asking.ids.is_empty();
     let width = if asking.along.is_empty() { dialog::WIDTH } else { dialog::WIDE };
     let modal = dialog::show(ctx, Id::unique("switch add-on question"), width, |ui| {
         dialog::title(ui, &asking.title);
@@ -238,11 +251,17 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         rights(ui, &asking.along, &mut asking.open);
         dialog::foot(ui, |ui| {
-            let yes = |ui: &mut Ui| Button::primary(&asking.yes).show(ui);
-            let yes = ui.add_enabled_ui(is_possible, yes).inner;
+            let Some(yes) = &asking.yes else {
+                let close = Button::primary(t!("close")).show(ui);
+                if asking.is_new {
+                    close.request_focus();
+                }
+                return (false, close.clicked());
+            };
+            let yes = Button::primary(yes).show(ui);
             let no = Button::secondary(t!("ask.cancel")).show(ui);
             if asking.is_new {
-                if is_possible { yes.request_focus() } else { no.request_focus() }
+                yes.request_focus();
             }
             (yes.clicked(), no.clicked())
         })

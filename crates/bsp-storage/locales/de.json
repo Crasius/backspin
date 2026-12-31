@@ -123,7 +123,7 @@
   },
   "stream": {
     "no_copy": "Dieser Clip hat keine geprüfte Kopie {at}.",
-    "no_answer": "{place} antwortet nicht: {error}.",
+    "no_answer": "{place} ist gerade nicht erreichbar: {error}.",
     "not_opened": "Der Clip ließ sich nicht öffnen: {error}."
   },
   "work": {
@@ -188,7 +188,7 @@
       "stays_no_delete": "der Schlüssel dieses Cloud-Speichers darf nicht löschen",
       "stays_refused": "der Cloud-Speicher hat sie nicht gelöscht ({error})",
       "video_left": "Das Video ist nicht mehr auf diesem PC; der Clip wird aus dem Cloud-Speicher abgespielt.",
-      "no_answer": "Der Cloud-Speicher antwortet nicht: {error}.",
+      "no_answer": "Der Cloud-Speicher ist gerade nicht erreichbar: {error}.",
       "no_journal": "Der Ordner für das Upload-Protokoll ließ sich nicht anlegen: {error}.",
       "no_keys": "Die Schlüssel von {name} fehlen. Gib sie in den Einstellungen ein.",
       "not_returned": "Windows hat die Schlüssel von {name} nicht herausgegeben: {error}.",

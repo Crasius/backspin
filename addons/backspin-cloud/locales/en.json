@@ -31,7 +31,7 @@
     "plan": "Plan",
     "no_plan": "Signed in. No plan yet.",
     "open_page": "Open account page",
-    "no_answer": "Backspin Cloud did not answer: {trouble}. Backspin tries again by itself.",
+    "no_answer": "Backspin Cloud is not available right now: {trouble}. Backspin tries again by itself.",
     "sign_out_ask": "Sign out?",
     "sign_out": "Sign out",
     "stay": "Stay signed in",
@@ -119,13 +119,14 @@
   },
   "waits": {
     "signed_out": "Sign in to Backspin Cloud to upload.",
-    "no_answer": "Backspin Cloud does not answer. Backspin tries again by itself.",
+    "no_answer": "Backspin Cloud is not available right now. Backspin tries again by itself.",
     "unread": "Backspin Cloud has not answered yet.",
     "no_plan": "Choose a plan to upload.",
     "away": "Sign in to Backspin Cloud in the settings to use this clip."
   },
   "badge": {
     "signed_out": "Waits: sign in",
+    "no_answer": "Waits: not available",
     "unread": "Waits: no answer yet",
     "no_plan": "Waits: no plan"
   },

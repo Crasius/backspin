@@ -23,7 +23,7 @@
     "unknown": "Este almacenamiento ya no existe."
   },
   "net": {
-    "not_found": "No se encontró {host}",
+    "not_found": "Esta PC no encuentra la dirección de {host}",
     "silent": "{host} no responde",
     "no_trust": "{host} no tiene un certificado de confianza",
     "late": "{host} no respondió a tiempo",
@@ -40,6 +40,7 @@
     "unfinished": "El servicio no completó el inicio de sesión. Empieza de nuevo.",
     "not_kept": "El Administrador de credenciales de Windows no aceptó el inicio de sesión.",
     "silent": "El servicio no responde",
+    "not_found": "Esta PC no encuentra la dirección del servicio",
     "busy": "El servicio no puede iniciar tu sesión ahora",
     "not_accepted": "No se aceptó el inicio de sesión. Empieza de nuevo.",
     "cancelled": "Se canceló el inicio de sesión.",

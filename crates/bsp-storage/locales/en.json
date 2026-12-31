@@ -123,7 +123,7 @@
   },
   "stream": {
     "no_copy": "This clip has no checked copy {at}.",
-    "no_answer": "{place} did not answer: {error}.",
+    "no_answer": "{place} cannot be reached right now: {error}.",
     "not_opened": "The clip could not be opened: {error}."
   },
   "work": {
@@ -188,7 +188,7 @@
       "stays_no_delete": "the key of this cloud storage may not delete",
       "stays_refused": "the cloud storage did not delete it ({error})",
       "video_left": "The video left this PC; the clip plays from the cloud storage.",
-      "no_answer": "The cloud storage did not answer: {error}.",
+      "no_answer": "The cloud storage cannot be reached right now: {error}.",
       "no_journal": "The upload's journal folder could not be made: {error}.",
       "no_keys": "The keys of {name} are missing. Enter them in the settings.",
       "not_returned": "Windows did not return the keys of {name}: {error}.",

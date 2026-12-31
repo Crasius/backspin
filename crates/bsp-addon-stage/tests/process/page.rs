@@ -235,7 +235,7 @@ struct Words {
     buttons: Vec<String>,
 }
 
-const TROUBLE: &str = "Backspin Cloud did not answer: ";
+const TROUBLE: &str = "Backspin Cloud is not available right now: ";
 /// The notes the page can have on how a sign-in ended, by their beginnings, in the languages of
 /// these tests.
 const NOTES: [&str; 6] = [

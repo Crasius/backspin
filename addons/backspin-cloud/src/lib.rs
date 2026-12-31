@@ -106,8 +106,11 @@ impl Cloud {
         }
         let Some(seen) = known.of_user() else {
             let has_trouble = self.state.read(|state| !state.trouble.is_empty());
-            let sentence = if has_trouble { t!("waits.no_answer") } else { t!("waits.unread") };
-            return Some((sentence, t!("badge.unread")));
+            return Some(if has_trouble {
+                (t!("waits.no_answer"), t!("badge.no_answer"))
+            } else {
+                (t!("waits.unread"), t!("badge.unread"))
+            });
         };
         let has_plan = seen.account.running().is_some();
         (!has_plan).then(|| (t!("waits.no_plan"), t!("badge.no_plan")))

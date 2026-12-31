@@ -564,9 +564,10 @@ fn once(
 fn broken(error: &ureq::Error, host: &str, changes: bool) -> Fault {
     let never_left = |text: String| fault(FaultKind::Unreachable, text);
     match error {
-        ureq::Error::HostNotFound => never_left(t!("net.not_found", host)),
-        ureq::Error::ConnectionFailed
-        | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => {
+        ureq::Error::HostNotFound | ureq::Error::Timeout(Timeout::Resolve) => {
+            never_left(t!("net.not_found", host))
+        }
+        ureq::Error::ConnectionFailed | ureq::Error::Timeout(Timeout::Connect) => {
             never_left(t!("net.silent", host))
         }
         ureq::Error::Rustls(_) | ureq::Error::Tls(_) => never_left(t!("net.no_trust", host)),
@@ -648,6 +649,19 @@ mod tests {
         ] {
             let Err(fault) = Address::read(url) else { panic!("{url}") };
             assert!(!fault.text.contains("secret"), "{}", fault.text);
+        }
+    }
+
+    /// Regression: a name this PC could not look up read as a server that does not answer, and a request
+    /// that changes something as one that may have arrived.
+    #[test]
+    fn a_name_without_an_address_is_not_the_servers_fault_and_nothing_was_sent() {
+        for changes in [false, true] {
+            for error in [ureq::Error::HostNotFound, ureq::Error::Timeout(Timeout::Resolve)] {
+                let fault = broken(&error, "cloud.example", changes);
+                assert_eq!(fault.kind, FaultKind::Unreachable, "{error}");
+                assert_eq!(fault.text, "This PC does not find the address of cloud.example");
+            }
         }
     }
 

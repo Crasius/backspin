@@ -31,7 +31,7 @@
     "plan": "Plan",
     "no_plan": "Sesión iniciada. Aún sin plan.",
     "open_page": "Abrir página de la cuenta",
-    "no_answer": "Backspin Cloud no respondió: {trouble}. Backspin lo intenta de nuevo por sí solo.",
+    "no_answer": "Backspin Cloud no está disponible en este momento: {trouble}. Backspin lo intenta de nuevo por sí solo.",
     "sign_out_ask": "¿Cerrar sesión?",
     "sign_out": "Cerrar sesión",
     "stay": "Mantener la sesión",
@@ -119,13 +119,14 @@
   },
   "waits": {
     "signed_out": "Inicia sesión en Backspin Cloud para subir.",
-    "no_answer": "Backspin Cloud no responde. Backspin lo intenta de nuevo por sí solo.",
+    "no_answer": "Backspin Cloud no está disponible en este momento. Backspin lo intenta de nuevo por sí solo.",
     "unread": "Backspin Cloud aún no ha respondido.",
     "no_plan": "Elige un plan para subir.",
     "away": "Inicia sesión en Backspin Cloud en los ajustes para usar este clip."
   },
   "badge": {
     "signed_out": "En espera: inicia sesión",
+    "no_answer": "En espera: no disponible",
     "unread": "En espera: sin respuesta aún",
     "no_plan": "En espera: sin plan"
   },

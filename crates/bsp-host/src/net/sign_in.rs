@@ -497,8 +497,11 @@ fn sorted(error: &Failed) -> Asked {
         {
             Asked::Ended
         }
-        RequestTokenError::Request(_lost) => {
-            Asked::Failed(fault(FaultKind::Unreachable, t!("sign_in.silent")))
+        RequestTokenError::Request(lost) => {
+            let error = lost.get_ref().and_then(|own| own.downcast_ref::<ureq::Error>());
+            let has_no_address = matches!(error, Some(ureq::Error::HostNotFound));
+            let why = if has_no_address { t!("sign_in.not_found") } else { t!("sign_in.silent") };
+            Asked::Failed(fault(FaultKind::Unreachable, why))
         }
         _ => Asked::Failed(fault(FaultKind::Busy, t!("sign_in.busy"))),
     }

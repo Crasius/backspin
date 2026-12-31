@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use bsp_cloud::http::connection::{Dial, Trust};
-use bsp_cloud::http::{ANSWER, CONNECT, Ipv4First, KEPT_FOR, Lines, PER_IO, RESOLVE};
+use bsp_cloud::http::{ANSWER, CONNECT, KEPT_FOR, Lines, Names, PER_IO, RESOLVE};
 use bsp_cloud::limit::Limits;
 use ureq::http::{HeaderMap, Method, Request, Response};
 use ureq::middleware::MiddlewareNext;
@@ -111,7 +111,7 @@ pub fn agent(https_only: bool) -> Agent {
         .max_idle_age(KEPT_FOR)
         .middleware(counts)
         .build();
-    Agent::with_parts(config, Dial::new(Trust::Windows, &Limits::default()), <Ipv4First>::default())
+    Agent::with_parts(config, Dial::new(Trust::Windows, &Limits::default()), Names::default())
 }
 
 fn counts(

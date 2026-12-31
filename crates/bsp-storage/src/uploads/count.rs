@@ -4,24 +4,30 @@
 //! One connection to a bucket carried 20 to 121 Mbit/s \[measured\], and a line may give 50 Mbit/s or
 //! 2.5 Gbit/s, so no number is right for all. Too few leave a fast line empty. Too many make each part
 //! take minutes on a slow one: no clip ends for long, and a stop costs what was sent of them all. So
-//! there are as many as the line carries parts in [`SPAN`], which is what a stop costs at most. For a clip
-//! that comes back a stop costs less, and few on a slow line leave some of it to a clip that plays.
+//! there are to be as many as the line carries parts in [`SPAN`]. That is what to aim at and no bound: on
+//! a line of 40 Mbit/s eight parts take 27 s, and of connections that are too many each goes only once its
+//! part is there. For a clip that comes back a stop costs less, and few on a slow line leave some of it to a
+//! clip that plays.
 //!
-//! - A move begins with [`FIRST`]. A clip by itself is often there before the first look ends (400 MB in 1.4 s
-//!   \[measured over a line of 2.5 Gbit/s made on one PC, no real storage\]), so it begins
-//!   with [`CONNECTIONS`](bsp_cloud::transfer::CONNECTIONS), and the ones after it with as many as the line has carried at least
-//!   ([`Count::went`]): a slow line never gets more than it needs, not for its first seconds either.
-//! - It gets **half as many more** at once while the line carries that many. Nobody asks whether they made it
+//! - **A move** begins with [`FIRST`], and **a clip** with what the place has learned ([`Learned`]):
+//!   [`CONNECTIONS`] until then, and never more than [`FIRST`]. A clip by itself is often there before the
+//!   first look ends (400 MB in 1.4 s \[measured over a line of 2.5 Gbit/s made on one PC, no real
+//!   storage\]), so its speed is what it teaches.
+//! - Only a clip that is there whole teaches the next one, and only when all of it came over the line. What
+//!   those that are under way get beyond that is for them alone.
+//! - They get **half as many more** at once while the line carries that many. Nobody asks whether they made it
 //!   faster: on a line that is full they cost nothing but connections.
 //! - **A quarter fewer** at once while the line does not carry as many. When it gets slower by as
 //!   much, the connections are the slow ones and not the line: they come back, and for [`RESTS`] it stays
 //!   so.
 //!
 //! A look at a count begins [`SETTLES`] after the change, once the new connections are up to speed, and
-//! takes [`LOOKS`]. When not every connection was wanted then, it says nothing about the line and begins
-//! anew. So does one after a rest.
+//! takes [`LOOKS`]. When not every connection was wanted then, it says nothing about the line: a quarter
+//! that was on trial comes back, and the look begins anew. So does one after a rest.
 
-use bsp_cloud::transfer::Lanes;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bsp_cloud::transfer::{CONNECTIONS, Lanes};
 use bsp_model::time::{TimeSpan, Timestamp};
 
 /// Where it begins (module doc): it fills the fastest line over connections of the middle kind.
@@ -36,9 +42,41 @@ const SETTLES: TimeSpan = TimeSpan::from_millis(1000);
 const LOOKS: TimeSpan = TimeSpan::from_millis(1000);
 const RESTS: TimeSpan = TimeSpan::from_secs(60);
 
+/// With how many connections the next clip of a place begins (module doc).
+#[derive(Debug)]
+pub(crate) struct Learned(AtomicUsize);
+
+impl Default for Learned {
+    fn default() -> Self {
+        Self(AtomicUsize::new(CONNECTIONS))
+    }
+}
+
+impl Learned {
+    pub(crate) fn count(&self) -> Count {
+        let first = self.0.load(Ordering::Relaxed);
+        Count { first, now: first, ..Count::default() }
+    }
+
+    /// A clip that began with `count` is there: its `bytes` came over the line in `took`, in parts of `part`,
+    /// so that carries as much at least. One that is small, or goes beside others, says little by that. So
+    /// there are fewer only when a look at the line said so, and not when another clip learned meanwhile.
+    pub(crate) fn went(&self, count: &Count, (bytes, took): (u64, TimeSpan), part: u64) {
+        let carried = carries(a_second(bytes, took), part).clamp(CONNECTIONS, FIRST);
+        if count.now >= count.first {
+            self.0.fetch_max(carried, Ordering::Relaxed);
+            return;
+        }
+        let (relaxed, fewer) = (Ordering::Relaxed, carried.max(count.now));
+        self.0.compare_exchange(count.first, fewer, relaxed, relaxed).ok();
+    }
+}
+
 /// The count of the clips that share their lanes (module doc).
 #[derive(Debug)]
 pub(crate) struct Count {
+    /// What the clips began with.
+    first: usize,
     now: usize,
     /// The count and the bytes a second before fewer were tried.
     before: Option<(usize, u64)>,
@@ -49,28 +87,13 @@ pub(crate) struct Count {
 
 impl Default for Count {
     fn default() -> Self {
-        Self { now: FIRST, before: None, begins: None, began: None }
+        Self { first: FIRST, now: FIRST, before: None, begins: None, began: None }
     }
 }
 
 impl Count {
-    /// Begins with `now`: with `CONNECTIONS` as long as nothing is known of the line.
-    pub(crate) fn of_clips(now: usize) -> Self {
-        Self { now, ..Self::default() }
-    }
-
     pub(crate) const fn now(&self) -> usize {
         self.now
-    }
-
-    /// A clip of `bytes` went in `took`, so the line carries that much at least: the next one gets as many
-    /// connections as that makes, up to [`FIRST`]. Never fewer: a clip that is small, or goes beside others,
-    /// says little. Fewer come from a look at the line alone.
-    pub(crate) fn went(&mut self, bytes: u64, took: TimeSpan, part: u64) {
-        let carries = carries(a_second(bytes, took), part).min(FIRST);
-        if carries > self.now {
-            *self = Self::of_clips(carries);
-        }
     }
 
     /// Gives `lanes` as many as the line carries: the clips on them have carried `bytes` by `now` in parts of
@@ -95,6 +118,9 @@ impl Count {
         let (since, first) = *self.began.get_or_insert((now, bytes));
         if !is_wanted || bytes < first {
             (self.begins, self.began) = (None, None);
+            if let Some((before, _)) = self.before.take() {
+                self.now = before;
+            }
             return;
         }
         if now.since(since) < LOOKS {
@@ -146,7 +172,6 @@ pub(crate) fn mean_part(sizes: impl Iterator<Item = u64>, part: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use bsp_cloud::transfer::CONNECTIONS;
     use bsp_cloud::wait::StopSignal;
 
     use super::*;
@@ -199,24 +224,77 @@ mod tests {
         assert_eq!(counts, [48, 36, 48, 36, 48]);
     }
 
+    /// `bytes` in so many milliseconds.
+    fn sent(bytes: u64, millis: i64) -> (u64, TimeSpan) {
+        (bytes, TimeSpan::from_millis(millis))
+    }
+
     /// One clip after the other, each there before a look at the line ends: 400 MB in 1.86 s, and in 13 s.
     #[test]
     fn a_clip_begins_with_as_many_as_the_line_carried_before() {
         let went = |millis| {
-            let mut count = Count::of_clips(CONNECTIONS);
-            count.went(400_000_000, TimeSpan::from_millis(millis), PART);
-            count.now()
+            let learned = Learned::default();
+            learned.went(&learned.count(), sent(400_000_000, millis), PART);
+            learned.count().now()
         };
         assert_eq!([1_860, 6_000, 13_000, 80_000].map(went), [48, 39, 18, 16]);
         // A small one after a large one says nothing against it, nor one that took no time.
-        let mut count = Count::of_clips(CONNECTIONS);
-        for (bytes, millis) in [(400_000_000, 6_000), (3_000_000, 200), (0, 0)] {
-            count.went(bytes, TimeSpan::from_millis(millis), PART);
+        let learned = Learned::default();
+        for clip in [sent(400_000_000, 6_000), sent(3_000_000, 200), sent(0, 0)] {
+            learned.went(&learned.count(), clip, PART);
         }
-        assert_eq!(count.now(), 39);
+        assert_eq!(learned.count().now(), 39);
         // Fewer after a look at a line that got slower.
+        let mut count = learned.count();
         runs(&mut count, (50, 50), 60);
         assert_eq!(count.now(), LEAST);
+        learned.went(&count, sent(375_000_000, 60_000), PART);
+        assert_eq!(learned.count().now(), CONNECTIONS);
+    }
+
+    /// Regression: the next clip began with what a long one had been given in the end, 96 connections. A
+    /// clip that has fewer parts than that never wants them all, so no look at the line made them fewer when
+    /// the user set a limit.
+    #[test]
+    fn what_a_clip_under_way_gets_is_its_own() {
+        let learned = Learned::default();
+        let mut count = learned.count();
+        runs(&mut count, (2500, 30), 30);
+        assert_eq!(count.now(), MOST);
+        learned.went(&count, sent(9_000_000_000, 30_000), PART);
+        assert_eq!(learned.count().now(), FIRST);
+    }
+
+    /// Regression: of two clips that came back at once the slow one ended last, and what the fast one had
+    /// shown was gone.
+    #[test]
+    fn of_two_clips_at_once_the_last_one_takes_nothing_back() {
+        let learned = Learned::default();
+        let (fast, mut slow) = (learned.count(), learned.count());
+        learned.went(&fast, sent(400_000_000, 1_860), PART);
+        learned.went(&slow, sent(8_000_000, 2_000), PART);
+        assert_eq!(learned.count().now(), FIRST);
+        runs(&mut slow, (50, 50), 60);
+        learned.went(&slow, sent(8_000_000, 60_000), PART);
+        assert_eq!(learned.count().now(), FIRST);
+    }
+
+    /// Regression: a quarter fewer were on trial when nobody wanted them for a moment. Then the user set a
+    /// limit, the trial got the blame for the slower line, and for a minute there were as many as before.
+    #[test]
+    fn a_trial_that_was_interrupted_does_not_count() {
+        let (mut count, mut second, mut bytes) = (Count::default(), 0, 0);
+        let mut goes = |seconds, mib: u64, is_wanted| {
+            for _ in 0..seconds {
+                let now = Timestamp::from_hns(1) + TimeSpan::from_secs(second);
+                count.note(now, bytes, (PART, is_wanted));
+                (second, bytes) = (second + 1, bytes + (mib << 20));
+            }
+            count.now()
+        };
+        assert_eq!(goes(4, 50, true), 36, "on trial");
+        assert_eq!(goes(1, 0, false), FIRST);
+        assert_eq!(goes(20, 5, true), LEAST);
     }
 
     /// Clips that have too little to do at the moment say nothing about the line.

@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::settings::CloudPlayback;
@@ -252,7 +251,7 @@ fn a_clip_after_a_fast_one_comes_over_more_connections() {
     let video = vec![7; 8 << 20];
     let RemoteStat { size, etag, .. } = away.bucket().put_object(OBJECT, &video).stat;
     let copy = CloudCopy { size, etag, ..away.copy.clone() };
-    let next = || away.site.brings.load(Ordering::Relaxed);
+    let next = || away.site.brings.count().now();
     assert_eq!(next(), 16);
     let (dest, stop) = (away.entry.video_path.with_file_name("fast.mp4"), StopSignal::new());
     let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };

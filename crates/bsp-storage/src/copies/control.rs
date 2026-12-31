@@ -227,7 +227,7 @@ impl<D: Desk> Control<D> {
     /// found. One that did not fit in the place's space says so and holds no upload.
     fn measured(&mut self, job: u64, result: Result<LineMeasurement, MeasureError>) {
         let now = self.moves.clock.now();
-        self.moves.row.ended(job, now);
+        self.moves.row.ended(job, now, false);
         let Some(mut limits) = self.desk.network().map(|network| network.limits.clone()) else {
             return;
         };

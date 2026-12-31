@@ -362,13 +362,16 @@ struct Writing<'a, 'b, 'p> {
     /// The end of what was asked for.
     until: u64,
     cut: Arc<Cut>,
+    /// What comes now was on this PC already.
+    is_here: bool,
     failed: Option<io::Error>,
 }
 
 impl<'a, 'b, 'p> Writing<'a, 'b, 'p> {
     fn new(worker: &'a Worker<'b, 'p>, pages: &'a mut Pages, piece: ByteRange) -> Self {
         let (at, until, cut) = (piece.start, piece.start, Arc::default());
-        Self { worker, pages, piece, crc: Crc64Nvme::new(), at, held: 0, until, cut, failed: None }
+        let (crc, is_here) = (Crc64Nvme::new(), false);
+        Self { worker, pages, piece, crc, at, held: 0, until, cut, is_here, failed: None }
     }
 
     /// Fetches what is left of the run, which another connection may shorten meanwhile. What is `held` is
@@ -401,7 +404,9 @@ impl<'a, 'b, 'p> Writing<'a, 'b, 'p> {
         while let Some(mut rest) = self.worker.rest() {
             self.until = rest.start + rest.len;
             if let Some(held) = held {
+                self.is_here = true;
                 let given = held.give(rest, self);
+                self.is_here = false;
                 if self.failed.is_some() {
                     return Err(TargetError::stopped(text!("call.read")));
                 }
@@ -466,7 +471,7 @@ impl Sink for Writing<'_, '_, '_> {
     fn came(&mut self, count: usize) -> io::Result<()> {
         let bytes = u64::try_from(count).unwrap_or(0);
         // Another connection brings the piece, from its start on.
-        if !self.worker.came(bytes) {
+        if !self.worker.came(bytes, self.is_here) {
             return Err(stopped_error());
         }
         let there = self.pages.first(self.held + count);

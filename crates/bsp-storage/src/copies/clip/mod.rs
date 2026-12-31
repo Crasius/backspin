@@ -15,14 +15,13 @@ pub(super) mod stream;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::source::Cache;
 use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{
-    Bringing, CONNECTIONS, Downloaded, PART_SIZE, Transfer, TransferError, forget_download,
+    Bringing, Downloaded, PART_SIZE, Transfer, TransferError, forget_download,
 };
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::Kept;
@@ -35,7 +34,7 @@ use bsp_store::library::catalogue::Catalogue;
 use super::front::Facts;
 use super::{Files, Kind, Place};
 use crate::library;
-use crate::uploads::count::Count;
+use crate::uploads::count::Learned;
 
 /// What the clip's threads share (module doc).
 pub struct Site {
@@ -48,8 +47,8 @@ pub struct Site {
     pub(crate) facts: Arc<Facts>,
     files: Files,
     cache: OnceLock<Arc<Cache>>,
-    /// The connections the next video comes back over (`crate::uploads::count`).
-    brings: AtomicUsize,
+    /// Over how many connections the next video comes back.
+    brings: Learned,
 }
 
 impl Site {
@@ -60,7 +59,7 @@ impl Site {
         facts: Arc<Facts>,
     ) -> Self {
         let files = Files::new(&paths, &place.addon());
-        let (cache, brings) = (OnceLock::new(), AtomicUsize::new(CONNECTIONS));
+        let (cache, brings) = (OnceLock::new(), Learned::default());
         Self { paths, library, clock, timing, place, facts, files, cache, brings }
     }
 
@@ -94,22 +93,22 @@ impl Site {
     ) -> Result<Downloaded, TransferError> {
         let (pace, progress) = (Pace::new(self.clock.as_ref(), stop), Progress::new());
         let is_folder = self.place.words().kind() == Kind::Folder;
-        let count = RefCell::new(Count::of_clips(self.brings.load(Ordering::Relaxed)));
+        let count = RefCell::new(self.brings.count());
         let lanes = Arc::new(self.facts.lanes(count.borrow().now()));
         let transfer = Transfer::new(line, &pace, &progress).sharing(Arc::clone(&lanes), false);
         let began = self.clock.now();
         let came = transfer.download(bringing, &|done, size| {
             if !is_folder {
-                count.borrow_mut().follow(&lanes, self.clock.now(), (done, PART_SIZE));
+                let sent = (progress.sent(), PART_SIZE);
+                count.borrow_mut().follow(&lanes, self.clock.now(), sent);
             }
             told(done, size);
         })?;
-        let mut count = count.into_inner();
         // What this PC had of it did not come over the line.
         if !is_folder && bringing.held.is_none() {
-            count.went(progress.sent(), self.clock.now().since(began), PART_SIZE);
+            let sent = (progress.sent(), self.clock.now().since(began));
+            self.brings.went(&count.borrow(), sent, PART_SIZE);
         }
-        self.brings.store(count.now(), Ordering::Relaxed);
         Ok(came)
     }
 

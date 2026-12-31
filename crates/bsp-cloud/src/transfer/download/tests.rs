@@ -7,14 +7,15 @@ use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::thread::ThreadId;
 
 use bsp_media::ByteSource as _;
+use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock as _, TimeSpan};
 use bsp_model::units::Bitrate;
 
 use super::super::test_support::{Bench, bytes};
 use super::super::{ClipUpload, Lanes, PART_SIZE, TRIES, TransferError, file_stamp};
 use super::*;
-use crate::source::Cache;
 use crate::source::test_target::{env, open};
+use crate::source::{Cache, StreamSetup};
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
     ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
@@ -626,6 +627,31 @@ fn a_file_that_does_not_hold_what_came_is_not_put_in_place() {
     let failed = bench.with(&watched, |own| own.download(bringing, &|_, _| {}));
     assert!(matches!(failed, Err(TransferError::File { .. })), "{failed:?}");
     assert_eq!(beside(&dest), [""; 0], "no file stays");
+}
+
+/// Regression: what this PC had of a clip from playing it counted as if the line had carried it, so a slow line
+/// was given more connections.
+#[test]
+fn what_is_here_already_does_not_count_as_brought_over_the_line() {
+    let bench = Bench::new("held-here");
+    let fake = Arc::new(FakeTarget::new());
+    let copy = bench.upload_to(&*fake, &bench.file(VIDEO, 3500));
+    let (cache, target) =
+        (Cache::open(bench.path("cache"), ByteSize::from_gib(1)), Arc::clone(&fake));
+    let mut plays = env(None);
+    plays.setup = StreamSetup::default();
+    let target: Arc<dyn Target> = target;
+    let (played, stream) = open(&target, &cache, (7, &copy), Bitrate::from_mbps(50), &plays);
+    assert!(played.read_at(0, &mut [0; 3500]).unwrap() > 0);
+    drop((played, stream));
+
+    let held = HeldParts::of(&cache, ClipId::from_u128(7), &copy);
+    let sent = bench.progress.sent();
+    let bringing =
+        Bringing { copy: &copy, dest: &bench.path(BACK), map: None, held: held.as_ref() };
+    let came = bench.with(&*fake, |own| own.download(bringing, &|_, _| {}));
+    assert!(held.is_some() && came.unwrap().proven);
+    assert_eq!((bench.progress.bytes().0, bench.progress.sent() - sent), (3500, 0));
 }
 
 /// What came of one object is never used for another, and is not kept for ever.

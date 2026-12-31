@@ -2,8 +2,8 @@
 //! side).
 //!
 //! One [`Lanes`] is shared by every upload of a process. A call on the target that belongs to
-//! an upload holds a [`Lane`] while it runs, so at most [`Lanes::cap`] such calls are open at
-//! any moment, whatever the number of clips in flight and of parts each of them has left. A
+//! an upload holds a [`Lane`] while it runs, so none begins while [`Lanes::cap`] of them are open,
+//! whatever the number of clips in flight and of parts each of them has left. A
 //! part's bytes are read from the disk as they go out, so the lanes bound the memory too: lanes times
 //! the buffers of a connection.
 //!
@@ -16,7 +16,8 @@
 //! - One file alone may take every lane: its parts in flight are bounded by the lanes, not by
 //!   a number of their own.
 //! - Whoever sees how fast the line is may change the number ([`Lanes::set_cap`]), as the uploads to a bucket
-//!   and a move of many clips do.
+//!   and a move of many clips do. Fewer end no call that is open: each goes on to the end of its part, and
+//!   its lane is not given again.
 //!
 //! # First
 //! A taker that says `first` (an upload the user started by hand) gets the next free lane

@@ -29,8 +29,8 @@
 //! [`CLIPS_AT_ONCE`] is our own: a clip below the part size is one request, so eight of them
 //! at once are eight connections, which carry 8 x 121 Mbit/s at the rate one connection had
 //! in a measurement against a real bucket; larger clips fill the lanes with their parts whatever their
-//! number. How many lanes there are follows the line (`super::count`), but on a network share: from
-//! sixteen on, until a clip went faster than those need.
+//! number. How many lanes there are follows the line (`super::count`), but on a network share, which keeps
+//! sixteen: a row that was empty begins with what the clips before it showed the line to carry.
 //!
 //! # Stopping
 //! [`Row::stop`] tells the jobs it names to stop, hangs up their connections and wakes whoever waits
@@ -46,13 +46,13 @@ use std::thread::JoinHandle;
 use bsp_cloud::measure::Steps;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::Target;
-use bsp_cloud::transfer::{CONNECTIONS, HELD, Lanes, PART_SIZE, Transfer};
+use bsp_cloud::transfer::{HELD, Lanes, PART_SIZE, Transfer};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use super::count::{Count, mean_part};
+use super::count::{Count, Learned, mean_part};
 
 /// Clips in flight at once, and asked clips in flight at once (module doc, Side by side).
 pub const CLIPS_AT_ONCE: usize = 8;
@@ -204,7 +204,9 @@ pub struct Row {
     places: Places,
     jobs: Vec<Running>,
     lanes: Arc<Lanes>,
+    /// For the jobs until the row is empty; then the next ones begin with what is learned.
     count: Count,
+    learned: Learned,
     /// The id of the next job.
     next: u64,
     /// Bytes handed to the target by the jobs that ended.
@@ -212,10 +214,11 @@ pub struct Row {
 }
 
 impl Row {
-    /// A row whose clips go on `lanes`, [`CONNECTIONS`] at first.
+    /// A row whose clips go on `lanes`, sixteen at first (module doc, Side by side).
     pub fn new(places: Places, lanes: Lanes) -> Self {
-        let (lanes, count) = (Arc::new(lanes), Count::of_clips(CONNECTIONS));
-        Self { places, jobs: Vec::new(), lanes, count, next: 0, sent_before: 0 }
+        let (lanes, learned) = (Arc::new(lanes), Learned::default());
+        let count = learned.count();
+        Self { places, jobs: Vec::new(), lanes, count, learned, next: 0, sent_before: 0 }
     }
 
     /// Has as many lanes from now on as the line carries (module doc, Side by side); told each round.
@@ -327,15 +330,20 @@ impl Row {
         HELD.wake();
     }
 
-    /// The outcome of `job` came: its thread is over. `None` for a job the row does not have.
-    pub fn ended(&mut self, job: u64, now: Timestamp) -> Option<Ended> {
+    /// The outcome of `job` came, and whether a clip `is_there` now: its thread is over. `None` for a job the
+    /// row does not have.
+    pub fn ended(&mut self, job: u64, now: Timestamp, is_there: bool) -> Option<Ended> {
         let at = self.jobs.iter().position(|running| running.seat.job == job)?;
         let running = self.jobs.remove(at);
         let sent = running.progress().sent();
         self.sent_before += sent;
         let took = now.since(running.since);
-        if running.clip().is_some() {
-            self.count.went(sent, took, PART_SIZE);
+        if is_there && self.places == Places::Several {
+            self.learned.went(&self.count, (sent, took), PART_SIZE);
+        }
+        if self.jobs.is_empty() {
+            self.count = self.learned.count();
+            self.lanes.set_cap(self.count.now());
         }
         if running.thread.join().is_err() {
             tracing::error!("The thread of an upload panicked.");
@@ -404,27 +412,38 @@ mod tests {
         assert!(!one.has_place(false) && !one.has_place(true));
     }
 
-    /// A clip that went fast gets the next one more lanes. Lanes that are all taken while the line carries next
-    /// to nothing get fewer; those of a place that takes one job at a time stay.
+    /// A clip that went fast gets the next one more lanes. Regression: so did one that was stopped, by what it
+    /// had put into the buffers of its connections. Those of a place that takes one job at a time stay.
     #[test]
-    fn the_lanes_of_a_row_follow_the_line() {
+    fn a_row_begins_with_what_a_clip_showed_that_is_there() {
         let target: Arc<dyn Target> = target();
-        for (places, before, after) in [(Places::Several, 48, 36), (Places::One, 16, 16)] {
+        for (places, is_there, next) in
+            [(Places::Several, true, 48), (Places::Several, false, 16), (Places::One, true, 16)]
+        {
             let mut row = Row::new(places, Lanes::default());
-            assert_eq!(row.lanes.cap(), 16);
             let job = start(&mut row, 1, false, &target);
             row.jobs[0].progress().add(400_000_000);
-            row.ended(job, NOW + TimeSpan::from_secs(2)).unwrap();
-            row.follow_the_line(NOW);
-            let seat = row.seat(Timing::Speed(1), false);
-            let taken: Vec<_> =
-                (0..before).filter_map(|_| seat.lanes.take(&*seat.stop, false)).collect();
-            assert_eq!((seat.lanes.cap(), taken.len()), (before, before));
-            for second in 0..3 {
-                row.follow_the_line(NOW + TimeSpan::from_secs(second));
-            }
-            assert_eq!(seat.lanes.cap(), after);
+            row.ended(job, NOW + TimeSpan::from_secs(2), is_there).unwrap();
+            assert_eq!(row.lanes.cap(), next, "{places:?}, there: {is_there}");
         }
+    }
+
+    /// Lanes that are all taken get more while the line carries that much. Regression: they stayed so when
+    /// the row was empty again.
+    #[test]
+    fn the_lanes_of_a_row_follow_the_line_until_it_is_empty() {
+        let target: Arc<dyn Target> = target();
+        let mut row = Row::new(Places::Several, Lanes::default());
+        let job = start(&mut row, 1, false, &target);
+        let lanes = Arc::clone(&row.lanes);
+        let taken: Vec<_> = (0..16).filter_map(|_| lanes.take(&StopSignal::new(), false)).collect();
+        for second in 0..3 {
+            row.follow_the_line(NOW + TimeSpan::from_secs(second));
+            row.jobs[0].progress().add(400_000_000);
+        }
+        assert_eq!((lanes.cap(), taken.len()), (24, 16));
+        row.ended(job, NOW + TimeSpan::from_secs(3), false).unwrap();
+        assert_eq!(lanes.cap(), 16);
     }
 
     /// A stop that tells when somebody who waits looked at it.
@@ -511,7 +530,7 @@ mod tests {
         start(&mut row, 4, true, &by_hand);
         row.stop(Which::Clip(ClipId::from_u128(1)));
         assert_eq!((shared.hang_ups(), own.hang_ups()), (0, 0), "its neighbours go on");
-        assert!(row.ended(first, NOW).is_some() && row.ended(first, NOW).is_none());
+        assert!(row.ended(first, NOW, true).is_some() && row.ended(first, NOW, true).is_none());
         row.stop(Which::Automatic);
         assert_eq!((shared.hang_ups(), own.hang_ups()), (1, 0));
         row.stop(Which::All);

@@ -3,17 +3,20 @@
 //! as `setup-<page>`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bsp_i18n::{LANGUAGES, set_language, t};
 use bsp_model::settings::Theme;
-use bsp_store::packages::groups::Group;
+use bsp_store::packages::{groups::Group, is_reserved};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use serde_json::Value;
 use ui_theme::test_support::clip_check::inspect;
+use ui_theme::test_support::painted;
 
 use super::{Loaded, Page, Runner, Setup, Work, view};
 use crate::install::{Progress, Request};
@@ -24,97 +27,57 @@ use crate::session::Existing;
 const SHARE: &str = "network-share";
 const CLOUD: &str = "s3-storage";
 
-/// The add-ons as they ship, in their own words.
-const ENGLISH: [(Group, &str, &str, &str); 17] = [
-    (Group::Games, "aimlab", "Aimlabs", "Auto clips of your highscores."),
-    (Group::Games, "apex-legends", "Apex Legends", "Auto clips of your knocks and eliminations."),
-    (Group::Games, "battlefield-6", "Battlefield 6", "Auto clips of your multi-kills."),
-    (Group::Games, "cs2", "Counter-Strike 2", "Auto clips of your multi-kills and clutches."),
-    (Group::Games, "deadlock", "Deadlock", "Auto clips of your kills."),
-    (Group::Games, "dota-2", "Dota 2", "Auto clips of your multi-kills."),
-    (Group::Games, "kovaaks", "KovaaK's", "Auto clips of your highscores."),
-    (Group::Games, "league-of-legends", "League of Legends", "Auto clips of your multi-kills."),
-    (Group::Games, "overwatch", "Overwatch", "Auto clips of your eliminations."),
-    (Group::Games, "the-finals", "THE FINALS", "Auto clips of your multi-kills."),
-    (Group::Games, "valorant", "VALORANT", "Auto clips of your kills, clutches and knife kills."),
-    (Group::Overlays, "beside", "Pictures", "Lays your own pictures over a clip, such as a logo."),
-    (
-        Group::Overlays,
-        "keyboard-overlay",
-        "Key overlay",
-        "Shows the keys you pressed over the clip.",
-    ),
-    (Group::Overlays, "mouse-overlay", "Mouse trail", "Draws how your mouse moved over the clip."),
-    (
-        Group::Storages,
-        "network-share",
-        "Network share (NAS)",
-        "Keeps copies of your clips on a network share or NAS.",
-    ),
-    (
-        Group::Storages,
-        "s3-storage",
-        "Private Cloud",
-        "Uploads older clips to your own S3 storage and plays them from there.",
-    ),
-    (
-        Group::Library,
-        "organise",
-        "Collections and tags",
-        "Sorts your clips into collections and puts tags on them.",
-    ),
+/// Our add-ons by their groups, the ones of the setup without Backspin Cloud first.
+const OURS: [(Group, &str); 18] = [
+    (Group::Games, "aimlab"),
+    (Group::Games, "apex-legends"),
+    (Group::Games, "battlefield-6"),
+    (Group::Games, "cs2"),
+    (Group::Games, "deadlock"),
+    (Group::Games, "dota-2"),
+    (Group::Games, "kovaaks"),
+    (Group::Games, "league-of-legends"),
+    (Group::Games, "overwatch"),
+    (Group::Games, "the-finals"),
+    (Group::Games, "valorant"),
+    (Group::Overlays, "beside"),
+    (Group::Overlays, "keyboard-overlay"),
+    (Group::Overlays, "mouse-overlay"),
+    (Group::Storages, SHARE),
+    (Group::Storages, CLOUD),
+    (Group::Library, "organise"),
+    (Group::Storages, "backspin-cloud"),
 ];
 
-/// The same in German.
-const GERMAN: [(Group, &str, &str, &str); 17] = [
-    (Group::Games, "aimlab", "Aimlabs", "Auto-Clips deiner Highscores."),
-    (Group::Games, "apex-legends", "Apex Legends", "Auto-Clips deiner Knocks und Eliminierungen."),
-    (Group::Games, "battlefield-6", "Battlefield 6", "Auto-Clips deiner Multi-Kills."),
-    (Group::Games, "cs2", "Counter-Strike 2", "Auto-Clips deiner Multi-Kills und Clutches."),
-    (Group::Games, "deadlock", "Deadlock", "Auto-Clips deiner Kills."),
-    (Group::Games, "dota-2", "Dota 2", "Auto-Clips deiner Multi-Kills."),
-    (Group::Games, "kovaaks", "KovaaK's", "Auto-Clips deiner Highscores."),
-    (Group::Games, "league-of-legends", "League of Legends", "Auto-Clips deiner Multi-Kills."),
-    (Group::Games, "overwatch", "Overwatch", "Auto-Clips deiner Eliminierungen."),
-    (Group::Games, "the-finals", "THE FINALS", "Auto-Clips deiner Multi-Kills."),
-    (Group::Games, "valorant", "VALORANT", "Auto-Clips deiner Kills, Clutches und Messer-Kills."),
-    (
-        Group::Overlays,
-        "beside",
-        "Bilder",
-        "Legt deine eigenen Bilder über einen Clip, etwa ein Logo.",
-    ),
-    (
-        Group::Overlays,
-        "keyboard-overlay",
-        "Tasten-Overlay",
-        "Zeigt über dem Clip die Tasten, die du gedrückt hast.",
-    ),
-    (
-        Group::Overlays,
-        "mouse-overlay",
-        "Mausspur",
-        "Zeichnet über dem Clip, wie sich deine Maus bewegt hat.",
-    ),
-    (
-        Group::Storages,
-        "network-share",
-        "Netzwerkfreigabe (NAS)",
-        "Bewahrt Kopien deiner Clips auf einer Netzwerkfreigabe oder einem NAS auf.",
-    ),
-    (
-        Group::Storages,
-        "s3-storage",
-        "Private Cloud",
-        "Lädt ältere Clips in deinen eigenen S3-Speicher hoch und spielt sie von dort ab.",
-    ),
-    (
-        Group::Library,
-        "organise",
-        "Sammlungen und Tags",
-        "Ordnet deine Clips in Sammlungen und gibt ihnen Tags.",
-    ),
-];
+/// Where they lie in this repository.
+fn addons() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons")
+}
+
+/// The add-on with its name and its line as they ship, in the language in use.
+fn package((group, id): (Group, &str)) -> (String, AddonPackage) {
+    let read = |file: &str| -> Option<Value> {
+        serde_json::from_slice(&fs::read(addons().join(id).join(file)).ok()?).ok()
+    };
+    let language = bsp_i18n::language().tag;
+    let (name, line) = if let Some(words) = read(&format!("locales/{language}.json")) {
+        (words["addon"]["name"].clone(), words["addon"]["description"].clone())
+    } else {
+        let own = read("addon.json").expect("one without code is a package as it lies there");
+        let line = own["translations"][language]["description"].clone();
+        (own["name"].clone(), if line.is_null() { own["description"].clone() } else { line })
+    };
+    let text = |own: Value| own.as_str().expect("each says its name and what it is for").to_owned();
+    let package = AddonPackage {
+        id: id.to_owned(),
+        name: text(name),
+        line: text(line),
+        group,
+        version: "0.1.0".to_owned(),
+        bytes: 1,
+    };
+    (id.to_owned(), package)
+}
 
 /// What the fake was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +92,8 @@ struct Fake {
     existing: Option<Existing>,
     /// The clips that are only at the network share.
     only_there: u32,
+    /// The setup is the one with Backspin Cloud.
+    has_our_cloud: bool,
     asked: Mutex<Vec<Asked>>,
 }
 
@@ -138,23 +103,10 @@ impl Fake {
     }
 }
 
-fn package((group, id, name, line): (Group, &str, &str, &str)) -> (String, AddonPackage) {
-    let package = AddonPackage {
-        id: id.to_owned(),
-        name: name.to_owned(),
-        line: line.to_owned(),
-        group,
-        version: "0.1.0".to_owned(),
-        bytes: 1,
-    };
-    (id.to_owned(), package)
-}
-
 impl Runner for Fake {
     fn load(&self) -> io::Result<Loaded> {
-        let is_german = bsp_i18n::language().tag == "de";
-        let words = if is_german { GERMAN } else { ENGLISH };
-        let addons: BTreeMap<_, _> = words.into_iter().map(package).collect();
+        let count = if self.has_our_cloud { OURS.len() } else { OURS.len() - 1 };
+        let addons: BTreeMap<_, _> = OURS.into_iter().take(count).map(package).collect();
         let contents = Contents { base: vec!["Backspin.exe".into()], base_bytes: 1, addons };
         let default_dir = PathBuf::from(r"C:\Users\you\AppData\Local\Programs\Backspin");
         Ok(Loaded { contents, existing: self.existing.clone(), default_dir })
@@ -224,10 +176,10 @@ fn ids(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(|id| (*id).to_owned()).collect()
 }
 
-/// All that the fake's setup carries, but the ones in `without`.
+/// All that the setup without Backspin Cloud carries, but the ones in `without`.
 fn all_but(without: &[&str]) -> BTreeSet<String> {
-    let all = ENGLISH.iter().map(|(_, id, ..)| (*id).to_owned());
-    all.filter(|id| !without.contains(&id.as_str())).collect()
+    let all = OURS[..OURS.len() - 1].iter().map(|(_, id)| *id);
+    all.filter(|id| !without.contains(id)).map(str::to_owned).collect()
 }
 
 /// The add-ons that are switched off.
@@ -363,6 +315,29 @@ fn a_start_from_apps_and_features_opens_on_the_uninstall_question_and_cancel_clo
     assert!(fake.asked.lock().unwrap().is_empty());
 }
 
+/// The words are the add-ons' own, and the app has more room for them.
+#[test]
+fn every_add_on_of_ours_has_its_name_and_its_line_whole_in_every_language() {
+    let names = fs::read_dir(addons()).unwrap().map(|own| own.unwrap().file_name());
+    let names = names.map(|name| name.into_string().unwrap()).filter(|name| is_reserved(name));
+    assert_eq!(names.collect::<BTreeSet<_>>(), ids(&OURS.map(|(_, id)| id)), "none is left out");
+    let mut cut = Vec::new();
+    for language in &LANGUAGES {
+        set_language(language);
+        let fake = Arc::new(Fake { has_our_cloud: true, ..Fake::default() });
+        let mut harness = harness(&fake, false);
+        harness.run();
+        let texts = painted::frame(&mut harness).texts;
+        for own in harness.state().rows.iter().map(|row| &row.package) {
+            let is_painted = |words: &String| texts.iter().any(|text| text.text == *words);
+            assert!(is_painted(&own.name) && is_painted(&own.line), "{}", own.id);
+        }
+        cut.extend(texts.into_iter().filter(|text| text.is_elided).map(|text| text.text));
+    }
+    set_language(&LANGUAGES[0]);
+    assert_eq!(cut, [""; 0]);
+}
+
 /// In German every page fits its words into the window, whose size is fixed.
 #[test]
 fn every_page_holds_its_german_words() {
@@ -413,7 +388,7 @@ fn the_pages_in_both_looks() {
     let [english, german, ..] = &LANGUAGES;
     for language in [english, german] {
         set_language(language);
-        let mut first = harness(&Arc::new(Fake { only_there: 12, ..Fake::default() }), false);
+        let mut first = harness(&Arc::new(Fake::default()), false);
         first.run();
         shoot(&mut first, "first-run");
         click(&mut first, Role::Switch, "KovaaK's");
@@ -422,21 +397,26 @@ fn the_pages_in_both_looks() {
         first.get_by_role_and_label(Role::Switch, Group::Library.title()).scroll_to_me();
         first.run();
         shoot(&mut first, "the-rest");
-        let share = first.state().rows.iter().find(|row| row.package.id == SHARE).unwrap();
-        let share = share.package.name.clone();
-        click(&mut first, Role::Switch, &share);
-        shoot(&mut first, "storage-goes");
 
         // As 0.7.3 leaves it: the share was never picked, the pictures are new, nothing is written down.
         let (offered, addons) = (None, all_but(&[SHARE, "beside"]));
         let dir = PathBuf::from(r"C:\Users\you\AppData\Local\Programs\Backspin");
         let version = Some("0.7.3".to_owned());
-        let mut update = harness(&Fake::with(Existing { dir, version, addons, offered }), false);
+        let found = Existing { dir, version, addons, offered };
+        let mut update = harness(&Fake::with(found.clone()), false);
         update.run();
         shoot(&mut update, "update");
         update.get_by_role_and_label(Role::Switch, Group::Library.title()).scroll_to_me();
         update.run();
         shoot(&mut update, "update-the-rest");
+
+        // The same where the share was in use, and the user has it go.
+        let found = Existing { addons: all_but(&["beside"]), ..found };
+        let fake = Fake { existing: Some(found), only_there: 12, ..Fake::default() };
+        let mut goes = harness(&Arc::new(fake), false);
+        goes.run();
+        click(&mut goes, Role::Switch, &package((Group::Storages, SHARE)).1.name);
+        shoot(&mut goes, "storage-goes");
     }
     set_language(english);
 }

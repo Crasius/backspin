@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Network share (NAS)",
-    "description": "Keeps copies of your clips on a network share or NAS."
+    "description": "Keeps copies of your clips on your NAS."
   },
   "page": {
     "title": "Network (NAS)"

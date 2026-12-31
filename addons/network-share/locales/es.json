@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Carpeta de red (NAS)",
-    "description": "Guarda copias de tus clips en una carpeta de red o un NAS."
+    "description": "Guarda copias de tus clips en tu NAS."
   },
   "page": {
     "title": "Red (NAS)"

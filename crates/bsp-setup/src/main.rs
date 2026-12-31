@@ -52,7 +52,8 @@ fn main() -> ExitCode {
         .map_or(system, |paths| language::of_the_user(&paths.settings_file(), system));
     bsp_i18n::set_language(language);
     let runner = Arc::new(Live { exe, places, host: System::default(), args: args.clone() });
-    report(bsp_setup::ui::run(runner, args.is_uninstall).map(|()| String::new()))
+    let shown = bsp_setup::ui::run(runner, args.is_uninstall, !args.is_background);
+    report(shown.map(|()| String::new()))
 }
 
 /// Writes the outcome's line to stderr (seen only when a caller captures it) and gives its code.

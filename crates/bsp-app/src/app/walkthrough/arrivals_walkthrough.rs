@@ -103,6 +103,7 @@ fn an_add_on_from_a_file_asks_first_and_says_when_it_is_there() {
         "Install Match Notes 1.2.0?",
         "By Mara Lindt. Not made or checked by Backspin.",
         "It is on once it is installed, and may then do this:",
+        "To show the ranks of a match. Connects only to these servers.",
         "stats.example",
         "To name a clip by its round.",
     ] {

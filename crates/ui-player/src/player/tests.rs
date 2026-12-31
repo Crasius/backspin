@@ -503,7 +503,7 @@ fn a_play_comes_to_its_marks_when_no_picture_does() {
     let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
     let (decode, _commands) = DecodeThread::detached();
     player.decode = Some(decode);
-    player.watch(Some(Marks { every: ms(100), at: vec![ms(1_010)], head: ms(40) }));
+    player.watch(Some(Marks { every: ms(100), at: vec![ms(1_010)], head: ms(40), over: vec![] }));
     player.set_rate(Rate::Forward2);
     deliver_play(&mut player, None, 0);
     let next = |player: &mut Core| turn(player).next.unwrap();

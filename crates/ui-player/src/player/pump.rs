@@ -27,7 +27,7 @@ use ui_shell::film::{self, Film, Place, Projected, Projector, Rang};
 
 use super::core::Core;
 use super::frames::Chosen;
-use super::turn::turn;
+use super::turn::{Word, turn};
 use super::{lock, rest};
 use crate::decode::{ClipSource, Wake};
 use crate::render::Picture;
@@ -188,11 +188,11 @@ fn run(
                 continue;
             }
         };
-        let is_news = lock(core).accepted(clip, picture.index());
-        if shown == Projected::New || is_news {
+        let word = lock(core).accepted(clip, picture.index());
+        if shown == Projected::New || word == Word::News {
             (tell.page)();
-        } else if shown == Projected::Again {
-            // The page as it is, with the picture in it.
+        } else if shown == Projected::Again || word == Word::Moves {
+            // The page as it is, with the picture in it, or with what lies over it.
             (tell.head)();
         }
         tally.submitted += 1;
@@ -516,7 +516,12 @@ mod tests {
         {
             let mut core = lock(&rig.core);
             let ms = TimeSpan::from_millis;
-            core.watch(Some(Marks { every: ms(100), at: vec![ms(60)], head: ms(40) }));
+            core.watch(Some(Marks {
+                every: ms(100),
+                at: vec![ms(60)],
+                head: ms(40),
+                over: vec![],
+            }));
             core.set_rate(Rate::Forward2);
             core.look();
         }
@@ -536,6 +541,37 @@ mod tests {
         assert_eq!(heard[1..].iter().sum::<usize>(), 2, "at 60 and at 100 ms: {heard:?}");
         let moves = rig.moves.load(Ordering::SeqCst);
         assert_eq!(moves, 2, "at 133 and at 167 ms; before that the page brought it along");
+    }
+
+    /// A layer of an add-on, which a key changes: the page has nothing to do with it.
+    #[test]
+    fn what_lies_over_the_picture_is_drawn_when_the_desktop_took_one_past_another_of_its_times() {
+        let rig = Rig::new();
+        rig.expect(&Asked::Rest(None));
+        {
+            let (mut core, ms) = (lock(&rig.core), TimeSpan::from_millis);
+            // The second picture shows at 33 ms and the fourth at 100.
+            let over = vec![ms(20), ms(80), ms(90)];
+            core.watch(Some(Marks { every: ms(9_000), at: vec![], head: ms(9_000), over }));
+            core.set_rate(Rate::Forward2);
+            core.look();
+        }
+        let mut heard = Vec::new();
+        for index in 0..6_usize {
+            rig.bring(index, Role::Play);
+            rig.ring(Rang::Bell);
+            assert_eq!(rig.moves.load(Ordering::SeqCst), 0, "it is not on the screen yet");
+            rig.show(index, Ok(if index == 0 { Projected::New } else { Projected::Next }));
+            rig.rests();
+            heard.push(rig.moves.swap(0, Ordering::SeqCst));
+            if index == 0 {
+                lock(&rig.core).look();
+                rig.wakes.store(0, Ordering::SeqCst);
+            }
+            rig.clock.advance(TimeSpan::from_hns(166_667));
+        }
+        assert_eq!(heard, [0, 1, 0, 1, 0, 0]);
+        assert_eq!(rig.wakes.load(Ordering::SeqCst), 0, "the page stands still");
     }
 
     #[test]

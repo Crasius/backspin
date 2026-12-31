@@ -46,6 +46,7 @@ pub mod panel;
 pub mod part;
 pub mod picture_file;
 pub mod pieces;
+mod roll;
 pub mod rules;
 pub mod scene;
 pub mod snap;
@@ -66,6 +67,7 @@ use std::collections::HashMap;
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::KeySet;
 use bsp_model::clip::overlay::films::Film;
+use bsp_model::time::TimeSpan;
 use egui::{Id, Vec2};
 use ui_view::Pictures;
 
@@ -75,6 +77,7 @@ use rules::Corner;
 
 pub use drawn::Source;
 pub use layers::Part;
+pub use roll::{Plays, Shapes};
 
 /// The overlay a place edits (crate doc, Whose overlay).
 pub trait Target {
@@ -199,6 +202,15 @@ impl<B> Editing<B> {
         self.drawn.get(&part).map(drawn::Drawn::shown).unwrap_or_default()
     }
 
+    /// When the drawing of the layer `part` changes while the clip plays, and when the layer comes or goes, as far
+    /// as its add-on has drawn. `None` when it needs the page drawn with every picture.
+    pub fn changes(&self, part: Part) -> Option<(&[TimeSpan], &[TimeSpan])> {
+        let Some(roll) = self.drawn.get(&part).map(drawn::Drawn::roll) else {
+            return Some((&[], &[]));
+        };
+        (!roll.needs_page).then_some((&roll.changes, &roll.turns))
+    }
+
     /// Forgets where the layers stood, for a frame that may draw none.
     pub fn begin(&mut self) {
         self.drawn.values_mut().for_each(|drawn| (drawn.rect, drawn.is_traced) = (None, false));
@@ -266,6 +278,8 @@ pub struct Ctx<'a, T: Target> {
     pub layers: &'a Layers,
     /// `None` while the clip's input is not read.
     pub source: Option<Source<'a>>,
+    /// How a layer goes on without the page (`Roll`); `None` where the page is drawn with every picture.
+    pub plays: Option<Plays>,
     /// The user's own pictures and videos ([`film`]).
     pub films: film::Shown<'a>,
     /// The pictures of add-ons a drawing may show.

@@ -12,7 +12,7 @@ use super::follower::tests::Tape;
 use super::*;
 use crate::audio::shared::Shared as Sound;
 use crate::decode::{DecodeThread, Delivered, Role};
-use crate::player::turn::{head, turn};
+use crate::player::turn::{Word, head, turn};
 use crate::player::{Marks, inbox, rest, tests};
 use crate::rate::{Rate, Speed};
 use crate::render::{Colour, Picture as Shown};
@@ -163,7 +163,7 @@ fn the_playhead_goes_along_with_a_film_only_where_that_draws_each_of_its_steps()
     for (name, (fps, pictures), start, comes_every, is_enough) in cases {
         let Rig { clock, mut core, .. } = Rig::new();
         let every = TimeSpan::from_secs(60);
-        core.watch(Some(Marks { every, at: Vec::new(), head: ms(40) }));
+        core.watch(Some(Marks { every, at: Vec::new(), head: ms(40), over: Vec::new() }));
         core.set_rate(Rate::Forward2);
         bring(&mut core, 0, Role::Play);
         core.look();
@@ -183,6 +183,40 @@ fn the_playhead_goes_along_with_a_film_only_where_that_draws_each_of_its_steps()
         }
         assert_eq!(drawn, (0..STEPS).collect::<Vec<_>>(), "{name}: every step");
         assert_eq!(asked == 0, is_enough, "{name}: the playhead asked {asked} times");
+    }
+}
+
+/// The playhead moves a step every 40 ms and the clip has a picture every 33. Where each of them changes a layer
+/// over the clip, the playhead is drawn with that, and it asks by itself for the steps nothing else brings.
+#[test]
+fn the_playhead_goes_along_with_a_layer_that_changes_with_the_pictures() {
+    let (each, frame) = (TimeSpan::from_millis(1), |own: i64| ms(own * 1_000 / 30));
+    let pictures = || (1..30).map(frame);
+    for (name, over, is_enough) in [
+        ("with each picture", pictures().collect::<Vec<_>>(), true),
+        ("with none", vec![], false),
+        ("until half a second", pictures().take(14).collect(), false),
+    ] {
+        let Rig { clock, mut core, .. } = Rig::new();
+        core.watch(Some(Marks { every: ms(60_000), at: vec![], head: ms(40), over }));
+        core.set_rate(Rate::Forward2);
+        (0..30).for_each(|index| bring(&mut core, index, Role::Play));
+        core.look();
+        let (mut drawn, mut asked) = (vec![0], 0);
+        for _ in 0..990 {
+            let turned = turn(&mut core);
+            asked += usize::from(turned.has_moved);
+            let took = turned.picture.map(|own| core.accept(own.picture.index()));
+            let is_drawn = turned.has_moved || took == Some(Word::Moves);
+            let step = head(&core).expect("it plays");
+            if is_drawn && drawn.last() != Some(&step) {
+                drawn.push(step);
+            }
+            clock.advance(TimeSpan::from_hns(each.as_hns() / 2));
+        }
+        // A picture may come up to 33 ms after a step.
+        let left_out = (0..24).filter(|step| !drawn.contains(step)).count();
+        assert_eq!((left_out, asked == 0), (0, is_enough), "{name}: {asked} times, {drawn:?}");
     }
 }
 

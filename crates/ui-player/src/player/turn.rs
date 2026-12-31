@@ -10,10 +10,14 @@
 //!   its own pictures, the playhead with it. So the playhead asks for nothing where the film's next picture
 //!   comes before its own next step ([`goes_along`]), and for itself wherever none does: with a film of few
 //!   pictures, one that is late, before its first and after its last.
+//! - **What lies over the picture** (a layer of an add-on) is drawn anew without the page too, when the
+//!   desktop took a picture that is past another of its times ([`Marks::over`], [`Word`]). The playhead goes
+//!   along with that as well.
 //! - **When to come again** ([`Turn::next`]). With the next picture; between two that lie far apart, or
 //!   when none comes, with the next mark. While nobody sees the player there are neither, only the end
 //!   of the play.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_model::time::TimeSpan;
@@ -22,6 +26,7 @@ use super::core::{Core, REST};
 use super::frames::Chosen;
 use super::{beside, inbox, rest, transport};
 use crate::clock::{repaint_after, span_to_duration};
+use crate::seek::VideoIndex;
 use crate::state::PlayerState;
 
 /// The shortest wait between two turns while playing. Our guard against a rate of nonsense.
@@ -57,6 +62,8 @@ pub struct Marks {
     pub at: Vec<TimeSpan>,
     /// What follows the playhead: whenever it passes another multiple of this.
     pub head: TimeSpan,
+    /// What lies over the picture: with the first picture from one of these on, in order.
+    pub over: Vec<TimeSpan>,
 }
 
 impl Marks {
@@ -81,6 +88,16 @@ pub(super) struct Glance {
     mark: Option<(i64, usize)>,
 }
 
+/// What the window has to do for a picture the desktop took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Word {
+    /// The page has to be drawn.
+    News,
+    /// Only what moves on it by itself.
+    Moves,
+    Nothing,
+}
+
 /// What the interface knows of the player, and what it wants to know (module doc).
 #[derive(Debug, Default)]
 pub(super) struct News {
@@ -91,15 +108,25 @@ pub(super) struct News {
     head: Option<i64>,
     /// The clip's time of the next picture of a film over it, which has the playhead drawn too.
     film: Option<TimeSpan>,
+    /// The time of the picture with which what lies over it was drawn last.
+    over: Option<TimeSpan>,
     /// It was told of something newer than `seen`.
     is_told: bool,
 }
 
 impl News {
-    /// The interface looked and saw `seen`, and drew the playhead at `head`.
-    pub(super) fn look(&mut self, seen: Glance, head: Option<i64>) {
-        (self.seen, self.is_told) = (seen, false);
+    /// The interface looked and saw `seen`, and drew the playhead at `head`, and what lies over the picture
+    /// with the one of `over`.
+    pub(super) fn look(&mut self, seen: Glance, head: Option<i64>, over: Option<TimeSpan>) {
+        (self.seen, self.is_told, self.over) = (seen, false, over);
         self.head = head.or(self.head);
+    }
+
+    /// Whether what lies over the picture is another one with the picture of `shown` than it was drawn last.
+    fn is_past(&self, shown: TimeSpan) -> bool {
+        let Some((marks, before)) = self.marks.as_ref().zip(self.over) else { return false };
+        let passed = |at| marks.over.partition_point(|mark| *mark <= at);
+        passed(before) != passed(shown)
     }
 
     /// A picture of a film is about to be drawn, with the playhead at `head`. The film's next one comes
@@ -146,11 +173,41 @@ fn marks(core: &Core) -> Option<&Marks> {
     core.news.marks.as_ref().filter(|_| core.state == PlayerState::Playing)
 }
 
-/// Whether a film's next picture has the playhead drawn before that moves a step further (module doc).
+/// The desktop took a picture: what the window has to do for it.
+pub(super) fn took(core: &mut Core) -> Word {
+    if core.news.tell(Glance::of(core)) {
+        return Word::News;
+    }
+    let (Some(shown), Some(_)) = (core.shown(), marks(core)) else { return Word::Nothing };
+    if !core.news.is_past(shown.at) {
+        return Word::Nothing;
+    }
+    core.news.over = Some(shown.at);
+    core.news.head = head(core);
+    Word::Moves
+}
+
+/// The clip's time at which a picture has what lies over it drawn, and the playhead with that: the one on its
+/// way to the desktop, else the next.
+fn next_over(core: &Core) -> Option<TimeSpan> {
+    let is_past = |at: &TimeSpan| core.news.is_past(*at);
+    let on_its_way = core.frames.chosen().filter(|own| core.frames.accepted() != Some(*own));
+    let time = |(own, video): (_, Arc<VideoIndex>)| video.time(own);
+    if on_its_way.zip(core.video()).and_then(time).as_ref().is_some_and(is_past) {
+        return Some(core.position());
+    }
+    core.frames.upcoming().filter(is_past)
+}
+
+/// Whether the playhead is drawn before it moves a step further anyway: with a film's next picture, or with a
+/// layer that changes with the clip's (module doc).
 fn goes_along(core: &Core) -> bool {
-    let Some((marks, next)) = marks(core).zip(core.news.film) else { return false };
-    let (at, latest) = (core.position(), next + LATE);
-    at < latest && steps(at, marks.head) == steps(latest, marks.head)
+    let Some(marks) = marks(core) else { return false };
+    let at = core.position();
+    core.news.film.into_iter().chain(next_over(core)).any(|next| {
+        let latest = next + LATE;
+        at < latest && steps(at, marks.head) == steps(latest, marks.head)
+    })
 }
 
 /// How many times `step` goes into `at`.

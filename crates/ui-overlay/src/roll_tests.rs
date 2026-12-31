@@ -1,0 +1,182 @@
+//! A layer that goes on without the page: the same picture as from a pass, on the two layers the app ships, and
+//! the times at which it changes.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use backspin_contract::clip::ClipId;
+use backspin_contract::drawing::{Color, Shape as Drawn};
+use backspin_contract::place::Content;
+use bsp_model::clip::InputOverlay;
+use bsp_model::units::FrameRate;
+use egui::epaint::ClippedShape;
+use egui::{RawInput, pos2};
+use ui_view::NoPictures;
+
+use super::*;
+use crate::Source;
+use crate::drawn::{self, PICTURE, Scene};
+use crate::frames::{Runs, Steps};
+use crate::layers::LayerOf;
+use crate::support::{self, Desk};
+
+const AT: Rect = Rect { min: pos2(100.0, 100.0), max: pos2(340.0, 340.0) };
+
+/// `ms` into a clip of four seconds at 60 frames a second.
+fn moment(ms: i64, runs: Runs) -> Moment {
+    let steps = Steps::of(FrameRate::fps(60));
+    Moment::new(TimeSpan::from_millis(ms), runs, steps, TimeSpan::from_millis(4_000))
+}
+
+/// One pass of a page.
+fn pass(ctx: &Context, mut page: impl FnMut(&Painter)) -> Vec<ClippedShape> {
+    let mut output = ctx.run_ui(RawInput::default(), |ui| page(ui.painter()));
+    // No renderer takes the font atlas here.
+    output.textures_delta.clear();
+    output.shapes
+}
+
+/// `layer` of `desk` over the sample at `moment`: what the page paints, and what it hands to `plays`.
+fn painted(
+    (desk, layer, ctx): (&Desk, &LayerOf, &Context),
+    drawn: &mut drawn::Drawn,
+    moment: Moment,
+    plays: Option<&Plays>,
+) -> Vec<Shape> {
+    let (input, look) = (support::sample(), layer.look(&InputOverlay::default()).clone());
+    let source = Source { clip: ClipId::SAMPLE, input: &input, moment, places: &desk.places };
+    let _box = drawn.arranged(layer, &look);
+    let scene =
+        Scene { source, layer, look: &look, board: None, plays, surface: PICTURE, scale: 1.0 };
+    let mut shapes = Vec::new();
+    // The answers to a frame's questions are there with the next frame, a megabyte of them with each.
+    for _ in 0..5 {
+        desk.places.begin_frame();
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            drawn.paint(ui, scene, (AT, Rect::EVERYTHING), &mut NoPictures);
+        });
+        output.textures_delta.clear();
+        shapes = output.shapes.into_iter().map(|own| own.shape).collect();
+    }
+    shapes
+}
+
+#[test]
+fn a_layer_that_goes_on_without_the_page_looks_as_a_pass_of_it_paints_each_picture() {
+    let desk = Desk::new();
+    let layers = desk.layers_in("en");
+    let ctx = Context::default();
+    for layer in &layers {
+        let gone_on: Rc<RefCell<Option<Shapes>>> = Rc::default();
+        let keeps = Rc::clone(&gone_on);
+        let plays: Plays = Box::new(move |_, _, shapes| *keeps.borrow_mut() = Some(shapes));
+        let (mut playing, mut paused) = (drawn::Drawn::default(), drawn::Drawn::default());
+        let by_page =
+            painted((&desk, layer, &ctx), &mut playing, moment(700, Runs::Forward), Some(&plays));
+        assert_eq!(by_page, [], "{}: the page leaves it to whoever shows the pictures", layer.name);
+        let shapes = gone_on.borrow_mut().take().expect("it goes on");
+        let mut looks: Vec<Vec<Shape>> = Vec::new();
+        // To the end of what was asked for ahead.
+        for frame in (42..150_i64).step_by(3) {
+            let at = moment(frame * 1_000 / 60, Runs::Stands);
+            let wanted = painted((&desk, layer, &ctx), &mut paused, at, None);
+            assert!(!wanted.is_empty(), "{}", layer.name);
+            assert_eq!(shapes(at.at), wanted, "{}: frame {frame}", layer.name);
+            if looks.last() != Some(&wanted) {
+                looks.push(wanted);
+            }
+        }
+        assert!(looks.len() > 3, "{}: it moves", layer.name);
+    }
+}
+
+fn dot(at: f32) -> Drawing {
+    let ink = Color::Rgba(255, 0, 0, 255);
+    Drawing::new(10.0, 10.0).circle([at, 5.0], 2.0, ink)
+}
+
+fn come(first: u64, own: &[&Drawing]) -> Come {
+    (first, Arc::new(Content::Frames(own.iter().map(|own| (*own).clone()).collect())))
+}
+
+/// How many milliseconds into the clip its frame `number` begins to show.
+fn begins(numbers: &[u64]) -> Vec<TimeSpan> {
+    numbers.iter().map(|own| moment(0, Runs::Forward).steps.begins(*own)).collect()
+}
+
+#[test]
+fn it_changes_only_where_another_drawing_begins_and_the_page_hears_where_it_comes_or_goes() {
+    let (one, two, none) = (&dot(2.0), &dot(8.0), &Drawing::new(10.0, 10.0));
+    let mut roll = Roll::default();
+    // What comes first is not always the earlier one.
+    let all = vec![come(4, &[two, two, none, none]), come(0, &[one, one, one, two])];
+    roll.take(all, &moment(0, Runs::Forward));
+    assert_eq!(roll.changes, begins(&[0, 3, 6]), "the second stretch goes on as the first ends");
+    assert_eq!(roll.turns, begins(&[6]));
+    roll.take(vec![come(0, &[none, one]), come(8, &[one, one])], &moment(0, Runs::Forward));
+    assert_eq!(
+        (roll.changes, roll.turns),
+        (begins(&[0, 1, 8]), begins(&[1])),
+        "a gap between them"
+    );
+}
+
+#[test]
+fn what_has_not_come_leaves_the_last_drawing_and_has_the_page_drawn_once() {
+    let (ctx, asked) = (Context::default(), Arc::new(AtomicUsize::new(0)));
+    let (one, two) = (&dot(2.0), &dot(8.0));
+    let mut roll = Roll::default();
+    let mut fill = |all: Vec<Come>| {
+        roll.take(all, &moment(0, Runs::Forward));
+        let last = None;
+        pass(&ctx, |painter| {
+            assert!(roll.stand(painter, (AT, moment(0, Runs::Forward)), last.clone()));
+        });
+        roll.part(&ctx)
+    };
+    let frame = |number: u64| begins(&[number])[0];
+    // egui wants more passes after its first.
+    let _first = [(); 3].map(|()| pass(&ctx, |_| {}));
+    let shapes = fill(vec![come(0, &[one, two])]);
+    let counts = Arc::clone(&asked);
+    ctx.set_request_repaint_callback(move |_| {
+        counts.fetch_add(1, Ordering::Relaxed);
+    });
+    let (first, second) = (shapes(frame(0)), shapes(frame(1)));
+    assert!(first != second && !first.is_empty());
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
+    assert_eq!([shapes(frame(2)), shapes(frame(3))], [second.clone(), second]);
+    assert_eq!(asked.load(Ordering::Relaxed), 1, "it is asked for once");
+    let shapes = fill(vec![come(2, &[one, one])]);
+    assert_eq!(shapes(frame(2)), first, "it came");
+}
+
+#[test]
+fn a_layer_with_something_only_a_page_can_paint_needs_one_for_each_picture() {
+    let word = |cut: bool| {
+        let words = Drawing::new(10.0, 10.0).text([5.0; 2], "7", 4.0, Color::INK);
+        let one = Drawn::Word {
+            center: [5.0; 2],
+            text: "7".to_owned(),
+            size: 4.0,
+            most: 9.0,
+            color: Color::INK,
+            face: backspin_contract::drawing::Face::App,
+            is_bold: false,
+            is_number: false,
+        };
+        let shapes = vec![one.clone()];
+        let part = Drawn::Cut { at: [0.0; 2], size: [5.0, 9.0], shapes };
+        (words, Drawing::new(10.0, 10.0).shape(if cut { part } else { one }))
+    };
+    let ctx = Context::default();
+    for (own, needs) in [(word(false).1, false), (word(true).1, true), (word(false).0, true)] {
+        let mut roll = Roll::default();
+        roll.take(vec![come(0, &[&dot(1.0), &own])], &moment(0, Runs::Forward));
+        assert_eq!(roll.needs_page, needs, "{own:?}");
+        pass(&ctx, |painter| {
+            assert_eq!(roll.stand(painter, (AT, moment(0, Runs::Forward)), None), !needs);
+        });
+    }
+}

@@ -250,15 +250,26 @@ fn t_and_the_switches_turn_the_layers_on_and_off_and_the_sidecar_holds_it() {
     assert!(has_pad(&rig), "the pad over Trim's picture");
 }
 
-/// Regression: every clip counted as one with a layer, so the page was drawn 144 times a second.
+/// Regression: every clip counted as one with a layer, and a clip with one had its page drawn 144 times a
+/// second.
 #[test]
-fn the_page_is_drawn_with_every_picture_only_while_a_layer_stands_over_it() {
+fn the_page_is_drawn_with_every_picture_only_while_the_user_arranges_a_layer() {
     let mut rig = open_on("overlay-watched");
     let step = |rig: &Rig| rig.shell().editor().player().watched();
-    assert_eq!(step(&rig), None);
+    assert_eq!(step(&rig).map(|marks| marks.over), Some(vec![]), "a clip that stands");
+    rig.press(Key::Space);
+    rig.settle("the drawings ahead", |shell| {
+        shell.editor().player().watched().is_some_and(|marks| !marks.over.is_empty())
+    });
+    assert!(has_pad(&rig), "it goes on without the page");
+    rig.press(Key::Space);
+    rig.harness.run_steps(2);
+    click(&mut rig, Role::Button, CUSTOMIZE);
+    assert_eq!(step(&rig), None, "its look is under the user's hands");
+    rig.press(Key::Escape);
     rig.press(Key::T);
     rig.harness.run_steps(2);
-    assert!(step(&rig).is_some(), "the layer is off");
+    assert_eq!(step(&rig).map(|marks| marks.over), Some(vec![]), "the layer is off");
     let mut plain = Rig::open("no-overlay-watched", Labels::Off);
     let mut all = OverlaySettings::default();
     all.set_for_all(InputOverlay { on: true, ..InputOverlay::default() });

@@ -664,8 +664,8 @@ fn an_old_copy_on_a_share_goes_by_itself_only_as_the_files_that_were_recorded() 
 }
 
 /// Regression: a long name of Windows has a short one too, and a record under that one named the new copy:
-/// its clip and its bytes were right, and it was deleted as the old one. A hard link stands for it here,
-/// which every volume has.
+/// its clip and its bytes were right, and it was deleted as the old one. A volume that makes no short names
+/// gets a hard link of that name.
 #[test]
 fn a_second_name_of_the_new_copy_is_not_the_old_one() {
     let dir = bsp_media::test_support::TempDir::new("deletes-second-name");
@@ -673,7 +673,9 @@ fn a_second_name_of_the_new_copy_is_not_the_old_one() {
     let now = send_to(&share, "Longfilename.mp4", b"one");
     let folder = share.root().join("clips").join("Test");
     let short = folder.join("LONGFI~1.mp4");
-    std::fs::hard_link(folder.join("Longfilename.mp4"), &short).unwrap();
+    if !short.exists() {
+        std::fs::hard_link(folder.join("Longfilename.mp4"), &short).unwrap();
+    }
     std::fs::copy(folder.join("Longfilename.json"), short.with_extension("json")).unwrap();
     let object = "clips/Test/LONGFI~1.mp4".to_owned();
     let mut now = now.clone().in_place_of(Some(CloudCopy { object, ..now }));

@@ -2,7 +2,7 @@
   "id": "apex-legends",
   "name": "Apex Legends",
   "version": "1.0.0",
-  "contract": 7,
+  "contract": 8,
   "description": "Auto clips of your knocks and eliminations.",
   "author": "Northbyte",
   "has_code": false,

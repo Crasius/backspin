@@ -2,7 +2,7 @@
   "id": "overwatch",
   "name": "Overwatch",
   "version": "1.0.0",
-  "contract": 7,
+  "contract": 8,
   "description": "Auto clips of your eliminations.",
   "author": "Northbyte",
   "has_code": false,

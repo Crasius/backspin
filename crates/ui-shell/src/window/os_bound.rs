@@ -8,6 +8,7 @@
 
 mod lost_tests;
 mod measure_tests;
+mod outside_tests;
 
 use std::sync::atomic::AtomicU8;
 use std::sync::mpsc::{Receiver, Sender, channel};

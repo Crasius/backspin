@@ -48,6 +48,7 @@ use crate::live::Again;
 use crate::platform::bell::Bell;
 use crate::platform::edge::{Edge, News};
 use crate::platform::kept::{KeepError, Kept};
+use crate::platform::second;
 
 pub use self::make::Ahead;
 pub use self::open::Problem;
@@ -100,6 +101,9 @@ pub fn run(setup: Setup<'_>) -> Result<(), Problem> {
 fn run_on(events: EventLoop<Event>, setup: Setup<'_>) -> Result<(), Problem> {
     events.set_control_flow(ControlFlow::Poll);
     let mut shell = Shell::new(setup, &events)?;
+    if let Err(why) = second::set_aside() {
+        tracing::warn!("a close from outside may miss the window: {why}");
+    }
     events.run_app(&mut shell)?;
     shell.problem.map_or(Ok(()), Err)
 }

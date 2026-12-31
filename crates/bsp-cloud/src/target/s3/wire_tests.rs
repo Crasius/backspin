@@ -282,6 +282,20 @@ fn a_piece_that_is_over_is_not_sent() {
     assert_eq!(canned.requests().len(), 1);
 }
 
+/// Regression: a `200` that names a failure in its body stopped the storage as one that is no S3 service. It
+/// is what it names, and the part goes again.
+#[test]
+fn a_part_the_target_does_not_name_is_none() {
+    let canned = serve(vec![
+        answer("200 OK", &[], "<Error><Code>InternalError</Code></Error>"),
+        answer("200 OK", &[], ""),
+    ]);
+    let target = target(&canned, false);
+    let refused = || send(&target, &session(Some("up-1"), false), 1, b"hello").unwrap_err();
+    assert_eq!(refused().problem, Problem::Busy);
+    assert_eq!(refused().problem, Problem::Unsupported, "it does not speak S3 as expected");
+}
+
 fn remote(etag: Option<&str>) -> RemoteRef {
     RemoteRef { etag: etag.map(str::to_owned), ..RemoteRef::named("clips/cs2/a.mp4".to_owned()) }
 }
@@ -337,7 +351,11 @@ fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
         answer("200 OK", &[], list),
         s3_error("404 Not Found", "NoSuchUpload"),
         answer("200 OK", &of_object, ""),
-        answer("206 Partial Content", &[("Content-Range", "bytes 100-109/3500")], "0123456789"),
+        answer(
+            "206 Partial Content",
+            &[("ETag", "\"abc-4\""), ("Content-Range", "bytes 100-109/3500")],
+            "0123456789",
+        ),
         s3_error("412 Precondition Failed", "PreconditionFailed"),
         s3_error("416 Requested Range Not Satisfiable", "InvalidRange"),
         answer("200 OK", &[], "the whole object"),

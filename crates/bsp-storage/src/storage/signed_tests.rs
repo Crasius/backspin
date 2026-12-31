@@ -26,6 +26,8 @@ struct Inside {
     reads: u32,
     /// The one file is not there any more.
     is_gone: bool,
+    /// The store answers everything with a status of 200 and the text of an error.
+    is_ill: bool,
 }
 
 /// The service and its store in one: one file, and uploads that nobody finishes.
@@ -85,12 +87,18 @@ impl SigningStore {
             stream.read_exact(&mut body).ok()?;
             let count: u32 = head[0].split(' ').nth(1)?.strip_prefix('/')?.parse().ok()?;
             let (last, status) = lock(&self.inside).ran_out;
+            let is_ill = lock(&self.inside).is_ill;
             let (status, more, body) = if count <= last {
                 (status, String::new(), &[][..])
+            } else if is_ill {
+                (200, String::new(), &b"<Error><Code>InternalError</Code></Error>"[..])
             } else if let Some(range) = of("range: bytes=") {
                 let (from, to) = range.split_once('-')?;
-                let named = format!("content-range: bytes {range}/{}\r\n", self.bytes.len());
+                let whole = self.bytes.len();
+                let named = format!("etag: \"e\"\r\ncontent-range: bytes {range}/{whole}\r\n");
                 (206, named, self.bytes.get(from.parse().ok()?..=to.parse().ok()?)?)
+            } else if head[0].starts_with("get ") {
+                (200, "etag: \"e\"\r\n".to_owned(), &self.bytes[..])
             } else {
                 (200, format!("etag: \"{}\"\r\n", Md5::of(&body)), &[][..])
             };
@@ -221,6 +229,59 @@ fn net_a_range_that_is_over_is_not_read() {
     Target::fetch(&target, &remote, range, &mut into).expect_err("it is over");
 }
 
+/// An upload of 1000 bytes.
+fn begun(target: &SignedTarget) -> Session {
+    let plan = ObjectPlan {
+        name: "clip".to_owned(),
+        is_full_name: false,
+        size: ByteSize::from_bytes(1000),
+        part_size: ByteSize::from_bytes(5_242_880),
+        checksum: false,
+        over: None,
+    };
+    target.begin(&plan, None).expect("it begins")
+}
+
+/// Regression: a store that answers 200 with the text of an error had its text read as the file, and a part it
+/// never took written down as one that is there.
+#[test]
+fn net_an_error_under_a_good_status_is_no_file_and_no_part() {
+    let bytes: Vec<u8> = (0..=255).cycle().take(1000).collect();
+    let service = SigningStore::start(bytes.clone());
+    let (target, _clock) = target_of(&service, "ill");
+    let stat = RemoteStat {
+        size: ByteSize::from_bytes(1000),
+        etag: "e".to_owned(),
+        ..RemoteStat::default()
+    };
+    let remote = RemoteRef::of(&Recorded { object: "clip".to_owned(), stat });
+    let address = target.read_address("clip", Wanted::Held).expect("the service answers");
+    let (range, session) = (ByteRange { start: 0, len: 1000 }, begun(&target));
+    for is_ill in [true, false] {
+        lock(&service.inside).is_ill = is_ill;
+        let (mut read, mut fetched) = (vec![0; 1000], Over(Cut::default(), vec![0; 1000]));
+        let (md5, mut body) = (Some(Md5::of(&bytes)), &bytes[..]);
+        let piece =
+            Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body, cut: None };
+        let calls = [
+            ("read", target.read(&remote, range, &mut read).map(drop)),
+            ("fetch", Target::fetch(&target, &remote, range, &mut fetched).map(drop)),
+            ("open", target.open(&remote, range).map(drop)),
+            ("a small file", target.fetch(&address, 1000).map(|own| assert_eq!(own, bytes))),
+            ("a part", target.send(&session, piece).map(drop)),
+        ];
+        for (name, came_to) in calls {
+            let is_so = if is_ill {
+                came_to.as_ref().is_err_and(|error| error.is(Problem::Busy))
+            } else {
+                came_to.is_ok()
+            };
+            assert!(is_so, "{name}, ill: {is_ill}: {came_to:?}");
+        }
+        assert_eq!(read == bytes, !is_ill);
+    }
+}
+
 /// A part whose address ran out goes up with a new one at the next try, whichever status the store
 /// answers: Backblaze B2 says 401, others 403.
 #[test]
@@ -229,15 +290,7 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
     let (target, _clock) = target_of(&service, "part");
     let bytes = vec![7; 1000];
     for status in [401, 403] {
-        let plan = ObjectPlan {
-            name: "clip".to_owned(),
-            is_full_name: false,
-            size: ByteSize::from_bytes(1000),
-            part_size: ByteSize::from_bytes(5_242_880),
-            checksum: false,
-            over: None,
-        };
-        let session = target.begin(&plan, None).expect("it begins");
+        let session = begun(&target);
         let send_until = |cut: Option<&Cut>| {
             let (md5, mut body) = (Some(Md5::of(&bytes)), &bytes[..]);
             let piece = Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body, cut };

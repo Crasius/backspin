@@ -498,7 +498,7 @@ impl Target for ShareTarget {
         let RemoteStat { etag, version, .. } = made.own.stat.clone();
         let object = session.object.clone();
         made.keep_in(&mut self.made());
-        Ok(RemoteRef { object, etag: Some(etag), version })
+        Ok(RemoteRef { etag: Some(etag), version, ..RemoteRef::named(object) })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {

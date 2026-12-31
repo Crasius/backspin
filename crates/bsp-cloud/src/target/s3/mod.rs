@@ -43,8 +43,8 @@
 //! # A replaced object
 //! A read sends the copy's `ETag` as `If-Match`. B2's page for `GetObject` does not name the
 //! header \[docs, absence: <https://www.backblaze.com/apidocs/s3-get-object>\], so the `ETag` of
-//! the answer is held against the copy's as well: a service that ignores the condition still
-//! cannot hand out bytes of another object unseen.
+//! the answer is held against the copy's as well (`crate::http`, An answer proves itself): a service that
+//! ignores the condition still cannot hand out bytes of another object unseen.
 //!
 //! # Limits of the services
 //! B2 takes parts of 5 MB to 5 GB, 10,000 at most \[docs:
@@ -88,7 +88,7 @@ use crate::http::Lines;
 use crate::limit::Limits;
 use crate::secret::S3Keys;
 use crate::target::word::Word;
-use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
+use crate::verify::{Md5, crc64_from_base64, crc64_to_base64};
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
@@ -259,8 +259,12 @@ impl S3Target {
             let action = self.bucket.put_object(credentials, object);
             self.call(text!("call.object"), action, &headers, payload)?
         };
-        let etag = answer.header("etag").map(str::to_owned);
-        let etag = etag.ok_or_else(|| odd(text!("call.part"), text!("odd.no_etag")))?;
+        let Some(etag) = answer.header("etag").map(str::to_owned) else {
+            // It may answer 200 and name a failure in the body.
+            const WHAT: Text = text!("call.part");
+            let error = answer::error_in(WHAT, 200, &answer.text(WHAT)?);
+            return Err(error.unwrap_or_else(|| odd(WHAT, text!("odd.no_etag"))));
+        };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
         Ok(Put { etag, crc64nvme, version: version_in(&answer) })
     }
@@ -323,7 +327,7 @@ impl S3Target {
         };
         let wanted = usize::try_from(len).unwrap_or(usize::MAX);
         let into = into.get_mut(..wanted).unwrap_or_default();
-        answer.read_range(text!("call.read"), range.start, into)
+        answer.read_range(text!("call.read"), (remote, range.start), into)
     }
 
     /// The answer to a request for `range`, which is not empty; `cut` ends the call.
@@ -341,15 +345,7 @@ impl S3Target {
             headers.push(("if-match", etag.as_str()));
         }
         let action = self.bucket.get_object(Some(self.wire.credentials()), &remote.object);
-        let answer =
-            self.call(WHAT, action, &headers, cut.map_or(Payload::None, Payload::Until))?;
-        // Module doc, A replaced object.
-        if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
-            && bare_etag(stored) != bare_etag(found)
-        {
-            return Err(replaced(WHAT));
-        }
-        Ok(answer)
+        self.call(WHAT, action, &headers, cut.map_or(Payload::None, Payload::Until))
     }
 }
 
@@ -473,7 +469,7 @@ impl Target for S3Target {
             let only = pieces.first();
             let etag = only.map(|piece| piece.etag.clone());
             let version = only.and_then(|piece| piece.version.clone());
-            return Ok(RemoteRef { object: session.object.clone(), etag, version });
+            return Ok(RemoteRef { etag, version, ..RemoteRef::named(session.object.clone()) });
         };
         let over = session.over.as_ref();
         let condition = over.map(|over| over::condition(self, WHAT, (&session.object, over)));
@@ -497,7 +493,8 @@ impl Target for S3Target {
             return Err(over::refused(WHAT)(error));
         }
         let etag = answer::field(&text, "ETag").ok_or_else(|| odd(WHAT, text!("odd.no_etag")))?;
-        Ok(RemoteRef { object: session.object.clone(), etag: Some(etag), version })
+        let object = session.object.clone();
+        Ok(RemoteRef { etag: Some(etag), version, ..RemoteRef::named(object) })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
@@ -570,7 +567,7 @@ impl Target for S3Target {
             return Ok(0);
         }
         let answer = self.range_of(remote, range, into.cut())?;
-        answer.fetch_range(text!("call.read"), range, into)
+        answer.fetch_range(text!("call.read"), (remote, range), into)
     }
 
     fn open<'a>(
@@ -578,7 +575,8 @@ impl Target for S3Target {
         remote: &'a RemoteRef,
         range: ByteRange,
     ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
-        Ok(Box::new(self.range_of(remote, range, None)?.opened(text!("call.read"), range)?))
+        let answer = self.range_of(remote, range, None)?;
+        Ok(Box::new(answer.opened(text!("call.read"), (remote, range))?))
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {

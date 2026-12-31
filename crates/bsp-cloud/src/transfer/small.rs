@@ -215,7 +215,7 @@ impl Small<'_, '_> {
         if sent.is_err() {
             self.give_up(&session, &mut backoff);
         }
-        sent.map(|RemoteRef { object, etag, version }| {
+        sent.map(|RemoteRef { object, etag, version, .. }| {
             let etag = etag.unwrap_or_default();
             let stat = RemoteStat { size: plan.size(), etag, version, ..RemoteStat::default() };
             Sent { own: Recorded { object, stat }, mark: None }
@@ -321,7 +321,8 @@ impl Small<'_, '_> {
         }
         let object = session.object.clone();
         let version = now.version.filter(|_| self.target.is_once(&object));
-        Ok(is_same.then_some(RemoteRef { object, etag: Some(now.etag), version }))
+        let there = || RemoteRef { etag: Some(now.etag), version, ..RemoteRef::named(object) };
+        Ok(is_same.then(there))
     }
 }
 

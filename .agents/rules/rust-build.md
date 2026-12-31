@@ -24,7 +24,7 @@ outcome below holds after a change to one of them.
 - Keep git-ignored `target/` output local to the checkout and reuse it at the same path. Two checkouts never share a
   `CARGO_TARGET_DIR`. Why: cargo can then run the code of the other one.
 - Build folders need no upkeep by hand where the machine's resource guard looks after them. Run every cargo command
-  through it (`.agents/guides/checks.md`), also the first one in a new worktree: it starts with its neighbour's builds.
+  through it (`.agents/guides/checks.md`), also the first one in a new worktree: it starts with the downloaded crates built.
   After a run the guard removes what cargo can never read again. Its README names the switches.
 - Never sweep by age (`cargo sweep --time`). Why: cargo notes no use, so age takes living builds and keeps dead ones.
   Without such a guard, delete the whole `target/` of your own finished checkout.

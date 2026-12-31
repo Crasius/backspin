@@ -36,6 +36,7 @@
 use std::rc::Rc;
 
 use backspin_contract::link::About;
+use backspin_contract::place::Content;
 use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
@@ -504,9 +505,18 @@ fn body_ui(
         let title = &added.contribution.title;
         let label = if title.is_empty() { &added.addon_name } else { title };
         let (label_end, _) = lead(ui, row, label, None, &palette);
-        painter.view(&mut control_room(ui, row, label_end), added, inside.about);
+        added_control(&mut control_room(ui, row, label_end), painter, added, inside.about);
     }
     asked
+}
+
+/// What an add-on has in its row, no wider than it is: a view fills the room it gets.
+fn added_control(room: &mut Ui, painter: &mut Painter<'_>, added: &Added, about: &About) {
+    let Some(content) = painter.places.show(added, about.clone()) else { return };
+    let Content::View(node) = &*content else { return };
+    let width = painter.width(room, added, about, node).min(room.available_width());
+    let (size, layout) = (vec2(width, ROW), Layout::left_to_right(Align::Center));
+    room.allocate_ui_with_layout(size, layout, |ui| painter.node(ui, added, about, node));
 }
 
 /// The room of a row's control: right of its label, laid out from the right end.

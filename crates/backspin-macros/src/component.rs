@@ -56,6 +56,7 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
     let states: Vec<_> = parts.iter().filter(|part| part.is_remembered()).collect();
     let (names, kinds): (Vec<_>, Vec<_>) = states.iter().map(|own| (&own.name, &own.kind)).unzip();
     let places = (0..names.len()).map(syn::Index::from);
+    let remembers = !states.is_empty();
     let memos = states.iter().filter(|own| matches!(own.role, Role::Memo)).map(|own| &own.name);
     let put_away = states.iter().map(|Part { name, role, .. }| {
         if matches!(role, Role::Memo) {
@@ -85,7 +86,7 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
             reason = "it may remember nothing, and what a default names is a copy already"
         )]
         impl #impls ::backspin::component::Made for #name #types #wheres {
-            type States = (#(#kinds,)*);
+            const REMEMBERS: bool = #remembers;
 
             fn place(&self) -> &::backspin::component::Place {
                 &self.place_in_view
@@ -95,15 +96,20 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
                 &mut self.place_in_view
             }
 
-            fn states(&self) -> Self::States {
-                (#(::core::clone::Clone::clone(&self.#names),)*)
+            fn states(&self) -> ::std::rc::Rc<dyn ::core::any::Any> {
+                ::std::rc::Rc::new((#(::core::clone::Clone::clone(&self.#names),)*))
             }
 
-            fn states_to_put_away(&self) -> Self::States {
-                (#(#put_away,)*)
+            fn states_to_put_away(&self) -> ::std::rc::Rc<dyn ::core::any::Any> {
+                let states: (#(#kinds,)*) = (#(#put_away,)*);
+                ::std::rc::Rc::new(states)
             }
 
-            fn go_on_with(&mut self, states: &Self::States) {
+            fn go_on_with(&mut self, states: &dyn ::core::any::Any) {
+                let ::core::option::Option::Some(states) = states.downcast_ref::<(#(#kinds,)*)>()
+                else {
+                    return self.begin_anew();
+                };
                 #(self.#names = ::core::clone::Clone::clone(&states.#places);)*
             }
 

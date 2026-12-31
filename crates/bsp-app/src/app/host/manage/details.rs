@@ -3,8 +3,6 @@
 //! the rule of the network, and below that a line for each other add-on it has to do with
 //! (`super::others`), then its version with "Open" and "Uninstall". Everything begins on the line the
 //! row's name begins on and ends where the row's controls end.
-//!
-//! What the setup always installs has no "Uninstall": its switch is the way to be without it.
 
 use std::sync::Arc;
 
@@ -178,9 +176,8 @@ fn foot_row(ui: &mut Ui, shown: &Shown<'_>, rect: Rect) -> Option<Asked> {
     let mut buttons =
         ui.new_child(UiBuilder::new().id_salt("add-on buttons").max_rect(rect).layout(layout));
     buttons.spacing_mut().item_spacing.x = tokens::SPACE_S;
-    let goes = !shown.addon.is_ours || package.setup.is_storage();
     let uninstall = Button::secondary(t!("addons.uninstall")).with_icon(icons::TRASH);
-    if goes && uninstall.show(&mut buttons).clicked() {
+    if uninstall.show(&mut buttons).clicked() {
         return Some(Asked::Uninstall(package.id.clone()));
     }
     let page = shown.page?;

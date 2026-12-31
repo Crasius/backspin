@@ -9,7 +9,8 @@ use egui::accesskit::Role;
 use ui_theme::test_support::shots;
 
 use super::Stage;
-use super::others_walkthrough::{addons, click, started};
+use super::others_walkthrough::{addons, click, with_setup};
+use crate::app::host::OpensSetup;
 use crate::app::host::fake::FakeHost;
 
 /// The words of the add-ons, by the add-on and their place in its package.
@@ -36,14 +37,18 @@ fn german(name: &str, addons: Vec<AddonState>) -> Stage {
     with_host(name, addons).0
 }
 
-fn with_host(name: &str, mut addons: Vec<AddonState>) -> (Stage, FakeHost) {
+fn with_host(name: &str, addons: Vec<AddonState>) -> (Stage, FakeHost) {
+    with(name, addons, None)
+}
+
+fn with(name: &str, mut addons: Vec<AddonState>, setup: Option<OpensSetup>) -> (Stage, FakeHost) {
     for own in &mut addons {
         let words = GERMAN.iter().filter(|(id, ..)| *id == own.package.id);
         let words = words.map(|(_, place, word)| ((*place).to_owned(), (*word).to_owned()));
         own.package.translations.insert("de".to_owned(), words.collect());
         own.condition = Condition::Working;
     }
-    let (mut stage, host) = started(&format!("addons-shots-{name}"), addons);
+    let (mut stage, host) = with_setup(&format!("addons-shots-{name}"), addons, setup);
     stage.speak(bsp_i18n::Language::of_tag("de").expect("the app speaks German"));
     stage.settle();
     (stage, host)
@@ -139,4 +144,13 @@ fn an_add_on_from_elsewhere_in_german() {
     host.say(asks("1.3.0", &more[..1]));
     stage.settle();
     shoot(&mut stage, "elsewhere-update");
+}
+
+/// The page where a setup installed Backspin.
+#[test]
+#[ignore = "shots: only writes boards of the Add-ons page; run with BSP_SHOTS set and --ignored"]
+fn the_page_with_the_setup_in_german() {
+    let addons = addons(&["league", "timeline", "notes"]);
+    let (mut stage, _host) = with("setup", addons, Some(Box::new(|| Ok(()))));
+    shoot(&mut stage, "setup-head");
 }

@@ -1,5 +1,10 @@
-//! Add-ons from elsewhere on the settings' Add-ons page against the host in memory: a new one waits for
-//! a yes, is installed and says so, and so does a new version that wants more.
+//! What comes and goes on the settings' Add-ons page against the host in memory: ours with the setup;
+//! one from elsewhere waits for a yes, is installed and says so, and so does a new version that wants
+//! more.
+
+use std::cell::Cell;
+use std::io;
+use std::rc::Rc;
 
 use backspin_contract::link::{AddonState, Agreed, FromHost, ToHost};
 use backspin_contract::package::{Permission, Wish};
@@ -9,7 +14,9 @@ use egui_kittest::kittest::Queryable;
 use ui_base::platform::PickedPackage;
 
 use super::addons_walkthrough::shot;
+use super::others_walkthrough::with_setup;
 use super::{Stage, World};
+use crate::app::host::OpensSetup;
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::nav::Page;
 
@@ -193,4 +200,46 @@ fn the_details_of_a_game_say_what_backspin_opens_for_it() {
     click(&mut stage, "Details of Counter-Strike 2");
     assert!(shows(&stage, "Port 2999 on this PC"));
     stage.audit("what Backspin opens for a game");
+}
+
+/// The portable folder has no setup, and so no button for it.
+#[test]
+fn the_setup_opens_from_the_page_where_one_installed_backspin() {
+    let (stage, _host) = started("arrivals-portable", fake::addons());
+    assert!(stage.harness.query_by_label("Add or remove").is_none());
+
+    let opened = Rc::new(Cell::new(0));
+    let counts = Rc::clone(&opened);
+    let opens = move || {
+        counts.set(counts.get() + 1);
+        if counts.get() == 1 { Ok(()) } else { Err(io::Error::other("it is gone")) }
+    };
+    let (mut stage, _host) = with_setup("arrivals-setup", fake::addons(), Some(Box::new(opens)));
+    stage.audit("the head of the Add-ons page with the setup");
+    click(&mut stage, "Add or remove");
+    assert_eq!(opened.get(), 1);
+    assert!(!shows(&stage, "The setup did not open"));
+    click(&mut stage, "Add or remove");
+    assert!(shows(&stage, "The setup did not open: it is gone"));
+}
+
+/// A game goes as every other add-on does. The question names the setup only where it brings the game
+/// back.
+#[test]
+fn a_game_is_uninstalled_from_its_details() {
+    let opens = || Some(Box::new(|| Ok(())) as OpensSetup);
+    for (name, setup, is_named) in
+        [("uninstall-setup", opens(), true), ("uninstall-portable", None, false)]
+    {
+        let (mut stage, host) = with_setup(name, fake::addons(), setup);
+        click(&mut stage, "Details of Counter-Strike 2");
+        click(&mut stage, "Uninstall");
+        assert!(shows(&stage, "Uninstall Counter-Strike 2?"));
+        assert_eq!(shows(&stage, "You can add it again with the Backspin setup."), is_named);
+        host.take_told();
+        let buttons = stage.harness.get_all_by_role_and_label(Role::Button, "Uninstall");
+        buttons.last().unwrap().click();
+        stage.settle();
+        assert!(host.take_told().contains(&ToHost::Remove { addon: "cs2".to_owned() }));
+    }
 }

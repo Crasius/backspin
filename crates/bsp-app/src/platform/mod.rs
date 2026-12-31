@@ -1,5 +1,5 @@
 //! The Windows side of the app's processes (rule `desktop`, Processes and rights): starting the
-//! recorder here, the running window a second start brings to the front
+//! recorder and the setup here, the running window a second start brings to the front
 //! ([`window`]), the named events shared with another process ([`event`]), and a word to the user
 //! without a window (`say`).
 //!
@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 /// Where the recorder lies: beside the running app.
 pub fn recorder_path() -> io::Result<PathBuf> {
@@ -48,6 +49,15 @@ pub fn start_recorder(exe: &Path) -> io::Result<()> {
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map(drop)
+}
+
+/// Opens the setup `exe` in front of the app. What is allowed to come to the front is any program, for
+/// the setup's window belongs to a copy that the installed one starts (`bsp_setup::handover`).
+#[expect(unsafe_code, reason = "AllowSetForegroundWindow, which takes a number")]
+pub fn open_setup(exe: &Path) -> io::Result<()> {
+    // SAFETY: no pointer is passed. Without the right the setup opens behind, which is fine.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    start_recorder(exe)
 }
 
 /// The app window's `HWND`, for the clipboard's owner; `None` without a Win32 window (the

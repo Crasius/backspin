@@ -1,9 +1,8 @@
 //! The settings' Add-ons page: every add-on, under the app's page head, in the settings pages' frame
 //! (`ui_widgets::layout::page`), so that twenty add-ons read at a glance.
 //!
-//! - **Groups** say what the add-ons in them are for ([`Group`]). The app reads that from what an
-//!   add-on brings, so no author picks a word and none can stand in the wrong place. In a group they
-//!   stand by name. Games, by far the most, have the left column and the others the right one.
+//! - **Groups** say what the add-ons in them are for ([`Group`]). In a group they stand by name.
+//!   Games, by far the most, have the left column and the others the right one.
 //! - **A row** has the add-on's icon, for a game its picture, then its name, one line under it, its
 //!   switch and a chevron. A game that is off has its picture faint. The line says what the add-on is
 //!   for; while the add-on has something to say (it works, waits, stopped, rests, or cannot run here)
@@ -18,10 +17,9 @@
 //! again".
 
 use backspin_contract::link::{AddonState, Condition};
-use backspin_contract::package::Setup;
-use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_ipc::storage::message::status::{Activity, Status};
+use bsp_store::packages::groups::Group;
 use egui::accesskit::Role;
 use egui::{
     Align, Align2, Color32, Context, Id, Layout, Rect, Response, Sense, TextureHandle, Ui,
@@ -46,11 +44,6 @@ use crate::app::nav::Page;
 /// The page's title, which the app's page head shows.
 pub const TITLE: Text = text!("addons.title");
 const NONE: Text = text!("addons.none");
-const GAMES: Text = text!("addons.groups.games");
-const OVERLAYS: Text = text!("addons.groups.overlays");
-const STORAGES: Text = text!("addons.groups.storages");
-const LIBRARY: Text = text!("addons.groups.library");
-const MORE: Text = text!("addons.groups.more");
 /// Between a row's icon and its words, and between the controls at its right end.
 const GAP: f32 = tokens::SPACE_M;
 /// A game's picture in a row: Steam's header (460 by 215) as high as the row allows.
@@ -74,6 +67,8 @@ pub enum Asked {
     Uninstall(String),
     /// Install an add-on from a file (`super::arrivals`).
     InstallFile,
+    /// Open the setup, which adds and removes ours.
+    AddOrRemove,
     Values(Changed),
 }
 
@@ -87,61 +82,6 @@ pub struct Shown<'a> {
     /// The picture of its game, once it is read; the icon stands in its place until then.
     pub picture: Option<TextureHandle>,
 }
-
-/// What an add-on is for (module doc), in the order the groups stand on the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Group {
-    /// It brings a game.
-    Games,
-    /// It draws over the picture of a clip.
-    Overlays,
-    /// It keeps clips elsewhere.
-    Storages,
-    /// It works on the wall of clips or on the details of one.
-    Library,
-    More,
-}
-
-impl Group {
-    fn of(setup: &Setup) -> Self {
-        let is_in =
-            |places: &[Place]| setup.contributions.iter().any(|c| places.contains(&c.place));
-        if !setup.games.is_empty() {
-            Self::Games
-        } else if setup.is_storage() {
-            Self::Storages
-        } else if is_in(&[Place::Overlay]) {
-            Self::Overlays
-        } else if is_in(&LIBRARY_PLACES) {
-            Self::Library
-        } else {
-            Self::More
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Games => GAMES,
-            Self::Overlays => OVERLAYS,
-            Self::Storages => STORAGES,
-            Self::Library => LIBRARY,
-            Self::More => MORE,
-        }
-        .get()
-    }
-}
-
-/// Where an add-on for the library stands.
-const LIBRARY_PLACES: [Place; 8] = [
-    Place::Wall,
-    Place::WallHead,
-    Place::WallTool,
-    Place::Rail,
-    Place::Card,
-    Place::ClipMenu,
-    Place::GroupMenu,
-    Place::Details,
-];
 
 /// Draws `shown` into `ui` (module doc); `host` is how the host stands, and whether it said what
 /// there is.

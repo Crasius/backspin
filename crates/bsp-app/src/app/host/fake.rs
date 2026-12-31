@@ -106,6 +106,7 @@ impl FakeHost {
             kept: Box::new(kept::Nothing),
             starts,
             programs: None,
+            setup: None,
         }
     }
 

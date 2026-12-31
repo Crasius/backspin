@@ -122,6 +122,7 @@ fn started(world: World, service: CloudWithLinks) -> Shares {
         kept: Box::new(kept::Nothing),
         starts: true,
         programs: None,
+        setup: None,
     };
     let dial = dial((COPY_AT, &[]));
     parts.addons = cloud(&dial);

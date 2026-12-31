@@ -45,6 +45,7 @@ use crate::json_file::{self, LoadNote};
 
 pub mod arriving;
 pub mod files;
+pub mod groups;
 pub mod needs;
 
 /// The folder of the shipped packages, beside the programs.

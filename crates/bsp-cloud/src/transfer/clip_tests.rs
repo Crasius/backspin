@@ -13,7 +13,7 @@ use crate::settings::S3Target as S3Settings;
 use crate::target::names::is_once;
 use crate::target::s3::S3Target;
 use crate::target::s3::store::{Act, Asked, Reply, Store, Ways};
-use crate::target::{Piece, Recorded, Target as _};
+use crate::target::{Piece, Proof, Recorded, Target as _};
 use crate::transfer::file::Source;
 use crate::transfer::test_support::{Bench, bytes};
 use crate::transfer::{BesideUpload, Bringing, sweep_leftovers};
@@ -24,6 +24,11 @@ const PLAIN: &str = "clips/cs2/Ace.mp4";
 
 /// One PC's way to `store`.
 fn way(store: &Store) -> S3Target {
+    way_with(store, false)
+}
+
+/// The same to one whose connection test showed whether it stores checksums.
+fn way_with(store: &Store, stores_crc64nvme: bool) -> S3Target {
     let place = S3Settings {
         endpoint: store.endpoint(),
         bucket: "bucket".to_owned(),
@@ -31,7 +36,7 @@ fn way(store: &Store) -> S3Target {
         ..S3Settings::default()
     };
     let keys = S3Keys::new("test-access".to_owned(), "test-secret-0001".to_owned()).unwrap();
-    S3Target::new(&place, &keys, false).unwrap()
+    S3Target::new(&place, &keys, stores_crc64nvme).unwrap()
 }
 
 /// A bucket that keeps versions, as Backblaze B2 does, or keeps none.
@@ -418,6 +423,50 @@ fn a_try(bench: &Bench, store: &Store, video: &Path) -> Result<CloudCopy, Transf
         checksum: false,
     };
     bench.with(&way(store), |transfer| transfer.upload_clip(&upload))
+}
+
+/// Regression: a bucket with a KMS key as its default encryption did not pass the connection test, and would
+/// have refused every clip as damaged: under such a key an `ETag` has the form of an MD5 and is none. A clip
+/// goes there from here and from another bucket, and comes back.
+#[test]
+fn a_bucket_that_seals_what_it_keeps_is_set_up_and_proves_a_clip_by_its_checksum() {
+    for len in [700, 3500] {
+        let sealed = Store::start(Ways::Keys);
+        let found = way(&sealed).check().unwrap();
+        assert_eq!((found.stores_crc64nvme, found.proof), (true, Proof::Checksum));
+        let target = way_with(&sealed, found.stores_crc64nvme).proving(found.proof);
+        let (bench, video) = pc("sealed", len);
+        fs::write(video.with_extension(SIDECAR), Bench::sidecar()).unwrap();
+        let (id, journal) = (Bench::target_id(), bench.journal());
+        let upload = ClipUpload {
+            clip: Bench::clip(),
+            target: &id,
+            video: &video,
+            recording: false,
+            journal: &journal,
+            checksum: found.stores_crc64nvme,
+        };
+        let copy = bench.with(&target, |transfer| transfer.upload_clip(&upload)).unwrap();
+        assert_whole(&sealed, &copy, &video);
+
+        let dest = bench.path("back/Ace.mp4");
+        let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
+        let came = bench.with(&target, |transfer| transfer.download(bringing, &|_, _| {}));
+        assert!(came.unwrap().proven, "{len}");
+        assert_eq!(fs::read(&dest).unwrap(), bytes(len));
+
+        let open = bucket(false);
+        fs::remove_file(&journal).unwrap();
+        let there = bench.upload_to(&way(&open), &video);
+        fs::remove_file(&journal).unwrap();
+        let from = way(&open);
+        let moved = bench.with(&target, |transfer| {
+            let lanes = Arc::clone(&transfer.lanes);
+            let stored = Some(Stored { at: &from, copy: &there });
+            Transfer { lanes, stored, like: Some(&there), ..*transfer }.upload_clip(&upload)
+        });
+        assert_whole(&sealed, &moved.unwrap(), &video);
+    }
 }
 
 /// Regression, seen at Backblaze: a move was stopped while a picture was on its way. The picture was there,

@@ -7,9 +7,10 @@
 //!    checksum header gets the object again without it;
 //! 2. a range of it is read back with `If-Match` on the `ETag` the write returned, and must be
 //!    the bytes that were written;
-//! 3. the target is asked what it holds: the size and the MD5 as `ETag`, and whether it
-//!    returns the CRC64NVME it was given, which is what "stores a full-object CRC64NVME"
-//!    means here;
+//! 3. the target is asked what it holds: the size, and whether it returns the CRC64NVME it was
+//!    given, which is what "stores a full-object CRC64NVME" means here. One that does not has to
+//!    name the MD5 as `ETag`; with a KMS key as its default encryption a bucket never does
+//!    (`crate::verify`, The proof);
 //! 4. a target that does gets the object once more, as an upload in parts without any sum. One that
 //!    returns the CRC64NVME of that object too sums up everything by itself, and proves uploads in
 //!    parts by it ([`Proof::Checksum`]); any other gets each part's sums ahead, also when this step
@@ -63,12 +64,12 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
         Err(error) if sent_checksum && takes_no_header(&error) => target.head(&object, false)?,
         other => other?,
     };
-    let whole =
-        stat.size.as_bytes() == LEN && bare_etag(&stat.etag) == Md5::of(PROBE_BYTES).to_string();
-    if !whole {
+    let stores_crc64nvme = sent_checksum && stat.crc64nvme == Some(crc);
+    let is_whole = stat.size.as_bytes() == LEN
+        && (stores_crc64nvme || bare_etag(&stat.etag) == Md5::of(PROBE_BYTES).to_string());
+    if !is_whole {
         return Err(odd(text!("call.ask_test"), text!("odd.not_written")));
     }
-    let stores_crc64nvme = sent_checksum && stat.crc64nvme == Some(crc);
 
     let mut made = vec![own];
     let mut proof = Proof::Ahead;

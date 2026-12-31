@@ -60,6 +60,12 @@ fn a_copy_is_verified_only_with_the_size_the_etag_and_the_checksum_that_were_sen
     let checked = sent(10, &etag, Some(77));
     assert_eq!(judge(&checked, &stat(10, &quoted, Some(77))), Verdict::Verified);
     assert_eq!(judge(&checked, &stat(10, &quoted, Some(78))), Verdict::Wrong(Mismatch::Checksum));
+    let sealed = judge(&checked, &stat(10, &other, Some(77)));
+    assert_eq!(
+        sealed,
+        Verdict::Verified,
+        "under a KMS key an ETag has the form of a sum and is none"
+    );
     let missing = judge(&checked, &stat(10, &quoted, None));
     assert_eq!(missing, Verdict::Unverified(Doubt::ChecksumMissing));
 }

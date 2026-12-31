@@ -1055,6 +1055,27 @@ fn a_stop_ends_every_part_on_its_way_and_the_wait_for_a_lane() {
     assert!(bench.wait.waits().is_empty(), "no back-off was begun");
 }
 
+/// Regression: an upload that goes on with every part at the target read the whole file again before it heard
+/// a stop or a game, since nobody waited for a lane.
+#[test]
+fn a_stop_ends_the_sums_of_an_upload_that_lacks_no_part() {
+    let (bench, target) = (Bench::new("stop-sums"), FakeTarget::new());
+    let video = bench.file(VIDEO, LEN);
+    target.fail_next(Call::Finish, usize::try_from(TRIES).unwrap(), &error(Problem::Busy));
+    assert!(bench.upload(&target, &video, true).is_err());
+    let has_every_part = || Journal::load(&bench.journal()).unwrap().parts.len() == 4;
+    assert!(has_every_part());
+
+    bench.wait.stop();
+    let stopped = bench.upload(&target, &video, true);
+    assert!(matches!(stopped, Err(TransferError::Stopped)), "{stopped:?}");
+    assert!(has_every_part() && unfinished(&target) == 1, "they stay for the next try");
+
+    bench.wait.reset();
+    let uploaded = bench.upload(&target, &video, true).unwrap();
+    assert_eq!((uploaded.parts_sent, uploaded.verdict), (0, Verdict::Verified));
+}
+
 /// A part that fails every try in a way that may pass ends the upload after its tries instead
 /// of waiting forever on its lane (`super::retry`, Giving up; eight clips once
 /// held every lane for hours, the share done frozen). The lane comes free, the journal and the

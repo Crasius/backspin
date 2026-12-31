@@ -94,7 +94,8 @@ impl Uploading<'_, '_> {
         let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, start);
         let is_over = || {
             self.lanes.entered();
-            book.failed()
+            // With every part there already, nobody waits for a lane and hears it.
+            book.failed() || self.pace.wait.stopped()
         };
         let sums = || {
             let source = match bytes {
@@ -115,6 +116,9 @@ impl Uploading<'_, '_> {
             let ended = summing.run(&summed, &is_near, &mut |part, sum| book.summed(part, sum));
             if let Err(error) = ended {
                 book.fail(error);
+            } else if self.pace.wait.stopped() {
+                // Then not every part was summed up.
+                book.fail(TransferError::Stopped);
             }
         };
         if let [only] = *missing {
@@ -321,7 +325,7 @@ impl Uploading<'_, '_> {
             (Err(_), Some(Unread::Other)) => {
                 Err(TargetError::new(Problem::Replaced, text!("copy.etag")))
             }
-            (sent, _) => sent.and_then(|done| held_against(done, own)),
+            (sent, _) => sent.and_then(|done| held_against(done, own, sending.proof)),
         };
         (sent, unread, passed)
     }

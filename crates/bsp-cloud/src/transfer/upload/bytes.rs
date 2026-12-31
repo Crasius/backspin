@@ -10,7 +10,7 @@ use super::super::file::{Body, Source};
 use super::super::stored::{Relayed, Stored};
 use super::super::summing::{Sum, unread_as};
 use super::FileUpload;
-use crate::target::{ByteRange, PieceDone, Problem, RemoteRef, TargetError};
+use crate::target::{ByteRange, PieceDone, Problem, Proof, RemoteRef, TargetError};
 use crate::verify::{FileStamp, Md5, Mismatch, bare_etag};
 
 /// What an upload reads.
@@ -107,10 +107,15 @@ impl Read for Passing<'_> {
     }
 }
 
-/// What the target says of a part, held against the sums of what went.
-pub(super) fn held_against(done: PieceDone, own: Sum) -> Result<PieceDone, TargetError> {
+/// What the target says of a part, held against the sums of what went. Where its checksum is the `proof`, an
+/// `ETag` proves nothing: under a key of the service it has the form of an MD5 and is none.
+pub(super) fn held_against(
+    done: PieceDone,
+    own: Sum,
+    proof: Proof,
+) -> Result<PieceDone, TargetError> {
     let is_other = |came: u64| own.crc64nvme.is_some_and(|own| own != came);
-    let came = Md5::from_hex(&bare_etag(&done.etag));
+    let came = Md5::from_hex(&bare_etag(&done.etag)).filter(|_| proof != Proof::Checksum);
     if done.crc64nvme.is_some_and(is_other)
         || own.md5.zip(came).is_some_and(|(own, came)| own != came)
     {

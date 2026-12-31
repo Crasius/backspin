@@ -19,8 +19,8 @@ use egui::{
 use ui_theme::theme::fonts;
 use ui_theme::theme::{Palette, icons, tokens::TypeRole};
 
-pub use laid::Laid;
 pub(crate) use laid::mesh;
+pub use laid::{Laid, Letters, needs_page};
 
 use crate::parts::{Pictures, Shown};
 use crate::stage::{area, rect};

@@ -519,7 +519,8 @@ fn beside<T: Target>(
     let texts = &mut ctx.edit.texts;
     let mut drawn = texts.previews.remove(&(layer.part, surface)).unwrap_or_default();
     let board = texts.board(layer, source).map(|board| &*board);
-    let scene = Scene { source, layer, look, board, surface, scale: unit / look_unit(layer) };
+    let scale = unit / look_unit(layer);
+    let scene = Scene { source, layer, look, board, plays: None, surface, scale };
     drawn.paint(ui, scene, at, ctx.pictures);
     texts.previews.insert((layer.part, surface), drawn);
 }

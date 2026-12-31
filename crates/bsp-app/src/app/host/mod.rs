@@ -36,6 +36,7 @@ mod storages;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use backspin_contract::link::{About, ToHost};
 use backspin_contract::package::SettingValue;
@@ -162,8 +163,12 @@ pub struct Host {
 
 impl Host {
     pub fn new(parts: HostParts, ctx: &Context, is_first_start: bool) -> Self {
+        // For a request at once egui draws two frames, and an answer needs one: `follow` asks for the next
+        // where something has to settle.
+        const ONE_FRAME: Duration = Duration::from_nanos(1);
         let ctx = ctx.clone();
-        let line = line::Shared::new((parts.line)(Arc::new(move || ctx.request_repaint())));
+        let wake = Arc::new(move || ctx.request_repaint_after(ONE_FRAME));
+        let line = line::Shared::new((parts.line)(wake));
         if parts.starts {
             line.start();
         }
@@ -413,4 +418,37 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         Asked::Values(Changed::Folder(whose)) => asks::pick_for(app, ctx, whose),
     }
     ctx.request_repaint();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use egui::{RawInput, ViewportId};
+
+    use super::*;
+
+    /// Regression: each answer had two passes drawn, and the stretches of the layers over a clip that plays
+    /// bring some eight a second.
+    #[test]
+    fn a_word_of_the_add_on_host_has_the_page_drawn_once() {
+        let (ctx, wakes) = (Context::default(), Rc::new(RefCell::new(None::<Wake>)));
+        let HostParts { line, kept, .. } = fake::FakeHost::default().parts();
+        let keeps = Rc::clone(&wakes);
+        let line = Box::new(move |wake: Wake| {
+            *keeps.borrow_mut() = Some(Arc::clone(&wake));
+            line(wake)
+        });
+        let _host = Host::new(HostParts { line, kept, starts: false, programs: None }, &ctx, false);
+        let is_drawn_again = || {
+            let mut output = ctx.run_ui(RawInput::default(), |_| {});
+            output.textures_delta.clear();
+            output.viewport_output[&ViewportId::ROOT].repaint_delay < Duration::MAX
+        };
+        while is_drawn_again() {}
+        (wakes.borrow().as_ref().expect("the line has it"))();
+        assert!(ctx.has_requested_repaint());
+        assert!(!is_drawn_again(), "one pass takes what it said");
+    }
 }

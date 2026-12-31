@@ -96,12 +96,18 @@ pub fn walk<'a>(
     colour: &dyn Fn(Color) -> [u8; 4],
     each: &mut dyn FnMut(&mut Mesh, Between<'a>),
 ) {
-    let scales = scale.into();
-    let room = [size[0] * scales.across, size[1] * scales.down];
-    let mut way = Way { mesh, scales, scale: scales.size, room, colour, each };
-    for shape in shapes {
-        way.shape(shape, Cut::NONE);
-    }
+    Way::new(mesh, (size, scale.into()), colour, each).walk(shapes);
+}
+
+/// What [`walk`] gives between the triangles of the same drawing, without making those.
+pub fn without_triangles<'a>(
+    (size, shapes): ([f32; 2], &'a [Shape]),
+    scale: impl Into<Scales>,
+    each: &mut dyn FnMut(Between<'a>),
+) {
+    let (mesh, each) = (&mut Mesh::default(), &mut |_: &mut Mesh, own: Between<'a>| each(own));
+    let way = Way::new(mesh, (size, scale.into()), &|_| [0; 4], each);
+    Way { has_triangles: false, ..way }.walk(shapes);
 }
 
 struct Way<'a, 'w> {
@@ -113,9 +119,26 @@ struct Way<'a, 'w> {
     room: [f32; 2],
     colour: &'w dyn Fn(Color) -> [u8; 4],
     each: &'w mut dyn FnMut(&mut Mesh, Between<'a>),
+    has_triangles: bool,
 }
 
-impl<'a> Way<'a, '_> {
+impl<'a, 'w> Way<'a, 'w> {
+    fn new(
+        mesh: &'w mut Mesh,
+        (size, scales): ([f32; 2], Scales),
+        colour: &'w dyn Fn(Color) -> [u8; 4],
+        each: &'w mut dyn FnMut(&mut Mesh, Between<'a>),
+    ) -> Self {
+        let room = [size[0] * scales.across, size[1] * scales.down];
+        Self { mesh, scales, scale: scales.size, room, colour, each, has_triangles: true }
+    }
+
+    fn walk(mut self, shapes: &'a [Shape]) {
+        for shape in shapes {
+            self.shape(shape, Cut::NONE);
+        }
+    }
+
     fn px(&self, at: [f32; 2]) -> [f32; 2] {
         [at[0] * self.scales.across, at[1] * self.scales.down]
     }
@@ -154,8 +177,12 @@ impl<'a> Way<'a, '_> {
                 };
                 (self.each)(self.mesh, Between::Word(word));
             }
-            _ if self.triangles(shape) => self.cut(first, cut),
-            _ => (self.each)(self.mesh, Between::Other(shape, cut)),
+            _ if !is_triangles(shape) => (self.each)(self.mesh, Between::Other(shape, cut)),
+            _ if self.has_triangles => {
+                self.triangles(shape);
+                self.cut(first, cut);
+            }
+            _ => {}
         }
     }
 
@@ -170,8 +197,8 @@ impl<'a> Way<'a, '_> {
         }
     }
 
-    /// The triangles of `shape`; `false` for one that is none.
-    fn triangles(&mut self, shape: &Shape) -> bool {
+    /// The triangles of `shape`, which [`is_triangles`].
+    fn triangles(&mut self, shape: &Shape) {
         let scale = self.scale;
         match shape {
             Shape::Line { points, width, color } => {
@@ -180,7 +207,7 @@ impl<'a> Way<'a, '_> {
             Shape::Trail { points, width, color, from, to } => {
                 self.line(points, (*width, *color), (*from, *to));
             }
-            Shape::Polygon { points, fill } if is_convex(points) => {
+            Shape::Polygon { points, fill } => {
                 let colour = (self.colour)(*fill);
                 for point in points {
                     self.mesh.node(self.px(*point), 0.0, colour);
@@ -212,10 +239,8 @@ impl<'a> Way<'a, '_> {
                     self.mesh.halo(min, max, round * scale, reach * scale, colour);
                 }
             }
-            Shape::Blur { .. } => {}
-            _ => return false,
+            _ => {}
         }
-        true
     }
 
     /// The colour, unless nothing of it would show.
@@ -287,6 +312,26 @@ impl<'a> Way<'a, '_> {
             let inside = [x.clamp(0.0, self.room[0]), y.clamp(0.0, self.room[1])];
             self.mesh.node(inside, from_half + (to_half - from_half) * t, colour);
         }
+    }
+}
+
+/// Whether [`Way::triangles`] draws `shape`: the frosted glass too, of which it draws nothing.
+fn is_triangles(shape: &Shape) -> bool {
+    match shape {
+        Shape::Polygon { points, .. } => is_convex(points),
+        Shape::Line { .. }
+        | Shape::Trail { .. }
+        | Shape::Rect { .. }
+        | Shape::Circle { .. }
+        | Shape::Ink { .. }
+        | Shape::Glow { .. }
+        | Shape::Blur { .. } => true,
+        Shape::Cut { .. }
+        | Shape::Word { .. }
+        | Shape::Text { .. }
+        | Shape::Icon { .. }
+        | Shape::Picture { .. }
+        | Shape::Part(_) => false,
     }
 }
 
@@ -376,6 +421,10 @@ mod tests {
         let [Between::Word(word)] = words.as_slice() else { panic!("{words:?}") };
         assert_eq!((word.centre, word.text_px, word.max_width), ([20.0, 20.0], 16.0, 40.0));
         assert_eq!(word.cut, Cut { min: [-18.0, 10.0], max: [10.0, 110.0] });
+        let mut alone = Vec::new();
+        without_triangles((drawing.size, &drawing.shapes), 2.0, &mut |own| alone.push(own));
+        let without_colour = Between::Word(Word { colour: [0; 4], ..*word });
+        assert_eq!(alone, [without_colour], "the same without the triangles");
     }
 
     #[test]

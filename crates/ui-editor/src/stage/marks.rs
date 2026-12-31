@@ -5,8 +5,10 @@
 //!   page.
 //! - **The page** draws when the clock's text changes, when another moment's row is lit, and in full
 //!   screen, beside a clip of another aspect, when the ambient fill takes the next cell of the strip.
-//! - **A layer over the video** (an add-on's, `super::overlay`) goes with the picture: the page is drawn
-//!   with every one.
+//! - **A layer over the video** (an add-on's, `super::overlay`) is drawn anew without the page, with the
+//!   picture from which on it looks different. The page draws where the layer comes or goes, and for the
+//!   next stretch of its drawings once a second. It is drawn with every picture only while the user arranges
+//!   a layer, or for a layer that only a page can paint.
 //! - **A clip read from far away** is looked after ten times a second (`super::remote`): the play has to
 //!   stop before its bytes run out.
 
@@ -59,7 +61,7 @@ impl Playhead {
 
 /// Tells the player when the page wants to draw.
 pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
-    let marks = editor.session.as_ref().filter(|_| !overlay::stands_over(editor)).map(|session| {
+    let marks = editor.session.as_ref().zip(overlay::over(editor)).map(|(session, over)| {
         let is_full = editor.fullscreen.is_on;
         // Full screen has the line at its foot when the strip is hidden.
         let line = if is_full { places.picture } else { places.strip };
@@ -71,6 +73,8 @@ pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
             every: if editor.remote.is_some() { FAR_AWAY } else { SECOND },
             at: at((session.duration(), if has_fill { CELLS } else { 1 }), moments),
             head: step(session.duration(), line.width() * ctx.pixels_per_point()),
+            over: over.changes,
+            turns: over.turns,
         }
     });
     editor.player.watch(marks);

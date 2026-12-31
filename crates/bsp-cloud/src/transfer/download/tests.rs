@@ -377,12 +377,20 @@ fn pieces(asked: &[(u64, ThreadId)]) -> Vec<u64> {
     asked.iter().map(|(piece, _)| *piece).collect()
 }
 
-/// The connection that is done takes the end of the other one's run, and each piece comes once.
+/// The connection that is done takes the end of the other one's run, and each piece comes once. The other one's
+/// own piece is here before time goes on: later it would be taken in its middle, and rightly so.
 #[test]
 fn the_end_of_a_run_that_is_far_behind_comes_over_a_connection_that_is_done() {
     let bench = Bench::new("behind").lanes(2);
     let shared = Shared::new(&bench);
-    let asked = shared.brings(|| shared.awaits(|pieces, _| pieces.contains(&1)), |_| {});
+    let asked = shared.brings(
+        || shared.awaits(|pieces, _| pieces.contains(&1)),
+        |piece| {
+            if piece == 1 {
+                shared.awaits(|_, told| told >= 5 * MIB);
+            }
+        },
+    );
     assert_eq!(pieces(&asked), (0..8).collect::<Vec<_>>());
     assert!(asked[1..].iter().all(|(_, thread)| *thread != asked[0].1));
 }

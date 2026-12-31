@@ -19,6 +19,7 @@ use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::place::{self, Content};
 use bsp_model::ids::ClipId;
@@ -37,7 +38,7 @@ pub const SITTING: TimeSpan = TimeSpan::from_secs(4 * 60 * 60);
 pub struct Group {
     game: Rc<str>,
     pub added: Rc<Added>,
-    content: Rc<Content>,
+    content: Arc<Content>,
     at: usize,
 }
 
@@ -65,8 +66,8 @@ impl Group {
     }
 
     /// The answer it came with, and its place in it.
-    pub fn content(&self) -> Rc<Content> {
-        Rc::clone(&self.content)
+    pub fn content(&self) -> Arc<Content> {
+        Arc::clone(&self.content)
     }
 
     pub fn at(&self) -> usize {
@@ -94,7 +95,7 @@ pub struct Groups {
 
 impl Groups {
     /// The groups the add-ons answered with for each game, in the add-on's order.
-    pub fn new(answers: impl IntoIterator<Item = (Rc<str>, Rc<Added>, Rc<Content>)>) -> Self {
+    pub fn new(answers: impl IntoIterator<Item = (Rc<str>, Rc<Added>, Arc<Content>)>) -> Self {
         let mut own = Self::default();
         for (game, added, content) in answers {
             let Content::Groups(groups) = &*content else { continue };
@@ -104,7 +105,7 @@ impl Groups {
                     own.of.entry(clip).or_insert((own.all.len(), place));
                 }
                 let (game, added) = (Rc::clone(&game), Rc::clone(&added));
-                own.all.push(Group { game, added, content: Rc::clone(&content), at });
+                own.all.push(Group { game, added, content: Arc::clone(&content), at });
             }
         }
         own
@@ -305,6 +306,7 @@ fn both_days(clips: &[usize], day_of: &impl Fn(usize) -> Day) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
+    use std::sync::Arc;
 
     use backspin_contract::clip::ClipId as Id;
     use backspin_contract::place::{Content, Contribution, Group, Heading, Place};
@@ -338,7 +340,7 @@ mod tests {
             let contribution = Contribution::new("wall", Place::Wall, "By match");
             let addon = (*addon).to_owned();
             let added = Added { addon: addon.clone(), addon_name: addon, stamp: 0, contribution };
-            ((*game).into(), Rc::new(added), Rc::new(Content::Groups(groups.clone())))
+            ((*game).into(), Rc::new(added), Arc::new(Content::Groups(groups.clone())))
         }))
     }
 

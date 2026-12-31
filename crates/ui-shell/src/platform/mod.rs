@@ -16,6 +16,7 @@ pub(crate) mod pictures;
 pub(crate) mod pipeline;
 pub(crate) mod press;
 pub(crate) mod readback;
+pub(crate) mod second;
 pub(crate) mod tree;
 
 #[cfg(any(test, feature = "test-support"))]

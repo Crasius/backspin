@@ -390,10 +390,15 @@ impl<'a, 'b, 'p> Writing<'a, 'b, 'p> {
     /// Writes what is held, and goes on to the next piece of the run when this one is whole; an error
     /// when what was asked for goes on and the run does not.
     fn lands(&mut self) -> io::Result<()> {
-        if let Err(error) = self.worker.board().write(self.pages, self.held, self.at) {
-            let kind = error.kind();
-            self.failed = Some(error);
-            return Err(kind.into());
+        match self.worker.writes(self.pages, self.held, self.at) {
+            Ok(true) => {}
+            // Another connection brings the piece, from its start on.
+            Ok(false) => return Err(stopped_error()),
+            Err(error) => {
+                let kind = error.kind();
+                self.failed = Some(error);
+                return Err(kind.into());
+            }
         }
         self.at += u64::try_from(std::mem::take(&mut self.held)).unwrap_or(0);
         if self.at < self.piece.start + self.piece.len {

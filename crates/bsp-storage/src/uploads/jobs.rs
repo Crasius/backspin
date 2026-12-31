@@ -30,7 +30,7 @@
 //! at once are eight connections, which carry 8 x 121 Mbit/s at the rate one connection had
 //! in a measurement against a real bucket; larger clips fill the lanes with their parts whatever their
 //! number. How many lanes there are follows the line (`super::count`), but on a network share, which keeps
-//! sixteen: a row that was empty begins with what the clips before it showed the line to carry.
+//! sixteen: once no clip goes, the next ones begin with what those before showed the line to carry.
 //!
 //! # Stopping
 //! [`Row::stop`] tells the jobs it names to stop, hangs up their connections and wakes whoever waits
@@ -204,7 +204,7 @@ pub struct Row {
     places: Places,
     jobs: Vec<Running>,
     lanes: Arc<Lanes>,
-    /// For the jobs until the row is empty; then the next ones begin with what is learned.
+    /// For the clips until none goes; then the next ones begin with what is learned.
     count: Count,
     learned: Learned,
     /// The id of the next job.
@@ -338,10 +338,12 @@ impl Row {
         let sent = running.progress().sent();
         self.sent_before += sent;
         let took = now.since(running.since);
-        if is_there && self.places == Places::Several {
-            self.learned.went(&self.count, (sent, took), PART_SIZE);
+        // What lay there already did not go over the line.
+        let is_whole = running.clip().is_some_and(|(_, size)| sent >= size.as_bytes());
+        if is_there && is_whole && self.places == Places::Several {
+            self.learned.went(&mut self.count, (sent, took), PART_SIZE);
         }
-        if self.jobs.is_empty() {
+        if self.jobs.iter().all(|job| job.clip().is_none()) {
             self.count = self.learned.count();
             self.lanes.set_cap(self.count.now());
         }
@@ -413,28 +415,37 @@ mod tests {
     }
 
     /// A clip that went fast gets the next one more lanes. Regression: so did one that was stopped, by what it
-    /// had put into the buffers of its connections. Those of a place that takes one job at a time stay.
+    /// had put into the buffers of its connections, and one whose first parts lay there already, by its last.
+    /// Those of a place that takes one job at a time stay.
     #[test]
     fn a_row_begins_with_what_a_clip_showed_that_is_there() {
         let target: Arc<dyn Target> = target();
-        for (places, is_there, next) in
-            [(Places::Several, true, 48), (Places::Several, false, 16), (Places::One, true, 16)]
-        {
+        let (whole, last) = (400_000_000, 100_000_000);
+        for (places, is_there, sent, next) in [
+            (Places::Several, true, whole, 48),
+            (Places::Several, false, whole, 16),
+            (Places::Several, true, last, 16),
+            (Places::One, true, whole, 16),
+        ] {
             let mut row = Row::new(places, Lanes::default());
-            let job = start(&mut row, 1, false, &target);
-            row.jobs[0].progress().add(400_000_000);
+            let seat = row.seat(Timing::Speed(1), false);
+            let clip = What::Clip(ClipId::from_u128(1), ByteSize::from_bytes(whole));
+            let job = put(&mut row, seat, clip, &target);
+            row.jobs[0].progress().add(sent);
             row.ended(job, NOW + TimeSpan::from_secs(2), is_there).unwrap();
-            assert_eq!(row.lanes.cap(), next, "{places:?}, there: {is_there}");
+            assert_eq!(row.lanes.cap(), next, "{places:?}, there: {is_there}, {sent} bytes");
         }
     }
 
     /// Lanes that are all taken get more while the line carries that much. Regression: they stayed so when
-    /// the row was empty again.
+    /// the last clip had ended, also while the files beside another one went.
     #[test]
-    fn the_lanes_of_a_row_follow_the_line_until_it_is_empty() {
+    fn the_lanes_of_a_row_follow_the_line_until_no_clip_goes() {
         let target: Arc<dyn Target> = target();
         let mut row = Row::new(Places::Several, Lanes::default());
         let job = start(&mut row, 1, false, &target);
+        let seat = row.seat(Timing::Speed(1), false);
+        put(&mut row, seat, What::Beside(ClipId::from_u128(2)), &target);
         let lanes = Arc::clone(&row.lanes);
         let taken: Vec<_> = (0..16).filter_map(|_| lanes.take(&StopSignal::new(), false)).collect();
         for second in 0..3 {

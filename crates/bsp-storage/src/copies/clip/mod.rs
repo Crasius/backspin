@@ -105,9 +105,9 @@ impl Site {
             told(done, size);
         })?;
         // What this PC had of it did not come over the line.
-        if !is_folder && bringing.held.is_none() {
+        if !is_folder && progress.sent() >= bringing.copy.size.as_bytes() {
             let sent = (progress.sent(), self.clock.now().since(began));
-            self.brings.went(&count.borrow(), sent, PART_SIZE);
+            self.brings.went(&mut count.borrow_mut(), sent, PART_SIZE);
         }
         Ok(came)
     }

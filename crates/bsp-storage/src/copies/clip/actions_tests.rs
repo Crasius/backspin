@@ -263,6 +263,36 @@ fn a_clip_after_a_fast_one_comes_over_more_connections() {
     assert_eq!(next(), 48, "all of it came at once");
 }
 
+/// Regression: a clip that goes on where a try before it ended brought its last piece in no time, and the next
+/// one began with as many connections as if the whole of it had come so.
+#[test]
+fn a_clip_that_goes_on_teaches_the_next_one_nothing() {
+    let away = Away::new("back-goes-on", true);
+    let video = vec![7; 8 << 20];
+    let RemoteStat { size, etag, .. } = away.bucket().put_object(OBJECT, &video).stat;
+    let copy = CloudCopy { size, etag, ..away.copy.clone() };
+    let folder = away.site.paths.clips_dir().join("on its way");
+    std::fs::create_dir(&folder).unwrap();
+    let (dest, map) = (folder.join("clip.mp4"), folder.join("map.json"));
+    let bringing = Bringing { copy: &copy, dest: &dest, map: Some(&map), held: None };
+    let stop = StopSignal::new();
+    let stops = |done, all| {
+        if done == all {
+            stop.stop();
+        }
+    };
+    away.site.downloads(away.bucket(), bringing, (&stop, &stops)).unwrap_err();
+    let files = std::fs::read_dir(&folder).unwrap().map(|own| own.unwrap().path());
+    let partial = files.into_iter().find(|own| *own != map).unwrap();
+    let mut held = std::fs::read(&partial).unwrap();
+    held[0] ^= 1;
+    std::fs::write(&partial, held).unwrap();
+
+    away.site.downloads(away.bucket(), bringing, (&StopSignal::new(), &|_, _| {})).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), video);
+    assert_eq!(away.site.brings.count().now(), 16);
+}
+
 /// The check before another copy goes: the bucket the target names now is asked. The settings of a
 /// target may name another bucket than the one the copy went to, under the same id: the clip is not
 /// there, and the entry stands for nothing any more, so the plan sends the clip again. Without an

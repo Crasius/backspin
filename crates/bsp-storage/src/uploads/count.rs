@@ -13,8 +13,9 @@
 //!   [`CONNECTIONS`] until then, and never more than [`FIRST`]. A clip by itself is often there before the
 //!   first look ends (400 MB in 1.4 s \[measured over a line of 2.5 Gbit/s made on one PC, no real
 //!   storage\]), so its speed is what it teaches.
-//! - Only a clip that is there whole teaches the next one, and only when all of it came over the line. What
-//!   those that are under way get beyond that is for them alone.
+//! - Only a clip that is there whole teaches the next one, and only when all of it went over the line in one
+//!   go: with the last count that was decided, held against what is learned by now. What those that are under
+//!   way get beyond that is for them alone.
 //! - They get **half as many more** at once while the line carries that many. Nobody asks whether they made it
 //!   faster: on a line that is full they cost nothing but connections.
 //! - **A quarter fewer** at once while the line does not carry as many. When it gets slower by as
@@ -22,8 +23,8 @@
 //!   so.
 //!
 //! A look at a count begins [`SETTLES`] after the change, once the new connections are up to speed, and
-//! takes [`LOOKS`]. When not every connection was wanted then, it says nothing about the line: a quarter
-//! that was on trial comes back, and the look begins anew. So does one after a rest.
+//! takes [`LOOKS`]. When not every connection was wanted then, it says nothing about the line, and begins
+//! anew. A quarter that is on trial comes back then, also before its look begins.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -55,28 +56,33 @@ impl Default for Learned {
 impl Learned {
     pub(crate) fn count(&self) -> Count {
         let first = self.0.load(Ordering::Relaxed);
-        Count { first, now: first, ..Count::default() }
+        Count { learned: first, now: first, ..Count::default() }
     }
 
-    /// A clip that began with `count` is there: its `bytes` came over the line in `took`, in parts of `part`,
-    /// so that carries as much at least. One that is small, or goes beside others, says little by that. So
-    /// there are fewer only when a look at the line said so, and not when another clip learned meanwhile.
-    pub(crate) fn went(&self, count: &Count, (bytes, took): (u64, TimeSpan), part: u64) {
-        let carried = carries(a_second(bytes, took), part).clamp(CONNECTIONS, FIRST);
-        if count.now >= count.first {
-            self.0.fetch_max(carried, Ordering::Relaxed);
-            return;
+    /// A clip of `count` is there: its `bytes` went over the line in `took`, in parts of `part`, so that
+    /// carries as much at least. One that is small, or goes beside others, says little by that. So there are
+    /// fewer only when a look at the line said so, and not when another clip learned meanwhile.
+    pub(crate) fn went(&self, count: &mut Count, (bytes, took): (u64, TimeSpan), part: u64) {
+        let carried = carries(a_second(bytes, took), part).min(FIRST);
+        if carried > count.holds() {
+            // The clips that are still under way get them too, and the line is looked at anew.
+            *count = Count { learned: count.learned, now: carried, ..Count::default() };
         }
-        let (relaxed, fewer) = (Ordering::Relaxed, carried.max(count.now));
-        self.0.compare_exchange(count.first, fewer, relaxed, relaxed).ok();
+        let (relaxed, holds) = (Ordering::Relaxed, count.holds().clamp(CONNECTIONS, FIRST));
+        if holds < count.learned {
+            self.0.compare_exchange(count.learned, holds, relaxed, relaxed).ok();
+        } else {
+            self.0.fetch_max(holds, relaxed);
+        }
+        count.learned = self.0.load(relaxed);
     }
 }
 
 /// The count of the clips that share their lanes (module doc).
 #[derive(Debug)]
 pub(crate) struct Count {
-    /// What the clips began with.
-    first: usize,
+    /// What the place had learned when this one was held against it last.
+    learned: usize,
     now: usize,
     /// The count and the bytes a second before fewer were tried.
     before: Option<(usize, u64)>,
@@ -87,13 +93,18 @@ pub(crate) struct Count {
 
 impl Default for Count {
     fn default() -> Self {
-        Self { first: FIRST, now: FIRST, before: None, begins: None, began: None }
+        Self { learned: FIRST, now: FIRST, before: None, begins: None, began: None }
     }
 }
 
 impl Count {
     pub(crate) const fn now(&self) -> usize {
         self.now
+    }
+
+    /// The last count that is decided: not one that is on trial.
+    fn holds(&self) -> usize {
+        self.before.map_or(self.now, |(before, _)| before)
     }
 
     /// Gives `lanes` as many as the line carries: the clips on them have carried `bytes` by `now` in parts of
@@ -112,17 +123,16 @@ impl Count {
     /// The same for connections that are all `wanted` or not.
     fn note(&mut self, now: Timestamp, bytes: u64, (part, is_wanted): (u64, bool)) {
         let begins = *self.begins.get_or_insert(now + SETTLES);
+        let is_less = self.began.is_some_and(|(_, first)| bytes < first);
+        if is_less || (!is_wanted && (now >= begins || self.before.is_some())) {
+            self.now = self.holds();
+            (self.before, self.begins, self.began) = (None, None, None);
+            return;
+        }
         if now < begins {
             return;
         }
         let (since, first) = *self.began.get_or_insert((now, bytes));
-        if !is_wanted || bytes < first {
-            (self.begins, self.began) = (None, None);
-            if let Some((before, _)) = self.before.take() {
-                self.now = before;
-            }
-            return;
-        }
         if now.since(since) < LOOKS {
             return;
         }
@@ -234,21 +244,21 @@ mod tests {
     fn a_clip_begins_with_as_many_as_the_line_carried_before() {
         let went = |millis| {
             let learned = Learned::default();
-            learned.went(&learned.count(), sent(400_000_000, millis), PART);
+            learned.went(&mut learned.count(), sent(400_000_000, millis), PART);
             learned.count().now()
         };
         assert_eq!([1_860, 6_000, 13_000, 80_000].map(went), [48, 39, 18, 16]);
         // A small one after a large one says nothing against it, nor one that took no time.
         let learned = Learned::default();
         for clip in [sent(400_000_000, 6_000), sent(3_000_000, 200), sent(0, 0)] {
-            learned.went(&learned.count(), clip, PART);
+            learned.went(&mut learned.count(), clip, PART);
         }
         assert_eq!(learned.count().now(), 39);
         // Fewer after a look at a line that got slower.
         let mut count = learned.count();
         runs(&mut count, (50, 50), 60);
         assert_eq!(count.now(), LEAST);
-        learned.went(&count, sent(375_000_000, 60_000), PART);
+        learned.went(&mut count, sent(375_000_000, 60_000), PART);
         assert_eq!(learned.count().now(), CONNECTIONS);
     }
 
@@ -261,7 +271,7 @@ mod tests {
         let mut count = learned.count();
         runs(&mut count, (2500, 30), 30);
         assert_eq!(count.now(), MOST);
-        learned.went(&count, sent(9_000_000_000, 30_000), PART);
+        learned.went(&mut count, sent(9_000_000_000, 30_000), PART);
         assert_eq!(learned.count().now(), FIRST);
     }
 
@@ -270,31 +280,74 @@ mod tests {
     #[test]
     fn of_two_clips_at_once_the_last_one_takes_nothing_back() {
         let learned = Learned::default();
-        let (fast, mut slow) = (learned.count(), learned.count());
-        learned.went(&fast, sent(400_000_000, 1_860), PART);
-        learned.went(&slow, sent(8_000_000, 2_000), PART);
+        let [mut fast, mut small, mut slow] = [(); 3].map(|()| learned.count());
+        learned.went(&mut fast, sent(400_000_000, 1_860), PART);
+        learned.went(&mut small, sent(8_000_000, 2_000), PART);
         assert_eq!(learned.count().now(), FIRST);
         runs(&mut slow, (50, 50), 60);
-        learned.went(&slow, sent(8_000_000, 60_000), PART);
+        learned.went(&mut slow, sent(8_000_000, 60_000), PART);
+        assert_eq!(learned.count().now(), FIRST);
+    }
+
+    /// Regression: clips that overlap share one count for hours, and it was held against what the first of them
+    /// began with. Once one had shown a fast line, nothing that a slow one showed was learned any more.
+    #[test]
+    fn a_line_that_got_slower_is_learned_while_clips_overlap() {
+        let learned = Learned::default();
+        let mut count = learned.count();
+        learned.went(&mut count, sent(400_000_000, 1_860), PART);
+        assert_eq!(learned.count().now(), FIRST);
+        // One that is small says nothing of the line, though no look said that it carries as many.
+        learned.went(&mut count, sent(3_000_000, 2_000), PART);
+        assert_eq!(learned.count().now(), FIRST);
+        runs(&mut count, (50, 50), 60);
+        learned.went(&mut count, sent(375_000_000, 60_000), PART);
+        assert_eq!(learned.count().now(), CONNECTIONS);
+        learned.went(&mut count, sent(400_000_000, 1_860), PART);
+        learned.went(&mut count, sent(3_000_000, 2_000), PART);
+        assert_eq!(learned.count().now(), FIRST, "it is fast again");
+    }
+
+    /// Regression: a clip was there while a quarter fewer were on trial, and the next one began with these,
+    /// though no look had said yet that the line does not carry more.
+    #[test]
+    fn a_trial_teaches_nothing_before_it_is_decided() {
+        let learned = Learned::default();
+        learned.went(&mut learned.count(), sent(400_000_000, 1_860), PART);
+        let mut count = learned.count();
+        for second in 0..3 {
+            let now = Timestamp::from_hns(1) + TimeSpan::from_secs(second);
+            count.note(now, u64::try_from(second).unwrap() * (50 << 20), (PART, true));
+        }
+        assert_eq!(count.now(), 36, "on trial");
+        learned.went(&mut count, sent(110 << 20, 2_200), PART);
         assert_eq!(learned.count().now(), FIRST);
     }
 
     /// Regression: a quarter fewer were on trial when nobody wanted them for a moment. Then the user set a
-    /// limit, the trial got the blame for the slower line, and for a minute there were as many as before.
+    /// limit, the trial got the blame for the slower line, and for a minute there were as many as before. The
+    /// same when the moment was so soon that the look had not begun.
     #[test]
     fn a_trial_that_was_interrupted_does_not_count() {
-        let (mut count, mut second, mut bytes) = (Count::default(), 0, 0);
-        let mut goes = |seconds, mib: u64, is_wanted| {
-            for _ in 0..seconds {
-                let now = Timestamp::from_hns(1) + TimeSpan::from_secs(second);
+        for steps in [5, 8] {
+            interrupts_a_trial(steps);
+        }
+    }
+
+    /// The trial begins with the fifth look at the clock, and the look at it two later.
+    fn interrupts_a_trial(steps: i64) {
+        let (mut count, mut step, mut bytes) = (Count::default(), 0, 0);
+        let mut goes = |steps, mib: u64, is_wanted| {
+            for _ in 0..steps {
+                let now = Timestamp::from_hns(1) + TimeSpan::from_millis(step * 500);
                 count.note(now, bytes, (PART, is_wanted));
-                (second, bytes) = (second + 1, bytes + (mib << 20));
+                (step, bytes) = (step + 1, bytes + (mib << 19));
             }
             count.now()
         };
-        assert_eq!(goes(4, 50, true), 36, "on trial");
+        assert_eq!(goes(steps, 50, true), 36, "on trial");
         assert_eq!(goes(1, 0, false), FIRST);
-        assert_eq!(goes(20, 5, true), LEAST);
+        assert_eq!(goes(40, 5, true), LEAST);
     }
 
     /// Clips that have too little to do at the moment say nothing about the line.

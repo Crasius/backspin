@@ -27,8 +27,8 @@ pub(crate) struct Films {
     within: Vec<(TextureId, Slot<ID3D11ShaderResourceView>)>,
     /// The page has a film that has no picture yet.
     pub(crate) lacks_one: bool,
-    /// What the parts that move by themselves cover, wherever they are in it.
-    pub(crate) moving: Option<RECT>,
+    /// What each part that moves by itself covers now, in the page's order; none for one that shows nothing.
+    pub(crate) moving: Vec<Option<RECT>>,
 }
 
 /// Whether what `call` painted may change without the page.
@@ -57,15 +57,15 @@ impl Films {
                 films.meet(card, film, canvas.whole(call.rect).zip(area))
             } else if let Some(live) = call.callback.downcast_ref::<Live>() {
                 let clip = call.rect.intersect(job.clip_rect);
-                films.moves_at(canvas.area(clip));
-                Call::Live(live.drawn(clip, canvas.pixels_per_point))
+                let drawn = live.drawn(clip, canvas.pixels_per_point);
+                films.moving.push(covered(&drawn, canvas));
+                Call::Live(drawn)
             } else if let Some(over) = call.callback.downcast_ref::<over::Call>() {
                 // One without a picture is not missed: its time may not have come.
                 let area = canvas.area(call.rect.intersect(job.clip_rect));
-                if let Some(view) = area.and_then(|_| over.view(card)) {
-                    films.within.push(view);
-                    films.moves_at(area);
-                }
+                let view = area.and_then(|_| over.view(card));
+                films.moving.push(area.filter(|_| view.is_some()));
+                films.within.extend(view);
                 Call::Nothing
             } else {
                 tracing::warn!("a paint callback this painter does not know");
@@ -74,11 +74,6 @@ impl Films {
             films.calls.push(drawn);
         }
         films
-    }
-
-    /// Something at `area` moves by itself.
-    fn moves_at(&mut self, area: Option<RECT>) {
-        self.moving = area.map(|own| canvas::around(self.moving, own)).or(self.moving);
     }
 
     /// Takes a film whose whole picture and shown part have `place`, if anything of it shows.
@@ -95,7 +90,7 @@ impl Films {
             }
             Some(Showing::Within { view, card: own }) if own.device == card.device => {
                 self.within.push((film.id(), view));
-                self.moves_at(Some(place.1));
+                self.moving.push(Some(place.1));
             }
             // A view of another device cannot be drawn with; the player follows the window's.
             Some(Showing::Within { .. }) | None => self.lacks_one = true,
@@ -107,6 +102,16 @@ impl Films {
     pub(crate) fn view(&self, id: TextureId) -> Option<&Slot<ID3D11ShaderResourceView>> {
         self.within.iter().find(|(own, _)| *own == id).map(|(_, view)| view)
     }
+}
+
+/// What the shapes of a part cover of `canvas`, if anything.
+fn covered(jobs: &[ClippedPrimitive], canvas: Canvas) -> Option<RECT> {
+    let each = jobs.iter().filter_map(|job| {
+        let Primitive::Mesh(mesh) = &job.primitive else { return None };
+        // A point more, so no rounding cuts an edge.
+        canvas.area(mesh.calc_bounds().expand(1.0).intersect(job.clip_rect))
+    });
+    each.reduce(|all, own| canvas::around(Some(all), own))
 }
 
 #[cfg(test)]
@@ -183,7 +188,8 @@ pub(crate) mod tests {
         let (jobs, mut letters) = jobs(film, at);
         letters.clear();
         let films = Films::of(&Card::of(gpu), CANVAS, &jobs);
-        films.moving.map(|area| [area.left, area.top, area.right, area.bottom])
+        let [area] = films.moving[..] else { return None };
+        area.map(|area| [area.left, area.top, area.right, area.bottom])
     }
 
     #[test]

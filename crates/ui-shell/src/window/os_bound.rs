@@ -65,7 +65,8 @@ struct Probe {
     is_loading: bool,
     /// A film below the page, and where.
     film: Option<(Film, Rect)>,
-    /// The place of a bar over the page that moves by itself, which tells of each time it is drawn.
+    /// The place of a bar over the page that moves by itself, which tells of each time it is drawn; it has
+    /// a word below it that stands.
     bar: Option<(Arc<AtomicU8>, Sender<()>)>,
 }
 
@@ -126,6 +127,11 @@ impl App for Probe {
                 let left = row.left() + f32::from(at.load(Ordering::Relaxed));
                 let bar = Rect::from_min_size(pos2(left, row.top()), vec2(9.5, 60.0));
                 vec![Shape::rect_filled(bar, 2, Color32::BLUE)]
+            });
+            let font = FontId::proportional(20.0);
+            let word = ui.painter().layout_no_wrap("By itself".to_owned(), font, Color32::BLUE);
+            crate::live::paint(ui.painter(), rect, move || {
+                vec![Shape::galley(pos2(60.0, 90.0), Arc::clone(&word), Color32::BLUE)]
             });
         }
         let size = rect.size() * ui.ctx().pixels_per_point();
@@ -294,8 +300,9 @@ impl Rig {
         taken.recv().expect("the window's thread lost it");
     }
 
-    /// What the window shows, once nothing is due any more, and whether only an area of it was drawn.
-    fn shown(&self) -> (Vec<u8>, bool) {
+    /// What the window shows, once nothing is due any more, and how many areas of it were drawn; none for
+    /// all of it.
+    fn shown(&self) -> (Vec<u8>, Option<usize>) {
         let (tell, told) = channel();
         self.meddle(move |open| tell.send(open.shown()).expect("the test waits"));
         told.recv().expect("the window's thread read its picture")
@@ -787,13 +794,13 @@ fn a_part_that_moves_by_itself_is_drawn_again_without_a_pass_of_the_page() {
         drawn.recv().expect("it is drawn again");
         assert_eq!(rig.settle(), []);
     }
-    let (again, is_part) = rig.shown();
-    assert!(is_part, "by now both buffers hold the page");
+    let (again, areas) = rig.shown();
+    assert_eq!(areas, Some(2), "both buffers hold the page, and the parts lie apart");
     rig.ask();
     rig.until(|pass| pass.page.is_some());
     rig.settle();
-    let (anew, is_part) = rig.shown();
-    assert!(!is_part);
+    let (anew, areas) = rig.shown();
+    assert_eq!(areas, None);
     let differs = again.iter().zip(&anew).position(|(own, other)| own != other);
     assert_eq!(differs, None, "the page as it is drawn anew");
     rig.close();

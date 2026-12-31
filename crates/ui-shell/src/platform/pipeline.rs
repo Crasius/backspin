@@ -123,22 +123,22 @@ pub(crate) fn let_go(card: &Card) {
     unsafe { card.context.OMSetRenderTargets(None, None::<&ID3D11DepthStencilView>) };
 }
 
-/// Fills `target`, or an area of it, with nothing: no color and no alpha.
+/// Fills `target`, or some areas of it, with nothing: no color and no alpha.
 pub(crate) fn empty(
     card: &Card,
     target: &ID3D11RenderTargetView,
-    area: Option<RECT>,
+    areas: Option<&[RECT]>,
 ) -> Result<(), DrawError> {
     const NOTHING: [f32; 4] = [0.0; 4];
-    let Some(area) = area else {
+    let Some(areas) = areas else {
         // SAFETY: a live target of this device.
         unsafe { card.context.ClearRenderTargetView(target, &NOTHING) };
         return Ok(());
     };
     let context: ID3D11DeviceContext1 =
         card.context.cast().context("QueryInterface(ID3D11DeviceContext1)")?;
-    // SAFETY: as above; the call copies the color and the area.
-    unsafe { context.ClearView(target, &NOTHING, Some(&[area])) };
+    // SAFETY: as above; the call copies the color and the areas.
+    unsafe { context.ClearView(target, &NOTHING, Some(areas)) };
     Ok(())
 }
 

@@ -6,9 +6,11 @@
 //! - **A part is asked for its shapes** for every frame that is drawn, on the window's thread. It may take a
 //!   lock that is held for microseconds and wait for nothing else.
 //! - **It stands at its place** in the page's order: what the page paints later lies above it.
-//! - **Only its rect is drawn anew**, with everything of the page that reaches into it, once each of the
-//!   window's buffers holds the page (`crate::window`, screen).
-//! - **No text in it.** egui makes a letter's picture in the pass that first shows it.
+//! - **Only where its shapes are or were is drawn anew**, with everything of the page that reaches into it,
+//!   once each of the window's buffers holds the page (`crate::window`, screen). Several parts have an area
+//!   each.
+//! - **Text only as a galley the page's pass laid out.** egui makes a letter's picture in the pass that
+//!   first shows it.
 //! - **Without a window** (a test) a redraw is a pass of the page.
 //! - A window keeps its last frame for this only while a part is on it (a few hundred KB).
 
@@ -17,7 +19,7 @@ use std::time::Duration;
 
 use egui::emath::TSTransform;
 use egui::epaint::{ClippedPrimitive, ClippedShape, shape_transform};
-use egui::{Context, Id, PaintCallback, Painter, Rect, Shape};
+use egui::{Color32, Context, Id, PaintCallback, Painter, Rect, Shape};
 
 /// Such a part, as the painter finds it among what egui made of the page.
 pub(crate) struct Live {
@@ -27,7 +29,7 @@ pub(crate) struct Live {
 }
 
 /// Paints what `shapes` gives, anew with every frame. It is cut at `rect`, and a redraw touches nothing
-/// outside.
+/// outside, nor what the shapes do not reach.
 pub fn paint(
     painter: &Painter,
     rect: Rect,
@@ -50,7 +52,10 @@ impl Live {
         let clipped = |mut shape| {
             if opacity < 1.0 {
                 shape_transform::adjust_colors(&mut shape, move |color| {
-                    *color = color.gamma_multiply(opacity);
+                    // Letters laid out without a colour take the galley's own later.
+                    if *color != Color32::PLACEHOLDER {
+                        *color = color.gamma_multiply(opacity);
+                    }
                 });
             }
             ClippedShape { clip_rect, shape, transform_after_tessellation: TSTransform::IDENTITY }

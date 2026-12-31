@@ -392,7 +392,8 @@ mod tests {
             |jobs: &[ClippedPrimitive]| pixels(&gpu, jobs, 1.0)[(24 * 64 + 32) * 4..][..4].to_vec();
         let moving = || {
             let films = Films::of(&Card::of(&gpu), CANVAS, &jobs);
-            let area = films.moving.map(|area| [area.left, area.top, area.right, area.bottom]);
+            let [area] = films.moving[..] else { panic!("one film: {:?}", films.moving) };
+            let area = area.map(|area| [area.left, area.top, area.right, area.bottom]);
             (area, films.lacks_one)
         };
         assert_eq!((middle(&jobs), moving()), (vec![0; 4], (None, false)), "its time has not come");

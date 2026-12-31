@@ -288,9 +288,9 @@ impl Chain {
         Ok(())
     }
 
-    /// Hands the frame just drawn to the desktop, which differs from the last one only in `area` if it
-    /// has one. It never waits; the caller took a slot before.
-    pub(crate) fn show(&mut self, when: When, area: Option<RECT>) -> Result<Shown, DrawError> {
+    /// Hands the frame just drawn to the desktop, which differs from the last one only in `areas` if it
+    /// has some. It never waits; the caller took a slot before.
+    pub(crate) fn show(&mut self, when: When, areas: Option<&[RECT]>) -> Result<Shown, DrawError> {
         #[cfg(test)]
         if stuck::is(Stuck::Refuses) {
             return Ok(Shown::NotYet);
@@ -302,13 +302,14 @@ impl Chain {
             When::NextRefresh => 1,
             When::AtOnce => 0,
         };
-        let mut areas = area;
+        let mut areas = areas.map(<[RECT]>::to_vec).unwrap_or_default();
+        let is_whole = areas.is_empty();
         let what = DXGI_PRESENT_PARAMETERS {
-            DirtyRectsCount: u32::from(areas.is_some()),
-            pDirtyRects: areas.as_mut().map_or(std::ptr::null_mut(), std::ptr::from_mut),
+            DirtyRectsCount: u32::try_from(areas.len()).unwrap_or(0),
+            pDirtyRects: if is_whole { std::ptr::null_mut() } else { areas.as_mut_ptr() },
             ..DXGI_PRESENT_PARAMETERS::default()
         };
-        // SAFETY: a live chain; the parameters point to a valid local for the call, or to nothing.
+        // SAFETY: a live chain; the parameters point to so many valid locals for the call, or to nothing.
         let shown =
             unsafe { self.buffers.Present1(interval, DXGI_PRESENT_DO_NOT_WAIT, &raw const what) };
         if shown == DXGI_ERROR_WAS_STILL_DRAWING {

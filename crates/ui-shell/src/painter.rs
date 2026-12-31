@@ -10,7 +10,7 @@
 //! - **A part that moves by itself** ([`crate::live`]) is drawn at its place as it is now.
 //! - **A picture nobody made** (a fault of its owner's, or one that got lost with the device) skips
 //!   its mesh and says so once; it never draws with the picture bound before.
-//! - Every frame starts from nothing, whatever its target held, unless only an area of it is drawn anew.
+//! - Every frame starts from nothing, whatever its target held, unless only some areas of it are drawn anew.
 //! - **Nothing stays bound** after one. Others draw with the device too: a player's thread into the very
 //!   picture of a film that was read last, and a chain that goes needs its buffers back.
 
@@ -34,7 +34,7 @@ pub(crate) struct Painter {
     card: Card,
     pipeline: Pipeline,
     meshes: Meshes,
-    /// Those of an area, so the buffers of a whole frame keep their size.
+    /// Those of some areas, so the buffers of a whole frame keep their size.
     few: Meshes,
     pictures: Pictures,
     /// How a film within the interface is read.
@@ -87,16 +87,16 @@ impl Painter {
         std::mem::take(&mut self.has_missed)
     }
 
-    /// Draws `jobs` with their `films` onto `target`, which is `canvas` large; with an `area` only there,
-    /// and the rest stays as the target holds it.
+    /// Draws `jobs` with their `films` onto `target`, which is `canvas` large; with `areas`, which share no
+    /// pixel, only there, and the rest stays as the target holds it.
     pub(crate) fn paint(
         &mut self,
         target: &ID3D11RenderTargetView,
         canvas: Canvas,
         frame: (&[ClippedPrimitive], &Films),
-        area: Option<RECT>,
+        areas: Option<&[RECT]>,
     ) -> Result<(), DrawError> {
-        let painted = self.draw(target, canvas, frame, area);
+        let painted = self.draw(target, canvas, frame, areas);
         pipeline::let_go(&self.card);
         painted
     }
@@ -106,10 +106,16 @@ impl Painter {
         target: &ID3D11RenderTargetView,
         canvas: Canvas,
         (jobs, films): (&[ClippedPrimitive], &Films),
-        area: Option<RECT>,
+        areas: Option<&[RECT]>,
     ) -> Result<(), DrawError> {
         let card = &self.card;
         let whole = &nothing_over(canvas.points());
+        // Where a part shows that is cut at `area`.
+        let shows = |area: RECT| {
+            let all = areas.is_none().then_some(area);
+            all.into_iter()
+                .chain(areas.unwrap_or_default().iter().filter_map(move |own| shared(area, *own)))
+        };
         let parts = || {
             let mut calls = films.calls.iter();
             let every = jobs.iter().flat_map(move |job| {
@@ -127,14 +133,11 @@ impl Painter {
                 };
                 own.into_iter().chain(live.iter().filter_map(move |job| part(job, canvas)))
             });
-            every.filter_map(move |part| match area {
-                Some(area) => shared(part.area, area).map(|area| Part { area, ..part }),
-                None => Some(part),
-            })
+            every.filter(|part| shows(part.area).next().is_some())
         };
-        let meshes = if area.is_some() { &mut self.few } else { &mut self.meshes };
+        let meshes = if areas.is_some() { &mut self.few } else { &mut self.meshes };
         meshes.fill(card, parts().map(|part| part.mesh))?;
-        pipeline::empty(card, target, area)?;
+        pipeline::empty(card, target, areas)?;
         let Some((vertices, indices)) = meshes.buffers() else { return Ok(()) };
         self.pipeline.bind(card, &[Some(target.clone())], canvas.pixels(), canvas.points());
         pipeline::bind_meshes(card, vertices, indices);
@@ -156,13 +159,15 @@ impl Painter {
                 };
                 pipeline::bind_picture(card, view, sampler);
             }
-            if bound.area.set(part.area) {
-                pipeline::clip(card, part.area);
-            }
             if bound.blend.set(part.blend) {
                 self.pipeline.blend(card, part.blend);
             }
-            pipeline::draw(card, place);
+            for area in shows(part.area) {
+                if bound.area.set(area) {
+                    pipeline::clip(card, area);
+                }
+                pipeline::draw(card, place);
+            }
         }
         Ok(())
     }

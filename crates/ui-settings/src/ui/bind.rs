@@ -560,8 +560,11 @@ fn rate(ui: &mut Ui, page: &mut SettingsPage, labels: (&str, Id)) -> Option<When
 
 /// A budget's use as a bar beside its list of sizes.
 fn budget(ui: &mut Ui, page: &mut SettingsPage, labels: (&str, Id), auto: bool) -> Option<When> {
-    let used =
-        page.usage().map(|usage| if auto { usage.auto.bytes } else { usage.recording.bytes });
+    let used = page
+        .usage()
+        .map(|usage| if auto { usage.auto.bytes } else { usage.recording.bytes })
+        // The setup's narrow rows have no room for the bar: their hint says it (`used`).
+        .filter(|_| !page.view.explains);
     let storage = &mut page.draft.storage;
     let size = if auto { &mut storage.auto_clip_budget } else { &mut storage.recording_budget };
     let choices = lists::size_choices(&lists::BUDGET_GB, *size);
@@ -577,6 +580,13 @@ fn budget(ui: &mut Ui, page: &mut SettingsPage, labels: (&str, Id), auto: bool) 
     let gb = *lists::BUDGET_GB.get(picked?)?;
     *size = lists::of_gib(gb);
     Some(When::Now)
+}
+
+/// "92 GB used": what the clips of a budget take; nothing before the library is read.
+fn used(page: &SettingsPage, auto: bool) -> String {
+    let bytes =
+        page.usage().map(|usage| if auto { usage.auto.bytes } else { usage.recording.bytes });
+    bytes.map_or_else(String::new, |used| t!("budget.used", size = lists::size_words(used)))
 }
 
 fn theme_color(ui: &Ui, pick: fn(&ui_theme::theme::Palette) -> egui::Color32) -> egui::Color32 {

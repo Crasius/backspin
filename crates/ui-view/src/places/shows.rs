@@ -309,6 +309,12 @@ impl Places {
         self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
     }
 
+    /// Whether what a view shows is from the add-on as it runs now, and not from before it ended.
+    pub fn is_of_now(&self, added: &Added, about: &About) -> bool {
+        let key = (added.addon.clone(), added.contribution.id.clone(), subject(about));
+        self.open.borrow().get(&key).is_some_and(|open| open.has_answered() && !open.is_old)
+    }
+
     fn act_key(&self, key: &Key, action: u32, value: Value, cause: Cause) {
         let mut open = self.open.borrow_mut();
         let Some(open) = open.get_mut(key) else { return };

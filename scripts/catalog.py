@@ -2,7 +2,7 @@
 the code that makes it, and a map of the app's window with its areas and places.
 
     python scripts/catalog.py <folder> [--released <rev>] [--sheet <folder>] [--tool <program>]
-                              [--taken] [--check]
+                              [--pages docs/addons/pictures] [--taken] [--check]
 
 The specimens are functions of the example add-on `addons/examples/gallery`. Its tests hand each of
 them over, `backspin shot` draws them, and this cuts them out, puts the code beside them and writes
@@ -12,6 +12,7 @@ after every change of the SDK; a picture that is gone goes.
 
 - `--released` is what users have (a tag): what its reference does not name is `next`.
 - `--sheet` also writes sheets with all pictures side by side, for somebody to look over.
+- `--pages` also cuts the pictures of the pages in `docs/addons` out of those of the window.
 - `--taken` draws nothing anew, `--check` only says what the SDK has and no specimen shows.
 
 It needs Pillow, and starts cargo, so run it under whatever guards builds on the PC.
@@ -87,6 +88,8 @@ def main():
         (out / gone).unlink(missing_ok=True)
     if args.sheet:
         sheets(entries, out, Path(args.sheet))
+    if args.pages:
+        pictures_of_pages(screens, Path(args.pages))
     pictures = sum(len(own["pictures"]) for own in entries)
     print(f"{len(entries)} specimens, {pictures} pictures, {len(screens)} screens: {out}")
 
@@ -96,6 +99,7 @@ def read_arguments():
     parser.add_argument("folder", nargs="?", default=str(ROOT / "target" / "catalog"))
     parser.add_argument("--released", default="HEAD")
     parser.add_argument("--sheet")
+    parser.add_argument("--pages")
     parser.add_argument("--tool")
     parser.add_argument("--taken", action="store_true")
     parser.add_argument("--check", action="store_true")
@@ -125,7 +129,7 @@ def draw(tool):
 
 def chapter_names():
     """The chapters in their order, as `CHAPTERS` has them."""
-    return re.findall(r'Chapter \{ id: "(\w+)"', (GALLERY / "src/lib.rs").read_text(encoding="utf-8"))
+    return re.findall(r'Chapter \{\s*id: "(\w+)"', (GALLERY / "src/lib.rs").read_text(encoding="utf-8"))
 
 
 def functions(lines):
@@ -653,6 +657,24 @@ def around_place(rect, told):
     return room[0][0], room[1][0], room[0][1], room[1][1]
 
 
+# The pictures in the pages of `docs/addons`: the screen each is cut out of, and which part of it, in points.
+PAGES = {
+    "wall": ("library", (0, 0, 1500, 545)),
+    "menu": ("clip-menu", (256, 165, 1250, 444)),
+    "player": ("player-panel", (60, 60, 1500, 860)),
+}
+
+
+def pictures_of_pages(screens, folder):
+    """Those a page shows: `wall.webp` in the dark, `wall-light.webp` in the light."""
+    for name, (id, part) in PAGES.items():
+        screen = next(screen for screen in screens if screen.id == id)
+        for theme, image in screen.images.items():
+            cut = image.crop([side * SCALE for side in part])
+            cut = cut.resize((part[2] - part[0], part[3] - part[1]), Image.LANCZOS)
+            save(cut, folder / f"{name}{'' if theme == 'dark' else '-light'}.webp")
+
+
 def write_whole(path, text):
     aside = path.with_suffix(".tmp")
     aside.write_text(text, encoding="utf-8", newline="\n")
@@ -684,7 +706,7 @@ UNSEEN = {
         "snapping following markable cursor comes_into_view focused shortcut listed_as create_hint signs "
         "suggests stops picks",
     "it is seen in a place of the window or a region alone":
-        "keyed_list showing when_empty alone about titled arrange",
+        "keyed_list showing when_empty alone titled arrange",
     "it takes something away that another specimen has":
         "no_fill flat closed off",
     "it is a bound, seen where it is reached":

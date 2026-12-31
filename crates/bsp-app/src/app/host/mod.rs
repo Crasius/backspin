@@ -9,7 +9,8 @@
 //! - [`manage`]: the Add-ons page.
 //! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a
 //!   game's page, and the games add-ons bring.
-//! - [`pictures`]: the pictures add-ons show; [`parts`]: the app's own clips inside their views.
+//! - [`pictures`]: the pictures add-ons show; [`parts`]: the app's own clips inside their views, and
+//!   [`players`] those that play there.
 //! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a page to open.
 //!   `sheets`: what it opens over the app, a dialog of its own or a stage.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
@@ -29,6 +30,7 @@ pub mod manage;
 pub mod pages;
 pub mod parts;
 pub mod pictures;
+pub mod players;
 pub mod saved;
 pub mod sheets;
 mod storages;

@@ -14,6 +14,7 @@ use bsp_model::units::FrameRate;
 use super::sound::{SoundPart, mix_slots};
 use super::video::{Sink, VideoPart};
 use super::{ClipSource, Command, OUTPUTS, Opened, Output, Progress, Role, Sound, Wake};
+use crate::share::Share;
 use crate::state::{ByteTimes, ClipInfo, FailReason, TrackInfo};
 
 pub(super) struct Start {
@@ -21,6 +22,8 @@ pub(super) struct Start {
     pub sound: Sound,
     /// The GPU to decode on; `None` for the process's (`bsp_decode::open`).
     pub gpu: Option<Gpu>,
+    /// When it may have a decoder.
+    pub share: Share,
     pub clock: Arc<dyn Clock>,
     pub wake: Wake,
 }
@@ -130,7 +133,7 @@ pub(super) fn run(
 impl Worker {
     fn open(start: Start, inbox: Receiver<Command>) -> Result<(Self, Opened), FailReason> {
         let file = start.clip.open().map_err(|error| FailReason::of(&error))?;
-        let video = VideoPart::open(&file, start.gpu)?;
+        let video = VideoPart::open(&file, start.gpu, start.share)?;
         let sound = (start.sound != Sound::Off).then(|| {
             SoundPart::new(&file, start.sound, Arc::clone(&start.clock), std::thread::current())
         });

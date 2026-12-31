@@ -9,6 +9,8 @@
 //!   picture from which on it looks different. The page draws where the layer comes or goes, and for the
 //!   next stretch of its drawings once a second. It is drawn with every picture only while the user arranges
 //!   a layer, or for a layer that only a page can paint.
+//! - **A view of an add-on** that shows something of the player's time (`super::steered`) has the page drawn
+//!   when that changes; one that asks for the time only when somebody clicks changes nothing.
 //! - **A clip read from far away** is looked after ten times a second (`super::remote`): the play has to
 //!   stop before its bytes run out.
 
@@ -28,6 +30,7 @@ const FAR_AWAY: TimeSpan = TimeSpan::from_millis(100);
 const CELLS: usize = tokens::FILMSTRIP_FRAMES;
 
 /// The playhead over the length of the page's clip.
+#[derive(Clone)]
 pub(super) struct Playhead {
     head: Head,
     length: TimeSpan,
@@ -36,6 +39,11 @@ pub(super) struct Playhead {
 impl Playhead {
     pub(super) fn of(player: &Player, session: &Session) -> Self {
         Self { head: player.head(), length: session.duration() }
+    }
+
+    /// The same for a row of pictures in a view on the page.
+    pub(super) fn along(self) -> ui_view::Playhead {
+        Box::new(move |painter, rect, shapes| self.paint(painter, rect, shapes))
     }
 
     /// Paints in `rect` what `shapes` gives for the playhead's fraction of the clip, wherever it goes.
@@ -61,13 +69,15 @@ impl Playhead {
 
 /// Tells the player when the page wants to draw.
 pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
-    let marks = editor.session.as_ref().zip(overlay::over(editor)).map(|(session, over)| {
+    let over = overlay::over(editor);
+    let marks = editor.session.as_ref().zip(over).map(|(session, over)| {
         let is_full = editor.fullscreen.is_on;
         // Full screen has the line at its foot when the strip is hidden.
         let line = if is_full { places.picture } else { places.strip };
         let lead = act::lead_in(editor.mode);
         let moments = session.moments.iter().flat_map(|own| [own.landing(lead), own.at]);
         let moments = moments.chain(overlay::changes(editor));
+        let moments = moments.chain(editor.adds.changes.iter().copied());
         let has_fill = is_full && video::has_room_beside(&session.entry, places.picture);
         Marks {
             every: if editor.remote.is_some() { FAR_AWAY } else { SECOND },

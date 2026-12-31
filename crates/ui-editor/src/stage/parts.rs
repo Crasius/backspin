@@ -10,11 +10,11 @@ use egui::{
 };
 use ui_player::Speed;
 use ui_theme::text;
+use ui_theme::theme;
 use ui_theme::theme::icons::Action;
 use ui_theme::theme::tokens::{self, TypeRole};
-use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::tabs;
+use ui_widgets::controls::{playing, tabs};
 
 /// A section head's room: 16 above, the 16 px line, 8 below (`.sh`); a head straight after a
 /// field drops the room above (`padding-top: 0`).
@@ -63,31 +63,16 @@ pub(super) fn round_picture(ui: &Ui, panel: Rect) {
     painter.rect_stroke(panel, tokens::RADIUS_MEDIUM, line, StrokeKind::Inside);
 }
 
-/// The 36 px play button (`.ib` with the filled glyph); `name` is what it does and its key.
+/// The page's play button; `name` is what it does and its key.
 pub(super) fn play_button(
     ui: &mut Ui,
     is_playing: bool,
     name: &str,
     mode: super::Mode,
 ) -> Response {
-    let size = vec2(tokens::BAR_CONTROL, tokens::BAR_CONTROL);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let response = ui.interact(rect, play_disc_id(), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), name));
-    if ui.is_rect_visible(rect) {
-        let palette = theme::palette(ui.ctx());
-        let (ground, ink, radius) = if mode == super::Mode::Viewer {
-            (palette.inverse, palette.on_inverse, tokens::RADIUS_PILL)
-        } else {
-            (Color32::TRANSPARENT, palette.text_control, tokens::RADIUS_CONTROL)
-        };
-        let fill = ui_widgets::layout::row::state_fill(ui, &response, ground);
-        ui.painter().rect_filled(rect, radius, fill);
-        let icon = if is_playing { icons::PAUSE } else { icons::PLAY };
-        ui_widgets::glyph::paint(ui, icon, rect.center(), tokens::ICON_LARGE, ink);
-        ui_widgets::focus::ring_inside(ui, &response, rect, radius);
-    }
-    response.on_hover_text(name)
+    let is_viewer = mode == super::Mode::Viewer;
+    let look = if is_viewer { playing::Look::Disc } else { playing::Look::Plain };
+    playing::play_button(ui, play_disc_id(), is_playing, name, look)
 }
 
 /// The previous and next frame buttons ("," and "."), side by side with the row's gap (two icon

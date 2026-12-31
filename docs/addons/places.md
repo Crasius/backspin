@@ -59,7 +59,7 @@ fn rail(&self) -> View {
 
 ## One clip or several
 
-![A clip's menu with an entry of app.clip_menu in the group Share](pictures/menu.webp)
+![A clip's menu with an entry of app.clip_menu below Play](pictures/menu.webp)
 
 | Line | What the user sees | Your method |
 |---|---|---|

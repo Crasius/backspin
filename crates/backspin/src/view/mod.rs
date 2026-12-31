@@ -22,6 +22,7 @@ pub mod kit;
 mod live;
 mod look;
 mod menu;
+mod player;
 mod rich;
 mod sent;
 mod style;
@@ -56,6 +57,7 @@ pub use live::{
 };
 pub(crate) use menu::entries;
 pub use menu::{Entry, entry, separator};
+pub use player::{Player, WithTime, player};
 pub use rich::{IntoPiece, Piece, Words, piece};
 pub use style::{Fills, Painted, Paints, Roomed, Style, share};
 pub use when::{
@@ -68,8 +70,8 @@ pub use widgets::{
     Shelf, asset, board, board_part, button, card, check, chip, clips, column, columns, display,
     divider, drawing, empty, field, figure, figures, finder, flash, grid, heading, hour, icon,
     item, keyed_list, label, lead, letters, level, link, list, menu, message, meter, number,
-    opener, options, phrase, pick_action, pick_choice, pick_row, picker, picture, player, progress,
-    qr, rate, row, scroll, secret_field, section, segments, select, sentence, setting, shelf,
+    opener, options, phrase, pick_action, pick_choice, pick_row, picker, picture, progress, qr,
+    rate, row, scroll, secret_field, section, segments, select, sentence, setting, shelf,
     shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, surface, switch, table,
     tabs, text, text_field, tick, title, toggle, tokens, wrap,
 };

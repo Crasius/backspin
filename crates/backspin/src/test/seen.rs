@@ -53,7 +53,29 @@ impl Eyes {
     }
 
     pub(super) fn does(&mut self, effects: &[Effect]) -> Vec<Heard> {
-        effects.iter().filter_map(|own| self.lives.does(own, self.now)).collect()
+        self.does_by(effects, true)
+    }
+
+    /// The same for a hand that presses something, or does not.
+    pub(super) fn does_by(&mut self, effects: &[Effect], is_press: bool) -> Vec<Heard> {
+        let now = self.now;
+        let does = if is_press { Lives::does } else { Lives::does_in_passing };
+        let mut heard: Vec<_> =
+            effects.iter().filter_map(|own| does(&mut self.lives, own, now)).collect();
+        // What a player has to say of it.
+        heard.extend(self.lives.tick(now).heard);
+        heard
+    }
+
+    /// The view's player, the first where there are several, and its second.
+    ///
+    /// # Panics
+    /// When there is none.
+    fn player(&self) -> (String, f64) {
+        let key = self.lives.players().next().map(|(key, _)| key.to_owned());
+        let key = key.unwrap_or_else(|| panic!("the view has no player"));
+        let time = self.lives.number(&key, self.now).unwrap_or_default();
+        (key, time)
     }
 
     fn turned(&mut self, key: &str, to: [f64; 2]) -> Option<Heard> {
@@ -86,7 +108,7 @@ impl Eyes {
         Shot { own, sheet, content, size, hovered, focused, held, hand, film, is_still }
     }
 
-    #[expect(clippy::cast_possible_truncation, reason = "a clock's share is drawn with it")]
+    #[expect(clippy::cast_possible_truncation, reason = "a share, and a time in a clip")]
     fn begins_here(&self, live: &mut Live) {
         let Some([now, down]) = self.lives.place(&live.key, self.now) else { return };
         match &mut live.value {
@@ -100,6 +122,7 @@ impl Eyes {
                 *at = now as f32;
             }
             LiveValue::Pointer { .. } => {}
+            LiveValue::Player(own) => own.at = Span((now * 1000.0).round() as i64),
         }
     }
 }
@@ -355,8 +378,8 @@ fn meets(node: &Node, name: &str, hand: (&Gesture, Keys)) -> Found {
     let drawn = match &node.kind {
         Kind::Drawing(drawn) => part(&drawn.shapes, name, hand),
         Kind::Text { runs, .. } => {
-            let link = runs.iter().find(|own| own.text == name && own.action.is_some());
-            link.map_or(Found::Nothing, |own| Found::Answers((own.action, Vec::new())))
+            let link = runs.iter().find(|own| own.text == name && own.is_link());
+            link.map_or(Found::Nothing, |own| Found::Answers((own.action, own.does.clone())))
         }
         _ => Found::Nothing,
     };
@@ -481,6 +504,44 @@ impl<T: Addon> Shown<'_, T> {
         self
     }
 
+    /// The user goes to this time in the view's player, the first where there are several:
+    /// `page.player_at(secs(12)).click("Set start")`.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn player_at(&mut self, time: Span) -> &mut Self {
+        let (key, _) = self.eyes().player();
+        self.steers(&Effect::Set(key, time.secs()))
+    }
+
+    /// The user plays it for so long and pauses it. The test itself waits for nothing. To see how
+    /// the view looks meanwhile, click your button that plays it and let time go by
+    /// ([`passes`](Shown::passes)).
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn plays(&mut self, time: Span) -> &mut Self {
+        let (key, _) = self.eyes().player();
+        self.steers(&Effect::Play(key.clone(), true)).passes(time).steers(&Effect::Play(key, false))
+    }
+
+    /// Where it is.
+    ///
+    /// # Panics
+    /// When there is none.
+    pub fn player_time(&mut self) -> Span {
+        let (_, time) = self.eyes().player();
+        #[expect(clippy::cast_possible_truncation, reason = "a clip is far shorter than that")]
+        let millis = (time * 1000.0).round() as i64;
+        Span(millis)
+    }
+
+    fn steers(&mut self, to: &Effect) -> &mut Self {
+        let heard = self.eyes().does(std::slice::from_ref(to));
+        self.hears(heard);
+        self
+    }
+
     pub(super) fn hears(&mut self, heard: Vec<Heard>) {
         for (action, value) in heard {
             self.act(action, value);
@@ -510,9 +571,12 @@ impl<T: Addon> Shown<'_, T> {
         let Found::Answers((action, does)) = meets(self.tree(), name, (&what, at.keys)) else {
             panic!("nothing called `{name}` answers {what:?}")
         };
-        let heard = self.eyes().does(&does);
+        let eyes = self.eyes();
+        let said = eyes.lives.says(&does, eyes.now);
+        let heard = eyes.does_by(&does, what.is_press());
         self.hears(heard);
         let value = if what == Gesture::Hover { Value::Bool(true) } else { Value::Hand(at) };
+        let value = said.unwrap_or(value);
         match action {
             Some(action) => self.act(action, value),
             None => self,

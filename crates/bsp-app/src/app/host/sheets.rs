@@ -169,6 +169,7 @@ pub fn open(app: &mut App, ctx: &Context, (ask, addon): (u64, String), op: Op) {
         }
         SheetKind::Stage => {
             app.stage.pause();
+            app.players.pause();
             let sheets = &mut app.host.asks.sheets;
             if let Some(before) = &sheets.stage {
                 let (before, focus) = (before.sheet.ask, before.sheet.focus);
@@ -290,7 +291,8 @@ fn show_stage(app: &mut App, ctx: &Context, is_covered: bool) {
     let (added, title) = (&sheet.added, sheet.title.as_str());
     let own = Open { added, title, from: from.as_deref(), is_on_top: !is_covered, goes };
     let mut parts = AppParts::new(&app.library);
-    let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+        .with_players(&mut app.players);
     let id = Id::unique(("add-on stage", ask));
     let mut starts = false;
     let draw = |ui: &mut Ui| {
@@ -348,7 +350,8 @@ fn show_over(app: &mut App, ctx: &Context, is_covered: bool) {
     let (ask, addon) = (sheet.ask, sheet.added.addon.clone());
     let from = from(app, &addon);
     let mut parts = AppParts::new(&app.library);
-    let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+        .with_players(&mut app.players);
     let places = &app.host.places;
     let is_left = if let Some(at) = &sheet.at {
         let own = (Id::unique(("add-on popup", ask)), sheet.title.as_str(), &sheet.added);

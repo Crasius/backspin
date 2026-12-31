@@ -5,6 +5,7 @@
   },
   "player": "Ein Player mit deinen Notizen",
   "notes": "Notizen",
-  "new": "Was siehst du hier?",
+  "new": "Neue Notiz",
+  "what": "Was siehst du hier?",
   "remove": "Diese Notiz entfernen"
 }

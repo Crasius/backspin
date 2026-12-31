@@ -74,12 +74,12 @@ use serde::de::DeserializeOwned;
 /// [`Film`](layer::Film), an icon, or something a place takes ([`Place::takes`](place::Place::takes))
 /// raises it: a Backspin from before refuses a package with a word it does not know as a whole, and
 /// only by this number it can say that a newer Backspin is needed.
-pub const CONTRACT: u32 = 6;
+pub const CONTRACT: u32 = 7;
 
 /// The oldest generation this one still reads. What a later one only added to it is unknown to its
 /// add-ons and harms none of them; one that takes something away or changes what it means raises
 /// this too.
-pub const OLDEST: u32 = 5;
+pub const OLDEST: u32 = 7;
 
 /// Whether an add-on that was made with this generation runs here.
 pub const fn is_known(contract: u32) -> bool {
@@ -173,4 +173,24 @@ pub fn name_of<T: Serialize + ?Sized>(value: &T) -> String {
 /// Whether a value is its type's default, so it need not travel.
 pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+
+    use super::*;
+
+    /// Regression: an add-on of generation 6 was taken, and none of its views with a clip could be read.
+    #[test]
+    fn a_generation_whose_views_cannot_be_read_is_not_taken() {
+        /// How generation 6 says a clip.
+        #[derive(Serialize)]
+        enum Before {
+            Player(clip::ClipId),
+        }
+        let before = encode(&Before::Player(clip::ClipId(7)));
+        assert!(decode::<view::Kind>(&before).is_err());
+        assert!(!is_known(6) && is_known(CONTRACT) && !is_known(CONTRACT + 1));
+    }
 }

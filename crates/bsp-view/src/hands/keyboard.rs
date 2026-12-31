@@ -73,15 +73,16 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                     let own = answering(&look.hands, same, keys).and_then(|at| look.hands.get(at));
                     own.is_some_and(|own| std::ptr::eq(own, hand))
                 };
+                self.stage.keeps(on, key, &takes);
                 let Some(keys) = self.stage.key(on, key, &takes) else { continue };
                 has_typed = true;
-                self.does(&hand.does);
+                let said = self.does(&hand.does);
                 if let Some(action) = hand.action {
                     let at = self.under.places.get(&at).map(Place::middle).unwrap_or_default();
                     let (did, button) = (Did::Click, Button::Left);
                     let act = Act { who: own.id, did, at, from: at, button, keys };
-                    let hand = self.hand_at(&act, Phase::Whole, 0);
-                    self.stage.send(action, Value::Hand(hand), Cause::User);
+                    let hand = Value::Hand(self.hand_at(&act, Phase::Whole, 0));
+                    self.stage.send(action, said.unwrap_or(hand), Cause::User);
                 }
             }
             if is_it

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing;
 use backspin_contract::link::Cause;
-use backspin_contract::view::{Cursor, Keys, Kind, Node, Shows, Value};
+use backspin_contract::view::{Cursor, Keys, Kind, Node, Played, PlayerNow, Shows, Steer, Value};
 use bsp_i18n::t;
 use bsp_view::{
     Carried, Color, Event, Floating, Group, Id, Measured, Paint, Pos, Reach, Rect, Rgba, Role,
@@ -32,12 +32,15 @@ use egui::{
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
+use ui_widgets::keeps;
 use ui_widgets::layout::{page, panel, row, stage as frame};
 
 use crate::areas::region;
 use crate::controls::{self, picker, typed};
 use crate::look;
-use crate::nodes::{board, card, clips, found, items, sentence, settings, shelf, shows, words};
+use crate::nodes::{
+    board, card, clips, found, items, player, sentence, settings, shelf, shows, words,
+};
 use crate::painter::Hand;
 use crate::places::Around;
 use crate::sheet::cards;
@@ -70,6 +73,7 @@ const _: () = {
     assert!(is_round(Round::Full, tokens::RADIUS_PILL));
     assert!(is(core::SURFACE, tokens::viewer::CARD_PAD));
     assert!(core::SURFACE_CORNER == tokens::viewer::CARD_RADIUS);
+    assert!(is(core::PLAY_BUTTON, tokens::BAR_CONTROL));
 };
 
 /// The id egui has for the core's.
@@ -209,7 +213,9 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Clips { clips: all, in_one_line } => {
                 clips::draw(&mut view.stage, ui, (all, *in_one_line), (id, own));
             }
-            Kind::Player(clip) => clips::large(&mut view.stage, ui, *clip, (id, own)),
+            Kind::Player { clip, key, part } => {
+                player::draw(view, ui, (*clip, key, *part), (id, own));
+            }
             Kind::Surface => cards::draw(view, ui, (node, id), own),
             Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
                 region::draw(view, ui, (node, id), own);
@@ -467,6 +473,12 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         hands::key(ui, key, takes)
     }
 
+    fn keeps(&mut self, ui: &Ui, key: &str, takes: &dyn Fn(Keys) -> bool) {
+        if let Some(key) = egui::Key::from_name(key) {
+            keeps::keep(ui.ctx(), key, |held| takes(hands::held(held)));
+        }
+    }
+
     fn focus(&self, ui: &Ui) -> Option<(Rect, bool)> {
         hands::focused(ui).map(|(own, is_seen)| (area(own), is_seen))
     }
@@ -591,6 +603,25 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
 
     fn is_picked(&self, clip: ClipId) -> bool {
         self.painter.parts.is_picked(clip)
+    }
+
+    fn player(&mut self, key: &str, own: &Played) -> Option<PlayerNow> {
+        let whose = self.whose(key, own);
+        Some(self.painter.players.as_mut()?.now(whose))
+    }
+
+    fn steers(&mut self, key: &str, own: &Played, to: Steer) {
+        let whose = self.whose(key, own);
+        if let Some(players) = self.painter.players.as_mut().filter(|_| whose.is_live) {
+            players.steer(whose, to);
+        }
+    }
+
+    fn watches(&mut self, key: &str, own: &Played, at: Vec<f64>) {
+        let whose = self.whose(key, own);
+        if let Some(players) = &mut self.painter.players {
+            players.watches(whose, at);
+        }
     }
 
     fn shown_count(&self) -> String {

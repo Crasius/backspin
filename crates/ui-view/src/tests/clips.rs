@@ -2,7 +2,7 @@
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::view::{
-    Cond, Kind, MenuEntry, Node, On, Paint, Room, State, TextStyle, Value, Weight, When,
+    Cond, Kind, MenuEntry, Node, On, Paint, PlayerPart, Room, State, TextStyle, Value, Weight, When,
 };
 use egui::accesskit::Role;
 use egui::{PointerButton, vec2};
@@ -20,6 +20,11 @@ fn card(clip: u128) -> Node {
     card.look.name = format!("Card {clip}");
     card.look.clip = Some(ClipId(clip));
     card
+}
+
+/// A player nobody steers.
+fn picture_of(clip: u128) -> Kind {
+    Kind::Player { clip: ClipId(clip), key: String::new(), part: PlayerPart::Whole }
 }
 
 fn of(harness: &Harness<'_, Bench>, name: &str) -> [Vec<u128>; 3] {
@@ -124,7 +129,7 @@ fn the_page_is_told_how_the_clips_stand() {
         hidden,
         node(clips, Vec::new()),
         node(folded, vec![card(8)]),
-        node(Kind::Player(ClipId(10)), Vec::new()),
+        node(picture_of(10), Vec::new()),
         list,
     ];
     let mut harness = bench(node(Kind::Column, parts));

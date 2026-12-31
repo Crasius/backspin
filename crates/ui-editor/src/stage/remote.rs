@@ -196,7 +196,7 @@ impl Remote {
             Ok(Ok((source, stream))) => {
                 player.open_source(source);
                 if let Some(at) = self.resume.take() {
-                    player.seek(at);
+                    player.bring(at);
                 }
                 Phase::Playing(stream)
             }

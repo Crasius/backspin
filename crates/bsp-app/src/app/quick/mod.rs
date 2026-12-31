@@ -422,7 +422,8 @@ pub fn show(app: &mut App, ui: &Ui, owner: Option<&Response>) -> Option<Asked> {
     let facts = facts(app, ctx);
     let about = about(facts.game.as_ref());
     let mut parts = AppParts::new(&app.library);
-    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+        .with_players(&mut app.players);
     let settings = &mut app.settings;
     let mut inside =
         popover::Inside { facts: &facts, settings, about: &about, by_keyboard, asked: None };

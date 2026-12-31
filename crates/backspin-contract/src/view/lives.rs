@@ -4,7 +4,8 @@
 //! Time comes in as seconds that only grow. Nothing here waits: [`Lives::tick`] says when it wants
 //! to be asked again.
 
-use super::{Ease, Effect, Live, LiveValue, Value};
+use super::player::Playing;
+use super::{Ease, Effect, Live, LiveValue, Played, PlayerNow, Steer, Value};
 
 /// What the add-on hears of a value the user changed: the number of its action, and the value.
 pub type Heard = (u32, Value);
@@ -15,6 +16,8 @@ pub type Heard = (u32, Value);
 #[derive(Clone, Debug, Default)]
 pub struct Lives {
     all: Vec<Held>,
+    /// What the players that somebody shows have to do, one after the other.
+    orders: Vec<(String, Steer)>,
     /// The user wants less motion: a clock is seen at its end while its time goes by.
     is_still: bool,
 }
@@ -31,6 +34,8 @@ struct Held {
     /// What the user made of it and the add-on has not said since: one of these in a new view is an
     /// echo, and the user is further by now.
     sent: Vec<[f64; 2]>,
+    /// A player, which has a time of its own.
+    player: Option<Playing>,
 }
 
 /// The most of [`Held::sent`] that are remembered; an echo of an older one counts as the add-on's
@@ -44,10 +49,28 @@ impl Held {
             LiveValue::Number(at) => ([*at, 0.0], false),
             LiveValue::Place(at) => (*at, false),
             LiveValue::Clock { at, is_running, .. } => ([f64::from(*at), 0.0], *is_running),
-            LiveValue::Pointer { .. } => ([0.0; 2], false),
+            LiveValue::Pointer { .. } | LiveValue::Player(_) => ([0.0; 2], false),
+        };
+        let player = match &live.value {
+            LiveValue::Player(own) => Some(Playing::new(own)),
+            _ => None,
         };
         let runs_since = runs.then_some(now);
-        Self { live: live.clone(), at, from: None, runs_since, sent: Vec::new() }
+        Self { live: live.clone(), at, from: None, runs_since, sent: Vec::new(), player }
+    }
+
+    const fn played(&self) -> Option<(&Played, &Playing)> {
+        match (&self.live.value, &self.player) {
+            (LiveValue::Player(own), Some(player)) => Some((own, player)),
+            _ => None,
+        }
+    }
+
+    const fn played_mut(&mut self) -> Option<(&Played, &mut Playing)> {
+        match (&self.live.value, &mut self.player) {
+            (LiveValue::Player(own), Some(player)) => Some((own, player)),
+            _ => None,
+        }
     }
 
     fn length(&self) -> Option<(f64, bool)> {
@@ -77,6 +100,9 @@ impl Held {
     fn now(&self, now: f64) -> [f64; 2] {
         if let Some((at, _)) = self.clock(now) {
             return [at, 0.0];
+        }
+        if let Some((own, player)) = self.played() {
+            return [player.at(own, now), 0.0];
         }
         let Some(((from, since), ease)) = self.from.zip(self.live.ease) else { return self.at };
         let part = f64::from(share(ease, now - since));
@@ -138,7 +164,8 @@ pub fn eased(ease: Ease, seconds: f64) -> (f32, bool) {
 /// What [`Lives::tick`] found.
 #[derive(Debug, Default, PartialEq)]
 pub struct Ticked {
-    /// Clocks that came to their end.
+    /// What time itself brought: clocks that came to their end, and what players tell of. The user did
+    /// nothing for it.
     pub heard: Vec<Heard>,
     /// Something moves: draw the next frame.
     pub is_moving: bool,
@@ -154,6 +181,7 @@ impl Lives {
             return;
         }
         let mut before = std::mem::take(&mut self.all);
+        let mut orders = Vec::new();
         self.all = said
             .iter()
             .map(|live| {
@@ -163,7 +191,7 @@ impl Lives {
                 };
                 let is_same = own.live.value == live.value;
                 let shown = own.now(now)[0];
-                own.live.clone_from(live);
+                let before = std::mem::replace(&mut own.live, live.clone());
                 if !is_same {
                     let new = Held::new(live, now);
                     match live.value {
@@ -178,22 +206,35 @@ impl Lives {
                                 own.go(new.at, now);
                             }
                         }
+                        LiveValue::Player(ref said) => match (&before.value, &mut own.player) {
+                            (LiveValue::Player(before), Some(player))
+                                if before.clip == said.clip =>
+                            {
+                                let order = player.follow(before, said, now);
+                                orders.extend(order.map(|to| (live.key.clone(), to)));
+                            }
+                            _ => own = new,
+                        },
                     }
                 }
                 own
             })
             .collect();
+        self.orders.append(&mut orders);
     }
 
     fn find(&mut self, key: &str) -> Option<&mut Held> {
         self.all.iter_mut().find(|own| own.live.key == key)
     }
 
-    /// What the value of this name is, across and down for a pointer.
+    /// What the value of this name is, across and down for a pointer. The second number of a player is 1
+    /// while it plays.
     #[expect(clippy::cast_possible_truncation, reason = "a look is drawn with these")]
     pub fn get(&self, key: &str, now: f64) -> Option<[f32; 2]> {
         let own = self.all.iter().find(|own| own.live.key == key)?;
-        Some(own.seen(now, self.is_still).map(|own| own as f32))
+        let [across, down] = own.seen(now, self.is_still).map(|own| own as f32);
+        let plays = own.played().map(|(_, player)| f32::from(u8::from(player.is_playing())));
+        Some([across, plays.unwrap_or(down)])
     }
 
     /// The same, as exactly as it is kept.
@@ -208,11 +249,36 @@ impl Lives {
         Some(own.seen(now, self.is_still)[0])
     }
 
+    /// The same for a hand that presses nothing ([`super::Gesture::is_press`]): it stops a player and
+    /// starts none.
+    pub fn does_in_passing(&mut self, effect: &Effect, now: f64) -> Option<Heard> {
+        let is_player = |key: &str| self.players().any(|(own, _)| own == key);
+        match effect {
+            Effect::Play(key, true) if is_player(key) => None,
+            Effect::Flip(key) if is_player(key) => {
+                self.does(&Effect::Play(key.clone(), false), now)
+            }
+            _ => self.does(effect, now),
+        }
+    }
+
     /// Does it, and says what the add-on hears of it.
     pub fn does(&mut self, effect: &Effect, now: f64) -> Option<Heard> {
-        let (key, to) = match effect {
-            Effect::Flip(key) => (key, None),
-            Effect::Set(key, to) => (key, Some(*to)),
+        let (key, steer) = match effect {
+            Effect::Flip(key) => (key, Steer::PlayOrPause),
+            Effect::Set(key, to) => (key, Steer::GoTo(*to)),
+            Effect::Play(key, is_on) => (key, Steer::Play(*is_on)),
+            Effect::Step(key, pictures) => (key, Steer::Step(*pictures)),
+            Effect::Speed(key, speed) => (key, Steer::Speed(*speed)),
+            Effect::Says(_) => return None,
+        };
+        if self.steer(key, steer, now) {
+            return None;
+        }
+        let to = match effect {
+            Effect::Flip(_) => None,
+            Effect::Set(_, to) => Some(*to),
+            _ => return None,
         };
         let own = self.find(key)?;
         let before = own.at[0];
@@ -232,6 +298,9 @@ impl Lives {
     /// The user turned the number of this name; it is there at once. A clock goes on from there, and
     /// says nothing: what it says is that it came to its end.
     pub fn turned(&mut self, key: &str, to: [f64; 2], now: f64) -> Option<Heard> {
+        if self.steer(key, Steer::Drag(to[0]), now) {
+            return None;
+        }
         let own = self.find(key)?;
         (own.at, own.from) = (to, None);
         if own.length().is_some() {
@@ -239,6 +308,56 @@ impl Lives {
             return None;
         }
         own.heard()
+    }
+
+    /// Has the player of this name do it, as the app's own controls do; whether there is one. The others
+    /// make way for one that plays.
+    pub fn steer(&mut self, key: &str, to: Steer, now: f64) -> bool {
+        let Some((own, player)) = self.find(key).and_then(Held::played_mut) else { return false };
+        let order = player.steer(own, to, now);
+        let is_playing = player.is_playing();
+        self.orders.extend(order.map(|to| (key.to_owned(), to)));
+        if is_playing {
+            for other in self.all.iter_mut().filter(|own| own.live.key != key) {
+                if let Some((own, player)) = other.played_mut() {
+                    player.gives_way(own, now);
+                }
+            }
+        }
+        true
+    }
+
+    /// The players of the view, by their names.
+    pub fn players(&self) -> impl Iterator<Item = (&str, &Played)> {
+        self.all.iter().filter_map(|own| Some((own.live.key.as_str(), own.played()?.0)))
+    }
+
+    /// What the view says of the player of this name, and how it is now.
+    pub fn player(&self, key: &str, now: f64) -> Option<(&Played, PlayerNow)> {
+        let own = self.all.iter().find(|own| own.live.key == key)?;
+        own.played().map(|(own, player)| (own, player.now(own, now)))
+    }
+
+    /// Somebody shows the player of this name, and in this frame it is there. From then on it goes
+    /// by what they say of it, and [`Lives::orders`] is theirs to do.
+    pub fn stands(&mut self, key: &str, now: PlayerNow) {
+        if let Some((own, player)) = self.find(key).and_then(Held::played_mut) {
+            player.stands(own, now);
+        }
+    }
+
+    /// What the players that somebody shows have to do, by their names, in the order it was said.
+    pub fn orders(&mut self) -> Vec<(String, Steer)> {
+        std::mem::take(&mut self.orders)
+    }
+
+    /// What the add-on hears in place of what the hand brings, when one of `effects` says so. To ask
+    /// before they are done: it is the time the user saw.
+    pub fn says(&self, effects: &[Effect], now: f64) -> Option<Value> {
+        effects.iter().find_map(|own| match own {
+            Effect::Says(key) => Some(Value::Number(self.number(key, now)?)),
+            _ => None,
+        })
     }
 
     /// The pointer is over the group of this name, at these shares of it. Returns whether that is
@@ -290,7 +409,12 @@ impl Lives {
     pub fn tick(&mut self, now: f64) -> Ticked {
         let mut ticked = Ticked::default();
         for own in &mut self.all {
-            if let Some((at, left)) = own.clock(now) {
+            let action = own.live.action;
+            if let Some((said, player)) = own.played_mut() {
+                let tells = player.tells(said, now);
+                ticked.is_moving |= player.is_moving();
+                ticked.heard.extend(tells.into_iter().filter_map(|value| Some((action?, value))));
+            } else if let Some((at, left)) = own.clock(now) {
                 match left {
                     Some(left) if left <= 0.0 => {
                         (own.at[0], own.runs_since) = (at, None);
@@ -333,6 +457,7 @@ impl Lives {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clip::{ClipId, Span};
 
     fn live(key: &str, value: LiveValue) -> Live {
         Live { key: key.into(), value, action: Some(1), ease: None }
@@ -445,6 +570,73 @@ mod tests {
         assert_eq!(lives.get("x", 0.0), Some([1.0, 0.5]));
         assert!(lives.step("chart", -2));
         assert_eq!(lives.get("x", 0.0), Some([0.0, 0.5]));
+    }
+
+    #[test]
+    fn one_player_plays_and_a_hand_brings_its_time() {
+        let mut lives = Lives::default();
+        let player = |clip| {
+            let (clip, length) = (ClipId(clip), Span(20_000));
+            LiveValue::Player(Box::new(Played { clip, length, ..Played::default() }))
+        };
+        lives.follow(&[live("left", player(1)), live("right", player(2))], 0.0);
+        let seen = |lives: &Lives, now| ["left", "right"].map(|key| lives.get(key, now).unwrap());
+        lives.does(&Effect::Flip("left".into()), 0.0);
+        assert_eq!(seen(&lives, 2.0), [[2.0, 1.0], [0.0, 0.0]]);
+        assert!(lives.tick(2.0).is_moving);
+        lives.does(&Effect::Play("right".into(), true), 2.0);
+        assert_eq!(seen(&lives, 3.0), [[2.0, 0.0], [1.0, 1.0]], "the other one stands");
+        let both = [Effect::Set("right".into(), 9.0), Effect::Says("right".into())];
+        assert_eq!(lives.says(&both, 3.0), Some(Value::Number(1.0)), "as the user saw it");
+        assert_eq!(lives.says(&both[..1], 3.0), None);
+        // Another clip under the name is another player.
+        lives.follow(&[live("right", player(3))], 4.0);
+        assert_eq!(lives.get("right", 5.0), Some([0.0, 0.0]));
+        assert_eq!(lives.tick(5.0), Ticked::default());
+    }
+
+    fn player(key: &str, clip: u128) -> Live {
+        let own = Played { clip: ClipId(clip), length: Span(20_000), ..Played::default() };
+        live(key, LiveValue::Player(Box::new(own)))
+    }
+
+    /// Regression: a clip began to play under a pointer that rested where an answer put a new part.
+    #[test]
+    fn a_pointer_in_passing_stops_a_player_and_starts_none() {
+        let mut lives = Lives::default();
+        lives.follow(&[player("left", 1), live("open", LiveValue::Flag(false))], 0.0);
+        let plays = |lives: &Lives| lives.get("left", 1.0).unwrap()[1] > 0.0;
+        let [play, flip] = [Effect::Play("left".into(), true), Effect::Flip("left".into())];
+        for own in [&play, &flip] {
+            lives.does_in_passing(own, 1.0);
+            assert!(!plays(&lives), "{own:?}");
+        }
+        lives.does(&play, 1.0);
+        assert!(plays(&lives), "a click does");
+        lives.does_in_passing(&flip, 1.0);
+        assert!(!plays(&lives));
+        let told = lives.does_in_passing(&Effect::Flip("open".into()), 1.0);
+        assert_eq!(told, Some((1, Value::Bool(true))), "what plays nothing goes on as before");
+    }
+
+    /// Regression: of two players a click began, the one the view named last played, whichever the click
+    /// named last.
+    #[test]
+    fn real_players_hear_what_a_hand_did_in_its_order() {
+        let mut lives = Lives::default();
+        lives.follow(&[player("left", 1), player("right", 2)], 0.0);
+        for key in ["left", "right"] {
+            lives.stands(key, PlayerNow::default());
+        }
+        let [left, right] = ["left", "right"].map(|key| Effect::Play(key.into(), true));
+        for effect in [&right, &left, &Effect::Play("left".into(), false)] {
+            lives.does(effect, 1.0);
+        }
+        let [left, right] = ["left", "right"].map(str::to_owned);
+        let play = |is_on| Steer::Play(is_on);
+        let all = [(right, play(true)), (left.clone(), play(true)), (left, play(false))];
+        assert_eq!(lives.orders(), all);
+        assert_eq!(lives.orders(), []);
     }
 
     #[test]

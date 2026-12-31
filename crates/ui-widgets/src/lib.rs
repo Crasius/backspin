@@ -14,6 +14,7 @@ pub mod elide;
 pub mod feedback;
 pub mod focus;
 pub mod glyph;
+pub mod keeps;
 pub mod layout;
 pub mod markers;
 pub mod picture;

@@ -266,7 +266,9 @@ macro_rules! widget {
             Kind::Clips { clips, in_one_line } => {
                 run!(Clips { clips, in_one_line: *in_one_line })
             }
-            Kind::Player(clip) => run!(Player(*clip)),
+            Kind::Player { clip, key, part } => {
+                run!(Player { clip: *clip, part: *part, is_steered: !key.is_empty() })
+            }
             Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => run!(Area),
         }
     }};

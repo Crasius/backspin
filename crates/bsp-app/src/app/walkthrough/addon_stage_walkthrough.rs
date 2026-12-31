@@ -55,7 +55,7 @@ fn started(name: &str, host: &FakeHost) -> Stage {
 }
 
 /// The add-on opens its sheet `id` as `ask`.
-fn opens(stage: &mut Stage, host: &FakeHost, ask: u64, id: &str) {
+pub(super) fn opens(stage: &mut Stage, host: &FakeHost, ask: u64, id: &str) {
     let op = Op::Sheet {
         id: id.to_owned(),
         title: "Rounds".to_owned(),

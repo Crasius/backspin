@@ -209,6 +209,14 @@ impl Frames {
         self.unchoose();
     }
 
+    /// Only the one on the screen stays there.
+    pub(super) fn park(&mut self) {
+        self.due.clear(drop);
+        self.ring.clear();
+        self.unchoose();
+        self.queued = None;
+    }
+
     /// Forgets every frame (closing the clip).
     pub(super) fn clear(&mut self) {
         self.due.clear(drop);

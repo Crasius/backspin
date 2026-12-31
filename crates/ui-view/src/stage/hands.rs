@@ -13,7 +13,7 @@ use egui::{
     Response, Sense, Ui, WidgetInfo, vec2,
 };
 use ui_theme::theme::style::WHEEL_LINE;
-use ui_widgets::focus;
+use ui_widgets::{focus, keeps};
 
 use crate::stage::rect;
 
@@ -191,7 +191,7 @@ pub(crate) fn touch(ui: &Ui, reach: &Reach<'_>, id: Id) -> Response {
             vertical_arrows: true,
             ..EventFilter::default()
         };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(id, all));
+        keeps::focused(ui, id, all);
     }
     if reach.takes_wheel {
         ui.input_mut(|input| input.smooth_scroll_delta = egui::Vec2::ZERO);

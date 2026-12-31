@@ -26,6 +26,7 @@ macro_rules! every_kind {
         given!($handler, $event, on_open_id.clone().with(7));
         given!($handler, $event, more.flip());
         given!($handler, $event, (more.flip(), Self::hears));
+        given!($handler, $event, (more.flip(), more.on()));
         given!($handler, $event, (more.flip(), &on_open));
         given!($handler, $event, (more.flip(), on_open.clone()));
     }};
@@ -142,6 +143,10 @@ impl Coach {
         every_kind!(handler => clock("time", secs(1)).on_end(handler));
         let over = pointer("chart").steps(3);
         every_kind!(usize, handler => over.picks(handler));
+        let film = || player(ClipId(1));
+        every_kind!(usize, handler => film().on_reach([secs(1)], handler));
+        every_kind!(Span, handler => film().on_settle(handler));
+        every_kind!(Span, handler => text("Ace").on_click(film().with_time(handler)));
         text("Values").into_view()
     }
 

@@ -25,7 +25,7 @@ impl Component for Round {
         let notes = column((
             text("The smoke came too late"),
             text("Hold the ramp until the call"),
-            field(&self.note).hint("New note"),
+            field(&self.note).placeholder("New note"),
         ));
         row((
             surface((scene, small("Two players against three, 32 seconds left"))).grow(),
@@ -105,7 +105,7 @@ struct NewFolder {
 
 impl Component for NewFolder {
     fn view(&self) -> View {
-        field(&self.name).hint("Name of the folder").into_view()
+        field(&self.name).placeholder("Name of the folder").into_view()
     }
 }
 

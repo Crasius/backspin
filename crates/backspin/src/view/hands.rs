@@ -278,14 +278,14 @@ pub struct Does(pub(crate) Effect);
 
 impl<A> Action<(), A, way::InTheApp> for Does {
     fn reaction(self) -> Reaction<(), A> {
-        Reaction { work: None, in_app: Some(self.0) }
+        Reaction { work: None, in_app: vec![self.0] }
     }
 }
 
-/// Both: `(more.flip(), Self::opened)`.
+/// One after the other: `(more.flip(), Self::opened)`, `(more.on(), menu.off())`.
 impl<T, A, M, F: Action<T, A, M>> Action<T, A, way::Both<M>> for (Does, F) {
     fn reaction(self) -> Reaction<T, A> {
-        Reaction { in_app: Some(self.0.0), ..self.1.reaction() }
+        self.1.reaction().after(self.0.0)
     }
 }
 

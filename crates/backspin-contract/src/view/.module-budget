@@ -1,0 +1,1 @@
+One module per part of a view's vocabulary (kinds, looks, live values, the player, conditions, actions, what stands around a sheet): the app and the SDK name every one of them by these paths, one leads to the next, and a sub-folder would only lengthen them.

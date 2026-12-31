@@ -16,7 +16,7 @@ use std::panic::Location;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::view::{self, Effect, HandAt, Spot, Value};
 
 use crate::error::{Error, Result};
@@ -58,6 +58,7 @@ pub mod way {
     pub struct BareWith;
     pub struct InTheApp;
     pub struct Both<M>(std::marker::PhantomData<M>);
+    pub struct WithTime<M>(std::marker::PhantomData<M>);
     pub struct Picks;
     pub struct Sends;
     pub struct Receives;
@@ -100,7 +101,7 @@ impl<T, A, M, F: Action<T, A, M>> Hears<T, A, way::Itself<M>> for F {
 #[doc(hidden)]
 pub struct Reaction<T, A> {
     pub(crate) work: Option<Work<T, A>>,
-    pub(crate) in_app: Option<Effect>,
+    pub(crate) in_app: Vec<Effect>,
 }
 
 /// Runs a handler on its struct; what an `async` one has left to do comes back.
@@ -108,7 +109,13 @@ pub(crate) type Work<T, A> = Box<dyn Fn(Rc<T>, A) -> Option<Task>>;
 
 impl<T, A> Reaction<T, A> {
     pub(crate) fn of(work: impl Fn(Rc<T>, A) -> Option<Task> + 'static) -> Self {
-        Self { work: Some(Box::new(work)), in_app: None }
+        Self { work: Some(Box::new(work)), in_app: Vec::new() }
+    }
+
+    /// The same after something else in the app.
+    pub(crate) fn after(mut self, first: Effect) -> Self {
+        self.in_app.insert(0, first);
+        self
     }
 }
 
@@ -116,7 +123,7 @@ impl<T, A> Reaction<T, A> {
 #[track_caller]
 pub(crate) fn work<T, A, M>(action: impl Hears<T, A, M>) -> Work<T, A> {
     let Reaction { work, in_app } = action.heard();
-    if in_app.is_some() {
+    if !in_app.is_empty() {
         run::out_of_place(Location::caller());
     }
     work.unwrap_or_else(|| Box::new(|_, _| None))
@@ -348,8 +355,9 @@ impl Handler {
 
     /// Runs it as a part of the contribution or the sheet `name`.
     pub(crate) fn run(&self, name: &str, value: Value) {
+        let time = time_in(&value);
         run::owned(self.owners.clone(), || {
-            let task = run::working_at(name, || (self.act)(value));
+            let task = run::with_time(time, || run::working_at(name, || (self.act)(value)));
             run::spawn(name, task);
         });
     }
@@ -380,7 +388,43 @@ macro_rules! from_value {
     )*};
 }
 
-from_value!(bool: Bool, String: Text, f64: Number, Vec<ClipId>: Clips, HandAt: Hand);
+from_value!(String: Text, f64: Number, Vec<ClipId>: Clips);
+
+/// A pointer that came or left. A time in the place of it ([`Effect::Says`]) says that it came.
+impl FromValue for bool {
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Bool(own) => Some(own),
+            Value::Number(_) => Some(true),
+            _ => None,
+        }
+    }
+}
+
+/// A hand. Whoever has a time in the place of it ([`Effect::Says`]) does not ask where it was.
+impl FromValue for HandAt {
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Hand(own) => Some(own),
+            Value::Number(_) => Some(Self::default()),
+            _ => None,
+        }
+    }
+}
+
+/// A time in a clip, which the app says in seconds.
+impl FromValue for Span {
+    fn from_value(value: Value) -> Option<Self> {
+        time_in(&value)
+    }
+}
+
+fn time_in(value: &Value) -> Option<Span> {
+    let Value::Number(seconds) = value else { return None };
+    #[expect(clippy::cast_possible_truncation, reason = "a clip is far shorter than that")]
+    let millis = (seconds * 1000.0).round() as i64;
+    Some(Span(millis))
+}
 
 impl FromValue for () {
     fn from_value(_: Value) -> Option<Self> {
@@ -443,13 +487,13 @@ fn erased<T: 'static, A: FromValue>(work: Work<T, A>) -> Handler {
 }
 
 /// The handler of `action`, if the add-on is told, and what it does in the app.
-pub(crate) fn parts<T, A, M>(action: impl Hears<T, A, M>) -> (Option<Handler>, Option<Effect>)
+pub(crate) fn parts<T, A, M>(action: impl Hears<T, A, M>) -> (Option<Handler>, Vec<Effect>)
 where
     T: 'static,
     A: FromValue,
 {
     let Reaction { mut work, in_app } = action.heard();
-    if work.is_none() && in_app.is_none() {
+    if work.is_none() && in_app.is_empty() {
         // An output nobody listens to: what has it can be clicked all the same.
         work = Some(Box::new(|_, _| None));
     }
@@ -484,6 +528,20 @@ where
         Value::Bool(said) if said == wanted => start(&work, ()),
         _ => None,
     })
+}
+
+/// [`erase`] for one of several things that come as one event, told apart by `is_it`.
+#[track_caller]
+pub(crate) fn erase_where<T, A, M>(
+    is_it: fn(&Value) -> bool,
+    action: impl Hears<T, A, M>,
+) -> Handler
+where
+    T: 'static,
+    A: FromValue,
+{
+    let handler = erase(action);
+    Handler::new(move |value| if is_it(&value) { handler.start(value) } else { None })
 }
 
 /// Runs `work` on its struct, of those whose handler this is.

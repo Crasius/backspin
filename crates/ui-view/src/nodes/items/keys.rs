@@ -2,7 +2,7 @@
 
 use backspin_contract::view::{Drop, On, Spot, Value};
 use egui::{Key, Modifiers, Ui};
-use ui_widgets::focus;
+use ui_widgets::{focus, keeps};
 
 use super::{Line, focus_id, naming, own, set_open};
 use crate::painter::Drawer;
@@ -44,7 +44,7 @@ pub(crate) fn keys(d: &mut Drawer<'_, '_>, ui: &Ui) {
         }
     }
     if let Some(node) = line.node.filter(|node| node.action(On::Rename).is_some())
-        && pressed(Modifiers::NONE, Key::F2)
+        && keeps::take(ui.ctx(), Key::F2)
     {
         naming::start(ui, line.id, own(node).label);
     }

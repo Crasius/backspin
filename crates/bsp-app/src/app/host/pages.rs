@@ -297,7 +297,8 @@ pub fn draw(
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
     let places = &app.host.places;
     let mut parts = AppParts::new(&app.library);
-    let mut painter = Painter::new(places, &mut app.pictures, &mut parts);
+    let mut painter =
+        Painter::new(places, &mut app.pictures, &mut parts).with_players(&mut app.players);
     if added.contribution.place == Place::Page {
         let has_ground = places.look_of(&added.addon).is_some();
         looks::dressed(places, &mut page, &added.addon, |page| {

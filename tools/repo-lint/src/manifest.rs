@@ -198,8 +198,18 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     (
         "ui-player",
-        // `bsp-gpu` for the texture a decoded picture lies in, `ui-shell` for the film that shows it.
-        &["bsp-gpu", "bsp-model", "bsp-media", "bsp-decode", "ui-shell", "ui-theme", "ui-base"],
+        // `bsp-gpu` for the texture a decoded picture lies in, `ui-shell` for the film that shows it, the
+        // contract for the speeds a clip has in a view of an add-on too.
+        &[
+            "backspin-contract",
+            "bsp-gpu",
+            "bsp-model",
+            "bsp-media",
+            "bsp-decode",
+            "ui-shell",
+            "ui-theme",
+            "ui-base",
+        ],
         &["bsp-testkit"],
     ),
     // How the user moves and sizes a layer on the player's picture: no player, no store.

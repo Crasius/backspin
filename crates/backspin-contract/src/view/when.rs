@@ -29,6 +29,8 @@ pub enum Cond {
         from: f32,
         to: f32,
     },
+    /// The player of this name ([`super::LiveValue::Player`]) plays.
+    Plays(String),
     /// The room is at least `from` and less than `below` points wide. The room is that of the view,
     /// of a part of a split, a cell of a grid, a row of a list, or of a node with a width: the
     /// nearest around it that has its width before anybody asks what stands in it.
@@ -88,7 +90,7 @@ impl Cond {
     pub fn is_of_the_hand(&self) -> bool {
         match self {
             Self::Is(own) => own.is_of_the_hand(),
-            Self::Live { .. } | Self::Wide { .. } | Self::High { .. } => false,
+            Self::Live { .. } | Self::Plays(_) | Self::Wide { .. } | Self::High { .. } => false,
             Self::Within(_, own) | Self::Anywhere(_, own) | Self::Not(own) => own.is_of_the_hand(),
             Self::All(all) | Self::Any(all) => all.iter().any(Self::is_of_the_hand),
         }
@@ -98,7 +100,7 @@ impl Cond {
     pub fn asks(&self, state: State) -> bool {
         match self {
             Self::Is(own) => *own == state,
-            Self::Live { .. } | Self::Wide { .. } | Self::High { .. } => false,
+            Self::Live { .. } | Self::Plays(_) | Self::Wide { .. } | Self::High { .. } => false,
             Self::Within(_, own) | Self::Anywhere(_, own) | Self::Not(own) => own.asks(state),
             Self::All(all) | Self::Any(all) => all.iter().any(|own| own.asks(state)),
         }
@@ -107,7 +109,11 @@ impl Cond {
     /// How deep it is.
     pub fn depth(&self) -> usize {
         match self {
-            Self::Is(_) | Self::Live { .. } | Self::Wide { .. } | Self::High { .. } => 1,
+            Self::Is(_)
+            | Self::Live { .. }
+            | Self::Plays(_)
+            | Self::Wide { .. }
+            | Self::High { .. } => 1,
             Self::Within(_, own) | Self::Anywhere(_, own) | Self::Not(own) => 1 + own.depth(),
             Self::All(all) | Self::Any(all) => {
                 1 + all.iter().map(Self::depth).max().unwrap_or_default()
@@ -123,9 +129,17 @@ impl Cond {
         match self {
             Self::Is(State::Newer) => None,
             Self::Is(state) => Some(own.is(*state)),
-            Self::Live { key, from, to } => {
-                own.live(key).map(|[now, _]| *from <= now && now <= *to)
-            }
+            Self::Live { key, from, to } => own.live(key).map(|[now, _]| {
+                let is_so = *from <= now && now <= *to;
+                let between = match now {
+                    _ if is_so => [*from, *to],
+                    _ if now < *from => [f32::NEG_INFINITY, *from],
+                    _ => [*to, f32::INFINITY],
+                };
+                own.looks_the_same(key, between);
+                is_so
+            }),
+            Self::Plays(key) => own.live(key).map(|[_, plays]| plays > 0.0),
             Self::Wide { from, below } => Some(*from <= wide && wide < *below),
             Self::High { from, below } => Some(*from <= high && high < *below),
             Self::Within(name, cond) => own.within(name, cond),
@@ -141,8 +155,11 @@ impl Cond {
 pub trait Around {
     fn is(&self, state: State) -> bool;
     /// What the value of this name is now, across and down where it has two; for an empty one what
-    /// the nearest range or point is.
+    /// the nearest range or point is. The second number of a player is 1 while it plays.
     fn live(&self, key: &str) -> Option<[f32; 2]>;
+    /// What was made of that value looks the same as long as its first number lies between these two:
+    /// for whoever draws anew only what changes.
+    fn looks_the_same(&self, _key: &str, _between: [f32; 2]) {}
     /// The room it is asked for ([`Cond::Wide`]) and the height of the place ([`Cond::High`]).
     fn room(&self) -> [f32; 2];
     /// Whether `cond` holds for the nearest node around it with this name.

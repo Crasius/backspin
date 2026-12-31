@@ -5,6 +5,7 @@
   },
   "player": "A player with your notes",
   "notes": "Notes",
-  "new": "What do you see here?",
+  "new": "New note",
+  "what": "What do you see here?",
   "remove": "Remove this note"
 }

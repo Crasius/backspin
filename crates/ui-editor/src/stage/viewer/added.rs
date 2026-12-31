@@ -16,12 +16,13 @@ use std::rc::Rc;
 
 use backspin_contract::link::About;
 use backspin_contract::place::Content;
-use backspin_contract::view::{Kind, Node, On, Value};
+use backspin_contract::view::{Button as MouseButton, Gesture, Kind, Node, On, Value};
 use egui::{Event, Modifiers, Rect, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{self, viewer};
 use ui_view::{Added, Painter, Places};
 use ui_widgets::controls::buttons::Button;
+use ui_widgets::keeps;
 
 use super::super::adds::{self, Here, Name, Stands};
 use super::super::parts::{self, SIDE_PAD};
@@ -151,22 +152,40 @@ pub(super) fn under(
     (height, scope)
 }
 
-/// The icon buttons the parts have for the head, in their order.
-pub(super) fn tools(here: &Here) -> Vec<(&Added, &Node, Button<'_>)> {
-    let each = shown(here).flat_map(|(added, node)| node.tools.iter().map(move |own| (added, own)));
-    each.filter_map(|(added, tool)| {
-        let Kind::Button { label, icon: Some(icon), .. } = &tool.kind else { return None };
-        let words = if label.is_empty() { &tool.look.hint } else { label };
-        Some((added, tool, Button::icon(icons::Icon::named(&icon.0)?, words).head()))
-    })
-    .collect()
+/// A tool of a part, which has a button in the head.
+pub(super) struct Tool<'h> {
+    added: &'h Added,
+    /// What the part shows, and what of it the tool is.
+    root: &'h Node,
+    node: &'h Node,
 }
 
-/// Does what a click on `node` of the part `added` does.
-pub(super) fn click(stage: &Stage<'_>, added: &Added, node: &Node) {
-    if let (Some(action), Some(painter)) = (node.action(On::Click), &stage.painter) {
-        painter.places.act(added, &adds::about(stage.session.entry.id), action, Value::None);
+/// The icon buttons the parts have for the head, in their order.
+pub(super) fn tools(here: &Here) -> Vec<(Tool<'_>, Button<'_>)> {
+    let each = shown(here).flat_map(|(added, root)| {
+        root.tools.iter().filter_map(move |node| {
+            let Kind::Button { label, icon: Some(icon), .. } = &node.kind else { return None };
+            let words = if label.is_empty() { &node.look.hint } else { label };
+            let button = Button::icon(icons::Icon::named(&icon.0)?, words).head();
+            Some((Tool { added, root, node }, button))
+        })
+    });
+    each.collect()
+}
+
+/// Does what a click on `tool` does.
+pub(super) fn click(ui: &Ui, stage: &mut Stage<'_>, tool: &Tool<'_>) {
+    let at = (ui, stage.details.scope.unwrap_or(ui.scope_id()));
+    let about = adds::about(stage.session.entry.id);
+    if let Some(painter) = &mut stage.painter {
+        painter.click(at, (tool.added, &about), (tool.root, tool.node));
     }
+}
+
+/// Whether a click on `node` does something.
+fn takes_click(node: &Node) -> bool {
+    let is_click = |own: &Gesture| *own == Gesture::Click(MouseButton::Left);
+    node.action(On::Click).is_some() || node.look.hands.iter().any(|hand| is_click(&hand.what))
 }
 
 /// The key of a node, as the add-on writes it.
@@ -174,25 +193,6 @@ fn key_of(node: &Node) -> &str {
     match &node.kind {
         Kind::Opener { key, .. } => key,
         _ => &node.look.key,
-    }
-}
-
-/// Calls `look` with every node of the parts that has a key and is there where they are `width` wide,
-/// and whose it is.
-fn with_key(
-    at: (&Ui, egui::Id),
-    painter: &mut Painter<'_>,
-    (here, width): (&Here, f32),
-    look: &mut dyn FnMut(&Added, &About, &Node),
-) {
-    let mut look = |added: &Added, about: &About, node: &Node| {
-        let own = std::iter::once(node).chain(&node.tools);
-        for node in own.filter(|own| !key_of(own).is_empty()) {
-            look(added, about, node);
-        }
-    };
-    for (added, root) in shown(here) {
-        painter.each_seen(at, (added, &here.about), (root, width), &mut look);
     }
 }
 
@@ -204,11 +204,14 @@ pub(in crate::stage) fn listed(ui: &Ui, stage: &mut Stage<'_>) -> Vec<(String, S
     let Some(painter) = &mut stage.painter else { return Vec::new() };
     let mut found = Vec::new();
     let at = (ui, stage.details.scope.unwrap_or(ui.scope_id()));
-    with_key(at, painter, (stage.here, UNSEEN), &mut |_, _, node| {
-        if !node.look.key_does.is_empty() {
-            found.push((node.look.key_does.clone(), key_of(node).to_owned()));
-        }
-    });
+    let is_said = |own: &&Node| !key_of(own).is_empty() && !own.look.key_does.is_empty();
+    for (added, root) in shown(stage.here) {
+        painter.each_seen(at, (added, &stage.here.about), (root, UNSEEN), &mut |_, _, node| {
+            for own in std::iter::once(node).chain(&node.tools).filter(is_said) {
+                found.push((own.look.key_does.clone(), key_of(own).to_owned()));
+            }
+        });
+    }
     found
 }
 
@@ -234,7 +237,7 @@ pub(in crate::stage) fn take_keys(
     (here, details): (&Here, Option<f32>),
     painter: &mut Painter<'_>,
 ) {
-    let (ctx, places) = (ui.ctx(), painter.places);
+    let ctx = ui.ctx();
     let is_typing = act::focus(editor, ctx).is_none_or(|own| own == Focus::Text);
     let width = if editor.fullscreen.is_on {
         Some(UNSEEN)
@@ -242,20 +245,24 @@ pub(in crate::stage) fn take_keys(
         details.filter(|_| !is_covered(editor, here))
     };
     let Some(width) = width.filter(|_| editor.mode == Mode::Viewer && !is_typing) else { return };
-    let mut opens = false;
-    let at = (ui, editor.adds.details.scope.unwrap_or(ui.scope_id()));
-    with_key(at, painter, (here, width), &mut |added, about, node| {
-        let Some(action) = node.action(On::Click) else { return };
+    let (mut opens, kept) = (false, keeps::kept(ctx));
+    let mut is_pressed = |node: &Node| {
+        let key = key_of(node);
+        if key.is_empty() || !takes_click(node) || node.look.disabled_because.is_some() {
+            return false;
+        }
         let is_taken = ctx.input_mut(|input| {
             let before = input.events.len();
-            input.events.retain(|event| !is_press(event, key_of(node)));
+            input.events.retain(|event| kept.takes(event) || !is_press(event, key));
             input.events.len() < before
         });
-        if is_taken {
-            places.act(added, about, action, Value::None);
-            opens |= matches!(node.kind, Kind::Opener { .. });
-        }
-    });
+        opens |= is_taken && matches!(node.kind, Kind::Opener { .. });
+        is_taken
+    };
+    let at = (ui, editor.adds.details.scope.unwrap_or(ui.scope_id()));
+    for (added, root) in shown(here) {
+        painter.press(at, (added, &here.about), (root, width), &mut is_pressed);
+    }
     editor.adds.details.has_opened = opens;
 }
 

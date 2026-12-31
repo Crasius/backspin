@@ -1,4 +1,4 @@
-Contract 6. Written by tests/schema.rs; `?` may be left out.
+Contract 7. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand
@@ -1466,6 +1466,10 @@ Keys
 Effect
   | Flip (String)
   | Set (String) (f64)
+  | Play (String) (bool)
+  | Step (String) (i32)
+  | Speed (String) (f32)
+  | Says (String)
 Phase
   | Whole
   | Start
@@ -1593,7 +1597,7 @@ Kind
   | Picker rows: Vec<PickRow> placeholder?: String create?: Option<Create> most?: u32 is_one?: bool
   | List count: u32 row_height: f32 first?: u32 heights?: Vec<(u32, f32)> heads?: Vec<u32> has_head?: bool
   | Clips clips: Vec<ClipId> in_one_line?: bool
-  | Player (ClipId)
+  | Player clip: ClipId key?: String part?: PlayerPart
   | Region name: String subject?: crate::Blob
   | Original
   | Added
@@ -1603,26 +1607,6 @@ Kind
   | Titled title: String
   | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
   | Newer (and whatever is newer)
-Run
-  text?: String
-  icon?: Option<Icon>
-  ink?: Option<Color>
-  fill?: Option<Color>
-  letters?: Letters
-  line?: Option<WordLine>
-  hint?: String
-  says?: Option<Says>
-  action?: Option<u32>
-WordLine
-  | Under
-  | Through
-Says
-  number?: Amount
-  form?: Form
-Form
-  | Number (u8)
-  | Time
-  | OneOf (Vec<String>)
 BoardPart
   key?: String
   label?: String
@@ -1674,6 +1658,7 @@ LiveValue
   | Place ([f64;2])
   | Clock ms: u32 is_running: bool repeats?: bool at?: f32
   | Pointer over: String stops?: Vec<f32>
+  | Player (Box<Played>)
 Amount
   at?: f32
   follows?: Option<Box<Follows>>
@@ -1696,6 +1681,41 @@ Motion
   ease?: Ease
   after_ms?: u16
 Heard = (u32, Value)
+Played
+  clip?: ClipId
+  length?: Span
+  at?: Span
+  repeats?: Option<[Span;2]>
+  reaches?: Vec<Span>
+  tells_rest?: bool
+  tracks?: Option<Vec<Track>>
+PlayerPart
+  | Whole
+  | Picture
+  | Strip
+  | Controls
+  | PlayButton
+Run
+  text?: String
+  icon?: Option<Icon>
+  ink?: Option<Color>
+  fill?: Option<Color>
+  letters?: Letters
+  line?: Option<WordLine>
+  hint?: String
+  says?: Option<Says>
+  action?: Option<u32>
+  does?: Vec<Effect>
+WordLine
+  | Under
+  | Through
+Says
+  number?: Amount
+  form?: Form
+Form
+  | Number (u8)
+  | Time (u8)
+  | OneOf (Vec<String>)
 SheetParts
   keys?: Vec<MenuEntry>
   width?: SheetWidth
@@ -1815,6 +1835,7 @@ When
 Cond
   | Is (State)
   | Live key: String from: f32 to: f32
+  | Plays (String)
   | Wide from: f32 below: f32
   | High from: f32 below: f32
   | Within (String) (Box<Cond>)

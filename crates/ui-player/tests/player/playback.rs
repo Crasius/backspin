@@ -206,3 +206,19 @@ fn a_missing_file_fails_with_its_reason() {
     rig.player().close();
     assert_eq!(rig.player().state(), PlayerState::Empty);
 }
+
+/// Regression: a page that asked where the clip is waited for the thread that moves it, with every frame.
+#[test]
+fn a_frame_is_told_the_position_it_began_with() {
+    let dir = TempDir::new("position-seen");
+    let path = dir.join("clip.mp4");
+    write_clip(&path, &[], None);
+    let mut rig = Rig::open(&path);
+    rig.play();
+    let clock = std::sync::Arc::clone(&rig.clock);
+    let player = rig.player();
+    clock.advance(frames(5));
+    assert_eq!((player.position_seen(), player.position()), (TimeSpan::ZERO, frames(5)));
+    player.update();
+    assert_eq!(player.position_seen(), frames(5));
+}

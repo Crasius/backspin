@@ -25,6 +25,7 @@ use bsp_model::time::TimeSpan;
 
 use super::core::{Core, REST};
 use super::frames::Chosen;
+use super::rest::Rest;
 use super::{beside, inbox, rest, transport};
 use crate::clock::{repaint_after, span_to_duration};
 use crate::state::PlayerState;
@@ -52,8 +53,8 @@ pub(super) struct Turn {
     pub(super) is_news: bool,
     /// Only the playhead moved.
     pub(super) has_moved: bool,
-    /// The pictures' graphics device is to go (`super::rest`).
-    pub(super) is_resting: bool,
+    /// The pictures go, and with [`Rest::Gone`] the one on the screen too.
+    pub(super) rest: Rest,
 }
 
 /// When the interface draws while a clip plays ([`super::Player::watch`]).
@@ -72,6 +73,11 @@ pub struct Marks {
 }
 
 impl Marks {
+    /// How many of them that the page is drawn for lie up to `at`.
+    fn passed(&self, at: TimeSpan) -> (i64, usize) {
+        (steps(at, self.every), self.at.partition_point(|mark| *mark <= at))
+    }
+
     /// The next one after `at`.
     fn next(&self, at: TimeSpan) -> TimeSpan {
         let multiple = |step: TimeSpan| {
@@ -109,6 +115,8 @@ pub(super) struct News {
     /// None: it draws with every picture.
     pub(super) marks: Option<Marks>,
     seen: Glance,
+    /// Where the clip was then.
+    seen_at: TimeSpan,
     /// Where the playhead was drawn last, in steps.
     head: Option<i64>,
     /// The clip's time of the next picture of a film over it, which has the playhead drawn too.
@@ -120,11 +128,28 @@ pub(super) struct News {
 }
 
 impl News {
-    /// The interface looked and saw `seen`, and drew the playhead at `head`, and what lies over the picture
-    /// with the one of `over`.
-    pub(super) fn look(&mut self, seen: Glance, head: Option<i64>, over: Option<TimeSpan>) {
-        (self.seen, self.is_told, self.over) = (seen, false, over);
+    /// The interface looked and saw `seen` with the clip at `at`, and drew the playhead at `head`, and what lies
+    /// over the picture with the one of `over`.
+    pub(super) fn look(
+        &mut self,
+        (seen, at): (Glance, TimeSpan),
+        head: Option<i64>,
+        over: Option<TimeSpan>,
+    ) {
+        (self.seen, self.seen_at, self.is_told, self.over) = (seen, at, false, over);
         self.head = head.or(self.head);
+    }
+
+    /// The interface wants to know of these `marks` from now on. What it drew it made of the clip as it saw
+    /// it, so other marks alone are nothing new to it.
+    pub(super) fn watch(&mut self, marks: Option<Marks>) {
+        if self.marks == marks {
+            return;
+        }
+        if let (Some(marks), Some(passed)) = (&marks, &mut self.seen.mark) {
+            *passed = marks.passed(self.seen_at);
+        }
+        self.marks = marks;
     }
 
     /// Whether another of the `times` lies between the picture with which what lies over it was drawn last and
@@ -158,11 +183,7 @@ impl Glance {
     pub(super) fn of(core: &Core) -> Self {
         let (picture, mark) = match marks(core) {
             // Its first picture counts, whatever the marks.
-            Some(marks) => {
-                let (at, is_there) = (core.position(), core.frames.accepted().map(|_| 0));
-                let passed = marks.at.partition_point(|mark| *mark <= at);
-                (is_there, Some((steps(at, marks.every), passed)))
-            }
+            Some(marks) => (core.frames.accepted().map(|_| 0), Some(marks.passed(core.position()))),
             None => (core.frames.accepted(), None),
         };
         Self { state: core.state, is_held: core.held.is_some(), picture, mark }
@@ -261,7 +282,7 @@ pub(super) fn turn(core: &mut Core) -> Turn {
         next: next_turn(core),
         is_news,
         has_moved,
-        is_resting: core.is_resting,
+        rest: core.rest,
     }
 }
 

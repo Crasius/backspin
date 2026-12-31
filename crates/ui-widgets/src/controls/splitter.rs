@@ -14,6 +14,8 @@ use egui::{
 };
 use ui_theme::theme::{self, motion, tokens};
 
+use crate::keeps;
+
 /// The bar's hit area across its line; the line itself is a hairline.
 const HIT_WIDTH: f32 = 8.0;
 /// The grip shown over the line while hovered, dragged or focused.
@@ -123,7 +125,7 @@ fn keys(ui: &Ui, response: &Response, axis: Axis, size: &mut f32, range: Rangef)
         Axis::Vertical => EventFilter { horizontal_arrows: true, ..EventFilter::default() },
         Axis::Horizontal => EventFilter { vertical_arrows: true, ..EventFilter::default() },
     };
-    ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+    keeps::focused(ui, response.id, filter);
     let (less, more) = match axis {
         Axis::Vertical => (Key::ArrowLeft, Key::ArrowRight),
         Axis::Horizontal => (Key::ArrowUp, Key::ArrowDown),

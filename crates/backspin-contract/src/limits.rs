@@ -6,11 +6,12 @@
 
 pub mod budget;
 
+use crate::clip::Span;
 use crate::drawing::{Drawing, Outline, Part, Shape, Step};
 use crate::place::Content;
 use crate::view::{
     Amount, Behaviour, BoardPart, Column, Cond, Dist, Fill, Follows, Gesture, Hand, Kind, Length,
-    Live, LiveValue, Look, MenuEntry, Node, Paint, Room, Run, When,
+    Live, LiveValue, Look, MenuEntry, Node, Paint, Played, Room, Run, When,
 };
 
 /// The most nodes of a view, with its menus' entries, its choices and the shapes it draws. A long
@@ -81,9 +82,12 @@ impl std::fmt::Display for Refused {
                 write!(
                     f,
                     "in {name}, a number is none (0.0 / 0.0), a size is negative, a range ends \
-                     before it starts, a key has no such name, or conditions lie more than {} in \
-                     each other",
-                    Cond::DEEPEST
+                     before it starts, a key has no such name, conditions lie more than {} in \
+                     each other, there are more than {} players, one tells of more than {} times, or \
+                     a part of one shows another clip",
+                    Cond::DEEPEST,
+                    Played::PLAYERS,
+                    Played::REACHES
                 )
             }
         }
@@ -139,7 +143,22 @@ fn menu(all: &[MenuEntry]) -> Result<(), Refused> {
 pub fn view(own: &Node) -> Result<(), Refused> {
     let mut size = Size::default();
     node(own, 1, &mut size)?;
-    fits(size)
+    fits(size)?;
+    shows_what_it_steers(own)
+}
+
+/// Whether each part of a player shows the clip that the view says its player has: the user steers what
+/// they see.
+fn shows_what_it_steers(root: &Node) -> Result<(), Refused> {
+    let mut other = None;
+    root.each(&mut |node| {
+        let Kind::Player { clip, key, .. } = &node.kind else { return };
+        let own = root.look.lives.iter().find(|own| own.key == *key).map(|own| &own.value);
+        if matches!(own, Some(LiveValue::Player(own)) if own.clip != *clip) {
+            other.get_or_insert(node);
+        }
+    });
+    other.map_or(Ok(()), |node| Err(Refused::BROKEN.within(node)))
 }
 
 /// The size of a tree that [`content`] let through.
@@ -175,6 +194,7 @@ fn look(own: &Look, level: usize, size: &mut Size) -> Result<(), Refused> {
         && own.appears.as_deref().is_none_or(|own| paint(&own.from, size))
         && own.hands.iter().all(|own| hand(own, size))
         && own.lives.iter().all(|own| live(own, size))
+        && own.lives.iter().filter(|own| is_player(own)).count() <= Played::PLAYERS
         && own.does.as_deref().is_none_or(is_behaviour);
     if !is_sound {
         return Err(Refused::BROKEN);
@@ -250,7 +270,7 @@ fn when(own: &When, size: &mut Size) -> bool {
 fn cond(own: &Cond, size: &mut Size) -> bool {
     size.nodes += 1;
     match own {
-        Cond::Is(_) => true,
+        Cond::Is(_) | Cond::Plays(_) => true,
         Cond::Live { from, to, .. } => !from.is_nan() && !to.is_nan(),
         Cond::Wide { from, below } | Cond::High { from, below } => {
             !from.is_nan() && !below.is_nan()
@@ -277,7 +297,16 @@ fn live(own: &Live, size: &mut Size) -> bool {
             size.points += stops.len();
             stops.iter().all(|own| own.is_finite()) && stops.is_sorted()
         }
+        LiveValue::Player(own) => {
+            size.points += own.reaches.len();
+            let is_part = own.repeats.is_none_or(|[from, to]| Span(0) <= from && from < to);
+            is_part && own.at >= Span(0) && own.reaches.len() <= Played::REACHES
+        }
     }
+}
+
+const fn is_player(own: &Live) -> bool {
+    matches!(own.value, LiveValue::Player(_))
 }
 
 fn is_behaviour(own: &Behaviour) -> bool {
@@ -366,7 +395,11 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             size.nodes += clips.len();
             true
         }
-        Kind::Player(_) | Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
+        Kind::Player { .. }
+        | Kind::Region { .. }
+        | Kind::Original
+        | Kind::Added
+        | Kind::Guest(_) => {
             size.nodes += PART;
             true
         }
@@ -420,7 +453,7 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
 }
 
 fn run(own: &Run, size: &mut Size) -> bool {
-    size.nodes += 1 + own.text.len() / WORDS;
+    size.nodes += 1 + own.text.len() / WORDS + own.does.len();
     own.says.as_ref().is_none_or(|own| amount(&own.number, size))
 }
 
@@ -530,8 +563,9 @@ fn part(own: &Part, level: usize, (size, work): (&mut Size, &mut usize)) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clip::ClipId;
     use crate::drawing::{Anchor, Color, Dot, Face};
-    use crate::view::{TextStyle, Tone};
+    use crate::view::{PlayerPart, TextStyle, Tone};
 
     /// Which of them it was.
     fn why(own: Result<(), Refused>) -> Result<(), &'static str> {
@@ -546,6 +580,24 @@ mod tests {
         let own = Err(Refused::Broken("Card \"Ahri\"".to_owned()));
         assert_eq!(view(&card(ahri)), own);
         assert_eq!(view(&card(slider(2.0, 0.0).into())), Err(Refused::Broken("Slider".into())));
+    }
+
+    /// Regression: a view showed one clip and its controls played another.
+    #[test]
+    fn a_player_shows_the_clip_it_plays() {
+        let clip = ClipId(7);
+        let part = |clip, key: &str| {
+            Node::from(Kind::Player { clip, key: key.into(), part: PlayerPart::Whole })
+        };
+        let page = |inside: Node| {
+            let value = LiveValue::Player(Box::new(Played { clip, ..Played::default() }));
+            let lives = vec![Live { key: "clip".into(), value, ..Live::default() }];
+            let look = Box::new(Look { lives, ..Look::default() });
+            view(&Node { children: vec![inside], look, ..Node::from(Kind::Column) })
+        };
+        assert_eq!(page(part(clip, "clip")), Ok(()));
+        assert_eq!(page(part(ClipId(8), "")), Ok(()), "a picture that nobody steers");
+        assert_eq!(page(part(ClipId(8), "clip")), Err(Refused::Broken("Player".into())));
     }
 
     fn deep(levels: usize) -> Node {

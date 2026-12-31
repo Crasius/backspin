@@ -25,6 +25,8 @@ use egui::{
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, motion};
 
+use crate::keeps;
+
 /// The track's thickness and the knob's radius (`.tr`: 4 and 16).
 const TRACK: f32 = tokens::TRACK_THICKNESS;
 const KNOB: f32 = tokens::SLIDER_KNOB / 2.0;
@@ -171,7 +173,7 @@ fn track(
             vertical_arrows: true,
             ..EventFilter::default()
         };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+        keeps::focused(ui, response.id, filter);
         let (less, more) = ui.input(|input| {
             (
                 input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowDown),

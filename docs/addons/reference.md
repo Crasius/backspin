@@ -50,6 +50,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `each(items: impl IntoIterator<Item = T>, id: impl Fn(&T) -> K, make: impl Fn(T) -> V) -> Vec<View>` | A view for each of them, each known by what `id` says of it: it keeps what is typed, open and turned in it when others come and go. |
 | `entry(label: impl Into<String>, a handler) -> Entry` | An entry of a menu: `entry("Rename", Self::rename.with(id))`, `entry("Show all", all.flip())`. |
 | `separator() -> Entry` | A line between two groups of a menu's entries. |
+| `player(clip: ClipId) -> Player` | The player of a clip: the picture with the app's controls, or its parts wherever you put them (see the module). |
 | `piece(words: impl Into<String>) -> Piece` | A few words with a look of their own: `piece("Ace").strong().ink(Tone::Good)`. |
 | `share(amount: impl Into<Amount>) -> Length` | A share of the room something is given: `.width(share(0.5))`. |
 | `narrow(below: f32) -> While<Style>` | The room is less than so many points wide. |
@@ -132,7 +133,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `pick_row(key: impl ToString, label: impl Into<String>, is_on: impl Into<Option<bool>>) -> PickRow` | A row of a `picker`; `is_on` is `None` when it holds for some of what this is about. |
 | `clip_grid(clips: impl IntoIterator<Item = ClipId>) -> View` | Clips as the library shows them, with their pictures and menus. |
 | `shown_count() -> View` | `6 clips`: how many the wall shows now, with what the user narrowed. |
-| `player(clip: ClipId) -> View` | The app's player with a clip. |
 
 ## Areas and regions, in a view
 
@@ -498,8 +498,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.icon(icon: Icon)` | An icon before the words, as high as they are. |
 | `.hint(words: impl Into<String>)` |  |
 | `.on_click(a handler)` | A link in the words. |
-| `.decimals(digits: u8)` | With so many digits behind the point, for a number that is read in the app (`Read::says`). |
-| `.in_minutes()` | Seconds as `1:05`, and as `1:02:05` once there are hours. |
+| `.decimals(digits: u8)` | With so many digits behind the point, for a number or a time that is read in the app (`Read::says`). |
+| `.in_minutes()` | Seconds as `1:05`, and as `1:02:05` once there are hours; with `.decimals(2)` as `1:05.40`. |
 | `.one_of(words: impl IntoIterator<Item = impl Into<String>>)` | The one of these at the number's place, the first at 0: the names of a chart's points. |
 
 ## What stands between things and around them: `.gap(..)`, `.pad(..)`
@@ -828,6 +828,36 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on_end(a handler)` | Hears when it is at its end. |
 | `.flip() -> Does` | It stands, or runs on. |
 | `.set(to: f32) -> Does` | Goes to a share of its way. |
+
+## A clip that plays: `player(clip)`
+
+`Player`: What `player` gives: the parts a view lays out, a time that looks and words follow, and what a hand does with it.
+
+| | |
+|---|---|
+| `.starts_at(time: Span)` | Where it stands at first. |
+| `.repeats(part: impl Into<Option<Range<Span>>>)` | It plays this part again and again: `.repeats(self.start.get()..self.end.get())`. |
+| `.tracks(tracks: &[Track])` | Only these tracks of its sound are heard, as `Video::tracks` keeps them. |
+| `.on_reach(times: impl IntoIterator<Item = Span>, a handler that gets usize)` | Hears when playing comes to one of these times, and which one it is: `fn enter_scene(&self, index: usize)`. |
+| `.on_settle(a handler that gets Span)` | Hears where the picture stands still after the user paused it, took it a picture further or let go of the timeline: `fn show_scene_at(&self, time: Span)`. |
+| `.picture() -> View` | The picture alone. |
+| `.strip() -> View` | The row of the clip's pictures with the playhead, which the user drags. |
+| `.controls() -> View` | The app's bar: play, a picture back and on, the time, the speed and the volume. |
+| `.play_button() -> View` | The round button of the controls. |
+| `.width(width: impl Into<Length>) -> View` | The whole of it so wide, as `View::width`. |
+| `.height(height: impl Into<Length>) -> View` | The whole of it so high, as `View::height`. |
+| `.grow() -> View` | The whole of it in the space left over. |
+| `.time() -> Reading` | Its time in seconds, for a look: `playhead.at(player.time().over(0.0, 1.0), 0.0)`. |
+| `.time_text() -> Piece` | Its time as words: `text(player.time_text())` is `0:24`, and with `.decimals(2)` `0:24.15`. |
+| `.is_playing() -> While<Style>` | For a `when`: it plays. |
+| `.is_between(start: Span, end: Span) -> While<Style>` | For a `when`: it is at `start` or after it, and before `end`. |
+| `.play_or_pause() -> Does` | It plays, and where it plays it stands still. |
+| `.play() -> Does` | It plays on from where it stands. |
+| `.pause() -> Does` | It stands still. |
+| `.go_to(time: Span) -> Does` | It goes there, and plays on if it plays: `(player.go_to(scene.start), player.play())`. |
+| `.step(pictures: i32) -> Does` | So many pictures further, or back: `player.step(-1)`. |
+| `.speed(speed: f32) -> Does` | How fast it plays: `player.speed(0.5)`. |
+| `.with_time(handler: F) -> WithTime<F>` | Hands a handler the time the user sees, on a click, a key or an entry of a menu: `button("Set start").on_click(player.with_time(Self::set_start))`, with `fn set_start(&self, time: Span)`. |
 
 ## The pointer over a group: `pointer(name)`
 
@@ -1316,6 +1346,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.in_picture(name: &str, trigger: impl Trigger) -> &mut Self` | In a picture (`Shown::shot`) the hand does this too: what the app opens by itself is open there, `page.in_picture("Quality", Click).shot("qualities")`. |
 | `.films(length: Span) -> &mut Self` | Its picture is a film this long, in which everything moves as it does in the app. |
 | `.passes(time: Span) -> &mut Self` | So much time goes by for what moves in the view, `page.passes(secs(2))`: a clock runs, and the add-on hears of its end. |
+| `.player_at(time: Span) -> &mut Self` | The user goes to this time in the view's player, the first where there are several: `page.player_at(secs(12)).click("Set start")`. |
+| `.plays(time: Span) -> &mut Self` | The user plays it for so long and pauses it. |
+| `.player_time() -> Span` | Where it is. |
 | `.by_hand(name: &str, trigger: impl Trigger) -> &mut Self` | Does something with a hand to what is called so: `by_hand("Ace", Click.ctrl())`. |
 | `.by_hand_at(name: &str, trigger: impl Trigger, mut at: HandAt) -> &mut Self` | `Shown::by_hand` with what the handler gets: where, how far, which part of a drag. |
 | `.points(name: &str, to: [f64; 2]) -> &mut Self` | Moves what is called so to a place: a `point(..)`. |

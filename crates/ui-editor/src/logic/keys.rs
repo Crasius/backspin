@@ -6,7 +6,10 @@
 //! - a text field (the Name field, a new tag) takes every key, letters are text;
 //! - a slider (a track's volume, the listening volume) keeps the arrows;
 //! - a button keeps Enter, which presses it (UI-02). Space plays and pauses even there, as an
-//!   exception to UI-02.
+//!   exception to UI-02;
+//! - what an add-on has in the page keeps the keys it takes itself while it has the keyboard, such as the
+//!   arrows of a player's pictures or a key of its own, and Escape while the user types in it
+//!   (`ui_widgets::keeps`).
 //!
 //! # The Viewer's keys
 //! Left and Right open the previous and next clip, Shift+Left and Shift+Right seek

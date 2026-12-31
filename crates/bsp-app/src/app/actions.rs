@@ -161,13 +161,15 @@ pub fn run_library_actions(
             Action::Open(clip) => app.stage.open(ctx, &app.library, clip),
             Action::Trim(clip) => app.stage.open_trim(ctx, &app.library, clip),
             Action::Split(clip) => super::split::start(app, ctx, clip),
-            Action::Prefetch(clip) if app.library.is_here(clip) => {
+            // One that plays in a view of an add-on keeps the decoder.
+            Action::Prefetch(clip) if app.library.is_here(clip) && !app.players.is_open() => {
                 app.stage.prefetch(&app.library, clip);
             }
             // A clip loaded ahead for a tile the pointer left, or one that went, lets go.
             Action::LetGo(clip) => app.stage.let_go(clip),
             Action::Delete(clip) => {
                 app.stage.let_go(clip);
+                app.players.let_go(clip);
                 app.host.clips_changed(&[clip]);
             }
             Action::RevealInFolder(videos) => reveal(&mut app.toasts, now, &videos),
@@ -271,6 +273,7 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 // The video may have left this PC: the stage lets go of it first.
                 if let Some(id) = id {
                     app.stage.let_go(id);
+                    app.players.let_go(id);
                 }
                 app.library.refresh(&app.background);
             }

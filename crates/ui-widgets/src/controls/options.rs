@@ -13,7 +13,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 
 use super::toggles::{self, Tri};
-use crate::{focus, glyph};
+use crate::{focus, glyph, keeps};
 
 /// A row's height and the room at its ends (the menu's numbers).
 pub const ROW: f32 = tokens::MENU_ITEM;
@@ -59,7 +59,7 @@ pub fn row(ui: &Ui, (id, rect): (Id, Rect), look: &Look<'_>) -> Response {
     let response = ui.interact(rect, id, Sense::click());
     if response.has_focus() {
         let filter = EventFilter { vertical_arrows: true, ..EventFilter::default() };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+        keeps::focused(ui, response.id, filter);
     }
     let name = format!("{}{}", look.muted, look.label);
     match look.lead {

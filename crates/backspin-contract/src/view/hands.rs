@@ -70,6 +70,14 @@ pub enum Gesture {
     Newer,
 }
 
+impl Gesture {
+    /// Whether the user presses something: only that starts a player. The pointer that comes over a
+    /// node and its wheel start none, for the user has decided nothing by them.
+    pub const fn is_press(&self) -> bool {
+        !matches!(self, Self::Wheel | Self::Hover | Self::Newer)
+    }
+}
+
 /// A button of the mouse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Button {
@@ -155,10 +163,19 @@ pub fn answering(hands: &[Hand], gesture: impl Fn(&Gesture) -> bool, now: Keys) 
 /// What a hand does in the app by itself.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
-    /// A flag is what it was not; a clock runs or stands.
+    /// A flag is what it was not; a clock or a player runs or stands.
     Flip(String),
-    /// A flag, a number or the place of a clock.
+    /// A flag, a number, the place of a clock or the second of a player.
     Set(String, f64),
+    /// A player runs, or stands.
+    Play(String, bool),
+    /// A player stands so many pictures further on, or back.
+    Step(String, i32),
+    /// A player runs so many times as fast.
+    Speed(String, f32),
+    /// The add-on hears the second of this player, as it was when the hand did it, in place of
+    /// what else the hand brings.
+    Says(String),
 }
 
 /// How far something with a start and an end is.

@@ -10,6 +10,9 @@
 //! - **News** (`core`). The interface is woken for another state and for the first picture, and while the
 //!   clip plays as often as it says ([`Player::watch`]). What changed since its frame began counts,
 //!   commands too: what the frame drew before them is old.
+//! - **One decoder by turns** (`crate::share`). What the user does to a clip takes the decoder from the player
+//!   that has it; what opens or moves a clip by itself ([`Player::open`], [`Player::bring`]) takes it only
+//!   while nobody has it.
 //! - **Videos over the clip** follow it on threads of their own (`beside`).
 //! - **By hand** (`Player::with_surface`): under a test's clock no thread runs. The interface moves the
 //!   same `core` on and asks for the frame at which the next picture is due.
@@ -41,8 +44,9 @@ use ui_shell::film::{Film, Place};
 
 use self::core::Core;
 pub use self::core::REST;
-use crate::decode::ClipSource;
+use crate::decode::{ClipSource, Wake};
 use crate::rate::{Rate, Speed};
+use crate::share::Share;
 use crate::state::{AudioTrack, ClipInfo, FailReason, Listening, PlayerState, Shown};
 #[cfg(feature = "test-support")]
 use crate::surface::Surface;
@@ -54,6 +58,7 @@ pub use turn::Marks;
 /// A clip player (module doc).
 pub struct Player {
     core: Arc<Mutex<Core>>,
+    share: Share,
     way: Way,
     seen: Seen,
 }
@@ -72,6 +77,9 @@ struct Seen {
     clip: Option<Arc<ClipInfo>>,
     tracks: Vec<AudioTrack>,
     is_held: bool,
+    is_at_rest: bool,
+    position: TimeSpan,
+    jumps: u32,
     shown: Option<Shown>,
     rate: Rate,
     speed: Speed,
@@ -105,12 +113,42 @@ impl Player {
 
     fn build(env: Env, gpu: Option<Gpu>, way: Way) -> Self {
         let core = Core::new(env, gpu);
-        let seen = Seen::of(&core);
-        Self { core: Arc::new(Mutex::new(core)), way, seen }
+        let (seen, share) = (Seen::of(&core), core.share.clone());
+        Self { core: Arc::new(Mutex::new(core)), share, way, seen }
+    }
+
+    /// The user wants this one's pictures: it has the decoder from now on, and the player that had it stands
+    /// still at its last picture.
+    pub fn take_over(&mut self) {
+        if self.share.takes(|| self.parks()) {
+            self.command(rest::come_back);
+        }
+    }
+
+    /// Whether it is this one's turn with the decoder, which it is from now on when it was nobody's.
+    fn has_turn(&self) -> bool {
+        self.share.takes_if_free(|| self.parks())
+    }
+
+    /// Has it stand still without a decoder.
+    fn parks(&self) -> Wake {
+        let core = Arc::downgrade(&self.core);
+        let film = match &self.way {
+            Way::Film(film) => Some(film.clone()),
+            #[cfg(feature = "test-support")]
+            Way::ByHand(_) => None,
+        };
+        Arc::new(move || {
+            let Some(core) = core.upgrade() else { return };
+            rest::park(&mut lock(&core));
+            if let Some(film) = &film {
+                film.ring();
+            }
+        })
     }
 
     /// Opens the file at `path` in place of the current clip; the first frame shows when it is
-    /// decoded.
+    /// decoded, once it is this one's turn with the decoder.
     pub fn open(&mut self, path: &Path) {
         self.open_source(ClipSource::File(path.to_path_buf()));
     }
@@ -118,6 +156,7 @@ impl Player {
     /// Opens `clip` in place of the current clip, like [`Player::open`]: a file, or the bytes of
     /// a clip that is not on this PC ([`ClipSource`]).
     pub fn open_source(&mut self, clip: ClipSource) {
+        let has_turn = self.has_turn();
         match &self.way {
             Way::Film(film) => {
                 if let Err(error) = pump::start(&self.core, film, clip) {
@@ -132,13 +171,18 @@ impl Player {
                 core.open(clip, wake);
             }
         }
-        self.look();
+        if has_turn {
+            self.look();
+        } else {
+            self.command(rest::park);
+        }
     }
 
     /// Closes the clip: nothing of it shows from now on, its threads end by themselves and every frame
     /// goes with them (UM-02).
     pub fn close(&mut self) {
         self.command(Core::close);
+        self.share.gives_back();
         match &mut self.way {
             Way::Film(film) => film.clear(),
             #[cfg(feature = "test-support")]
@@ -154,6 +198,12 @@ impl Player {
     /// (`transport`, The first picture).
     pub fn waits_for_picture(&self) -> bool {
         self.seen.is_held
+    }
+
+    /// Whether it stands, and the exact frame of the position is on the screen: not while a seek or a step is
+    /// on its way there, nor under a dragged playhead.
+    pub fn is_at_rest(&self) -> bool {
+        self.seen.is_at_rest
     }
 
     /// Says whether too little of the clip lies ahead of the position at its source: a
@@ -176,6 +226,17 @@ impl Player {
     /// The playback position now.
     pub fn position(&self) -> TimeSpan {
         lock(&self.core).position()
+    }
+
+    /// The position when the frame began, or at the last command: the same for all that is drawn with it.
+    pub fn position_seen(&self) -> TimeSpan {
+        self.seen.position
+    }
+
+    /// How often the position had jumped then: a seek, a step, a drag. Whoever sees another number than before
+    /// knows that nothing between the two places played.
+    pub fn jumps(&self) -> u32 {
+        self.seen.jumps
     }
 
     /// The rate the clip plays at; [`Rate::Paused`] whenever it does not play.
@@ -231,6 +292,9 @@ impl Player {
     /// beginning once the clip ended, backward not at all from its start. [`Rate::Paused`]
     /// pauses.
     pub fn set_rate(&mut self, rate: Rate) {
+        if rate != Rate::Paused {
+            self.take_over();
+        }
         self.command(|core| core.set_rate(rate));
     }
 
@@ -252,6 +316,7 @@ impl Player {
 
     /// Normal play from the cursor, with sound; at the end, from the beginning.
     pub fn play(&mut self) {
+        self.take_over();
         self.command(Core::play);
     }
 
@@ -262,17 +327,25 @@ impl Player {
 
     /// Shows exactly the frame at `at`; a playing clip plays on from there at its rate.
     pub fn seek(&mut self, at: TimeSpan) {
+        self.take_over();
+        self.bring(at);
+    }
+
+    /// The same without the user: while another player has the decoder, the picture comes with its turn.
+    pub fn bring(&mut self, at: TimeSpan) {
         self.command(|core| core.seek(at));
     }
 
     /// Follows a dragged playhead: the keyframe before `at` at once, the exact frame once the
     /// pointer rests for [`REST`]. Pauses a playing clip.
     pub fn scrub(&mut self, at: TimeSpan) {
+        self.take_over();
         self.command(|core| core.scrub(at));
     }
 
     /// Steps `delta` frames from the cursor (negative: back). Pauses a playing clip.
     pub fn step(&mut self, delta: i32) {
+        self.take_over();
         self.command(|core| core.step(delta));
     }
 
@@ -293,6 +366,12 @@ impl Player {
     /// The playhead, for what follows it on the page.
     pub fn head(&self) -> Head {
         Head::of(&self.core)
+    }
+
+    /// Whether it has a decoder now.
+    #[cfg(feature = "test-support")]
+    pub fn has_decoder(&self) -> bool {
+        self.share.has_decoder()
     }
 
     /// What [`Self::watch`] was told last.
@@ -385,6 +464,9 @@ impl Seen {
             clip: core.clip().cloned(),
             tracks: core.tracks().to_vec(),
             is_held: core.waits_for_picture(),
+            is_at_rest: core.is_at_rest(),
+            position: core.position(),
+            jumps: core.jumps(),
             shown: core.shown(),
             rate: core.rate(),
             speed: core.speed(),

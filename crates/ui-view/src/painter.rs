@@ -17,14 +17,15 @@ use std::collections::HashMap;
 
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
-use backspin_contract::view::Node;
+use backspin_contract::view::{Keys as HeldKeys, Node, Played};
 use bsp_view::{Id, View, root_id};
 use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::{self, Palette};
+use ui_widgets::keeps;
 use ui_widgets::layout::page;
 
 use crate::areas::nest::Nest;
-use crate::areas::{Guests, Keys, Seen, Stand, Walk, region};
+use crate::areas::{Guests, Keys, Pressed, Seen, Stand, Walk, region};
 use crate::controls::drag;
 use crate::controls::menus::{self, Picked};
 use crate::limits;
@@ -32,8 +33,9 @@ use crate::nodes::clips::order;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
+use crate::players::{Players, Whose};
 use crate::sheet::cards::Cards;
-use crate::stage::{area, eid, lifted, scrolling};
+use crate::stage::{area, eid, hands, lifted, scrolling};
 
 /// What a view needs of the app to be drawn.
 ///
@@ -48,6 +50,8 @@ pub struct Painter<'a> {
     pub places: &'a Places,
     pub pictures: &'a mut dyn Pictures,
     pub parts: &'a mut dyn Parts,
+    /// The clips that play in it, where the place has any ([`crate::players`]).
+    pub players: Option<&'a mut dyn Players>,
     /// What the view it draws stands around or instead of.
     pub(crate) stand: Option<Stand<'a>>,
     /// What lies around what it draws, where that is an area of the app.
@@ -158,8 +162,14 @@ impl<'a> Painter<'a> {
         pictures: &'a mut dyn Pictures,
         parts: &'a mut dyn Parts,
     ) -> Self {
-        let (stand, nest, guests) = (None, None, None);
-        Self { places, pictures, parts, stand, nest, paints: Paints::All, guests }
+        let (players, stand, nest, guests) = (None, None, None, None);
+        Self { places, pictures, parts, players, stand, nest, paints: Paints::All, guests }
+    }
+
+    /// The same with players for the clips in what it draws.
+    #[must_use]
+    pub fn with_players(self, players: &'a mut dyn Players) -> Self {
+        Self { players: Some(players), ..self }
     }
 
     /// The painter of a page that is the area `area` of the app: what it draws there in any way is
@@ -202,11 +212,12 @@ impl Painter<'_> {
 
     /// The same for one that stands around or instead of something.
     pub(crate) fn standing<'s>(&'s mut self, stand: Option<Stand<'s>>) -> Painter<'s> {
-        let Self { places, pictures, parts, nest, paints, .. } = self;
+        let Self { places, pictures, parts, players, nest, paints, .. } = self;
         Painter {
             places,
             pictures: &mut **pictures,
             parts: &mut **parts,
+            players: lent(players),
             stand,
             nest: nest.clone(),
             paints: *paints,
@@ -325,6 +336,34 @@ impl Painter<'_> {
         Walk { by: &mut Seen(look) }.view(ui, &mut d, (node, id), width);
     }
 
+    /// Does what a click does on each node of a view that is there in a place that is `width` wide and of
+    /// which `is_pressed` says that its key was: also what a click on it does here, at this time. The
+    /// scope is that of [`Self::each_seen`].
+    pub fn press(
+        &mut self,
+        (ui, at): (&Ui, egui::Id),
+        (added, about): (&Added, &About),
+        (node, width): (&Node, f32),
+        is_pressed: &mut dyn FnMut(&Node) -> bool,
+    ) {
+        let (mut d, id) = self.hand_at(ui, at, (added, about, node));
+        d.begin(ui, node, id, width);
+        Walk { by: &mut Pressed(is_pressed) }.view(ui, &mut d, (node, id), width);
+    }
+
+    /// Does what a click on `own` does, a node of the view `node` that a page draws in its place. The view
+    /// itself is drawn in the scope `at` ([`Ui::scope_id`]).
+    pub fn click(
+        &mut self,
+        (ui, at): (&Ui, egui::Id),
+        (added, about): (&Added, &About),
+        (node, own): (&Node, &Node),
+    ) {
+        let (mut d, id) = self.hand_at(ui, at, (added, about, node));
+        d.begin(ui, node, id, ui.available_width());
+        clicks(&mut d, ui, own);
+    }
+
     /// The width a node likes: for a place that gives it no more, as the head of the window does.
     pub fn width(&mut self, ui: &Ui, added: &Added, about: &About, node: &Node) -> f32 {
         let (mut d, id) = self.hand(ui, (added, about, node));
@@ -397,6 +436,16 @@ impl Painter<'_> {
     }
 }
 
+/// The players of a painter for one that lives shorter.
+pub(crate) fn lent<'s>(
+    players: &'s mut Option<&mut dyn Players>,
+) -> Option<&'s mut (dyn Players + 's)> {
+    match players {
+        Some(own) => Some(&mut **own),
+        None => None,
+    }
+}
+
 /// What is left to do with a view that is measured.
 trait PutDown<'d> {
     /// Draws its tree where `ui` stands, and does what the user does to it.
@@ -420,8 +469,22 @@ pub(crate) fn lay<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, (node, id): (&'d Node
     d.draw(ui, node, id, area(own));
 }
 
+/// A click on `node` that no pointer made.
+pub(crate) fn clicks(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node) {
+    d.clicked_with(ui, node, HeldKeys::default());
+    // The view may be drawn already, or not at all.
+    ui.ctx().request_repaint();
+}
+
 /// The view is drawn: what the hands did in it happens.
 pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
+    // A field that the user types in: egui lets go of it with Escape before anybody is asked.
+    if ui_theme::keys::is_typing(ui.ctx())
+        && hands::focused(ui).is_some_and(|(own, _)| d.stage.room.intersects(own))
+    {
+        keeps::keep(ui.ctx(), egui::Key::Escape, |_| true);
+    }
+    d.stage.keeps_players();
     if d.stage.has_clips {
         let order = order::of(d, ui);
         d.stage.painter.parts.stand(eid(d.stage.id), order);
@@ -527,6 +590,26 @@ impl<'d, 'a> Hand<'d, 'a> {
     /// The view stands in `room`.
     pub fn stands_in(&mut self, room: Rect) {
         self.room = room;
+    }
+
+    /// Whose the player called `key` is: that of all parts of what the add-on shows here, whichever of them
+    /// this view is.
+    pub fn whose<'k>(&self, key: &'k str, own: &'k Played) -> Whose<'k> {
+        let is_live = !self.is_resting && self.painter.places.is_of_now(self.added, self.about);
+        Whose { view: self.whole(), key, own, is_live }
+    }
+
+    fn whole(&self) -> egui::Id {
+        let Added { addon, contribution, .. } = self.added;
+        egui::Id::unique(("players", addon, &contribution.id, self.about))
+    }
+
+    /// The view is drawn: what plays in it plays on.
+    fn keeps_players(&mut self) {
+        let whole = self.whole();
+        if let Some(players) = &mut self.painter.players {
+            players.drawn(whole);
+        }
     }
 
     /// What lies around a region of this view.

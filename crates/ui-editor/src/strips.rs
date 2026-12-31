@@ -18,7 +18,10 @@
 //!   so the job reads one small JPEG and nothing from the network. A clip that left before
 //!   strips were kept gets its strip from the copy's keyframes ([`StripMaker`], only for the
 //!   open clip, never for a neighbour), and that strip is kept, so the copy is read for it
-//!   once. Kept strips are [`strip::KEPT_HEIGHT`] pixels high whatever the app's zoom.
+//!   once. Kept strips are [`strip::KEPT_HEIGHT`] pixels high; the job shrinks one to the height asked
+//!   for where that is less.
+//! - **Many strips on one page** ([`height_of_all`]) share the budget: their cells are made as high as all
+//!   of them fit.
 //! - **Jobs.** One job per strip on the app's background workers (below normal priority): the open
 //!   clip first, then its neighbours (US-02), so the visible strip never waits behind one off
 //!   screen. A job reads the cold tier, else decodes and writes it there. The strip never gates the
@@ -31,10 +34,9 @@
 //!   are made with every strip, also outside full screen: the cells' pixels are gone after the
 //!   upload (UM-04), so a picture made later would need a decode or a cold read.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 
 use bsp_media::RgbaImage;
 use bsp_model::ids::ClipId;
@@ -44,7 +46,6 @@ use ui_base::runtime::{ColdTier, Holder, Spawner, TextureMemory};
 use ui_theme::theme::tokens;
 
 use crate::logic::ambient;
-use crate::stage::jobs::Done;
 
 static HOLDER: Holder = Holder::new("timeline strips");
 
@@ -57,6 +58,9 @@ const COLD_PREFIX: &str = "strip/v1";
 /// Makes the cells of a clip that is only on a copy from the copy: so many cells, so many
 /// pixels high. It reads the network, so it runs on a strip job (module doc).
 pub type StripMaker = Arc<dyn Fn(usize, u32) -> Result<Vec<RgbaImage>, String> + Send + Sync>;
+
+/// What a strip job made, or why there is none; [`Strips::arrived`] takes it.
+pub type Made = (StripKey, Result<StripImage, String>);
 
 /// Where a strip job reads and writes besides the clip's video.
 #[derive(Clone, Default)]
@@ -124,6 +128,27 @@ impl StripImage {
             cells: size(cells)?,
             pixels,
         })
+    }
+
+    /// The strip with cells `height` pixels high, or as it is when it is no higher.
+    fn at_most(self, height: u16) -> Self {
+        let height = usize::from(height);
+        if self.height <= height || height == 0 {
+            return self;
+        }
+        let cell_width = (self.cell_width * height).div_ceil(self.height);
+        let whole = (self.cell_width * self.cells, self.height);
+        let means = bsp_media::box_means(&self.pixels, whole, (cell_width * self.cells, height));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "means of bytes"
+        )]
+        let byte = |mean: f32| mean.round() as u8;
+        let pixels = means
+            .into_iter()
+            .flat_map(|[red, green, blue]| [byte(red), byte(green), byte(blue), u8::MAX]);
+        Self { cell_width, height, cells: self.cells, pixels: pixels.collect() }
     }
 
     /// The strip as the picture that is kept.
@@ -204,12 +229,33 @@ pub fn pixel_height(pixels_per_point: f32) -> u16 {
     height
 }
 
+/// How high the cells of the strips of films of these sizes are where all of them stand on one page:
+/// [`pixel_height`], or half of that as often as it takes until they fit into [`HOT_BUDGET`] together.
+pub fn height_of_all(films: &[[u32; 2]], pixels_per_point: f32) -> u16 {
+    let mut height = pixel_height(pixels_per_point);
+    while height > 1 && bytes_of_all(films, height) > HOT_BUDGET {
+        height /= 2;
+    }
+    height
+}
+
+/// What the strips of films of these sizes hold with cells `height` pixels high.
+fn bytes_of_all(films: &[[u32; 2]], height: u16) -> usize {
+    let height = usize::from(height);
+    let pixels = |[across, down]: &[u32; 2]| {
+        let [across, down] = [*across, *down].map(|side| usize::try_from(side).unwrap_or(0).max(1));
+        (height * across).div_ceil(down) * height + ambient::SIZE[0] * ambient::SIZE[1]
+    };
+    4 * tokens::FILMSTRIP_FRAMES * films.iter().map(pixels).sum::<usize>()
+}
+
 /// The strips the editor holds and loads (module doc).
 pub struct Strips {
     memory: TextureMemory<StripKey>,
     held: HashMap<StripKey, Strip>,
-    loading: HashSet<StripKey>,
-    failed: HashSet<StripKey>,
+    /// Those a job works on, and those it could not make; both with whether the video was on this PC then.
+    loading: HashMap<StripKey, bool>,
+    failed: HashMap<StripKey, bool>,
 }
 
 impl Default for Strips {
@@ -217,35 +263,39 @@ impl Default for Strips {
         Self {
             memory: TextureMemory::new(&HOLDER, HOT_BUDGET),
             held: HashMap::new(),
-            loading: HashSet::new(),
-            failed: HashSet::new(),
+            loading: HashMap::new(),
+            failed: HashMap::new(),
         }
     }
 }
 
 impl Strips {
     /// Starts the job for `key` of the clip whose video is, or was, at `video`, unless it is
-    /// held, loading or failed. `here` says whether the video is on this PC: of a clip only on
-    /// a copy the path is never opened.
+    /// held, loading or failed; `deliver` gets what it made, on the job's thread. `here` says whether
+    /// the video is on this PC: of a clip only on a copy the path is never opened.
     pub fn want(
         &mut self,
         key: StripKey,
         video: &Path,
-        jobs: (&Spawner, &Sender<Done>),
+        (spawner, deliver): (&Spawner, impl FnOnce(Made) + Send + 'static),
         (stores, here, maker): (&Stores, bool, Option<StripMaker>),
     ) {
-        if self.held.contains_key(&key) || self.loading.contains(&key) || self.failed.contains(&key)
-        {
+        if self.knows(&key, here) {
             return;
         }
-        self.loading.insert(key);
-        let (spawner, done) = jobs;
-        let (done, stores, path) = (done.clone(), stores.clone(), video.to_path_buf());
+        self.loading.insert(key, here);
+        let (stores, path) = (stores.clone(), video.to_path_buf());
         spawner.spawn(move || {
-            let result = load(key, here.then_some(path.as_path()), &stores, maker.as_ref());
-            // The editor is gone when nobody listens; the strip is not needed then.
-            let _editor_gone = done.send(Done::Strip { key, result });
+            deliver((key, load(key, here.then_some(path.as_path()), &stores, maker.as_ref())));
         });
+    }
+
+    /// Whether nothing is to be made for `key`: its strip is held or loading, or it failed and its video is
+    /// where it was then.
+    fn knows(&self, key: &StripKey, here: bool) -> bool {
+        self.held.contains_key(key)
+            || self.loading.contains_key(key)
+            || self.failed.get(key) == Some(&here)
     }
 
     /// Takes a finished job's strip and uploads it.
@@ -256,14 +306,12 @@ impl Strips {
         result: Result<StripImage, String>,
         (pass, now): (u64, f64),
     ) {
-        if !self.loading.remove(&key) {
-            return;
-        }
+        let Some(was_here) = self.loading.remove(&key) else { return };
         let image = match result {
             Ok(image) => image,
             Err(reason) => {
                 tracing::info!(%reason, "editor: no timeline strip");
-                self.failed.insert(key);
+                self.failed.insert(key, was_here);
                 return;
             }
         };
@@ -303,7 +351,7 @@ impl Strips {
     }
 
     pub fn is_loading(&self, key: &StripKey) -> bool {
-        self.loading.contains(key)
+        self.loading.contains_key(key)
     }
 
     /// Lets go of every strip but those of `keys` (the open clip and its neighbours, US-02),
@@ -315,6 +363,7 @@ impl Strips {
             self.memory.remove(&key);
             self.held.remove(&key);
         }
+        self.failed.retain(|key, _| keys.contains(key));
         for key in self.memory.sweep(pass, now) {
             self.held.remove(&key);
         }
@@ -358,7 +407,7 @@ fn load(
         return Ok(image);
     }
     let Some(path) = video else {
-        return away(key, stores.kept.as_deref(), maker);
+        return away(key, stores.kept.as_deref(), maker).map(|kept| kept.at_most(key.height));
     };
     let cells = ui_player::stills::filmstrip(path, usize::from(key.cells), u32::from(key.height))
         .map_err(|error| error.to_string())?;
@@ -416,6 +465,49 @@ mod tests {
         assert!(StripImage::decode(&image.encode()[..20]).is_none(), "a cut payload is a miss");
         let odd = RgbaImage { width: 3, height: 2, pixels: vec![0; 24] };
         assert!(StripImage::join(&[cell(1), odd]).is_none());
+    }
+
+    /// Regression: every strip on a page was made at the popup's height, so eight of them held 40 MiB.
+    #[test]
+    fn many_strips_on_one_page_fit_the_budget_together() {
+        let film = [1920, 1080];
+        assert_eq!(height_of_all(&[film; 3], 1.5), 216, "three are the viewer's own");
+        for count in [4, 5, 8, 40] {
+            let films = vec![film; count];
+            let height = height_of_all(&films, 1.5);
+            assert!(bytes_of_all(&films, height) <= HOT_BUDGET, "{count} strips {height} high");
+            assert!(height == 216 || bytes_of_all(&films, 2 * height) > HOT_BUDGET, "{count}");
+        }
+        assert_eq!(height_of_all(&[], 1.5), 216);
+        // A kept strip is higher than its place on such a page: its job shrinks it, cell by cell.
+        let tall = |value: u8| RgbaImage { width: 16, height: 8, pixels: vec![value; 512] };
+        let kept = StripImage::join(&[tall(30), tall(200)]).expect("joins").at_most(4);
+        assert_eq!((kept.cell_width, kept.height, kept.cells), (8, 4, 2));
+        assert_eq!(kept.pixels.len(), 4 * 16 * 4);
+        assert_eq!(
+            (kept.pixels[7 * 4], kept.pixels[8 * 4]),
+            (30, 200),
+            "no cell runs into the next"
+        );
+        assert_eq!(kept.at_most(99).height, 4, "a lower one stays as it is");
+    }
+
+    /// Regression: a strip that could not be made while the clip was only on a copy was not made when its
+    /// video came back.
+    #[test]
+    fn a_strip_that_failed_is_asked_for_again_when_its_clip_comes_back() {
+        let ctx = Context::default();
+        let key =
+            StripKey { id: ClipId::from_u128(4), bytes: 9, modified: 0, cells: 2, height: 99 };
+        let mut strips = Strips::default();
+        strips.loading.insert(key, false);
+        strips.arrived(&ctx, key, Err("nothing to make it from".to_owned()), (0, 0.0));
+        assert!(strips.knows(&key, false));
+        assert!(!strips.knows(&key, true), "its video is here now");
+        strips.keep_only(&[key], (1, 0.0));
+        assert!(strips.knows(&key, false));
+        strips.keep_only(&[], (2, 0.0));
+        assert!(!strips.knows(&key, false), "nobody shows it any more");
     }
 
     #[test]

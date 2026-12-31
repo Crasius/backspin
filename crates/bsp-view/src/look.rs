@@ -54,6 +54,12 @@ pub const LEAST_BLOCK: f32 = 140.0;
 /// How wide a part of the app likes to be: a list, clips, the player.
 pub const APP_PART: f32 = 480.0;
 
+/// How high a clip's row of pictures is, and the bar with the app's controls below a picture.
+pub const PLAYER_STRIP: f32 = 64.0;
+pub const PLAYER_BAR: f32 = 44.0;
+/// The round button that plays.
+pub const PLAY_BUTTON: f32 = 36.0;
+
 /// The ground of a piece of words reaches so far beside them, and its icon stands so far before them;
 /// both take that room in the line.
 pub const PIECE_PAD: f32 = 4.0;

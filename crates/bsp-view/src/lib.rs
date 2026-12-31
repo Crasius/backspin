@@ -54,6 +54,7 @@ pub use kind::chip::{Pill, pill};
 pub use kind::column::is_settings_card;
 pub use kind::item::has_carets;
 pub use kind::list::number as row_number;
+pub use kind::text::time;
 pub use paint::surface::{Along, Filled, Form, Frame, Group, Rgba, Surface};
 pub use plain::plain;
 pub use probe::{Drawn, Forced, Line, Probe, applies};

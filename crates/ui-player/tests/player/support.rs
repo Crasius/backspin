@@ -12,7 +12,9 @@ use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use egui::{CornerRadius, Painter, Rect};
 use egui_kittest::Harness;
 use ui_player::test_support::{Hardware, hardware, pattern_samples};
-use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Rate, Samples, Sound, Surface};
+use ui_player::{
+    ClipSource, Env, OneDecoder, Picture, Player, PlayerState, Rate, Samples, Sound, Surface,
+};
 use ui_theme::test_support::wait::{Wake, Wakes};
 
 /// The fixture's picture: 320x180, 8-bit 4:2:0 (`bsp_media::test_support`).
@@ -124,6 +126,7 @@ impl Rig {
             sound,
             wake: wakes.wake(),
             redraw: wakes.wake(),
+            decoder: OneDecoder::default(),
         };
         let repaint = wakes.wake();
         let painted = Arc::new(Mutex::new(Painted::default()));

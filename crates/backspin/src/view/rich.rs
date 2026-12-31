@@ -84,21 +84,27 @@ impl Piece {
     /// A link in the words.
     #[must_use]
     pub fn on_click<T: 'static, M: 'static>(mut self, reaction: impl Action<T, (), M>) -> Self {
-        self.handler = parts(reaction).0;
+        (self.handler, self.run.does) = parts(reaction);
         self
     }
 
-    /// With so many digits behind the point, for a number that is read in the app
+    /// With so many digits behind the point, for a number or a time that is read in the app
     /// ([`Read::says`](super::Read::says)).
     #[must_use]
     pub fn decimals(self, digits: u8) -> Self {
-        self.said_as(Form::Number(digits))
+        let is_time = matches!(self.form(), Some(Form::Time(_)));
+        self.said_as(if is_time { Form::Time(digits) } else { Form::Number(digits) })
     }
 
-    /// Seconds as `1:05`, and as `1:02:05` once there are hours.
+    /// Seconds as `1:05`, and as `1:02:05` once there are hours; with `.decimals(2)` as `1:05.40`.
     #[must_use]
     pub fn in_minutes(self) -> Self {
-        self.said_as(Form::Time)
+        let digits = if let Some(Form::Number(digits)) = self.form() { *digits } else { 0 };
+        self.said_as(Form::Time(digits))
+    }
+
+    fn form(&self) -> Option<&Form> {
+        self.run.says.as_ref().map(|says| &says.form)
     }
 
     /// The one of these at the number's place, the first at 0: the names of a chart's points.

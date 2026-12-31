@@ -18,6 +18,7 @@ use backspin_contract::clip;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
 use bsp_model::ids::ClipId;
+use bsp_model::time::TimeSpan;
 use ui_view::{Added, Painter, Places};
 
 use super::Mode;
@@ -81,6 +82,8 @@ pub(super) struct Adds {
     pub panel: Option<Name>,
     /// The parts of the clip's details.
     pub details: super::viewer::Parts,
+    /// The times of the page's clip at which a view on the page changes ([`super::steered`]).
+    pub changes: Vec<TimeSpan>,
 }
 
 /// Where add-ons add something beside or under an open clip.

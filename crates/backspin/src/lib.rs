@@ -232,11 +232,11 @@ pub mod prelude {
         Alive, Area, Busy, CanDrop, Checked, Click, Clock, Condition, Dark, Disabled, DoubleClick,
         Drag, Dragged, DropOver, DropRefused, Empty, Flag, Focus, FocusSeen, FocusWithin, GameRuns,
         Hold, HostGone, Hover, Invalid, Key, LessMotion, Light, Mixed, Number, Open, Painted,
-        Paints, Piece, Pointer, PointerOver, Position, Press, Pressed, Read, ReadOnly, Reading,
-        Release, Renaming, Roomed, Selected, SingleClick, Style, Unsent, Wheel, WindowBehind,
-        Words, anywhere, clock, each, flag, high, kit, local, low, narrow, path, pickable, piece,
-        place, point, pointer, pressable, range, scope, share, toggleable, value, walk, wide,
-        within,
+        Paints, Piece, Player, Pointer, PointerOver, Position, Press, Pressed, Read, ReadOnly,
+        Reading, Release, Renaming, Roomed, Selected, SingleClick, Style, Unsent, Wheel,
+        WindowBehind, Words, anywhere, clock, each, flag, high, kit, local, low, narrow, path,
+        pickable, piece, place, point, pointer, pressable, range, scope, share, toggleable, value,
+        walk, wide, within,
     };
     pub use crate::view::{
         Children, Entry, IntoView, Picked, Placed, Set, Shelf, View, asset, board, board_part,

@@ -11,7 +11,9 @@ use raw_window_handle::HasWindowHandle;
 use ui_base::frame_stats::FrameStats;
 use ui_base::platform::{self, PlacedWindow};
 use ui_base::runtime::Background;
+use ui_editor::strips::Stores;
 use ui_library::Sources;
+use ui_player::OneDecoder;
 use ui_settings::{Frames, Level, SettingsPage, Setup};
 use ui_theme::theme;
 use ui_theme::toasts::Toasts;
@@ -20,6 +22,7 @@ use ui_view::Looks;
 
 use super::addons::Addons;
 use super::host::Host;
+use super::host::players::ClipPlayers;
 use super::link::Link;
 use super::nav::{History, Page, Section};
 use super::pointer::PointerWatch;
@@ -66,7 +69,10 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
     let Parts { paths, settings, ui_state, clock, utc_offset_minutes, recorder, .. } = parts;
     let background = Background::with_exit_wait(ctx.clone(), parts.exit_wait);
     let labels = settings.settings.auto_clips.verdict_labels;
-    let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
+    let strips = Stores { cold: parts.strips, kept: paths.kept_strips_dir().ok() };
+    let sound = (parts.editor_sound, &OneDecoder::default());
+    let players = ClipPlayers::new(ctx, Arc::clone(&clock), sound, strips.clone());
+    let workers = (background.spawner(), strips.cold, strips.kept);
     let files = Arc::clone(&parts.editor_files);
     let pictures = (Shelf::of(&paths), Rc::clone(&parts.pick_picture));
     let of_editor = (parts.editor_files, pictures);
@@ -95,6 +101,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         pick_package: parts.pick_package,
         host,
         pictures: host::pictures::Shelf::default(),
+        players,
         addons: storages(ctx, parts.addons.dial, &clock),
         addons_kept: addons::ui::Kept::default(),
         trims: addons::trim::Trims::new(Arc::clone(&files)),
@@ -102,7 +109,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         splits: split::Splits::new(files),
         recodes: recodes::Recodes::new(Arc::clone(&parts.library)),
         exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
-        stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
+        stage: Stage::new(ctx, editor, sound, &ui_state.value),
         clock,
         background,
         library: ui_state.value.library(sources.clone()),

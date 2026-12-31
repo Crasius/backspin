@@ -43,6 +43,7 @@ impl Board {
                 let title = text("Ace").when(time.at_least(0.5), Painted::hidden);
                 column((title, button("Pause").on_click(time.flip())))
             }
+            "several" => Self::several(),
             "wrong" => button("Go").trailing("3"),
             "many" => {
                 let wave = || (0..5_000_u16).map(|at| (f32::from(at) / 40.0).sin());
@@ -68,6 +69,18 @@ impl Board {
             button("Menu")
                 .opens(&flag("menu"), button("Delete").on_click(Self::said.with("delete")))
                 .on_click((flag("menu").on(), Self::said.with("menu"))),
+        ))
+    }
+
+    /// Everything that can be clicked, each with more than one effect in the app.
+    fn several() -> View {
+        let (day, night) = (flag("day").starts_on(), flag("night"));
+        column((
+            text("Sun").when(day.is_off(), Roomed::gone),
+            text("Moon").when(night.is_off(), Roomed::gone),
+            button("Later").on_click((day.flip(), night.flip())),
+            text(("It gets ", piece("dark").on_click((day.flip(), night.flip())))),
+            menu("More", [entry("Turn", (day.flip(), (night.flip(), Self::said.with("turned"))))]),
         ))
     }
 
@@ -184,6 +197,22 @@ fn a_flag_shows_more_in_the_app_alone() {
     let keys: Vec<_> = lives.iter().map(|own| (own.key.as_str(), &own.value)).collect();
     assert_eq!(keys, [("more", &LiveValue::Flag(false)), ("menu", &LiveValue::Flag(false))]);
     assert!(lives[0].action.is_some(), "it hears when the user changes it");
+}
+
+/// The second effect was dropped without a word, and a link in words did nothing in the app at all.
+#[test]
+fn a_click_does_everything_it_is_given() {
+    let mut app = app("several");
+    let mut page = app.page("board");
+    let shows = |page: &Shown<'_, Board>| [page.sees("Sun"), page.sees("Moon")];
+    assert_eq!(shows(&page), [true, false]);
+    for (name, expected) in
+        [("Later", [false, true]), ("dark", [true, false]), ("Turn", [false, true])]
+    {
+        page.click(name);
+        assert_eq!(shows(&page), expected, "{name}");
+    }
+    assert_eq!(heard(&mut page), ["turned"]);
 }
 
 #[test]

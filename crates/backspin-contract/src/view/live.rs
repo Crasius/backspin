@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Around, Paint};
+use super::{Around, Paint, Played};
 use crate::is_default;
 
 /// A value that lives in the app under its name in the view, for as long as the view is open.
@@ -57,6 +57,8 @@ pub enum LiveValue {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         stops: Vec<f32>,
     },
+    /// A clip's player: its second. The add-on hears of it what [`Played`] says.
+    Player(Box<Played>),
 }
 
 impl Default for LiveValue {
@@ -76,13 +78,30 @@ pub struct Amount {
 }
 
 impl Amount {
+    /// How many steps of all that an amount goes through nobody tells apart (our own number): a pixel
+    /// of a line across the page.
+    const STEPS: f32 = 1000.0;
+
     /// What it is now for a node that stands there: what it follows, or what it says itself where
     /// nobody knows that value.
     pub fn now(&self, own: &dyn Around) -> f32 {
+        let along = self.follows.iter().flat_map(|own| own.along.iter().map(|[_, own]| *own));
+        let (least, most) =
+            along.fold((f32::MAX, f32::MIN), |(a, b), own| (a.min(own), b.max(own)));
+        let step = (most - least) / Self::STEPS;
+        self.now_as(own, |now| [now - step, now + step])
+    }
+
+    /// The same for one that looks the same between two amounts around the one it is: `looks` says
+    /// which. So nothing is drawn anew before it changes ([`Around::looks_the_same`]).
+    pub fn now_as(&self, own: &dyn Around, looks: impl Fn(f32) -> [f32; 2]) -> f32 {
         let follows = self.follows.as_deref();
         let now = follows.and_then(|follows| {
             let [across, down] = own.live(&follows.key)?;
-            follows.of(if follows.is_down { down } else { across })
+            let value = if follows.is_down { down } else { across };
+            let now = follows.of(value)?;
+            own.looks_the_same(&follows.key, follows.between(value, looks(now)));
+            Some(now)
         });
         now.unwrap_or(self.at)
     }
@@ -126,6 +145,26 @@ impl Follows {
             }
             (Some(([_, own], _)), None) | (None, Some([_, own])) => Some(*own),
             (None, None) => None,
+        }
+    }
+
+    /// Between which values around `value` it comes to no more and no less than `amounts`, as far as the
+    /// line goes on that `value` lies on.
+    fn between(&self, value: f32, amounts: [f32; 2]) -> [f32; 2] {
+        let next = self.along.partition_point(|[own, _]| *own <= value);
+        let before = next.checked_sub(1).and_then(|at| Some((self.along.get(at)?, at)));
+        match (before, self.along.get(next)) {
+            (Some(([from, low], _)), Some([to, high])) if low.to_bits() == high.to_bits() => {
+                [*from, *to]
+            }
+            (Some((_, at)), Some(_)) if self.curves.get(at).is_some() => [value, value],
+            (Some(([from, low], _)), Some([to, high])) => {
+                let [a, b] = amounts.map(|own| from + (own - low) * (to - from) / (high - low));
+                [a.min(b).max(*from), a.max(b).min(*to)]
+            }
+            (Some(([from, _], _)), None) => [*from, f32::INFINITY],
+            (None, Some([to, _])) => [f32::NEG_INFINITY, *to],
+            (None, None) => [f32::NEG_INFINITY, f32::INFINITY],
         }
     }
 }
@@ -231,6 +270,22 @@ mod tests {
         let along = vec![[0.0, 0.0], [1.0, 8.0], [2.0, 8.0]];
         let bent = Follows { along, curves: vec![Curve::In], ..Follows::default() };
         assert_eq!([0.5, 1.5].map(|value| bent.of(value)), [1.0, 8.0].map(Some));
+    }
+
+    #[test]
+    fn an_amount_says_between_which_values_it_looks_the_same() {
+        // It stands until 10, then goes from 0 to 100 up to 20 and back to 0 up to 40.
+        let along = vec![[0.0, 0.0], [10.0, 0.0], [20.0, 100.0], [40.0, 0.0]];
+        let own = Follows { along, ..Follows::default() };
+        let between = |value, amounts| own.between(value, amounts);
+        assert_eq!(between(4.0, [0.0, 1.0]), [0.0, 10.0]);
+        assert_eq!(between(15.0, [40.0, 60.0]), [14.0, 16.0]);
+        assert_eq!(between(30.0, [40.0, 60.0]), [28.0, 32.0], "the other way");
+        assert_eq!(between(19.0, [50.0, 150.0]), [15.0, 20.0], "no further than its line");
+        assert_eq!(between(50.0, [0.0, 1.0]), [40.0, f32::INFINITY]);
+        assert_eq!(between(-1.0, [0.0, 1.0]), [f32::NEG_INFINITY, 0.0]);
+        let bent = Follows { curves: vec![Curve::In; 3], ..own.clone() };
+        assert_eq!(bent.between(15.0, [40.0, 60.0]), [15.0; 2], "it changes all the time");
     }
 
     #[test]

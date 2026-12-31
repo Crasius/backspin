@@ -87,7 +87,7 @@ pub(super) fn advance(core: &mut Core) -> bool {
     if core.rate.is_backward() {
         if position <= TimeSpan::ZERO {
             transport::stop(core);
-        } else if !core.is_unseen && !core.is_resting {
+        } else if !core.is_unseen && !core.is_resting() {
             reverse::follow(core, position);
         }
         return false;

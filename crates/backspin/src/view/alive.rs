@@ -284,7 +284,7 @@ pub(super) fn with<A: Alive, G: Trigger, T: 'static, M: 'static>(
 ) -> A {
     let (handler, does) = parts(reaction);
     match handler {
-        Some(handler) if does.is_none() => own.answers(on, handler),
+        Some(handler) if does.is_empty() => own.answers(on, handler),
         handler => react(&mut own, trigger.into_gesture(), handler, does),
     }
     own
@@ -294,11 +294,11 @@ fn react(
     own: &mut impl Alive,
     (what, held): (Gesture, Held),
     handler: Option<Handler>,
-    does: Option<Effect>,
+    does: Vec<Effect>,
 ) {
     let parts = own.parts();
     let action = handler.map(|own| keep(parts.handlers, own));
-    take_on(parts, Hand { what, held, action, does: does.into_iter().collect() });
+    take_on(parts, Hand { what, held, action, does });
 }
 
 /// One more thing a hand does. One that says the same as one before runs after it.

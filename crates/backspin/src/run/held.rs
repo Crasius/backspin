@@ -13,7 +13,7 @@ use backspin_contract::view::Value;
 
 use super::components::Gone;
 use super::{components, drawing, failed, log, name_here, redraw, views, warn_once, with};
-use crate::action::Handler;
+use crate::action::{Handler, both};
 use crate::error::Error;
 use crate::services::app;
 use crate::sheet::OpenSheet;
@@ -82,7 +82,8 @@ pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<
     let Content::View(node) = content else { return };
     let lives = lives.into_iter().map(|own| {
         let mut own = own.borrow_mut();
-        own.live.action = own.handler.take().map(|handler| {
+        let told = [own.handler.take(), own.on_reach.take()];
+        own.live.action = told.into_iter().flatten().reduce(both).map(|handler| {
             handlers.push(handler);
             u32::try_from(handlers.len() - 1).unwrap_or(u32::MAX)
         });

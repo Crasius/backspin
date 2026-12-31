@@ -60,7 +60,7 @@ impl<T: Addon> Shown<'_, T> {
             self.eyes().points(&group, at);
         }
         for ((action, does), is_over) in all {
-            let heard = self.eyes().does(&does);
+            let heard = self.eyes().does_by(&does, false);
             self.hears(heard);
             if let Some(action) = action {
                 self.act_on(revision, action, Value::Bool(is_over));

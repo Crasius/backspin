@@ -11,8 +11,8 @@
 use backspin_contract::link::Cause;
 use backspin_contract::packed::Packed;
 use backspin_contract::view::{
-    Behaviour, Button, Effect, Gesture, HandAt, Heard as Told, Keys, Look, On, Phase, Place as At,
-    Value, answering,
+    Behaviour, Button, Effect, Gesture, HandAt, Heard as Told, Keys, Lives, Look, Node, On, Phase,
+    Place as At, Value, answering,
 };
 
 use super::under::Under;
@@ -139,9 +139,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             kept.lives.stands_still(self.alive.world.is_still);
             kept.lives.tick(now)
         };
-        for told in ticked.heard {
-            self.tell(told);
+        for (action, value) in ticked.heard {
+            self.stage.send(action, value, Cause::Page);
         }
+        self.watches();
         self.alive.end();
         let due = done.due.into_iter().chain(self.due.take()).chain(ticked.due);
         let is_moving = is_new || has_typed || ticked.is_moving || self.alive.is_moving;
@@ -155,16 +156,35 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.stage.send(action, value, Cause::User);
     }
 
-    /// Does what a hand does in the app by itself: a painter's menu has entries that say so too.
-    pub fn does(&mut self, effects: &[Effect]) {
+    /// Does what a hand does in the app by itself: a painter's menu has entries that say so too. What
+    /// comes back is what the add-on hears then, in place of what the hand itself brings
+    /// ([`Effect::Says`]).
+    pub fn does(&mut self, effects: &[Effect]) -> Option<Value> {
+        self.does_as(effects, Lives::does)
+    }
+
+    /// The same for the pointer that comes over something and for its wheel ([`Lives::does_in_passing`]).
+    fn does_in_passing(&mut self, effects: &[Effect]) -> Option<Value> {
+        self.does_as(effects, Lives::does_in_passing)
+    }
+
+    fn does_as(
+        &mut self,
+        effects: &[Effect],
+        does: fn(&mut Lives, &Effect, f64) -> Option<Told>,
+    ) -> Option<Value> {
         // What was drawn before it shows it in the next frame.
         self.alive.is_moving |= !effects.is_empty();
+        let now = self.alive.world.now;
+        let said = self.alive.kept().lives.says(effects, now);
         for effect in effects {
-            let told = self.alive.kept().lives.does(effect, self.alive.world.now);
+            let told = does(&mut self.alive.kept().lives, effect, now);
             if let Some(told) = told {
                 self.tell(told);
             }
         }
+        self.steers();
+        said
     }
 
     /// What `act` is, where it was, for who heard it.
@@ -216,18 +236,17 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 }
             }
             Did::Over(heard, is_over) => {
-                if *is_over {
-                    self.does(&heard.does);
-                }
+                let said = if *is_over { self.does_in_passing(&heard.does) } else { None };
                 if let Some(action) = heard.action {
-                    self.stage.send(action, Value::Bool(*is_over), Cause::Page);
+                    let value = said.unwrap_or(Value::Bool(*is_over));
+                    self.stage.send(action, value, Cause::Page);
                 }
             }
             Did::Wheel(heard, by) => {
-                self.does(&heard.does);
+                let said = self.does_in_passing(&heard.does);
                 if let Some(action) = heard.action {
                     let hand = HandAt { by: *by, ..self.hand_at(act, Phase::Whole, 0) };
-                    self.stage.send(action, Value::Hand(hand), Cause::User);
+                    self.stage.send(action, said.unwrap_or(Value::Hand(hand)), Cause::User);
                 }
             }
             Did::Hand(heard, phase) => self.hand(act, heard, *phase),
@@ -243,19 +262,18 @@ impl<'d, S: Stage<'d>> View<'d, S> {
 
     fn hand(&mut self, act: &Act, heard: &Heard, phase: Phase) {
         let hand = self.hand_at(act, phase, heard.grip);
-        if matches!(phase, Phase::Whole | Phase::Start) {
-            self.does(&heard.does);
-        }
+        let begins = matches!(phase, Phase::Whole | Phase::Start);
+        let said = if begins { self.does(&heard.does) } else { None };
         let Some(action) = heard.action else { return };
         match phase {
             Phase::Whole => {
-                self.stage.send(action, Value::Hand(hand), Cause::User);
+                self.stage.send(action, said.unwrap_or(Value::Hand(hand)), Cause::User);
                 if let Some(at) = self.alive.with_id(act.who) {
                     self.may_open_under(at);
                 }
             }
             Phase::Start => {
-                self.stage.send(action, Value::Hand(hand.clone()), Cause::User);
+                self.stage.send(action, said.unwrap_or(Value::Hand(hand.clone())), Cause::User);
                 let (sent, path) = (hand.at, Vec::new());
                 let flow = Flow {
                     who: act.who,
@@ -334,14 +352,29 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if !self.can_be_used(at) {
             return Some(false);
         }
-        self.does(&hand.does);
+        let said = self.does(&hand.does);
         let Some(action) = hand.action else { return Some(false) };
         let middle = self.clicked_at(at, look);
         let did = Did::Click;
         let act = Act { who: id, did, at: middle, from: middle, button: Button::Left, keys };
-        let hand = self.hand_at(&act, Phase::Whole, 0);
-        self.stage.send(action, Value::Hand(hand), Cause::User);
+        let hand = Value::Hand(self.hand_at(&act, Phase::Whole, 0));
+        self.stage.send(action, said.unwrap_or(hand), Cause::User);
         Some(true)
+    }
+
+    /// Does what a click on a node does; whether the add-on hears of it, so that something may open
+    /// under it ([`Stage::opens_under`]). For the painter's own controls: a hand of the node's own
+    /// ([`backspin_contract::view::Hand`]) answers in place of its action.
+    pub fn clicked(&mut self, on: &S::Floor, node: &Node) -> bool {
+        let keys = self.stage.keys(on);
+        self.clicked_with(on, node, keys)
+    }
+
+    /// The same with these keys held: a shortcut that stands for the click holds its own.
+    pub fn clicked_with(&mut self, on: &S::Floor, node: &Node, keys: Keys) -> bool {
+        self.keeps_and_shows(on, node);
+        let its_own = self.alive.find(node).and_then(|at| self.click_of_its_own(at, keys));
+        its_own.unwrap_or_else(|| self.act(node, On::Click, Value::None))
     }
 
     /// A click with the left button, or Enter or Space, on the entry `at`.

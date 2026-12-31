@@ -5,6 +5,7 @@
   },
   "player": "Un reproductor con tus notas",
   "notes": "Notas",
-  "new": "¿Qué ves aquí?",
+  "new": "Nota nueva",
+  "what": "¿Qué ves aquí?",
   "remove": "Quitar esta nota"
 }

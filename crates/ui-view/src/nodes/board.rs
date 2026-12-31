@@ -21,6 +21,7 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use ui_theme::theme::tokens::{self, TypeRole};
+use ui_widgets::keeps;
 
 use crate::drawing::{self, Ink};
 use crate::painter::Drawer;
@@ -222,7 +223,7 @@ fn keys(ui: &Ui, response: &Response, part: &BoardPart, field: &Field, still: Tu
     }
     let arrows =
         EventFilter { horizontal_arrows: true, vertical_arrows: true, ..EventFilter::default() };
-    ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, arrows));
+    keeps::focused(ui, response.id, arrows);
     let (across, down, sizes) = ui.input(|input| {
         let pressed = |key| if input.key_pressed(key) { 1.0 } else { 0.0 };
         (

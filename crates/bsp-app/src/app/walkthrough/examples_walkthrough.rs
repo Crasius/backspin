@@ -175,6 +175,9 @@ fn a_coach_writes_notes_beside_the_clip() {
     stage.harness.get_by_label_contains(&format!("{ACE},")).click();
     viewer_shown(&mut stage);
     for note in ["Wait for the smoke", "Good angle, hold it"] {
+        // The next kill: a note keeps its time.
+        press(&mut stage, Modifiers::NONE, Key::L);
+        click(&mut stage, Role::Button, "New note");
         click(&mut stage, Role::TextInput, "What do you see here?");
         stage.harness.event(Event::Text(note.to_owned()));
         press(&mut stage, Modifiers::NONE, Key::Enter);
@@ -190,8 +193,7 @@ fn a_coach_writes_notes_beside_the_clip() {
         let name = format!("backspin/player/{name}");
         assert!(names.contains(&name.as_str()), "{name} is on none of {names:?}");
     }
-    let notes: &[&str] =
-        &["Notes", "Wait for the smoke", "Good angle, hold it", "What do you see here?"];
+    let notes: &[&str] = &["Notes", "Wait for the smoke", "Good angle, hold it", "New note"];
     let part = Part { call: "ClipNotes::new(..)", title: "The notes", rect: around(&stage, notes) };
     let (id, title) = ("coach-player", "A player with notes beside the clip");
     Screen { id, title, of: Some("coach"), areas, parts: vec![part] }.keep(&mut stage);

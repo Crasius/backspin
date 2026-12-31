@@ -8,8 +8,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Shape;
 use backspin_contract::link::Cause;
 use backspin_contract::view::{
-    Cursor, Icon, Keys, Letters as Set, Look, Node, Picture, Reaction, Scrolls, Shows, TextStyle,
-    Tone, Value, WordLine,
+    Cursor, Icon, Keys, Letters as Set, Look, Node, Picture, Played, PlayerNow, Reaction, Scrolls,
+    Shows, Steer, TextStyle, Tone, Value, WordLine,
 };
 
 use crate::alive::World;
@@ -197,6 +197,10 @@ pub trait Stage<'d>: Sized {
     /// nobody else gets it.
     fn key(&mut self, on: &Self::Floor, key: &str, takes: &dyn Fn(Keys) -> bool) -> Option<Keys>;
 
+    /// `key` belongs to what has the keyboard, where `takes` says yes to what is held: whoever is asked for
+    /// it before the view is drawn again leaves it to the view.
+    fn keeps(&mut self, _: &Self::Floor, _key: &str, _takes: &dyn Fn(Keys) -> bool) {}
+
     /// Where what has the keyboard stands, if it is on this floor, and whether the user moves with
     /// it: when the app draws its ring.
     fn focus(&self, on: &Self::Floor) -> Option<(Rect, bool)>;
@@ -262,6 +266,20 @@ pub trait Stage<'d>: Sized {
 
     /// Whether the user selected this clip.
     fn is_picked(&self, clip: ClipId) -> bool;
+
+    /// How the player called `key`, of which the view says `own`, is in this frame. What
+    /// [`Stage::steers`] had it do is so from then on. A painter without players keeps this answer: the
+    /// time that goes by plays them, and their pictures stand.
+    fn player(&mut self, _key: &str, _own: &Played) -> Option<PlayerNow> {
+        None
+    }
+
+    /// Has that player do something.
+    fn steers(&mut self, _key: &str, _own: &Played, _to: Steer) {}
+
+    /// The view as it was drawn changes when that player's time passes one of `at`, in seconds, and else not
+    /// for as long as it plays.
+    fn watches(&mut self, _key: &str, _own: &Played, _at: Vec<f64>) {}
 
     /// How many clips the wall shows, in the app's words.
     fn shown_count(&self) -> String;

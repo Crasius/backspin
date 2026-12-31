@@ -200,6 +200,17 @@ fn a_gradient_is_the_colour_it_says_at_every_pixel_without_bands() {
     }
 }
 
+/// Regression: a picture ends at whole pixels, a dark gradient over it between two, and the last row of the
+/// picture stood under the gradient as a light line.
+#[test]
+fn a_sharp_rect_between_two_pixels_ends_at_a_whole_one() {
+    let rect = Rect::new(at(10.25, 20.25), at(40.25, 50.25));
+    let canvas =
+        drawn(&own(Form::Rect { rect, corners: [0.0; 4] }, rect, Filled::Color(HALF)), 2.0, SIDE);
+    let is_whole = canvas.pixels().chunks(4).all(|pixel| matches!(pixel[3], 0 | 128));
+    assert!(is_whole && (covered(&canvas).0 - 3_600.0).abs() < 1.0, "{:?}", covered(&canvas));
+}
+
 #[test]
 fn a_rounded_rect_with_three_stops_is_a_few_hundred_triangles() {
     let rect = Rect::new(at(0.0, 0.0), at(400.0, 200.0));

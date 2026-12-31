@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::is_default;
 use crate::packed::{Packed, Row};
 use crate::view::when::is_by_itself;
-use crate::view::{Amount, Icon, Look, Picture, Reaction, State, Tone};
+use crate::view::{Amount, Fill, Icon, Look, Paint, Picture, Reaction, State, Stop, Tone};
 
 /// A colour of the theme, or one of the add-on's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -181,7 +181,8 @@ pub enum Shape {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Part {
-    /// By it the app knows the part again when the drawing changes: a hover that eases, a drag.
+    /// By it the app knows the part again when the drawing changes: a hover that eases, a drag. One without
+    /// a key is only seen: the pointer finds what lies under it.
     #[serde(skip_serializing_if = "is_default")]
     pub key: String,
     /// What the fill of its look fills, what its edge goes along, and where the pointer finds it.
@@ -403,19 +404,24 @@ impl Drawing {
     /// picture.
     #[must_use]
     pub fn shade(self, at: [f32; 2], size: [f32; 2], strength: f32) -> Self {
-        // Each surface reaches to the foot and lies over the ones before: no seams between them.
-        const STEPS: u8 = 48;
-        let clear = (1.0 - strength.clamp(0.0, 1.0)).powf(1.0 / f32::from(STEPS));
+        // On the way down each stop takes the same share of the light that is left.
+        const STOPS: u8 = 8;
+        let clear = 1.0 - strength.clamp(0.0, 1.0);
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a byte's share"
         )]
-        let dark = Color::Rgba(0, 0, 0, ((1.0 - clear) * 255.0).round() as u8);
-        (0..STEPS).fold(self, |drawing, step| {
-            let down = size[1] * f32::from(step) / f32::from(STEPS);
-            drawing.rect([at[0], at[1] + down], [size[0], size[1] - down], 0.0, dark)
-        })
+        let stop = |number: u8| {
+            let at = f32::from(number) / f32::from(STOPS);
+            let dark = ((1.0 - clear.powf(at)) * 255.0).round() as u8;
+            Stop { at, color: Color::Rgba(0, 0, 0, dark) }
+        };
+        let fill = Fill::Along { angle: 90.0, stops: (0..=STOPS).map(stop).collect() };
+        let paint = Paint { fill: Some(vec![fill]), ..Paint::default() };
+        let look = Look { paint: Some(Box::new(paint)), ..Look::default() };
+        let outline = Some(Outline::Rect { at, size });
+        self.shape(Shape::Part(Box::new(Part { outline, look, ..Part::default() })))
     }
 
     /// Words whose top left is `at`.

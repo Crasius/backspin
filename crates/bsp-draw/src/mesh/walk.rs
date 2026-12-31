@@ -11,14 +11,17 @@
 //!   than its lines are thicker: [`Scales`].
 //! - **A part** ([`Shape::Part`]) is only the shapes in it. What makes it one, a look with states, is
 //!   the core's to find, and it does for a drawing in a view: there no part comes here. A layer over
-//!   the picture has no hands and no core.
+//!   the picture has no hands and no core; of a look it has the one ground that
+//!   [`Drawing::shade`] makes.
 //! - **Frosted glass** ([`Shape::Blur`]) is not drawn: smoothing the picture under it needs the
 //!   frame's texture inside the app's paint, which the player does not hand out. What the add-on
 //!   lays over it is there.
 //!
 //! [`Drawing::is_spread`]: backspin_contract::drawing::Drawing::is_spread
+//! [`Drawing::shade`]: backspin_contract::drawing::Drawing::shade
 
-use backspin_contract::drawing::{Color, Dot, Face, Shape, Stroke};
+use backspin_contract::drawing::{Color, Dot, Face, Outline, Part, Shape, Stroke};
+use backspin_contract::view::Fill;
 
 use super::{Line, Mesh, faded, sub, unit_to_byte};
 
@@ -159,6 +162,10 @@ impl<'a, 'w> Way<'a, 'w> {
                 }
             }
             Shape::Part(own) => {
+                if self.has_triangles {
+                    self.ground(own);
+                    self.cut(first, cut);
+                }
                 for shape in &own.shapes {
                     self.shape(shape, cut);
                 }
@@ -183,6 +190,25 @@ impl<'a, 'w> Way<'a, 'w> {
                 self.cut(first, cut);
             }
             _ => {}
+        }
+    }
+
+    /// The ground of a rectangle that runs straight down, as a ribbon with a node at each stop.
+    fn ground(&mut self, part: &Part) {
+        let Some(Outline::Rect { at: [x, y], size: [width, height] }) = part.outline else {
+            return;
+        };
+        let paint = part.look.paint.as_deref();
+        for fill in paint.and_then(|own| own.fill.as_ref()).into_iter().flatten() {
+            let Fill::Along { angle, stops } = fill else { continue };
+            if (angle - 90.0).abs() > f32::EPSILON {
+                continue;
+            }
+            for stop in stops {
+                let at = self.px([x + width / 2.0, y + height * stop.at]);
+                self.mesh.node(at, width * self.scales.across / 2.0, (self.colour)(stop.color));
+            }
+            self.mesh.ribbon(false);
         }
     }
 
@@ -392,6 +418,18 @@ mod tests {
         assert_eq!(strength, [0, 100, 200], "a point that is there twice counts once");
         let one = Drawing::new(10.0, 10.0).shape(trail(points[..1].to_vec()));
         assert_eq!(built(&one, 1.0).0.indices, [] as [u32; 0]);
+    }
+
+    /// Regression: 48 surfaces lay over each other and were seen as stripes.
+    #[test]
+    fn a_shade_gets_darker_without_a_step_in_a_layer_too() {
+        let drawing = Drawing::new(10.0, 40.0).shade([0.0, 8.0], [10.0, 32.0], 0.9);
+        let (mesh, _) = built(&drawing, 2.0);
+        let middle: Vec<_> = mesh.vertices.iter().skip(1).step_by(4).collect();
+        assert_eq!((middle[0].pos[1], middle[0].colour), (16.0, [0; 4]));
+        let last = middle[middle.len() - 1];
+        assert_eq!((last.pos[1], last.colour), (80.0, [0, 0, 0, 230]));
+        assert!(middle.is_sorted_by(|up, down| up.colour[3] < down.colour[3]));
     }
 
     #[test]

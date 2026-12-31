@@ -145,7 +145,10 @@ fn part<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &mut S::Floor, part: &'d P
     let (seen, rests) = view.paint_of(at);
     let shows = !seen.is_hidden || view.is(at, State::FocusWithin);
     if shows {
-        view.lies_on_top(at, &found);
+        // Without a key it is only there to be seen.
+        if !part.key.is_empty() {
+            view.lies_on_top(at, &found);
+        }
         if let Some(cursor) = seen.cursor.filter(|_| found.is_over()) {
             view.stage.cursor(on, cursor);
         }

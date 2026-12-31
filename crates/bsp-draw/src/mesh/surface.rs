@@ -4,6 +4,9 @@
 //! Each ground is laid over the same pieces of the form (`body`), cut where its colours turn
 //! (`ground`), so grounds that lie over each other have one edge. A picture is the painter's: it
 //! gets the form in white and says itself what is in it ([`Pictured`]).
+//!
+//! A rectangle with sharp corners ends at whole pixels, as egui has its rectangles and pictures. Off them it
+//! covered the last row of a picture under it by half, which stood there as a light line.
 
 use backspin_contract::view::{Fit, Picture};
 use bsp_view::{Along, Filled, Form, Pos, Rect, Rgba, Surface};
@@ -112,7 +115,8 @@ pub fn surface<'a>(
             if let Form::Rect { rect, corners } = own.form {
                 let corners = corners.map(|own| own * per_point);
                 let width = width.map(|own| (own * per_point).max(0.0));
-                let sides = Sides { min: px(rect.min), max: px(rect.max), corners, width };
+                let [min, max] = edges(rect, corners, per_point);
+                let sides = Sides { min, max, corners, width };
                 sides.lay(mesh, &mut works.line, *color);
             }
         }
@@ -138,12 +142,23 @@ fn is_real(at: [f32; 2]) -> bool {
     at.iter().all(|own| own.is_finite())
 }
 
+/// The left top and the right bottom of a rectangle in pixels: at whole ones where its `corners` are sharp
+/// (module doc) and it is a pixel wide and high at least.
+fn edges(rect: Rect, corners: [f32; 4], per_point: f32) -> [[f32; 2]; 2] {
+    let own = [rect.min, rect.max].map(|at| [at.x * per_point, at.y * per_point]);
+    let whole = own.map(|at| at.map(f32::round));
+    let is_sharp = corners.iter().all(|own| *own < SHARP);
+    let has_room = sub(whole[1], whole[0]).iter().all(|own| *own >= 1.0);
+    if is_sharp && has_room { whole } else { own }
+}
+
 fn formed(body: &mut Body, form: &Form, per_point: f32) {
     let px = |at: &Pos| [at.x * per_point, at.y * per_point];
     match form {
         Form::Rect { rect, corners } => {
-            let (min, max) = (px(&rect.min), px(&rect.max));
-            body.rect(min, max, corners.map(|own| own * per_point));
+            let corners = corners.map(|own| own * per_point);
+            let [min, max] = edges(*rect, corners, per_point);
+            body.rect(min, max, corners);
         }
         Form::Circle { center, radius } => body.circle(px(center), radius * per_point),
         Form::Areas(areas) => {

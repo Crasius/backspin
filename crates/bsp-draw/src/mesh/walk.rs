@@ -11,19 +11,16 @@
 //!   than its lines are thicker: [`Scales`].
 //! - **A part** ([`Shape::Part`]) is only the shapes in it. What makes it one, a look with states, is
 //!   the core's to find, and it does for a drawing in a view: there no part comes here. A layer over
-//!   the picture has no hands and no core; of a look it has the one ground that
-//!   [`Drawing::shade`] makes.
+//!   the picture has no hands and no core.
 //! - **Frosted glass** ([`Shape::Blur`]) is not drawn: smoothing the picture under it needs the
 //!   frame's texture inside the app's paint, which the player does not hand out. What the add-on
 //!   lays over it is there.
 //!
 //! [`Drawing::is_spread`]: backspin_contract::drawing::Drawing::is_spread
-//! [`Drawing::shade`]: backspin_contract::drawing::Drawing::shade
 
-use backspin_contract::drawing::{Color, Dot, Face, Outline, Part, Shape, Stroke};
-use backspin_contract::view::Fill;
+use backspin_contract::drawing::{Color, Dot, Face, Shape, Stroke};
 
-use super::{Line, Mesh, faded, sub, unit_to_byte};
+use super::{Line, Mesh, faded, sub, unit_to_byte, veil};
 
 /// Two points further apart than this get a curve between them.
 const SMOOTH_FROM_PX: f32 = 2.0;
@@ -162,10 +159,6 @@ impl<'a, 'w> Way<'a, 'w> {
                 }
             }
             Shape::Part(own) => {
-                if self.has_triangles {
-                    self.ground(own);
-                    self.cut(first, cut);
-                }
                 for shape in &own.shapes {
                     self.shape(shape, cut);
                 }
@@ -190,25 +183,6 @@ impl<'a, 'w> Way<'a, 'w> {
                 self.cut(first, cut);
             }
             _ => {}
-        }
-    }
-
-    /// The ground of a rectangle that runs straight down, as a ribbon with a node at each stop.
-    fn ground(&mut self, part: &Part) {
-        let Some(Outline::Rect { at: [x, y], size: [width, height] }) = part.outline else {
-            return;
-        };
-        let paint = part.look.paint.as_deref();
-        for fill in paint.and_then(|own| own.fill.as_ref()).into_iter().flatten() {
-            let Fill::Along { angle, stops } = fill else { continue };
-            if (angle - 90.0).abs() > f32::EPSILON {
-                continue;
-            }
-            for stop in stops {
-                let at = self.px([x + width / 2.0, y + height * stop.at]);
-                self.mesh.node(at, width * self.scales.across / 2.0, (self.colour)(stop.color));
-            }
-            self.mesh.ribbon(false);
         }
     }
 
@@ -264,6 +238,9 @@ impl<'a, 'w> Way<'a, 'w> {
                 if let Some(colour) = self.seen(Some(*color)) {
                     self.mesh.halo(min, max, round * scale, reach * scale, colour);
                 }
+            }
+            Shape::Shade { at, size, round, strength } => {
+                veil(self.mesh, self.corners(*at, *size), round * scale, *strength);
             }
             _ => {}
         }
@@ -351,6 +328,7 @@ fn is_triangles(shape: &Shape) -> bool {
         | Shape::Circle { .. }
         | Shape::Ink { .. }
         | Shape::Glow { .. }
+        | Shape::Shade { .. }
         | Shape::Blur { .. } => true,
         Shape::Cut { .. }
         | Shape::Word { .. }
@@ -392,6 +370,7 @@ mod tests {
     use backspin_contract::drawing::Drawing;
 
     use super::*;
+    use crate::raster::Canvas;
 
     const INK: Color = Color::Rgba(10, 20, 30, 200);
 
@@ -420,16 +399,19 @@ mod tests {
         assert_eq!(built(&one, 1.0).0.indices, [] as [u32; 0]);
     }
 
-    /// Regression: 48 surfaces lay over each other and were seen as stripes.
+    /// Regression: 48 surfaces lay over each other and were seen as stripes, and the last row of the
+    /// picture stood under them as a light line.
     #[test]
-    fn a_shade_gets_darker_without_a_step_in_a_layer_too() {
-        let drawing = Drawing::new(10.0, 40.0).shade([0.0, 8.0], [10.0, 32.0], 0.9);
-        let (mesh, _) = built(&drawing, 2.0);
-        let middle: Vec<_> = mesh.vertices.iter().skip(1).step_by(4).collect();
-        assert_eq!((middle[0].pos[1], middle[0].colour), (16.0, [0; 4]));
-        let last = middle[middle.len() - 1];
-        assert_eq!((last.pos[1], last.colour), (80.0, [0, 0, 0, 230]));
-        assert!(middle.is_sorted_by(|up, down| up.colour[3] < down.colour[3]));
+    fn a_shade_gets_darker_without_a_step_down_to_a_whole_pixel() {
+        let drawing = Drawing::new(10.0, 40.0).shade([0.0, 8.0], [10.0, 31.8], 0.0, 0.9);
+        let (mesh, _) = built(&drawing, 1.0);
+        let mut canvas = Canvas::new(10, 40);
+        canvas.draw(&mesh, [0.0; 2]);
+        let darks: Vec<u8> = canvas.pixels().chunks(40).map(|row| row[4 * 5 + 3]).collect();
+        assert!(darks[..8].iter().all(|own| *own == 0), "{darks:?}");
+        assert!(darks[8..].is_sorted() && darks[39] >= 218, "{darks:?}");
+        let largest = darks.windows(2).map(|two| two[1] - two[0]).max();
+        assert!(largest <= Some(16), "{darks:?}");
     }
 
     #[test]

@@ -62,7 +62,7 @@ fn at(image: &Image, [x, y]: [f32; 2]) -> [u8; 3] {
 
 /// A cover as an add-on makes one: a clip's picture, darker towards its foot, and words over it.
 fn cover() -> Node {
-    let shade = Drawing::new(640.0, 360.0).shade([0.0, 140.0], [640.0, 220.0], 0.85);
+    let shade = Drawing::new(640.0, 360.0).shade([0.0, 140.0], [640.0, 220.0], 0.0, 0.85);
     let words = vec![
         Kind::Spacer.into(),
         with(

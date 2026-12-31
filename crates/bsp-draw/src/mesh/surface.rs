@@ -14,7 +14,7 @@ use bsp_view::{Along, Filled, Form, Pos, Rect, Rgba, Surface};
 use super::body::{Body, SHARP, quarter, round};
 use super::ground::{Ground, flat};
 use super::shade::{Cast, Shades};
-use super::{Mesh, sub};
+use super::{Mesh, sub, unit_to_byte};
 
 /// A ground that is a picture: the painter has the pixels.
 pub struct Pictured<'a> {
@@ -132,6 +132,29 @@ pub fn surface<'a>(
         _ => {}
     }
     mesh.works = works;
+}
+
+/// Goes dark from `min` down to `max`, to `strength` from 0 to 1 at the foot, all in pixels. It ends at whole
+/// ones: a picture does, and lies under it.
+pub fn veil(mesh: &mut Mesh, (min, max): ([f32; 2], [f32; 2]), round: f32, strength: f32) {
+    // On the way down each stop takes the same share of the light that is left.
+    const STOPS: u8 = 8;
+    let clear = 1.0 - strength.clamp(0.0, 1.0);
+    let stop = |number: u8| {
+        let at = f32::from(number) / f32::from(STOPS);
+        (at, Rgba([0, 0, 0, unit_to_byte(1.0 - clear.powf(at))]))
+    };
+    let [min, max] = [min, max].map(|[x, y]| Pos::new(x.round(), y.round()));
+    let rect = Rect::new(min, max);
+    let stops = (0..=STOPS).map(stop).collect();
+    let own = Surface {
+        form: Form::Rect { rect, corners: [round; 4] },
+        around: rect,
+        fills: vec![Filled::Along { angle: 90.0, stops }],
+        line: None,
+        shade: 0.0,
+    };
+    surface(mesh, &own, (1.0, Rgba([0; 4])), &mut |_, _| {});
 }
 
 fn times(at: Pos, by: f32) -> Pos {

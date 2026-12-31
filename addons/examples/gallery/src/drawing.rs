@@ -70,7 +70,7 @@ impl Gallery {
         let picture = asset("pictures/dusk.png");
         let harbor = Shape::Picture { at, size, picture, round: 0.0 };
         let shaded =
-            Drawing::new(240.0, 135.0).shape(harbor).shade([0.0, 65.0], [240.0, 70.0], 0.8);
+            Drawing::new(240.0, 135.0).shape(harbor).shade([0.0, 65.0], [240.0, 70.0], 0.0, 0.8);
         drawing(shaded.text([12.0, 106.0], "Harbor", 18.0, Color::ON_PICTURE))
     }
 

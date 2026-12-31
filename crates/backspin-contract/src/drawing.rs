@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::is_default;
 use crate::packed::{Packed, Row};
 use crate::view::when::is_by_itself;
-use crate::view::{Amount, Fill, Icon, Look, Paint, Picture, Reaction, State, Stop, Tone};
+use crate::view::{Amount, Icon, Look, Picture, Reaction, State, Tone};
 
 /// A colour of the theme, or one of the add-on's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -146,6 +146,9 @@ pub enum Shape {
     Ink { points: Packed<Dot> },
     /// Light around a rectangle: `color` at its edge, gone `reach` points outside it.
     Glow { at: [f32; 2], size: [f32; 2], round: f32, reach: f32, color: Color },
+    /// Black that begins as nothing and is as strong as `strength` at its foot, from 0 to 1. It ends at
+    /// whole pixels, as a picture does.
+    Shade { at: [f32; 2], size: [f32; 2], round: f32, strength: f32 },
     /// What lies under the drawing there, the picture, out of focus: frosted glass. This version
     /// draws none, so lay a plate over it.
     Blur { at: [f32; 2], size: [f32; 2], round: f32 },
@@ -181,8 +184,7 @@ pub enum Shape {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Part {
-    /// By it the app knows the part again when the drawing changes: a hover that eases, a drag. One without
-    /// a key is only seen: the pointer finds what lies under it.
+    /// By it the app knows the part again when the drawing changes: a hover that eases, a drag.
     #[serde(skip_serializing_if = "is_default")]
     pub key: String,
     /// What the fill of its look fills, what its edge goes along, and where the pointer finds it.
@@ -401,27 +403,10 @@ impl Drawing {
     }
 
     /// Goes dark towards its foot, to `strength` from 0 to 1, so that words stand out on a
-    /// picture.
+    /// picture. As `round` as the picture.
     #[must_use]
-    pub fn shade(self, at: [f32; 2], size: [f32; 2], strength: f32) -> Self {
-        // On the way down each stop takes the same share of the light that is left.
-        const STOPS: u8 = 8;
-        let clear = 1.0 - strength.clamp(0.0, 1.0);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "a byte's share"
-        )]
-        let stop = |number: u8| {
-            let at = f32::from(number) / f32::from(STOPS);
-            let dark = ((1.0 - clear.powf(at)) * 255.0).round() as u8;
-            Stop { at, color: Color::Rgba(0, 0, 0, dark) }
-        };
-        let fill = Fill::Along { angle: 90.0, stops: (0..=STOPS).map(stop).collect() };
-        let paint = Paint { fill: Some(vec![fill]), ..Paint::default() };
-        let look = Look { paint: Some(Box::new(paint)), ..Look::default() };
-        let outline = Some(Outline::Rect { at, size });
-        self.shape(Shape::Part(Box::new(Part { outline, look, ..Part::default() })))
+    pub fn shade(self, at: [f32; 2], size: [f32; 2], round: f32, strength: f32) -> Self {
+        self.shape(Shape::Shade { at, size, round, strength })
     }
 
     /// Words whose top left is `at`.

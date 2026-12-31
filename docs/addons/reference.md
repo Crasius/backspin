@@ -1207,7 +1207,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, what it gives to a point this one reads, clips it changed. |
 | `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
 | `.setup() -> Setup` | What `setup` says. |
-| `TestApp::component(component: impl Component) -> Shown<'static, Nobody>` | Opens one component alone, in an app of its own. |
+| `TestApp::component(mut component: impl Component) -> Shown<'static, Nobody>` | Opens one component alone, in an app of its own. |
 | `.replaced(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on shows instead of an area (`app.replace(..)`), about a clip where it is an area of the player. |
 | `.wrapped(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts around an area (`app.wrap(..)`). |
 | `.beside(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.beside(..)`). |

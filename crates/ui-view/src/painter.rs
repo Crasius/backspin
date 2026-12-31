@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::Node;
-use bsp_view::{Id, View, named_id};
+use bsp_view::{Id, View, root_id};
 use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
@@ -547,11 +547,11 @@ pub(crate) fn seen(ui: &Ui) -> bsp_view::Size {
 
 /// What a view's state in egui's memory hangs on.
 fn view_id(at: egui::Id, (added, about): (&Added, &About), node: Option<&Node>) -> Id {
-    root_id(Id::of(at.with((&added.addon, &added.contribution.id, about))), node)
+    whole_id(Id::of(at.with((&added.addon, &added.contribution.id, about))), node)
 }
 
 /// The id of `node`, which is all that a view with this id shows. Called something else it is another
 /// one: the page of another player begins where nobody typed or scrolled.
-pub(crate) fn root_id(id: Id, node: Option<&Node>) -> Id {
-    node.and_then(|node| named_id(id, node)).unwrap_or(id)
+pub(crate) fn whole_id(id: Id, node: Option<&Node>) -> Id {
+    node.map_or(id, |node| root_id(id, node))
 }

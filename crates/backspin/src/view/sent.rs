@@ -108,9 +108,13 @@ impl Inside {
             tools,
             handlers,
             lists,
+            list,
             made,
             ..
         } = *self;
+        if let Some(list) = list {
+            list.is_sent();
+        }
         let mut own = Node { kind, look: Box::new(look), key, drawn_by, ..Node::default() };
         if let (Some(shows), Some(lists)) = (&mut own.look.shows, lists) {
             match &mut to.lists {
@@ -160,7 +164,10 @@ impl Inside {
             *said;
         // The app tells two apart if any of the components they come from is another one, or was told
         // apart by its author.
-        let steps = [&*drawn_by, standing.step(), &*self.key];
+        let inner = run::Step::Keyed(&self.key).to_string();
+        let is_said_twice = !key.is_empty() && !self.key.is_empty();
+        let inner = if is_said_twice { inner.trim_end_matches('/') } else { "" };
+        let steps = [&*drawn_by, standing.step(), inner];
         let steps = steps.into_iter().filter(|step| !step.is_empty());
         self.drawn_by = steps.collect::<Vec<_>>().join("/");
         if !key.is_empty() {

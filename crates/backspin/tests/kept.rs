@@ -215,6 +215,7 @@ mod what_a_closed_page_holds {
     struct Match {
         given: RefCell<Weak<Vec<u32>>>,
         worked: Rc<Cell<u32>>,
+        draws: State<u32>,
     }
 
     impl Addon for Match {
@@ -225,6 +226,7 @@ mod what_a_closed_page_holds {
 
     impl Match {
         fn rounds(&self) -> Timeline {
+            self.draws.get();
             let rounds = Rc::new(vec![40, 95, 12]);
             self.given.replace(Rc::downgrade(&rounds));
             Timeline::new(rounds, Rc::clone(&self.worked))
@@ -240,6 +242,9 @@ mod what_a_closed_page_holds {
         assert!(app.addon(|game| game.given.borrow().upgrade().is_none()));
         assert!(app.page("rounds").sees("Round 1 of 3, second half"));
         assert_eq!(app.addon(|game| game.worked.get()), 3);
+        app.addon(|game| game.draws.set(1));
+        assert!(app.page("rounds").sees("Round 1 of 3, second half"));
+        assert_eq!(app.addon(|game| game.worked.get()), 3, "it is kept again from here on");
     }
 }
 
@@ -269,24 +274,109 @@ mod what_a_component_that_is_gone_holds {
 
     impl Sheet for Card {}
 
+    /// Makes its preview when somebody asks for it, which takes a while.
+    #[component]
+    struct SlowCard {
+        scenes: Rc<Scenes>,
+        preview: Memo<View>,
+    }
+
+    impl Component for SlowCard {
+        fn view(&self) -> View {
+            button("Preview").on_click(Self::open)
+        }
+    }
+
+    impl SlowCard {
+        async fn open(&self) -> Result {
+            app::sleep(secs(1)).await?;
+            let preview = self.preview.get(|| Entry::new().into_view());
+            sheet::open("Preview", Preview::new(&*preview));
+            Ok(())
+        }
+    }
+
+    #[component]
+    struct Preview {
+        content: View,
+    }
+
+    impl Component for Preview {
+        fn view(&self) -> View {
+            column(&self.content)
+        }
+    }
+
+    impl Sheet for Preview {}
+
+    /// Says so when it goes.
+    struct Mark(Binding<u32>);
+
+    impl Drop for Mark {
+        fn drop(&mut self) {
+            self.0.update(|count| *count += 1);
+        }
+    }
+
+    /// Has a mark in what it worked out.
+    #[component]
+    struct Marked {
+        released: Binding<u32>,
+        mark: Memo<Mark>,
+    }
+
+    impl Component for Marked {
+        fn view(&self) -> View {
+            self.mark.get(|| Mark(self.released.clone()));
+            text("Marked")
+        }
+    }
+
+    mod other {
+        use super::*;
+
+        /// Another component that is called like that one.
+        #[component]
+        pub struct Marked;
+
+        impl Component for Marked {
+            fn view(&self) -> View {
+                text("Not marked")
+            }
+        }
+    }
+
     #[derive(Default)]
     struct Album {
         chosen: State<u32>,
         given: RefCell<Vec<Weak<Scenes>>>,
+        released: State<u32>,
     }
 
     impl Addon for Album {
         fn setup(app: &mut Setup<Self>) {
             app.page("card", "Card", |album: &Self| column(album.card().id(album.chosen.get())));
+            app.page("slow", "Slow", |album: &Self| {
+                column(SlowCard::new(album.scenes()).id(album.chosen.get()))
+            });
+            app.page("marked", "Marked", |album: &Self| match album.chosen.get() {
+                0 | 2 => column(Marked::new(&album.released).id("one")),
+                1 => column(other::Marked::new().id("one")),
+                _ => column(text("Nobody")),
+            });
             app.command("Open", |album: &Self| sheet::open("Card", album.card()));
         }
     }
 
     impl Album {
         fn card(&self) -> Card {
+            Card::new(self.scenes())
+        }
+
+        fn scenes(&self) -> Rc<Scenes> {
             let scenes = Rc::new(vec![1, 2, 3]);
             self.given.borrow_mut().push(Rc::downgrade(&scenes));
-            Card::new(scenes)
+            scenes
         }
 
         /// How many cards still hold what they were given.
@@ -306,6 +396,35 @@ mod what_a_component_that_is_gone_holds {
         assert!(app.addon(Album::held) <= ANSWERS);
         app.leaves(&Place::Page);
         assert_eq!(app.addon(Album::held), 0);
+    }
+
+    /// Regression: a handler that was still on its way kept a view in what the component had worked out,
+    /// and with that the component.
+    #[test]
+    fn is_nothing_once_its_last_handler_is_done() {
+        let mut app = TestApp::<Album>::new();
+        app.page("slow").click("Preview");
+        app.addon(|album| album.chosen.set(1));
+        app.page("slow");
+        app.passes(secs(1));
+        assert!(app.sheet().sees("Unfold"), "what the user asked for still comes");
+        app.close_sheet();
+        app.leaves(&Place::Page);
+        assert_eq!(app.addon(Album::held), 0);
+    }
+
+    /// Regression: it went while the view was still being drawn, where nothing can be written.
+    #[test]
+    fn may_write_when_it_goes() {
+        let mut app = TestApp::<Album>::new();
+        for (chosen, words, released) in
+            [(0, "Marked", 0), (1, "Not marked", 1), (2, "Marked", 1), (3, "Nobody", 2)]
+        {
+            app.addon(|album| album.chosen.set(chosen));
+            assert!(app.page("marked").sees(words));
+            assert_eq!(app.addon(|album| album.released.get()), released);
+        }
+        assert!(app.logged().is_empty(), "{:?}", app.logged());
     }
 
     #[test]

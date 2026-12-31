@@ -61,4 +61,4 @@ pub use stage::{
     Color, Is, Letters, Measured, Paint, Piece, Reach, Role, Round, Said, Scrolled, Slide, Stage,
     Touch, Words,
 };
-pub use view::{View, child_id, children, gap, is_control, named_id, takes_click};
+pub use view::{View, child_id, children, gap, id_of, is_control, root_id, takes_click, tool_id};

@@ -61,10 +61,11 @@ impl TestApp<Nobody> {
     /// row.click("Save");
     /// assert_eq!(saved.all(), ["Smoke too late"]);
     /// ```
-    pub fn component(component: impl Component) -> Shown<'static, Nobody> {
+    pub fn component(mut component: impl Component) -> Shown<'static, Nobody> {
         let mut app = Self::new();
-        let component = Rc::new(component);
         let entered = run::enter(&app.runtime);
+        run::begin_anew(&mut component);
+        let component = Rc::new(component);
         let owners = sheet::put_up(NAME, &component);
         run::owned(Some(owners), || run::appear(&component));
         drop(entered);

@@ -118,12 +118,14 @@ pub trait Made: Component + Sized {
     fn place(&self) -> &Place;
     fn place_mut(&mut self) -> &mut Place;
     fn states(&self) -> Self::States;
+    /// The same to put away for the next one of its kind, which works out anew what its memos hold.
+    fn states_to_put_away(&self) -> Self::States;
     /// Goes on with what another one of its kind remembers.
     fn go_on_with(&mut self, states: &Self::States);
     /// Its states and memos begin as if it had just been made of its inputs.
     fn begin_anew(&mut self);
-    /// What it worked out goes; it is worked out again when it is asked for.
-    fn forget_memos(&self);
+    /// It is gone, so its memos hold nothing any more.
+    fn retire_memos(&self);
     /// Another one with the same inputs. It has the states of this one until it gets some of its own,
     /// by [`Made::go_on_with`] or [`Made::begin_anew`].
     #[must_use]

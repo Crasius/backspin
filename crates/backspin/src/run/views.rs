@@ -10,7 +10,7 @@ use backspin_contract::point::Within;
 use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
-use super::components::{self, Instance};
+use super::components::{self, Gone, Instance};
 use super::held::{self, Local, Rows};
 use super::{Draw, Owners, Program, owned, passed_over, points, reads, subject, with};
 use crate::action::Handler;
@@ -108,7 +108,7 @@ pub(super) fn show(
         own.stale.borrow_mut().insert(view);
         gone
     });
-    components::leave(gone.into_values());
+    components::goes(gone.into_values().map(Gone::Component));
 }
 
 /// The place is gone. Whoever heard the start of a drag in it hears that nothing comes of it, and
@@ -142,7 +142,7 @@ fn close(view: ViewId) -> Option<String> {
     let Live { grips, name, subject, mut instances, .. } = gone?;
     reads::forget(view);
     components::put_away(&name, &subject, &mut instances);
-    components::leave(instances.into_values());
+    components::goes(instances.into_values().map(Gone::Component));
     points::begins(view);
     points::ends();
     for (grip, handler) in grips {
@@ -228,10 +228,10 @@ pub(super) fn draw(view: ViewId) {
     reads::end(view, before);
     points::ends();
     held::end_names(view, &mut content, &mut handlers);
-    with(|own| {
+    let before = with(|own| {
         own.drawing.set(None);
         let mut views = own.views.borrow_mut();
-        let Some(live) = views.get_mut(&view) else { return };
+        let live = views.get_mut(&view)?;
         let bytes = encode(&content);
         let content = if live.revision > 0 && bytes == live.last {
             // The same picture whose handlers may mean something newer: a click from before still
@@ -242,11 +242,15 @@ pub(super) fn draw(view: ViewId) {
             Blob(bytes)
         };
         live.revision += 1;
-        live.handlers.truncate(ANSWERS - 1);
+        let before = live.handlers.split_off(live.handlers.len().min(ANSWERS - 1));
         live.handlers.push_front((live.revision, handlers));
         let revision = live.revision;
         own.out.borrow_mut().push(FromAddon::Shown { view, revision, content });
+        Some(before)
     });
+    // What they hold may do something when it goes, so nothing is borrowed here.
+    drop(before);
+    components::let_go();
 }
 
 /// How many lists the open views have been asked for other rows of than the first ones.

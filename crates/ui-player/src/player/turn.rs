@@ -6,7 +6,10 @@
 //!   lies over the picture, every picture. It is told once and then not again until it looked
 //!   ([`Core::look`]).
 //! - **The playhead** ([`Turn::has_moved`]) moves far more often than the page changes, so what follows it
-//!   (`super::head`) is drawn anew without the page.
+//!   (`super::head`) is drawn anew without the page. A film over the clip has the window draw for each of
+//!   its own pictures, the playhead with it. So the playhead asks for nothing where the film's next picture
+//!   comes before its own next step ([`goes_along`]), and for itself wherever none does: with a film of few
+//!   pictures, one that is late, before its first and after its last.
 //! - **When to come again** ([`Turn::next`]). With the next picture; between two that lie far apart, or
 //!   when none comes, with the next mark. While nobody sees the player there are neither, only the end
 //!   of the play.
@@ -23,6 +26,9 @@ use crate::state::PlayerState;
 
 /// The shortest wait between two turns while playing. Our guard against a rate of nonsense.
 const MIN_INTERVAL: Duration = Duration::from_millis(1);
+/// How long after its time a film's picture still counts as coming, in the clip's time. Ours: its thread
+/// wakes at that time and has yet to say so.
+const LATE: TimeSpan = TimeSpan::from_millis(2);
 
 /// What a turn leaves to whoever drives the player.
 pub(super) struct Turn {
@@ -83,6 +89,8 @@ pub(super) struct News {
     seen: Glance,
     /// Where the playhead was drawn last, in steps.
     head: Option<i64>,
+    /// The clip's time of the next picture of a film over it, which has the playhead drawn too.
+    film: Option<TimeSpan>,
     /// It was told of something newer than `seen`.
     is_told: bool,
 }
@@ -92,6 +100,12 @@ impl News {
     pub(super) fn look(&mut self, seen: Glance, head: Option<i64>) {
         (self.seen, self.is_told) = (seen, false);
         self.head = head.or(self.head);
+    }
+
+    /// A picture of a film is about to be drawn, with the playhead at `head`. The film's next one comes
+    /// at `next`, if one does.
+    pub(super) fn draw_with_film(&mut self, head: Option<i64>, next: Option<TimeSpan>) {
+        (self.head, self.film) = (head.or(self.head), next);
     }
 
     /// Whether it has to be told of `now`.
@@ -132,6 +146,13 @@ fn marks(core: &Core) -> Option<&Marks> {
     core.news.marks.as_ref().filter(|_| core.state == PlayerState::Playing)
 }
 
+/// Whether a film's next picture has the playhead drawn before that moves a step further (module doc).
+fn goes_along(core: &Core) -> bool {
+    let Some((marks, next)) = marks(core).zip(core.news.film) else { return false };
+    let (at, latest) = (core.position(), next + LATE);
+    at < latest && steps(at, marks.head) == steps(latest, marks.head)
+}
+
 /// How many times `step` goes into `at`.
 fn steps(at: TimeSpan, step: TimeSpan) -> i64 {
     at.as_hns() / step.as_hns().max(1)
@@ -166,7 +187,7 @@ pub(super) fn turn(core: &mut Core) -> Turn {
     beside::tell(core);
     let is_news = core.news.tell(Glance::of(core));
     let head = head(core);
-    let has_moved = core.news.moves(head) && !is_news;
+    let has_moved = !goes_along(core) && core.news.moves(head) && !is_news;
     Turn {
         picture: core.frames.take_upload(),
         decoded: core.decode.as_ref().map_or(0, |decode| decode.progress().take_decoded()),

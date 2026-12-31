@@ -178,9 +178,9 @@ fn marks_of_others(&self, id: MatchId) -> View {
 - It works like a `State`: your view is drawn again when somebody answers, comes or goes, and when a value that the other method reads changes.
 - Nobody waits for anybody. Whoever has not answered yet is there without a value.
 - An add-on that is switched off or stops takes its own values with it, and nothing else.
-- When you change the type, raise the number: `match-marks/2`. Whoever still gives to the old one is left out, and `backspin dev` says so to both of you.
-- 2,000 elements and 256 KB are the most one add-on gives, all its methods for a point together. Whoever gives more is left out until it fits, and `backspin dev` says so.
-- The method that gives can read other points, and the same one about something else: what lies in a clip may be made of what lies in the clips in it. A reading that leads back to where it began would never end and is refused, and so is a chain of more than eight. `backspin dev` says so.
+- When you change the type, raise the number: `match-marks/2`. Whoever still gives to the old one is left out, and `cargo backspin dev` says so to both of you.
+- 2,000 elements and 256 KB are the most one add-on gives, all its methods for a point together. Whoever gives more is left out until it fits, and `cargo backspin dev` says so.
+- The method that gives can read other points, and the same one about something else: what lies in a clip may be made of what lies in the clips in it. A reading that leads back to where it began would never end and is refused, and so is a chain of more than eight. `cargo backspin dev` says so.
 - You read as many as 64 at once. What there is no room for comes when you read something else no more.
 
 `addons/examples/match-timeline` is a timeline of this kind, and `match-notes` puts notes on it.

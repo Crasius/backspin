@@ -69,12 +69,14 @@ pub(crate) const BEHIND: usize = 6;
 pub(crate) const AHEAD: usize = 3;
 /// The UI's step ring: the target and its neighbours.
 pub(crate) const RING: usize = BEHIND + AHEAD + 1;
-/// Outputs in flight to the UI: one paused seek's target and neighbours fit with room to spare.
-const OUTPUTS: usize = 16;
+/// Outputs in flight to the UI. Each frame among them is a picture held beside those of the ring, and the
+/// player takes them as soon as the channel is full, so a seek is as fast with 4 as with 16 \[measured\].
+const OUTPUTS: usize = 4;
 /// Frames of a clip's decoder held at once at most: a full output channel, the step ring, one frame
 /// each on this thread, on its way to the film and there, and one to spare. A play holds fewer: its
 /// lead, the ring's three later frames and those on their way. It bounds the textures the decoder makes
-/// as they are needed (`bsp_gpu::PictureArray`), 166 MB at 1440p; a play from the start makes nine.
+/// as they are needed (`bsp_gpu::PictureArray`), 100 MB at 1440p and 265 MB in 4:4:4; a play from the
+/// start makes nine.
 pub(crate) const POOL_FRAMES: usize = OUTPUTS + RING + 4;
 // No clip opens with more.
 const _: () = assert!(POOL_FRAMES <= bsp_gpu::MAX_SLOTS);

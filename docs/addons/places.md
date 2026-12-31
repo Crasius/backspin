@@ -328,7 +328,7 @@ It can be wrapped and replaced as well, as every part of Backspin can: [regions.
 
 ## Names that stay
 
-What the user moves, hides or gives a key is kept under the id of the place, your method and the game if you named one: `clip-menu-send`, `wall-key-cs2`. The words can change at any time. When you rename the method, keep the old id; `backspin pack` tells you when one is gone: `app.clip_menu("Send", Self::post).id("clip-menu-send")`.
+What the user moves, hides or gives a key is kept under the id of the place, your method and the game if you named one: `clip-menu-send`, `wall-key-cs2`. The words can change at any time. When you rename the method, keep the old id; `cargo backspin pack` tells you when one is gone: `app.clip_menu("Send", Self::post).id("clip-menu-send")`.
 
 Entries that do the same share one key when they say so; one of them asks for it, and the user sees one row for both in the settings:
 

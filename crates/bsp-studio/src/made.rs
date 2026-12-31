@@ -138,7 +138,8 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         to: time(part.to),
     };
     let kind = |track: &Track| crate::sound::kind(*track).ok_or_else(crate::sound::no_track);
-    let tracks = compose.tracks.iter().map(kind).collect::<Result<_>>()?;
+    let tracks = compose.tracks.as_ref();
+    let tracks = tracks.map(|kept| kept.iter().map(kind).collect::<Result<_>>()).transpose()?;
     let job = MediaJob::Compose(ComposeJob {
         destination: destination.to_owned(),
         parts: clips.iter().zip(&compose.parts).map(part).collect(),

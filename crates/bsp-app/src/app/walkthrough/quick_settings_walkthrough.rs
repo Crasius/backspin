@@ -574,9 +574,10 @@ fn all_settings_and_add_a_game_land_on_their_pages() {
     );
 }
 
-/// An add-on's row stands once it has something to show, and one that shows nothing leaves no gap.
+/// An add-on's row stands once it has something to show, at its end as the app's own controls, and
+/// one that shows nothing leaves no gap.
 #[test]
-fn an_add_on_that_shows_nothing_has_no_row() {
+fn an_add_on_has_its_control_at_the_end_of_its_row_and_no_row_without_one() {
     let row = |id: &str, name: &str| {
         let contributions = vec![Contribution::new("row", Place::Quick, name)];
         let setup = Setup { contributions, ..Setup::default() };
@@ -598,6 +599,9 @@ fn an_add_on_that_shows_nothing_has_no_row() {
     let says = |words: &str| stage.harness.query_by_label(words).is_some();
     assert!(says("Goal") && says("Three kills"));
     assert!(!says("Silent"));
+    let own = stage.harness.get_by_label("Three kills").rect();
+    let apps = stage.harness.get_by_role_and_label(Role::Switch, "Other apps' sound").rect();
+    assert!((own.right() - apps.right()).abs() <= 1.0, "{own:?} ends where {apps:?} ends");
 }
 
 #[test]

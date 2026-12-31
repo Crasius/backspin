@@ -740,8 +740,11 @@ dependencies = [
  "bsp-model",
  "bsp-policy",
  "bsp-store",
+ "coach",
+ "discord",
  "egui",
  "egui_kittest",
+ "gallery",
  "image",
  "keyboard-overlay",
  "mouse-overlay",
@@ -1415,6 +1418,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "coach"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
 name = "cobs"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1920,6 +1930,13 @@ dependencies = [
  "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "ctutils",
+]
+
+[[package]]
+name = "discord"
+version = "0.1.0"
+dependencies = [
+ "backspin",
 ]
 
 [[package]]

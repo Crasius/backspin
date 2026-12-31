@@ -60,6 +60,7 @@ impl Gallery {
         drawing(Drawing::new(64.0, 64.0).circle([32.0, 32.0], 30.0, Tone::Warning))
     }
 
+    /// Words that begin at a point: where, what, how large, in which colour.
     fn words(&self) -> View {
         drawing(Drawing::new(160.0, 32.0).text([0.0, 0.0], "Site A", 24.0, Color::Text))
     }

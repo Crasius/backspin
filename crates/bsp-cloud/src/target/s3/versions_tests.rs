@@ -153,6 +153,23 @@ fn many_go_with_one_call_and_what_came_since_stays() {
     assert_eq!(left, [vec![], vec!["v4".to_owned()], vec![]]);
 }
 
+/// The live check held the answer of Backblaze B2 against what its bucket had after it, and of nobody else.
+#[test]
+fn only_a_proven_service_takes_many_with_one_call() {
+    let deletes_many = |endpoint: &str| {
+        let place = S3Settings {
+            endpoint: endpoint.to_owned(),
+            bucket: "bucket".to_owned(),
+            ..S3Settings::default()
+        };
+        let keys = S3Keys::new("test-access".to_owned(), "test-secret-0001".to_owned()).unwrap();
+        S3Target::new(&place, &keys, false).unwrap().deletes_many()
+    };
+    assert!(deletes_many("https://s3.eu-central-003.backblazeb2.com"));
+    assert!(!deletes_many("https://s3.eu-central-003.backblazeb2.com.example.org"));
+    assert!(!deletes_many("https://s3.eu-central-1.amazonaws.com"));
+}
+
 /// Nobody held the answer of this service against what its bucket has after it.
 #[test]
 fn a_service_that_was_not_proven_deletes_one_by_one() {

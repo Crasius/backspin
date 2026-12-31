@@ -18,7 +18,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 
 ## Your first add-on
 
-You need Rust ([rustup.rs](https://rustup.rs)). Two commands set it up for add-ons; the second builds the tool and takes a few minutes:
+You need Backspin 0.8 or later, open, and Rust ([rustup.rs](https://rustup.rs)). Two commands set it up for add-ons; the second builds the tool and takes a few minutes:
 
 ```
 rustup target add wasm32-wasip1
@@ -34,7 +34,7 @@ cargo backspin test
 cargo backspin dev
 ```
 
-Backspin now has a page `Clip goal`. Leave `dev` running, open `src/lib.rs`, change something in it and save: the page changes a moment later. Its words are in `locales/en.json`, and a changed word shows as fast.
+Backspin now has an entry `Clip goal` in its navigation, which opens your page. Leave `dev` running, open `src/lib.rs`, change something in it and save: the page changes a moment later. Its words are in `locales/en.json`, and a changed word shows as fast.
 
 In Backspin's own repository the tool is there already: `cd addons`, then `.\backspin.cmd dev clip-goal`, with the name of the add-on.
 
@@ -94,6 +94,15 @@ impl ClipGoal {
 backspin::export!(ClipGoal);
 ```
 
+| In the code | What it is |
+|---|---|
+| `#[data]` | A struct that can be saved |
+| `Saved<Goal>` | A value that is still there after a restart |
+| `t!("week", ..)` | The words with the key `week` in `locales/en.json`, with their values filled in |
+| `clips::find()` | Asks the library for clips |
+| `column`, `title`, `button` | Widgets. A method that returns a `View` puts them together |
+| `backspin::export!` | Says which struct the add-on is |
+
 What you did not have to write: nobody registers the page anywhere else, nobody tells it to redraw, nobody loads or saves the goal. Save a clip while the page is open and the number goes up. The words are in `locales`, so the page speaks German to a German user.
 
 ## Three rules
@@ -104,17 +113,17 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 
 ## The tool
 
+Every command begins with `cargo backspin`. Without a name it works on the add-on whose folder you are in.
+
 | Command | What it does |
 |---|---|
-| `backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: a `page`, groups on the `wall`, an entry in a `clip`'s menu, a `command` with a key, or a `theme` |
-| `backspin dev [name]` | Builds on every save and hands the result to the running Backspin. The add-on's log and its errors stand in the terminal |
-| `backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
-| `backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
-| `backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
-| `backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes nothing |
-| `backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do. They install it in Settings, Add-ons, "Install from a file", and pick the `addon.json` in its folder |
-
-Without a name it is the add-on whose folder you are in.
+| `cargo backspin new <name>` | A new add-on that already does something, with its test. It asks what it starts with: a `page`, groups on the `wall`, an entry in a `clip`'s menu, a `command` with a key, or a `theme` |
+| `cargo backspin dev [name]` | Builds on every save and hands the result to the running Backspin. The add-on's log and its errors stand in the terminal |
+| `cargo backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
+| `cargo backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
+| `cargo backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
+| `cargo backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes nothing |
+| `cargo backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do. They install it on the Add-ons page of the settings |
 
 ### See a view without Backspin
 
@@ -122,16 +131,16 @@ A test already has the clips and the state that make a view worth a look. Hand i
 
 It is drawn as it stands in the test: with the room `sized` gives it, the pointer where `hovers` puts it, the keyboard where `focuses` puts it, and every clock where `passes` left it.
 
-`backspin preview` keeps these views open while you work:
+`cargo backspin preview` keeps these views open while you work:
 
 - **On a save** it builds and shows the new ones, about a second later. If the build fails, the view before stays and the error stands over it.
 - **Widths and Dark/Light** are in the head. Pull the edge of the view for any other width.
 - **States** puts every state the view can be in side by side: hover, pressed, focus, disabled and what else it answers to.
 - **Inspect** (F12) says of what is under the pointer where you wrote it, how large it is and which line of its look counts. A click holds it.
-- **Several add-ons at once** stand together: `backspin preview league-of-legends build-tips` shows in the regions of the one what the other's tests show there, in tabs or whatever its owner chose. A save of either is seen in both. `backspin shot` draws them the same way.
+- **Several add-ons at once** stand together: `cargo backspin preview league-of-legends build-tips` shows in the regions of the one what the other's tests show there, in tabs or whatever its owner chose. A save of either is seen in both. `cargo backspin shot` draws them the same way.
 - **A click in the view** says at the foot what your add-on would get. The kit's components answer it.
 
-For pictures of the same, `backspin shot --states hover,focus --widths 380,1100` draws one of each: `narrow-0380-hover.png`.
+For pictures of the same, `cargo backspin shot --states hover,focus --widths 380,1100` draws one of each: `narrow-0380-hover.png`.
 
 ## What is in the folder
 
@@ -148,7 +157,7 @@ clip-goal/
 
 ## A theme needs no code
 
-`backspin new my-colors theme` makes a folder with one file, `addon.json`. It names the colours it changes, for dark and light, and the rest stays as it is. `addons/examples/theme-hearth` and `addons/examples/theme-blueprint` are two of them.
+`cargo backspin new my-colors theme` makes a folder with one file, `addon.json`. It names the colours it changes, for dark and light, and the rest stays as it is. `addons/examples/theme-hearth` and `addons/examples/theme-blueprint` are two of them.
 
 ## What an add-on may do
 
@@ -171,11 +180,11 @@ Nothing about an add-on needs a restart. The app stays open and a recording goes
 |---|---|
 | Switched on | It starts with the first thing it is needed for |
 | Switched off | Its views, jobs and requests end at once |
-| Updated, or saved under `backspin dev` | The new version is checked beside the old one and then takes its place. An event the old one had not heard yet reaches the new one |
+| Updated, or saved under `cargo backspin dev` | The new version is checked beside the old one and then takes its place. An event the old one had not heard yet reaches the new one |
 | A permission taken back | It holds from that moment on |
 | Crashed | It starts again by itself |
 | Removed | It is gone from the app at once |
 
 What is `Saved`, its settings and its facts outlast all of these, a removal too. What stood in a `State` begins anew.
 
-The one thing that waits is what the recorder looks for on the screen of a game: it reads those rules when it starts ([games.md](games.md)).
+That holds for a game too: the recorder takes new rules over while the game runs ([games.md](games.md#who-finds-a-moment)).

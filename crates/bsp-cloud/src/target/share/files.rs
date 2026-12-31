@@ -3,7 +3,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
-use std::os::windows::fs::{FileExt, OpenOptionsExt};
+use std::os::windows::fs::{FileExt, MetadataExt as _, OpenOptionsExt};
 use std::path::Path;
 
 use bsp_model::ids::ClipId;
@@ -11,12 +11,14 @@ use bsp_store::library::{FileIdentity, HeldFile, wall_time};
 use serde::Deserialize;
 
 use windows::Win32::Storage::FileSystem::{
-    FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAG_WRITE_THROUGH,
+    FILE_ATTRIBUTE_SPARSE_FILE, FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN,
+    FILE_FLAG_WRITE_THROUGH,
 };
 
 use super::unfinished;
 use crate::limit::Limit;
 use crate::pages::{PAGE, Pages};
+use crate::platform::set_sparse;
 use crate::target::Recorded;
 use crate::target::word::Word;
 use crate::verify::{Crc64Nvme, Md5, PartHasher};
@@ -111,6 +113,19 @@ pub(super) fn open_for_piece(path: &Path, is_fresh: bool, is_direct: bool) -> io
     OpenOptions::new().write(true).create(true).truncate(is_fresh).custom_flags(past.0).open(path)
 }
 
+/// Lets the pieces of the fresh `file` come in any order. One far behind the others makes the drive write
+/// zeros up to it, and the others wait for them \[measured: `share_measure`\]. A sparse file has a gap there
+/// until it is whole ([`finish`]). A drive that knows no such files writes the zeros.
+///
+/// NTFS puts what goes into a gap wherever there is room, so the whole file lies on the drive in about one
+/// piece for each [`STEP`], also when its room was reserved before \[measured: 1,700 pieces instead of 50 for
+/// 1.8 GB\]. An SSD reads it as fast as one in few pieces \[measured\].
+pub(super) fn takes_any_order(file: &File) {
+    if let Err(error) = set_sparse(file, true) {
+        tracing::debug!("The file of a copy to a folder is not sparse: {error}");
+    }
+}
+
 /// Whether pieces cut every `cut` bytes begin at a page's border each.
 pub(super) const fn is_in_pages(cut: u64) -> bool {
     cut.is_multiple_of(PAGE as u64)
@@ -155,12 +170,19 @@ pub(super) fn write_piece(
 /// is: its length.
 pub(super) fn finish(path: &Path, len: u64) -> io::Result<Result<HeldFile, u64>> {
     let own = HeldFile::open_to_write(path, &mut OpenOptions::new())?;
-    let there = own.file().metadata()?.len();
+    let now = own.file().metadata()?;
+    let there = now.len();
     if there < len || there > len.next_multiple_of(PAGE as u64) {
         return Ok(Err(there));
     }
     if there > len {
         own.file().set_len(len)?;
+    }
+    // Every piece is there, so it is a file like any other.
+    if now.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE.0 != 0
+        && let Err(error) = set_sparse(own.file(), false)
+    {
+        tracing::debug!("The file of a copy to a folder stays marked as sparse: {error}");
     }
     own.file().sync_all()?;
     Ok(Ok(own))

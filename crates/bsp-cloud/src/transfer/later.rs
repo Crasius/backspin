@@ -15,6 +15,10 @@
 //!
 //! The sidecar goes last here too, and not after a failure: what it says is then only said later.
 //!
+//! A job that is cut between a file's arrival and its answer sends the file again without a look, which every
+//! changed file would pay for: where a bucket keeps versions, that one stays behind the new one until the user
+//! deletes the clip there. An upload that goes on does look (`super::clip`).
+//!
 //! # Somebody else's file under the name
 //! It stays, and stops no other file of the clip. The caller hears of it once: the copy notes what
 //! there is of the file here as if it went ([`CloudCopy::sent`]), so it is tried again only when the

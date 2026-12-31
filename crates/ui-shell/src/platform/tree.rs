@@ -9,11 +9,15 @@
 //! **Two trees.** A window has room for two, one above the other ([`Layer`]). The interface stands in the
 //! lower one. The upper one holds a picture of it while there is no device (`super::kept`).
 //!
+//! **What leaves the tree** is let go of once the desktop is done with it (`crate::leaving`), also when the
+//! tree itself goes.
+//!
 //! **A tree can be lost** ([`Tree::is_lost`]) with the device it was made with, or by the desktop alone.
 //! Windows then sends its window a `WM_PAINT` (its documentation of `CheckDeviceState`), and only a new
 //! device with a new tree shows anything again.
 #![expect(unsafe_code, reason = "DirectComposition calls")]
 
+use bsp_gpu::Turn;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectComposition::{
@@ -28,6 +32,7 @@ use windows_numerics::Matrix3x2;
 use super::Card;
 use super::chain::Content;
 use crate::error::{CallContext as _, DrawError};
+use crate::leaving::{Desk, Leaving};
 
 /// Which of the window's two trees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +42,7 @@ pub(crate) enum Layer {
 }
 
 /// What a visual shows: a chain, or a surface that is drawn once.
-pub(crate) trait Picture: Clone + PartialEq {
+pub(crate) trait Picture: Clone + PartialEq + Send + 'static {
     fn object(&self) -> windows::core::Result<IUnknown>;
     /// In pixels.
     fn size(&self) -> [u32; 2];
@@ -45,7 +50,7 @@ pub(crate) trait Picture: Clone + PartialEq {
 
 impl Picture for Content {
     fn object(&self) -> windows::core::Result<IUnknown> {
-        self.chain.cast()
+        (**self.chain).cast()
     }
 
     fn size(&self) -> [u32; 2] {
@@ -54,15 +59,16 @@ impl Picture for Content {
 }
 
 /// The tree of one window. It keeps the device it was made with.
-pub(crate) struct Tree<P = Content> {
-    device: IDCompositionDesktopDevice,
+pub(crate) struct Tree<P: Picture = Content> {
+    desk: Desktop,
     /// The hold on the window: the tree shows as long as it lives.
-    _window: IDCompositionTarget,
+    window: Option<IDCompositionTarget>,
     root: IDCompositionVisual2,
     interface: IDCompositionVisual2,
     /// What it shows.
     page: Option<P>,
     films: Vec<Below<P>>,
+    leaving: Leaving<P>,
     /// A test took it away, as the desktop does.
     #[cfg(test)]
     is_taken: bool,
@@ -102,12 +108,13 @@ impl<P: Picture> Tree<P> {
         // SAFETY: a visual of the same composition device.
         unsafe { target.SetRoot(&root) }.context("IDCompositionTarget::SetRoot")?;
         Ok(Self {
-            device,
-            _window: target,
+            desk: Desktop(device),
+            window: Some(target),
             root,
             interface,
             page: None,
             films: Vec::new(),
+            leaving: Leaving::default(),
             #[cfg(test)]
             is_taken: false,
         })
@@ -130,7 +137,7 @@ impl<P: Picture> Tree<P> {
 
     fn is_valid(&self) -> Result<bool, DrawError> {
         let device: IDCompositionDevice =
-            self.device.cast().context("QueryInterface(IDCompositionDevice)")?;
+            self.desk.0.cast().context("QueryInterface(IDCompositionDevice)")?;
         // SAFETY: a live composition device.
         let is_valid = unsafe { device.CheckDeviceState() }.context("CheckDeviceState")?;
         Ok(is_valid.as_bool())
@@ -147,7 +154,7 @@ impl<P: Picture> Tree<P> {
     /// Shows the interface from `content`, from the next [`Self::commit`] on.
     pub(crate) fn show(&mut self, content: P) -> Result<(), DrawError> {
         show(&self.interface, &content)?;
-        self.page = Some(content);
+        self.leaving.add(self.page.replace(content));
         Ok(())
     }
 
@@ -169,19 +176,20 @@ impl<P: Picture> Tree<P> {
             // SAFETY: a child of the root's.
             unsafe { self.root.RemoveVisual(&gone.frame) }
                 .context("IDCompositionVisual::RemoveVisual")?;
+            self.leaving.add([gone.standing.content]);
         }
         while self.films.len() < standing.len() {
             self.films.push(self.below(&standing[self.films.len()])?);
         }
         for (film, standing) in self.films.iter_mut().zip(standing) {
-            film.stand(standing)?;
+            self.leaving.add(film.stand(standing)?);
         }
         Ok(())
     }
 
     /// A film's visuals, directly below the interface.
     fn below(&self, standing: &Standing<P>) -> Result<Below<P>, DrawError> {
-        let (frame, picture) = (visual(&self.device)?, visual(&self.device)?);
+        let (frame, picture) = (visual(&self.desk.0)?, visual(&self.desk.0)?);
         // SAFETY: a visual of this composition device; the picture is scaled as the painter's are.
         unsafe {
             picture.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR)
@@ -200,30 +208,64 @@ impl<P: Picture> Tree<P> {
     }
 
     /// Lets the desktop take what changed in the tree since the last time.
-    pub(crate) fn commit(&self) -> Result<(), DrawError> {
-        // SAFETY: a live composition device.
-        unsafe { self.device.Commit() }.context("IDCompositionDevice::Commit")
+    pub(crate) fn commit(&mut self) -> Result<(), DrawError> {
+        self.leaving.commit(&self.desk)
     }
 
     /// Blocks until the desktop took the last [`Self::commit`].
     pub(crate) fn arrive(&self) -> Result<(), DrawError> {
-        // SAFETY: a live composition device.
-        unsafe { self.device.WaitForCommitCompletion() }.context("WaitForCommitCompletion")
+        self.desk.arrive()
     }
 
     /// The device its surfaces are made with.
     pub(crate) fn device(&self) -> &IDCompositionDesktopDevice {
-        &self.device
+        &self.desk.0
+    }
+}
+
+impl<P: Picture> Drop for Tree<P> {
+    fn drop(&mut self) {
+        let _turn = Turn::before_others();
+        self.window = None;
+        let films = self.films.drain(..).map(|film| film.standing.content);
+        self.leaving.add(self.page.take().into_iter().chain(films));
+        if let Err(why) = self.commit() {
+            // Its device is gone, and with it what the desktop had of the tree.
+            tracing::debug!("a tree went without the desktop's word: {why}");
+        }
+    }
+}
+
+/// The desktop, as the device of a tree reaches it.
+#[derive(Clone)]
+struct Desktop(IDCompositionDesktopDevice);
+
+// SAFETY: DirectComposition's interfaces may be called from any thread at any time (its documentation,
+// Application library).
+unsafe impl Send for Desktop {}
+
+impl Desk for Desktop {
+    fn commit(&self) -> Result<(), DrawError> {
+        // SAFETY: a live composition device.
+        unsafe { self.0.Commit() }.context("IDCompositionDevice::Commit")
+    }
+
+    fn arrive(&self) -> Result<(), DrawError> {
+        // SAFETY: a live composition device.
+        unsafe { self.0.WaitForCommitCompletion() }.context("WaitForCommitCompletion")
     }
 }
 
 impl<P: Picture> Below<P> {
-    fn stand(&mut self, standing: &Standing<P>) -> Result<(), DrawError> {
-        if self.standing.content != standing.content {
+    /// Stands as `standing` says; the picture it showed until then, if that was another one.
+    fn stand(&mut self, standing: &Standing<P>) -> Result<Option<P>, DrawError> {
+        let is_another = self.standing.content != standing.content;
+        if is_another {
             show(&self.picture, &standing.content)?;
         }
-        self.standing.clone_from(standing);
-        self.place()
+        let was = std::mem::replace(&mut self.standing, standing.clone());
+        self.place()?;
+        Ok(is_another.then_some(was.content))
     }
 
     fn place(&self) -> Result<(), DrawError> {

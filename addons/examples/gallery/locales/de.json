@@ -2,5 +2,9 @@
   "addon": {
     "name": "Galerie",
     "description": "Ein Beispiel: jeder Baustein für Add-ons, jeder mit dem kürzesten Code, der ihn ergibt."
+  },
+  "settings": {
+    "posts_aces": "Jedes Ace posten",
+    "channel": "Name des Kanals"
   }
 }

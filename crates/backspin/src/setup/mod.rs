@@ -442,7 +442,9 @@ impl<T: 'static> Setup<T> {
 
     // Settings and the tray.
 
-    /// A page of settings, drawn from a struct with `#[derive(Settings)]`.
+    /// A page of settings, drawn from a struct with `#[derive(Settings)]`. An add-on with a
+    /// [page of its own](Self::settings_page) shows them there itself, and one with an
+    /// [overlay](Self::overlay) has them where overlays are edited.
     pub fn settings<S: Settings>(&mut self) {
         self.says.settings.extend(S::fields());
     }
@@ -474,7 +476,7 @@ impl<T: 'static> Setup<T> {
         })
     }
 
-    /// A row of the quick settings.
+    /// A row of the quick settings: `title`, and at its end the control the method gives.
     pub fn quick<V: IntoView>(
         &mut self,
         title: &str,

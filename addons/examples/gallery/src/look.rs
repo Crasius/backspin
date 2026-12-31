@@ -173,10 +173,12 @@ impl Gallery {
         row((text("As it is"), text("One step back").muted(), text("Bolder").strong()))
     }
 
+    /// How words are set: their size, their weight, the room between the letters.
     fn letters_of(&self) -> View {
         text("ACE").letters(Letters::default().size(48.0).weight(800).spacing(0.1))
     }
 
+    /// The letters themselves. A PC without them draws the app's own.
     fn face(&self) -> View {
         let letters = Letters::default().size(24.0);
         let faces = [Face::App, Face::Narrow, Face::Plain];
@@ -192,6 +194,7 @@ impl Gallery {
         label("A long name that has no room and ends in three dots").one_line().width(220.0)
     }
 
+    /// Digits of equal width, so that numbers stand below each other.
     fn number_of(&self) -> View {
         column((text("1,111").number(), text("9,090").number())).align(Align::End)
     }

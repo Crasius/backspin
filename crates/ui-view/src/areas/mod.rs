@@ -52,6 +52,7 @@ use backspin_contract::link::About;
 use backspin_contract::view::Node;
 use bsp_view::{Id, Size};
 use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, vec2};
+use ui_theme::surfaces;
 use ui_theme::theme::tokens;
 use ui_theme::theme::{self, Palette};
 
@@ -154,7 +155,7 @@ pub fn show(
     rect: Rect,
 ) {
     match painter.places.here(spot.area) {
-        None => scoped(ui, spot.area, |ui| surface.draw(ui, painter, spot.area, rect)),
+        None => scoped(ui, spot.area, rect, |ui| surface.draw(ui, painter, spot.area, rect)),
         Some(here) => {
             let at = At::of_the_app(ui, painter, spot);
             at.stands(ui, painter, surface, (&here, rect.width()), |ui, mut own, painter| {
@@ -185,8 +186,21 @@ pub fn high(
 
 /// Does `then` in the scope all of the app's own `area` is drawn in. It is the same whoever stands
 /// around the area, so what the user is in the middle of in it goes on when an add-on comes or goes.
-/// A page that draws an area nobody stands in without [`show`] draws it in this.
-pub fn scoped<R>(ui: &mut Ui, area: &str, then: impl FnOnce(&mut Ui) -> R) -> R {
+/// A page that draws an area nobody stands in without [`show`] draws it in this. It lies in `rect`,
+/// which is marked ([`surfaces::area`]).
+pub fn scoped<R>(ui: &mut Ui, area: &str, rect: Rect, then: impl FnOnce(&mut Ui) -> R) -> R {
+    surfaces::mark_area(ui, area, rect);
+    scope(ui, area, then)
+}
+
+/// [`scoped`] for an area that is as large as `draw` says it became.
+pub fn scoped_as_drawn(ui: &mut Ui, area: &str, draw: impl FnOnce(&mut Ui) -> Rect) -> Rect {
+    let rect = scope(ui, area, draw);
+    surfaces::mark_area(ui, area, rect);
+    rect
+}
+
+fn scope<R>(ui: &mut Ui, area: &str, then: impl FnOnce(&mut Ui) -> R) -> R {
     let id = egui::Id::unique(("area of the app", area));
     let own = UiBuilder::new().scope_id(id).max_rect(ui.max_rect());
     then(&mut ui.new_child(own))
@@ -378,7 +392,7 @@ impl Stand<'_> {
             },
             Next::Surface => {
                 let (area, mut painter) = (self.at.spot.area, painter.inside(&own.nest));
-                scoped(ui, area, |ui| self.surface.draw(ui, &mut painter, area, rect));
+                scoped(ui, area, rect, |ui| self.surface.draw(ui, &mut painter, area, rect));
             }
         }
     }

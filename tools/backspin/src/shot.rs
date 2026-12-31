@@ -465,7 +465,7 @@ fn drag(harness: &mut Harness<'static, Stand>, held: &InHand, tree: &Node) -> Re
         (Spot::After, Some(own)) => pos2(own.max.x - EDGE, own.max.y - EDGE),
         _ => words.center(),
     };
-    let from = from.center();
+    let from = grip(from, to, target.map(on_screen));
     harness.drag_at(from);
     harness.step();
     for at in [from + (to - from) * 0.5, to] {
@@ -474,6 +474,17 @@ fn drag(harness: &mut Harness<'static, Stand>, held: &InHand, tree: &Node) -> Re
     }
     harness.run_steps(GLIDE);
     Ok(())
+}
+
+/// Where the hand takes what stands in `item` to bring it to `to`. Along a list it goes straight, so
+/// what it holds stays in its line; from anywhere else it has it in the middle.
+fn grip(item: Rect, to: Pos2, target: Option<Rect>) -> Pos2 {
+    let middle = item.center();
+    match target {
+        Some(own) if own.x_range().contains(middle.x) => pos2(item.clamp(to).x, middle.y),
+        Some(own) if own.y_range().contains(middle.y) => pos2(middle.x, item.clamp(to).y),
+        _ => middle,
+    }
 }
 
 /// So far inside an edge the hand is before or after something.
@@ -714,6 +725,17 @@ mod tests {
         harness.state_mut().stands_with(&now);
         harness.run_steps(TIP);
         assert!(sees(&harness, "Sword first") && !sees(&harness, "Too greedy"));
+    }
+
+    /// Or half of what it holds is beyond the edge of the picture.
+    #[test]
+    fn a_hand_goes_straight_along_a_list() {
+        let card = |left: f32, top: f32| Rect::from_min_size(pos2(left, top), vec2(200.0, 40.0));
+        let (first, below, beside) = (card(0.0, 0.0), card(0.0, 100.0), card(300.0, 0.0));
+        let before = pos2(EDGE, EDGE);
+        assert_eq!(grip(below, before, Some(first)), pos2(EDGE, 120.0));
+        assert_eq!(grip(beside, before, Some(first)), pos2(400.0, EDGE));
+        assert_eq!(grip(card(300.0, 100.0), before, Some(first)), pos2(400.0, 120.0));
     }
 
     #[test]

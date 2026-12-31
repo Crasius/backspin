@@ -111,7 +111,7 @@ fn take_note(&self, id: Id, note: String) -> Result {
 
 ## Debugging
 
-A breakpoint works in a test, because there your add-on is an ordinary program. Open the folder `addons`, or the one of your own add-on:
+A breakpoint works in a test, because there your add-on is an ordinary program. Open the folder of your add-on; in Backspin's own repository that is `addons`:
 
 - **RustRover**: click beside a line of your handler, then choose Debug at the arrow beside the test.
 - **VS Code** with the extensions rust-analyzer and CodeLLDB: click beside the line, then `Debug` above the test.
@@ -120,7 +120,7 @@ You can step on past an `await`; where the handler really has to wait, put a sec
 
 In an `async` method the debugger may show your variables as empty. `dbg!(&clip.title);` prints one, and `cargo test -- --nocapture` shows it. In a method without `async` you see them in the debugger.
 
-In the running Backspin there are no breakpoints. `info(format!("{} clips", clips.len()))` writes a line to the terminal where `backspin dev` runs, and every error stands there with all that led to it.
+In the running Backspin there are no breakpoints. `info(format!("{} clips", clips.len()))` writes a line to the terminal where `cargo backspin dev` runs, and every error stands there with all that led to it.
 
 ## The Rust you need
 

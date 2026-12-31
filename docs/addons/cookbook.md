@@ -214,7 +214,7 @@ One instance for the add-on, made at its first use. Its own methods can be handl
 | hear its news | `app.on(Self::over)`: [its event](#its-events) |
 | have it do something | nothing, you call it: [its interface](#its-interface) |
 
-Then say whom you build on. Without that nobody learns why something is missing, and `backspin check` reminds you:
+Then say whom you build on. Without that nobody learns why something is missing, and `cargo backspin check` reminds you:
 
 ```rust
 app.needs("league-of-legends", "1.2", "to show your notes beside each match");
@@ -231,7 +231,7 @@ app::has("organise").then(|| button("Collect").on_click(Self::collect))
 
 - The version is the first one that has what you use. `"1.2"` takes 1.2 and every later 1.x, and not 2.0, which may have dropped it.
 - The reason goes on after the other one's name, so begin it with "to". Translate it like every other word.
-- Two add-ons that need each other can never start. `backspin check` names such a circle; let one of them say `goes_with`.
+- Two add-ons that need each other can never start. `cargo backspin check` names such a circle; let one of them say `goes_with`.
 
 In a test everything you need is there. What you go well with comes and goes as you say:
 
@@ -285,6 +285,8 @@ The other side says `app.on(Self::over)` in `setup` and has a method for it:
 
 ```rust
 fn over(&self, event: MatchOver) {
+    info(format!("won: {}", event.won));
+}
 ```
 
 ## Tests

@@ -10,6 +10,15 @@ fn whole(&self) -> View {
 
 That is the picture with the app's controls below it: play, one picture back and on, the time, the speed and the volume.
 
+A clip whose video is only in the user's storage plays from there, and the picture says so while it waits. `is_here` tells you which ones those are:
+
+```rust
+fn with_its_place(&self, clip: &Clip) -> View {
+    let is_in_storage = !clip.is_here;
+    column((player(clip.id), is_in_storage.then(|| small("Plays from your storage"))))
+}
+```
+
 ## Its parts
 
 Call `player(clip)` once and ask it for what you need. All parts belong to the same player:
@@ -54,7 +63,7 @@ fn note_line(&self, note: &Note, player: &Player) -> View {
 
 The app does all of it by itself, so it answers at once, also while your add-on is busy.
 
-**Only the user starts a clip.** There is no call that plays one by itself, neither when a page opens nor from a handler that waited.
+**Only the user starts a clip.** There is no call that plays one by itself, neither when a page opens nor from a handler that waited. A pointer that only comes over something starts none either: `go_to` shows the picture at that time then.
 
 ## Ask for its time
 
@@ -81,13 +90,23 @@ What only looks different while the clip plays needs no handler. The app draws i
 | `.when(player.is_between(start, end), ..)` | A look while it is in that part |
 | `.at(player.time().over(0.0, 1.0), 0.0)` | A place, a width or a colour that goes with the clip |
 
-The line of a scene lights up while the scene plays:
+The line of a scene lights up while the scene plays, and a click on it plays the scene:
 
 ```rust
 fn scene_line(&self, scene: &Scene, player: &Player) -> View {
-    pressable(&scene.name, card(text(&scene.name)))
-        .when(player.is_between(scene.start, scene.end), |look| look.edge(1.0, Tone::Accent))
-        .on_click(player.go_to(scene.start))
+    let line = row((text(&scene.name).grow(), text(time_text(scene.start)).number()));
+    pressable(&scene.name, card(line))
+        .when(player.is_between(scene.start, scene.end), |look| look.edge(2.0, Tone::Accent))
+        .on_click((player.go_to(scene.start), player.play()))
+}
+```
+
+A time that stands still is `time_text`. It is written as the user's language writes it, here `0:11.00` or `0:11,00`:
+
+```rust
+fn part_length(&self) -> View {
+    let length = self.end.get() - self.start.get();
+    text(("You keep ", time_text(length).decimals(2)))
 }
 ```
 
@@ -139,7 +158,7 @@ What the user drags over by hand does not count for `on_reach`. One player tells
 
 ## Beside the clip that is open
 
-In the panel, the details or a view in the place of the player, `player(clip.id)` is the player the user already sees. Your buttons steer that one, and a click on a note there goes to its place in the big picture. The clip, the part it keeps and its sound are the user's there, so `starts_at`, `repeats` and `tracks` change nothing. `addons/examples/coach` is made this way.
+In the panel, the details or a view in the place of the player, `player(clip.id)` is the player the user already sees. Your buttons steer that one, and a click on a note there goes to its place in the big picture. The clip, the part it keeps and its sound are the user's there, so `starts_at`, `repeats` and `tracks` change nothing. `addons/examples/coach` is made this way. A stage over the app has a player of its own, as in `addons/examples/workbench/src/trim.rs`, which cuts a clip.
 
 ## More than one
 

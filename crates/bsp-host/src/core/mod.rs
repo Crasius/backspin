@@ -48,7 +48,6 @@ use crate::library::{ClipsChanged, Librarian};
 use crate::manners::{Behave, Stance};
 use crate::net::http;
 use crate::net::places::Places;
-use crate::net::updates::Looked;
 use crate::permission::Hosts;
 use crate::points::Points;
 use crate::runner::clicks::Click;
@@ -64,11 +63,9 @@ use interfaces::Call;
 use operations::Opened;
 
 pub(crate) use guests::Guests;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) use guests::guests;
 pub(crate) use outside::Telling;
-pub(crate) use packages::updates::Loaded;
-use packages::updates::Versions;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};
@@ -187,19 +184,6 @@ pub(crate) enum Event {
         path: String,
         agreed: Option<Agreed>,
         result: Result<Box<Arrived>, String>,
-    },
-    /// The list of the versions of our add-ons is here, or why it is not (`packages::updates`).
-    Listed(Result<Box<Looked>, String>),
-    /// So many hundredths of an add-on's new version are here.
-    Loading {
-        addon: String,
-        part: u8,
-    },
-    /// The package of an add-on's new version is here, which the client wanted, or why it is not.
-    Loaded {
-        client: ClientId,
-        addon: String,
-        result: Result<Loaded, String>,
     },
     /// Everybody who listens was told of this clip of the recorder ([`Telling`]).
     Told(ClipId),
@@ -370,8 +354,6 @@ pub(crate) struct Core {
     leaving: HashSet<(String, u64)>,
     /// The folders of removed add-ons, until nothing of them runs ([`Core::clear_away`]).
     removed: HashMap<String, PathBuf>,
-    /// The versions there are of our add-ons, once somebody looked.
-    versions: Versions,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
     /// How the windows heard that each add-on stands, without its package ([`Core::tell`]).
@@ -418,7 +400,6 @@ impl Core {
             behind: None,
             leaving: HashSet::new(),
             removed: HashMap::new(),
-            versions: Versions::default(),
             number: 0,
             told: BTreeMap::new(),
             untold: Untold::Nothing,
@@ -572,9 +553,6 @@ impl Core {
             Event::Arrived { client, path, agreed, result } => {
                 self.arrived((client, path), agreed.as_ref(), result);
             }
-            Event::Listed(result) => self.listed(result),
-            Event::Loading { addon, part } => self.loading(&addon, part),
-            Event::Loaded { client, addon, result } => self.loaded(client, &addon, result),
             Event::Told(clip) => self.told_of(clip),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),

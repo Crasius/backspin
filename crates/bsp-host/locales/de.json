@@ -79,12 +79,6 @@
     "not_back": "{name} bleibt, wie es ist, weil Windows noch eine Datei davon festhält: starte Backspin neu und versuche es noch einmal",
     "none_to_go_back": "Das {name}, das bei Backspin dabei war, ist beschädigt: installiere Backspin neu und geh dann zurück"
   },
-  "updates": {
-    "unreachable": "Backspin hat {host} nicht erreicht. Prüfe deine Verbindung.",
-    "not_loaded": "Das ließ sich nicht von backspin-clips.com laden. Versuche es später noch einmal.",
-    "other_file": "Was als {name} kam, ist nicht das Richtige. Versuche es später noch einmal.",
-    "not_there": "`{id}` ist kein Add-on von uns: hol es dir bei seinem Autor"
-  },
   "shelf": {
     "not_saved": "Deine Sammlungen ließen sich nicht speichern: {error}"
   }

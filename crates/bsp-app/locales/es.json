@@ -68,9 +68,7 @@
       "needed_by": "Lo necesita"
     },
     "reason": "{name}, {why}.",
-    "reason_missing": "{name}, {why}. No está instalado.",
-    "is_not_there": "Eso aún no está en esta PC. Puede que Backspin lo tenga: busca primero actualizaciones.",
-    "is_loaded": "Backspin descarga primero {other} {version} ({size}) y luego vuelve a preguntar."
+    "reason_missing": "{name}, {why}. No está instalado."
   },
   "stream": {
     "no_answer": "{name} no respondió.",
@@ -552,12 +550,7 @@
     "in_background": "Sigue trabajando con la ventana de Backspin cerrada.",
     "this_pc": "Solo se conecta a programas de esta PC.",
     "configured": "Solo se conecta al lugar que configures en sus ajustes.",
-    "servers": "Solo se conecta a estos servidores.",
-    "for_game": "Para el juego, Backspin accede a:",
-    "port": "El puerto {port} de esta PC",
-    "port_of_the_moment": "Un puerto de esta PC que solo se conoce mientras el juego está abierto",
-    "reads": "{file}, para leer",
-    "writes": "{file}, para escribir un archivo propio"
+    "servers": "Solo se conecta a estos servidores."
   },
   "uninstall": {
     "title": "¿Desinstalar {name}?",
@@ -566,31 +559,5 @@
     "done": "{name} se desinstaló.",
     "failed": "{name} no se desinstaló: {error}",
     "stays_without_setup": "Sus ajustes se quedan en esta PC."
-  },
-  "updates": {
-    "look": "Buscar actualizaciones",
-    "looking": "Buscando…",
-    "from_file": "Instalar desde un archivo",
-    "title": "Versiones nuevas",
-    "all": "Actualizar todo",
-    "none": "Todos los add-ons están al día",
-    "again": "Intentar de nuevo",
-    "update": "Actualizar",
-    "install": "Instalar",
-    "named": "{action}: {name}",
-    "done": "Actualizado",
-    "loading": "Descargando {name}",
-    "versions": "{before} → {version}",
-    "stops": "{count, plural, one {{names} no funciona con la {version} y quedaría en reposo.} many {{count} complementos no funcionan con la {version} y quedarían en reposo: {names}.} other {{count} complementos no funcionan con la {version} y quedarían en reposo: {names}.}}",
-    "left_out": "\"Actualizar todo\" deja este fuera.",
-    "lacks": "Quedaría en reposo: necesita {name} {from}, que aún no existe.",
-    "is_open": "Su página abierta empieza de nuevo.",
-    "installed": "{name} {version} está instalado.",
-    "ask": "¿Instalar {name} {version}?",
-    "ask_update": "¿Actualizar {name} a la {version}?",
-    "wants_more": "Quiere hacer más que la versión {before}:",
-    "wants": "Está activado y quiere hacer esto:",
-    "back": "Volver a la {version}",
-    "back_tip": "La versión que venía con Backspin"
   }
 }

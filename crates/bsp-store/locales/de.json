@@ -17,7 +17,6 @@
     "damaged": "Seine Beschreibung ist beschädigt: lade es neu herunter und installiere es",
     "folder": "Sein Ordner heißt anders als `{name}`: benenne den Ordner um oder installiere das Add-on neu",
     "needs": "Es braucht Backspin {version}: aktualisiere Backspin",
-    "needs_version": "Braucht Backspin {version}",
     "newer": "Es braucht ein neueres Backspin: aktualisiere Backspin",
     "older": "Es wurde für ein älteres Backspin gemacht: such nach einer neueren Version davon",
     "too_large": "Sein Code ist größer als 16 MB: such nach einer neueren Version davon",

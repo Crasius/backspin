@@ -21,7 +21,7 @@ use bsp_setup::layout::{RUN_VALUE, SETUP_EXE};
 use bsp_setup::payload::tar::Builder;
 use bsp_setup::platform::System;
 use bsp_setup::registry::Value;
-use bsp_signed::testing::sign;
+use bsp_store::packages::proof::testing::sign;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 

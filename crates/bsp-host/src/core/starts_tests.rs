@@ -1,6 +1,9 @@
 //! The order of what the app hears. The test stands in for the core's thread and takes the events
 //! itself, so everything a new start can do before the core gets to tell has happened.
 
+#[path = "../../tests/support/module.rs"]
+mod module;
+
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt as _;
@@ -34,7 +37,6 @@ use crate::runner::code::{Codes, Kept};
 use crate::runner::mail::Letter;
 use crate::runner::seam as after;
 use crate::scratch::Scratch;
-use crate::support::module;
 use crate::{Compile, Launch, Made, RESTS_AFTER, Seams, Storages};
 
 struct Here;

@@ -24,11 +24,6 @@
       "files": "Bilder (*.jpg, *.jpeg, *.png)",
       "title": "Bild auswählen",
       "take": "Auswählen"
-    },
-    "package": {
-      "files": "Add-ons (*.bspaddon, addon.json)",
-      "title": "Add-on installieren",
-      "take": "Installieren"
     }
   }
 }

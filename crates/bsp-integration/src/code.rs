@@ -23,7 +23,7 @@
 //!   than the recorder. A question it does not know has no answer ([`GameAnswer::Gone`]), and a
 //!   field the other side does not know is passed over, so with a default the rest goes on without
 //!   it. A new variant in an answer, or a field without a default, loses the whole answer: such an
-//!   add-on says that it needs a later Backspin (`bsp_signed`).
+//!   add-on says that it needs a later Backspin (`bsp_store::packages::proof`).
 //! - **Times are the recorder's.** The machinery stamps what it hands over on arrival, on the
 //!   clock every process of this PC shares (`bsp_model::time`, QPC), and an event's time comes
 //!   back on the same one.

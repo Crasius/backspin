@@ -88,7 +88,7 @@ compile() {
 }
 
 # A program built for tests takes the signature of a key everybody can read
-# (crates/bsp-signed/src/testing.rs). None of them is ever shipped.
+# (crates/bsp-store/src/packages/proof/testing.rs). None of them is ever shipped.
 refuse_test_key() {
     if od -An -v -tx1 "$1" | tr -d ' \n' | grep -q d75a980182b10ab7; then
         echo "build-release: $1 holds the key of the tests: it was built with test-support." >&2

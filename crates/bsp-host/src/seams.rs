@@ -32,7 +32,7 @@ pub struct Seams {
     pub behave: Behave,
     /// How long an add-on that is done waits for more before it rests; [`RESTS_AFTER`] for a user.
     pub rests_after: Duration,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub in_test: crate::testing::InTest,
 }
 
@@ -43,7 +43,7 @@ impl Default for Seams {
             storages: None,
             behave: Box::new(|_| {}),
             rests_after: Duration::ZERO,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             in_test: crate::testing::InTest::default(),
         }
     }

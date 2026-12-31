@@ -112,7 +112,7 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 | `backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
 | `backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
 | `backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes nothing |
-| `backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do. They install it in Settings, Add-ons, "Install from a file", and pick the `addon.json` in its folder |
+| `backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do |
 
 Without a name it is the add-on whose folder you are in.
 

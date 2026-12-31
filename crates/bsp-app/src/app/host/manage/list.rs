@@ -8,9 +8,7 @@
 //!   switch and a chevron. A game that is off has its picture faint. The line says what the add-on is
 //!   for; while the add-on has something to say (it works, waits, stopped, rests, or cannot run here)
 //!   it says that instead. An add-on that stopped has "Start again" beside its switch, and one that
-//!   rests because another one is off has "Switch it on" (`super::others`), or the way to the
-//!   version it needs (`super::updates`).
-//! - **Newer versions** stand over the groups once the user looked for them (`super::updates`).
+//!   rests because another one is off has "Switch on" for that (`super::others`).
 //! - **A click on the row** opens its details under it, one add-on at a time: everything the add-on
 //!   may do with its exact rule (`super::rules`) and the servers it connects to, its version, the
 //!   way to its page and "Uninstall" (`super::uninstall`).
@@ -18,8 +16,8 @@
 //! The list is the host's, which starts for it. A host that does not start says why, with "Start
 //! again".
 
-use backspin_contract::link::{AddonState, Condition, Updates};
-use backspin_contract::package::{Package, Setup};
+use backspin_contract::link::{AddonState, Condition};
+use backspin_contract::package::Setup;
 use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_ipc::storage::message::status::{Activity, Status};
@@ -39,8 +37,8 @@ use ui_widgets::layout::page as frame;
 use ui_widgets::layout::panel::{self, Rows, card};
 
 use super::details;
+use super::others;
 use super::values::Changed;
-use super::{others, updates};
 use crate::app::host::line::State;
 use crate::app::nav::Page;
 
@@ -73,14 +71,6 @@ pub enum Asked {
     StartHost,
     /// Uninstall the add-on, after the question.
     Uninstall(String),
-    /// Look for newer versions (`super::updates`).
-    LookForUpdates,
-    /// Install the newest version of each of these, in this order.
-    Update(Vec<String>),
-    /// Install an add-on from a file.
-    InstallFile,
-    /// Take the update of the add-on out: the version that came with Backspin counts again.
-    GoBack(String),
     Values(Changed),
 }
 
@@ -151,12 +141,11 @@ const LIBRARY_PLACES: [Place; 8] = [
 ];
 
 /// Draws `shown` into `ui` (module doc); `host` is how the host stands, and whether it said what
-/// there is. `newer` is what there is beyond that, and of which add-on a page is open.
+/// there is.
 pub fn show(
     ui: &mut Ui,
     mut shown: Vec<Shown<'_>>,
     (host, is_known): (&State, bool),
-    (updates, opens): (&Updates, &dyn Fn(&str) -> bool),
 ) -> Option<Asked> {
     shown.sort_by_key(|own| (group_of(own), own.addon.package.name.to_lowercase()));
     let all: Vec<&AddonState> = shown.iter().map(|own| own.addon).collect();
@@ -177,18 +166,16 @@ pub fn show(
             }
             return;
         }
-        asked = updates::block(ui, updates, &all, opens);
-        let all = &(host, updates, &all[..]);
         let groups: Vec<_> = shown.chunk_by(|a, b| group_of(a) == group_of(b)).collect();
         // One kind alone has the whole width.
         let games = usize::from(groups.len() > 1 && group_of(&shown[0]) == Group::Games);
         let (left, right) = groups.split_at(games);
         if left.is_empty() {
-            stack(ui, all, right, &mut asked);
+            stack(ui, (host, &all), right, &mut asked);
             return;
         }
-        let right = |ui: &mut Ui, asked: &mut _| stack(ui, all, right, asked);
-        let left = |ui: &mut Ui, asked: &mut _| stack(ui, all, left, asked);
+        let right = |ui: &mut Ui, asked: &mut _| stack(ui, (host, &all), right, asked);
+        let left = |ui: &mut Ui, asked: &mut _| stack(ui, (host, &all), left, asked);
         frame::columns(ui, &mut asked, frame::CARD_MIN, left, Some(right));
     });
     asked
@@ -208,12 +195,13 @@ pub fn open(ctx: &Context, id: &str) {
     ctx.data_mut(|data| data.insert_temp(open_id(), Some(id.to_owned())));
 }
 
-/// What a row goes by beside its own add-on: how the host stands, what there is beyond what is here,
-/// and the add-ons in every group.
-type Around<'a> = (&'a State, &'a Updates, &'a [&'a AddonState]);
-
-/// `groups` one under the other, each a card under its title.
-fn stack(ui: &mut Ui, around: &Around<'_>, groups: &[&[Shown<'_>]], asked: &mut Option<Asked>) {
+/// `groups` one under the other, each a card under its title; `all` are the add-ons in every group.
+fn stack(
+    ui: &mut Ui,
+    (host, all): (&State, &[&AddonState]),
+    groups: &[&[Shown<'_>]],
+    asked: &mut Option<Asked>,
+) {
     let open: Option<String> = ui.data(|data| data.get_temp(open_id())).flatten();
     for (at, group) in groups.iter().enumerate() {
         let Some(first) = group.first() else { continue };
@@ -226,7 +214,7 @@ fn stack(ui: &mut Ui, around: &Around<'_>, groups: &[&[Shown<'_>]], asked: &mut 
                 let id = &own.addon.package.id;
                 let is_open = open.as_ref() == Some(id);
                 let ends = (index == 0, index + 1 == group.len() && !is_open);
-                let (is_clicked, picked) = row(ui, rows, around, own, (is_open, ends));
+                let (is_clicked, picked) = row(ui, rows, host, own, (is_open, ends));
                 if is_clicked {
                     let next = (!is_open).then(|| id.clone());
                     ui.data_mut(|data| data.insert_temp(open_id(), next));
@@ -234,7 +222,7 @@ fn stack(ui: &mut Ui, around: &Around<'_>, groups: &[&[Shown<'_>]], asked: &mut 
                 *asked = picked.or(asked.take());
                 if is_open {
                     let left = text_left(ui, group_of(own));
-                    *asked = details::show(ui, (own, around.2), left).or(asked.take());
+                    *asked = details::show(ui, (own, all), left).or(asked.take());
                 }
             }
         });
@@ -272,13 +260,9 @@ fn mark(ui: &Ui, shown: &Shown<'_>, rect: Rect) {
 
 fn icon(ui: &Ui, addon: &AddonState, rect: Rect) {
     let ink = theme::palette(ui.ctx()).text_strong;
-    glyph::paint(ui, icon_of(&addon.package), rect.center(), tokens::ICON_LARGE, ink);
-}
-
-/// The icon of an add-on.
-pub(super) fn icon_of(package: &Package) -> icons::Icon {
-    let own = package.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
-    own.unwrap_or(icons::SLIDERS_HORIZONTAL)
+    let icon = addon.package.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
+    let icon = icon.unwrap_or(icons::SLIDERS_HORIZONTAL);
+    glyph::paint(ui, icon, rect.center(), tokens::ICON_LARGE, ink);
 }
 
 /// The row of `shown` (module doc), its details open (`is_open`), at the card's top or bottom
@@ -286,7 +270,7 @@ pub(super) fn icon_of(package: &Package) -> icons::Icon {
 fn row(
     ui: &mut Ui,
     rows: &mut Rows,
-    (host, updates, _): &Around<'_>,
+    host: &State,
     shown: &Shown<'_>,
     (is_open, ends): (bool, (bool, bool)),
 ) -> (bool, Option<Asked>) {
@@ -321,8 +305,8 @@ fn row(
             _ => Asked::Restart(package.id.clone()),
         });
     }
-    if let Some(rests) = &addon.rests {
-        asked = others::mends(&mut controls, (&package.id, rests), updates).or(asked);
+    if addon.rests.as_ref().is_some_and(|rests| others::mends(&mut controls, rests)) {
+        asked = Some(Asked::Switch(package.id.clone(), true));
     }
     let right = controls.min_rect().left() - GAP;
     words(ui, (text_left(ui, group), right, inner.center().y), &package.name, &line);

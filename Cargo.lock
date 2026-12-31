@@ -120,18 +120,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "addon-release"
-version = "0.8.0"
-dependencies = [
- "backspin-contract",
- "bsp-signed",
- "semver",
- "serde",
- "serde_json",
- "zip",
-]
-
-[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -527,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-cloud"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "backspin",
  "kit-storage",
@@ -1009,14 +997,12 @@ dependencies = [
  "bsp-media",
  "bsp-model",
  "bsp-process",
- "bsp-signed",
  "bsp-storage",
  "bsp-store",
  "bsp-studio",
  "bsp-wasm",
  "oauth2",
  "ring",
- "semver",
  "serde",
  "serde_json",
  "tracing",
@@ -1162,7 +1148,6 @@ dependencies = [
  "backspin-contract",
  "bsp-i18n",
  "bsp-model",
- "bsp-signed",
  "bsp-store",
  "eframe",
  "egui",
@@ -1173,18 +1158,6 @@ dependencies = [
  "ui-widgets",
  "windows",
  "winresource",
-]
-
-[[package]]
-name = "bsp-signed"
-version = "0.8.0"
-dependencies = [
- "backspin-contract",
- "ring",
- "semver",
- "serde",
- "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -1224,9 +1197,9 @@ dependencies = [
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
- "bsp-signed",
  "bsp-sqlite",
  "bsp-testkit",
+ "ring",
  "semver",
  "serde",
  "serde_json",
@@ -3324,7 +3297,7 @@ dependencies = [
 
 [[package]]
 name = "keyboard-overlay"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "backspin",
 ]
@@ -3585,7 +3558,7 @@ dependencies = [
 
 [[package]]
 name = "mouse-overlay"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "backspin",
 ]
@@ -3670,7 +3643,7 @@ dependencies = [
 
 [[package]]
 name = "network-share"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "backspin",
  "kit-storage",
@@ -4265,7 +4238,7 @@ dependencies = [
 
 [[package]]
 name = "organise"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "backspin",
 ]
@@ -5014,7 +4987,7 @@ dependencies = [
 
 [[package]]
 name = "s3-storage"
-version = "1.0.0"
+version = "0.1.0"
 dependencies = [
  "backspin",
  "kit-storage",

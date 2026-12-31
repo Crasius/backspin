@@ -44,7 +44,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::view::storage_by_game;
 use egui::{Ui, ViewportBuilder};
 use ui_base::frame_stats::FrameStats;
-use ui_base::platform::{self, PickPackage, title_bar};
+use ui_base::platform::{self, title_bar};
 use ui_base::runtime::Background;
 use ui_library::{Library, Sources};
 use ui_settings::{LibraryClip, SettingsPage};
@@ -96,8 +96,6 @@ pub struct App {
     /// The data folders without the settings' clips folder.
     paths: AppPaths,
     settings: SettingsPage,
-    /// Lets the user pick an add-on in a file.
-    pick_package: PickPackage,
     preview: PlayerPreview,
     /// Whether the user brought the pointer to where it stands: only then a rest on a tile loads
     /// its clip (`pointer`).

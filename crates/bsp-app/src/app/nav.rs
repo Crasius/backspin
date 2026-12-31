@@ -69,11 +69,6 @@ impl History {
         self.entries[self.at]
     }
 
-    /// Whether the way back from here leads to one that `is_its`.
-    pub fn leads_back_to(&self, is_its: impl Fn(&Page) -> bool) -> bool {
-        self.at.checked_sub(1).and_then(|at| self.entries.get(at)).is_some_and(is_its)
-    }
-
     /// Opens `page` after the current entry; the entries ahead go. Opening the page shown
     /// changes nothing.
     pub fn open(&mut self, page: Page) {

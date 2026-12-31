@@ -6,7 +6,7 @@ Backspin is a game recorder for Windows. It keeps a replay buffer of your game, 
 1. **The game comes first.** Recording must not cost the game frames you can feel (budgets: rule `pipeline`, PL-07).
 2. **No frame lost.** At the chosen quality the recording drops nothing, and every drop is counted and shown.
 3. **Anti-cheat safe.** No injection, no hooks, no game memory, no overlay (rule `anticheat`).
-4. **Your data, your choice.** The app works without an account; only the optional Backspin Cloud needs one (Cloud). No telemetry, no social features, no update check by itself: newer versions of the add-ons come when you click for them. The cloud module connects only while you have it switched on, and then only to the storage you picked. A game integration may call its game publisher's own services (rule `desktop`, Network).
+4. **Your data, your choice.** The app works without an account; only the optional Backspin Cloud needs one (Cloud). No telemetry, no update check, no social features. The cloud module connects only while you have it switched on, and then only to the storage you picked. A game integration may call its game publisher's own services (rule `desktop`, Network).
 5. **Quiet.** It lives in the tray, starts with a game, and asks for nothing while one runs.
 
 ## Recording
@@ -63,7 +63,7 @@ Optional and off by default (the design: `docs/architecture.md`, Cloud).
 - **Per game.** The Recording and Audio pages are the defaults for all games. Under Games each game has its own Recording and Audio tabs: a value follows the default until you set it for that game. You add games there by hand, from the ones the recorder has seen or as a program file. A change for the game that runs right now says what it does: it applies from the next use, applies now (bitrate, quality level, buffer length, cursor), or restarts the replay buffer, and then it waits for your Apply.
 
 ## Out of scope
-- An account for anything but Backspin Cloud, feeds, comments, watermarks, telemetry, a look for updates that starts by itself.
+- An account for anything but Backspin Cloud, feeds, comments, watermarks, telemetry, an update check.
 - An in-game overlay (rule `anticheat`, AC-05).
 - Live streaming to a platform.
 - macOS and Linux.

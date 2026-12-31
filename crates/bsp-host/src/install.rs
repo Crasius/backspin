@@ -8,7 +8,7 @@
 //! - **The last word falls on the core's thread** ([`place`]), one package after the other, by what
 //!   lies on the disk and what the user has switched at that moment: nothing can come between the
 //!   word and the start of the add-on.
-//! - **A file of ours** is a zip with the package and its proof (`bsp_signed`). The
+//! - **A file of ours** is a zip with the package and its proof (`bsp_store::packages::proof`). The
 //!   signature comes first: nothing of a file without one that counts is unpacked, and of one with it
 //!   the files the proof names, none longer than it says.
 //! - **Our ids are for what we signed**, and one of ours is taken only when it is newer than the
@@ -29,12 +29,14 @@ use std::path::Path;
 use backspin_contract::link::Agreed;
 use backspin_contract::package::{Opening, Package, Permission, is_id};
 use bsp_i18n::t;
-use bsp_signed::{Keys, MOST_IN_ALL, MOST_PROOF, PACKED, PROOF_FILE, SIGNATURE_FILE, listed};
 use bsp_store::AppPaths;
 use bsp_store::packages::arriving::Arriving;
-use bsp_store::packages::proof;
+use bsp_store::packages::proof::{self, Keys, MOST_IN_ALL, MOST_PROOF, PROOF_FILE, SIGNATURE_FILE};
 use bsp_store::packages::{self, Choice, Found, Lies, PACKAGE_FILE};
 use zip::ZipArchive;
+
+/// What a file with a package of ours ends in.
+const PACKED: &str = "bspaddon";
 
 /// A package that can be used and has not taken its place yet.
 #[derive(Debug)]
@@ -99,7 +101,7 @@ impl From<String> for Refused {
 /// Gets the package at `from` ready to take its place, or says why it cannot, in words for the user.
 /// It copies files, so it is work for a thread of its own.
 pub(crate) fn bring(from: &Path, paths: &AppPaths) -> Result<Arrived, String> {
-    let keys = proof::keys(paths);
+    let keys = Keys::of(paths);
     let file = from.file_stem().unwrap_or_default().to_string_lossy();
     let on_its_way = Arriving::new(paths).map_err(|error| not_copied(&file, &error))?;
     let is_packed = from.extension().is_some_and(|own| own.eq_ignore_ascii_case(PACKED));
@@ -127,7 +129,7 @@ pub(crate) fn bring(from: &Path, paths: &AppPaths) -> Result<Arrived, String> {
         fs::rename(&unpacked, &new).map_err(failed)?;
     } else {
         // What is built in its place has the same bounds.
-        let files = listed(from).map_err(failed)?;
+        let files = proof::listed(from).map_err(failed)?;
         for own in files.iter().filter(|own| !own.is_link && !is_there) {
             let read = fs::File::open(from.join(&own.path));
             read.and_then(|mut read| put(&new.join(&own.path), &mut read)).map_err(failed)?;
@@ -239,7 +241,7 @@ fn unpack((file, name): (&Path, &str), keys: &Keys, to: &Path) -> Result<(), Str
         }
     };
     let (proof, signature) = (read(PROOF_FILE, MOST_PROOF)?, read(SIGNATURE_FILE, MOST_PROOF)?);
-    let signed = keys.proof(&proof, &signature).map_err(|why| proof::why(why).to_owned())?;
+    let signed = keys.proof(&proof, &signature).map_err(|why| why.text().to_owned())?;
     for (name, own) in &signed.files {
         let bytes = read(name, own.bytes)?;
         put(&to.join(name), &mut &bytes[..]).map_err(failed)?;

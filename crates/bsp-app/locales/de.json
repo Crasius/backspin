@@ -68,9 +68,7 @@
       "needed_by": "Gebraucht von"
     },
     "reason": "{name}, {why}.",
-    "reason_missing": "{name}, {why}. Es ist nicht installiert.",
-    "is_not_there": "Das ist noch nicht auf diesem PC. Vielleicht hat Backspin es: such zuerst nach Updates.",
-    "is_loaded": "Backspin lädt zuerst {other} {version} ({size}) und fragt dann noch einmal."
+    "reason_missing": "{name}, {why}. Es ist nicht installiert."
   },
   "stream": {
     "no_answer": "{name} hat nicht geantwortet.",
@@ -552,12 +550,7 @@
     "in_background": "Arbeitet auch bei geschlossenem Backspin-Fenster weiter.",
     "this_pc": "Verbindet sich nur mit Programmen auf diesem PC.",
     "configured": "Verbindet sich nur mit dem Ort, den du in den Einstellungen des Add-ons einträgst.",
-    "servers": "Verbindet sich nur mit diesen Servern.",
-    "for_game": "Für das Spiel greift Backspin zu auf:",
-    "port": "Port {port} auf diesem PC",
-    "port_of_the_moment": "Einen Port auf diesem PC, den man erst kennt, wenn das Spiel läuft",
-    "reads": "{file}, zum Lesen",
-    "writes": "{file}, für eine eigene Datei"
+    "servers": "Verbindet sich nur mit diesen Servern."
   },
   "uninstall": {
     "title": "{name} deinstallieren?",
@@ -566,31 +559,5 @@
     "done": "{name} ist deinstalliert.",
     "failed": "{name} wurde nicht deinstalliert: {error}",
     "stays_without_setup": "Die Einstellungen bleiben auf diesem PC."
-  },
-  "updates": {
-    "look": "Nach Updates suchen",
-    "looking": "Suche…",
-    "from_file": "Aus einer Datei installieren",
-    "title": "Neue Versionen",
-    "all": "Alle aktualisieren",
-    "none": "Alle Add-ons sind aktuell",
-    "again": "Noch einmal",
-    "update": "Aktualisieren",
-    "install": "Installieren",
-    "named": "{action}: {name}",
-    "done": "Aktualisiert",
-    "loading": "{name} wird geladen",
-    "versions": "{before} → {version}",
-    "stops": "{count, plural, one {{names} passt nicht zu {version} und würde danach ruhen.} other {{count} Add-ons passen nicht zu {version} und würden danach ruhen: {names}.}}",
-    "left_out": "„Alle aktualisieren“ lässt dieses aus.",
-    "lacks": "Es würde ruhen: es braucht {name} {from}, und das gibt es noch nicht.",
-    "is_open": "Seine offene Seite fängt neu an.",
-    "installed": "{name} {version} ist installiert.",
-    "ask": "{name} {version} installieren?",
-    "ask_update": "{name} auf {version} aktualisieren?",
-    "wants_more": "Es will mehr dürfen als Version {before}:",
-    "wants": "Es ist eingeschaltet und will das dürfen:",
-    "back": "Zurück zu {version}",
-    "back_tip": "Die Version, die bei Backspin dabei war"
   }
 }

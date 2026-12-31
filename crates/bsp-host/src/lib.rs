@@ -44,18 +44,11 @@ mod runner;
 #[cfg(test)]
 mod scratch;
 mod seams;
-#[cfg(test)]
-#[path = "../tests/support/mod.rs"]
-mod support;
 mod takeover;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub mod testing;
 mod work;
 mod world;
-
-// What the tests in `tests/` stand on, and those in here too, names this crate from outside.
-#[cfg(test)]
-extern crate self as bsp_host;
 
 use std::convert::Infallible;
 use std::io;
@@ -155,12 +148,9 @@ impl Made {
         // Before anything is read; the app says a change (`library`).
         bsp_i18n::set_language(language);
         let Seams { mut media, storages, behave, rests_after, .. } = seams;
-        #[cfg_attr(
-            not(any(test, feature = "test-support")),
-            expect(unused_mut, reason = "a test has doors")
-        )]
+        #[cfg_attr(not(feature = "test-support"), expect(unused_mut, reason = "a test has doors"))]
         let mut world = World::of(storages.as_ref());
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         {
             world.doors = seams.in_test.doors;
         }
@@ -202,7 +192,7 @@ impl Made {
             lines: Lines::new(world.clone()),
             pictures,
             world,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             native: seams.in_test.native,
             alive,
         });

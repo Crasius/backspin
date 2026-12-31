@@ -41,12 +41,12 @@ use backspin_contract::{CONTRACT, is_known};
 use bsp_i18n::t;
 use bsp_integration::Description;
 use bsp_model::addon::{AddonId, AddonSettings};
-use bsp_signed::Keys;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use self::needs::Stands;
+use self::proof::Keys;
 use crate::AppPaths;
 use crate::json_file::{self, LoadNote};
 
@@ -134,7 +134,7 @@ pub fn title_of(package: &Package) -> &str {
 /// running program.
 pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
     let before = old_switches(paths);
-    let own = in_folder(&paths.user_packages_dir(), Lies::WithUser(&proof::keys(paths)));
+    let own = in_folder(&paths.user_packages_dir(), Lies::WithUser(&Keys::of(paths)));
     let own = own.into_iter().map(|own| (own.package.id.clone(), own));
     let mut own: BTreeMap<String, Found> = own.collect();
     let shipped = in_folder(&programs.join(SHIPPED_FOLDER), Lies::BesidePrograms).into_iter();
@@ -153,7 +153,7 @@ pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
 
 /// The package of the add-on `id` that counts on this PC ([`find`]).
 pub fn one(paths: &AppPaths, programs: &Path, id: &str) -> Option<Found> {
-    let own = read(&paths.user_packages_dir().join(id), Lies::WithUser(&proof::keys(paths)));
+    let own = read(&paths.user_packages_dir().join(id), Lies::WithUser(&Keys::of(paths)));
     counting(shipped(programs, id), own, &old_switches(paths))
 }
 
@@ -202,11 +202,6 @@ fn old_switches(paths: &AppPaths) -> AddonSettings {
     switches
 }
 
-/// Whether `version` of an add-on is newer than `other` of it, also where nobody can read that one.
-pub fn is_newer(version: &Version, other: &str) -> bool {
-    Some(version) > Version::parse(other).ok().as_ref()
-}
-
 /// Uninstalls the package in `folder`: its description's name goes in one step, and from then on
 /// nobody finds the add-on, not even while Windows still holds one of its files. The rest goes with
 /// the host, or with the next [`sweep`]. What the add-on kept is not in there and stays.
@@ -223,7 +218,7 @@ pub fn install_again(folder: &Path) -> io::Result<()> {
 /// Backspin goes.
 pub fn remove_update(paths: &AppPaths, id: &str) {
     let folder = paths.user_packages_dir().join(id);
-    if !read(&folder, Lies::WithUser(&proof::keys(paths))).is_some_and(|own| own.is_ours) {
+    if !read(&folder, Lies::WithUser(&Keys::of(paths))).is_some_and(|own| own.is_ours) {
         return;
     }
     match uninstall(&folder) {
@@ -235,7 +230,7 @@ pub fn remove_update(paths: &AppPaths, id: &str) {
 /// Deletes what is left of uninstalled add-ons ([`sweep_package`]), and the updates Backspin has
 /// caught up with (module doc).
 pub fn sweep(paths: &AppPaths, programs: &Path) {
-    let mut updates = in_folder(&paths.user_packages_dir(), Lies::WithUser(&proof::keys(paths)));
+    let mut updates = in_folder(&paths.user_packages_dir(), Lies::WithUser(&Keys::of(paths)));
     updates.retain(|own| own.is_ours);
     for update in updates {
         let shipped = shipped(programs, &update.package.id);
@@ -370,7 +365,7 @@ pub fn read(folder: &Path, lies: Lies<'_>) -> Option<Found> {
     let not_ours = proof.and_then(|proof| match proof {
         Ok(proof) => (proof.backspin > this_version())
             .then(|| t!("package.needs", version = proof.backspin.to_string())),
-        Err(refusal) => Some(proof::why(refusal).to_owned()),
+        Err(why) => Some(why.text().to_owned()),
     });
     let stamp = description.as_ref().map_or(0, |bytes| stamp(folder, bytes));
     let (package, problem) = match description.and_then(|bytes| understood(folder, &bytes)) {
@@ -389,14 +384,6 @@ pub fn read(folder: &Path, lies: Lies<'_>) -> Option<Found> {
     let folder = folder.to_owned();
     let (came_with, starts_on) = (None, false);
     Some(Found { package, stamp, folder, is_ours, is_shipped, came_with, problem, starts_on })
-}
-
-/// Why a package for this contract and for the Backspins from `backspin` on does not run here, for the
-/// user.
-pub fn why_not_here(contract: u32, backspin: &Version) -> Option<String> {
-    let is_later = *backspin > this_version();
-    let later = is_later.then(|| t!("package.needs_version", version = backspin.to_string()));
-    later.or_else(|| stranger(contract))
 }
 
 /// The version of this Backspin.
@@ -581,8 +568,7 @@ impl Found {
     /// Whether it is newer than `version` of the same add-on. A version nobody can read is newer than
     /// none, and older than every other.
     pub fn is_newer_than(&self, version: &str) -> bool {
-        let own = Version::parse(&self.package.version);
-        own.is_ok_and(|own| is_newer(&own, version))
+        Version::parse(&self.package.version).ok() > Version::parse(version).ok()
     }
 
     /// Whether it keeps clips elsewhere.
@@ -637,8 +623,7 @@ mod tests {
         ];
         for (id, contract, expected) in all {
             put(&user, id, &own(id, contract));
-            let found =
-                read(&user.join(id), Lies::WithUser(&proof::keys(&scratch.paths()))).unwrap();
+            let found = read(&user.join(id), Lies::WithUser(&Keys::of(&scratch.paths()))).unwrap();
             assert_eq!((found.package.id.as_str(), found.problem.as_deref()), (id, Some(expected)));
         }
     }
@@ -651,7 +636,7 @@ mod tests {
         let user = scratch.paths().user_packages_dir();
         let own = |name: &str| format!(r#"{{"id":"a","name":"{name}","contract":{CONTRACT}}}"#);
         let stamp =
-            || read(&user.join("a"), Lies::WithUser(&proof::keys(&scratch.paths()))).unwrap().stamp;
+            || read(&user.join("a"), Lies::WithUser(&Keys::of(&scratch.paths()))).unwrap().stamp;
         put(&user, "a", &own("A"));
         let bare = stamp();
         assert!(bare > 0 && bare == stamp());
@@ -701,8 +686,7 @@ mod tests {
             all.join(",")
         );
         put(&user, "newer", &json);
-        let found =
-            read(&user.join("newer"), Lies::WithUser(&proof::keys(&scratch.paths()))).unwrap();
+        let found = read(&user.join("newer"), Lies::WithUser(&Keys::of(&scratch.paths()))).unwrap();
         assert_eq!(found.problem, None);
         let ids: Vec<_> = found.package.setup.contributions.iter().map(|own| &*own.id).collect();
         assert_eq!(ids, ["page", "player", "later"]);

@@ -1,16 +1,26 @@
 //! Whose a package is, on packages in a temp folder (`super`, rule `testing`): signed by the key of
 //! the tests, changed in every way the module doc names, and beside a shipped one of its id.
 
-use std::fs;
-
 use backspin_contract::CONTRACT;
-use bsp_signed::testing::{FOREIGN, PUBLISHED, by, put, sign, sign_for, signature};
-use bsp_signed::{MOST_FILES, hex, listed};
-use semver::Version;
 
 use super::super::{Found, Lies, PACKAGE_FILE, SHIPPED_FOLDER, find, read, sweep};
+use super::testing::{PUBLISHED, by, put, sign, sign_for, signature};
 use super::*;
 use crate::scratch::Scratch;
+
+/// Another pair everybody can read: test 2 of RFC 8032, section 7.1.
+const FOREIGN: ([u8; 32], Key) = (
+    [
+        0x4c, 0xcd, 0x08, 0x9b, 0x28, 0xff, 0x96, 0xda, 0x9d, 0xb6, 0xc3, 0x46, 0xec, 0x11, 0x4e,
+        0x0f, 0x5b, 0x8a, 0x31, 0x9f, 0x35, 0xab, 0xa6, 0x24, 0xda, 0x8c, 0xf6, 0xed, 0x4f, 0xb8,
+        0xa6, 0xfb,
+    ],
+    [
+        0x3d, 0x40, 0x17, 0xc3, 0xe8, 0x43, 0x89, 0x5a, 0x92, 0xb7, 0x0a, 0xa7, 0x4d, 0x1b, 0x7e,
+        0xbc, 0x9c, 0x98, 0x2c, 0xcf, 0x2e, 0xc4, 0x96, 0x8c, 0xc0, 0xcd, 0x55, 0xf1, 0x2a, 0xf4,
+        0x66, 0x0c,
+    ],
+);
 
 /// A package `id` of `version` in `root`, with a picture; its folder.
 fn package(root: &Path, id: &str, version: &str) -> PathBuf {
@@ -33,17 +43,17 @@ fn stand(found: &Found) -> (bool, Option<&str>) {
 fn a_signed_package_is_ours_and_nobodys_once_anything_in_it_is_another() {
     let scratch = Scratch::new("proof-changed");
     let paths = scratch.paths();
-    let keys = keys(&paths);
+    let keys = Keys::of(&paths);
     let root = paths.user_packages_dir();
     let folder = package(&root, "tags", "1.0.0");
     let now = || read(&folder, Lies::WithUser(&keys)).unwrap();
     assert_eq!(stand(&now()), (false, None), "a stranger's");
     let (code, picture) = (folder.join("addon.wasm"), folder.join("pictures").join("a.png"));
     let list = |signs: &str| {
-        let proof =
-            fs::read_to_string(folder.join(PROOF_FILE)).unwrap().replace("backspin add-on", signs);
+        let proof = fs::read_to_string(folder.join(PROOF_FILE)).unwrap().replace(PACKAGE, signs);
         put(&folder, proof.as_bytes(), &signature(proof.as_bytes()));
     };
+    let (seed, public) = &FOREIGN;
     let (damaged, unknown) = (t!("package.changed"), t!("package.unknown"));
     let changes: [(&str, &str, &dyn Fn()); 9] = [
         ("one byte of a file", damaged, &|| fs::write(&code, "cade").unwrap()),
@@ -60,7 +70,7 @@ fn a_signed_package_is_ours_and_nobodys_once_anything_in_it_is_another() {
         ("no signature", damaged, &|| fs::remove_file(folder.join(SIGNATURE_FILE)).unwrap()),
         ("a key that is not ours", unknown, &|| {
             let proof = fs::read(folder.join(PROOF_FILE)).unwrap();
-            put(&folder, &proof, &by(&FOREIGN, &proof));
+            put(&folder, &proof, &by(seed, public, &proof));
         }),
         ("our signature on something else", t!("package.newer"), &|| list("backspin add-ons")),
     ];
@@ -83,12 +93,75 @@ fn a_proof_holds_for_the_description_that_was_read_and_for_no_other() {
     sign(&folder);
     let read = fs::read(folder.join(PACKAGE_FILE)).unwrap();
     let holds = |description: Option<&[u8]>| {
-        super::of(&folder, &keys(&paths), description).unwrap().map(|_| ())
+        super::of(&folder, &Keys::of(&paths), description).unwrap().map(|_| ())
     };
     assert_eq!(holds(Some(&read)), Ok(()));
     let other = String::from_utf8(read).unwrap().replace("1.0.0", "9.0.0");
     assert_eq!(holds(Some(other.as_bytes())), Err(Refusal::Damaged));
     assert_eq!(holds(None), Err(Refusal::Damaged));
+}
+
+/// A name leads to one file inside the package on Windows too, and only such names are signed.
+#[test]
+fn a_proof_names_files_inside_its_package_each_once_and_no_more_than_fit() {
+    let scratch = Scratch::new("proof-names");
+    let keys = Keys::of(&scratch.paths());
+    let file = |bytes: u64| Signed { bytes, sha256: String::new() };
+    let signed = |files: BTreeMap<String, Signed>| {
+        let proof = Proof { signs: PACKAGE.to_owned(), backspin: Version::new(0, 0, 0), files };
+        let bytes = serde_json::to_vec(&proof).unwrap();
+        keys.proof(&bytes, &signature(&bytes)).map(|_| ())
+    };
+    let named =
+        |names: &[&str]| signed(names.iter().map(|name| ((*name).to_owned(), file(1))).collect());
+    let good = ["addon.json", "game/hud/en/a b.png", "locales/de.json", "a.b.c", "console.png"];
+    assert_eq!(named(&good), Ok(()));
+    let bad = [
+        "",
+        "/a",
+        "a/",
+        "a//b",
+        ".",
+        "..",
+        "../a",
+        "a/../b",
+        "a/./b",
+        "a\\b",
+        "C:a",
+        "a:b",
+        "a.",
+        "a ",
+        "a./b",
+        "a /b",
+        "nul",
+        "NUL.png",
+        "pictures/Aux.png",
+        "com1",
+        "lpt9.txt",
+        "con .png",
+        "a?",
+        "a*",
+        "a<b",
+        "a>b",
+        "a|b",
+        "a\"b",
+        "a\nb",
+        "proof.json",
+        "PROOF.sig",
+    ];
+    for name in bad {
+        assert_eq!(named(&[name]), Err(Refusal::Newer), "{name:?}");
+    }
+    assert_eq!(named(&["addon.wasm", "ADDON.wasm"]), Err(Refusal::Newer));
+
+    let many = |count: usize, bytes: u64| {
+        signed((0..count).map(|own| (own.to_string(), file(bytes))).collect())
+    };
+    assert_eq!(many(MOST_FILES, 1), Ok(()));
+    assert_eq!(many(MOST_FILES + 1, 1), Err(Refusal::Newer));
+    assert_eq!(many(2, MOST_IN_ALL / 2), Ok(()));
+    assert_eq!(many(2, MOST_IN_ALL / 2 + 1), Err(Refusal::Newer));
+    assert_eq!(many(2, u64::MAX), Err(Refusal::Newer));
 }
 
 /// Signing, checking and copying count the same way: what can be signed can be installed.
@@ -102,7 +175,7 @@ fn as_many_files_as_can_be_signed_can_be_checked() {
         fs::write(folder.join("pictures").join(own.to_string()), "").unwrap();
     }
     sign(&folder);
-    let now = || read(&folder, Lies::WithUser(&keys(&paths))).unwrap();
+    let now = || read(&folder, Lies::WithUser(&Keys::of(&paths))).unwrap();
     assert_eq!(stand(&now()), (true, None));
     fs::write(folder.join("one more"), "").unwrap();
     assert!(Proof::of(&folder, Version::new(0, 0, 0)).is_err());
@@ -118,13 +191,13 @@ fn a_signed_package_is_refused_under_another_name_and_by_a_backspin_that_is_too_
     sign(&folder);
     let renamed = root.join("cs2");
     fs::rename(&folder, &renamed).unwrap();
-    let found = read(&renamed, Lies::WithUser(&keys(&paths))).unwrap();
+    let found = read(&renamed, Lies::WithUser(&Keys::of(&paths))).unwrap();
     assert_eq!(found.problem.as_deref(), Some(&*t!("package.folder", name = "tags")));
 
     let folder = package(&root, "tags", "1.0.0");
     sign_for(&folder, "99.1.0");
     let needs = t!("package.needs", version = "99.1.0");
-    let now = || read(&folder, Lies::WithUser(&keys(&paths))).unwrap();
+    let now = || read(&folder, Lies::WithUser(&Keys::of(&paths))).unwrap();
     assert_eq!(stand(&now()), (true, Some(&*needs)));
     // It says things nobody knows here, which is no damage.
     fs::write(folder.join(PACKAGE_FILE), r#"{"id":["tags"]}"#).unwrap();
@@ -139,9 +212,9 @@ fn a_key_that_was_called_back_makes_nothing_ours() {
     let paths = scratch.paths();
     let folder = package(&paths.user_packages_dir(), "tags", "1.0.0");
     sign(&folder);
-    let now = || read(&folder, Lies::WithUser(&keys(&paths))).unwrap();
+    let now = || read(&folder, Lies::WithUser(&Keys::of(&paths))).unwrap();
     assert!(now().is_ours);
-    let gone = CalledBack { keys: vec![hex(&PUBLISHED.1).to_uppercase()] };
+    let gone = CalledBack { keys: vec![hex(&PUBLISHED).to_uppercase()] };
     json_file::save_json(&paths.called_back_file(), &gone).unwrap();
     assert_eq!(stand(&now()), (false, Some(t!("package.called_back"))));
     // Nobody can read what was called back: it may be this one.

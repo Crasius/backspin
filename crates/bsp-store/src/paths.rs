@@ -34,7 +34,6 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use backspin_contract::package::is_device_name;
 use bsp_i18n::{Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::game::GameId;
@@ -291,11 +290,6 @@ impl AppPaths {
         self.local.join("addon-keys.json")
     }
 
-    /// The last list of our add-ons' versions, as it came with its signature (`bsp_signed::List`).
-    pub fn addon_list_file(&self) -> PathBuf {
-        self.local.join("addons.list")
-    }
-
     /// The settings of the add-on `id`, for all games and per game, which the add-on host writes.
     pub fn addon_settings_file(&self, id: &str) -> PathBuf {
         self.config.join("addon-settings").join(format!("{id}.json"))
@@ -380,6 +374,17 @@ pub(crate) fn game_folder_name(game: &GameId) -> String {
         name.insert(0, '_');
     }
     name
+}
+
+/// `CON`, `NUL`, `COM1` and the others Windows reserves in every folder, compared without case.
+pub(crate) fn is_device_name(stem: &str) -> bool {
+    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let lower = stem.to_ascii_lowercase();
+    if RESERVED.contains(&lower.as_str()) {
+        return true;
+    }
+    let numbered = lower.strip_prefix("com").or_else(|| lower.strip_prefix("lpt"));
+    numbered.is_some_and(|n| n.len() == 1 && n.chars().all(|c| matches!(c, '1'..='9')))
 }
 
 #[cfg(test)]

@@ -71,7 +71,7 @@ use super::exports::Exports;
 use super::host::saved::Notes;
 use super::ui_state::UiState;
 use ui_library::logic::words;
-use ui_player::{Env, Place, Player, Sound};
+use ui_player::{Env, OneDecoder, Place, Player, Sound};
 use ui_settings::SettingsPage;
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
@@ -147,10 +147,17 @@ pub struct Stage {
 
 impl Stage {
     /// The app's one editor on `env`, with its own player on `sound` whose film stands below the
-    /// interface, and the levels, the listening level and the speed the app kept.
-    pub fn new(ctx: &egui::Context, env: EditorEnv, sound: Sound, kept: &UiState) -> Self {
+    /// interface and which has `decoder` by turns with the clips in views of add-ons, and the levels, the
+    /// listening level and the speed the app kept.
+    pub fn new(
+        ctx: &egui::Context,
+        env: EditorEnv,
+        (sound, decoder): (Sound, &OneDecoder),
+        kept: &UiState,
+    ) -> Self {
         let clock = Arc::clone(&env.clock);
-        let player = Player::new(Env::new(ctx, Arc::clone(&clock), sound), Place::Below);
+        let env_of_player = Env::new(ctx, Arc::clone(&clock), sound).sharing(decoder);
+        let player = Player::new(env_of_player, Place::Below);
         let mut editor = Editor::new(env, player);
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
@@ -254,6 +261,7 @@ impl Stage {
             self.editor.enter(Mode::Viewer);
         }
         if self.load(library, id) {
+            self.editor.take_over();
             self.remember_focus(ctx);
         }
     }
@@ -281,6 +289,7 @@ impl Stage {
     /// holds opens nothing.
     pub fn step_to(&mut self, ctx: &egui::Context, library: &Library, id: ClipId) {
         if self.load(library, id) {
+            self.editor.take_over();
             self.remember_focus(ctx);
         }
     }

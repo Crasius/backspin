@@ -23,6 +23,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::beside::Followers;
 use super::frames::Frames;
+use super::rest::Rest;
 use super::turn::{Glance, Marks, News, Word};
 use super::{Env, beside, transport, turn};
 use crate::audio::gain;
@@ -31,6 +32,7 @@ use crate::clock::{AudioReading, Timeline};
 use crate::decode::{ClipSource, Command, DecodeThread, Wake};
 use crate::rate::{Rate, Speed};
 use crate::seek::VideoIndex;
+use crate::share::Share;
 use crate::state::{AudioTrack, ClipInfo, FailReason, Listening, PlayerState, Shown};
 use crate::step_ring::Step;
 
@@ -83,8 +85,10 @@ pub(super) struct Core {
     pub(super) stop_at: Option<TimeSpan>,
     /// Counts the clips opened and closed: whoever drove an older one hears that it is over.
     pub(super) clip_number: u64,
-    /// The pictures went with their device (`super::rest`).
-    pub(super) is_resting: bool,
+    /// Whether the decoder and the pictures are there (`super::rest`).
+    pub(super) rest: Rest,
+    /// Whose turn it is with the decoder.
+    pub(super) share: Share,
     /// How often the device was lost since a picture showed.
     pub(super) losses: u32,
     /// When the player tries it with another one by itself.
@@ -100,7 +104,6 @@ pub(super) struct Core {
 impl Core {
     pub(super) fn new(env: Env, gpu: Option<Gpu>) -> Self {
         Self {
-            env,
             gpu,
             decode: None,
             state: PlayerState::Empty,
@@ -122,13 +125,15 @@ impl Core {
             start_at: None,
             stop_at: None,
             clip_number: 0,
-            is_resting: false,
+            rest: Rest::No,
+            share: env.decoder.share(),
             losses: 0,
             tries_at: None,
             is_unseen: false,
             jumps: 0,
             followers: Followers::default(),
             news: News::default(),
+            env,
         }
     }
 
@@ -137,8 +142,8 @@ impl Core {
     pub(super) fn open(&mut self, clip: ClipSource, wake: Wake) {
         self.close();
         let env = &self.env;
-        let spawned =
-            DecodeThread::spawn(clip, env.sound, self.gpu.clone(), Arc::clone(&env.clock), wake);
+        let gpu = (self.gpu.clone(), self.share.clone());
+        let spawned = DecodeThread::spawn(clip, env.sound, gpu, Arc::clone(&env.clock), wake);
         match spawned {
             Ok(decode) => {
                 self.decode = Some(decode);
@@ -173,7 +178,7 @@ impl Core {
         self.starved = false;
         self.start_at = None;
         self.stop_at = None;
-        self.is_resting = false;
+        self.rest = Rest::No;
         (self.losses, self.tries_at) = (0, None);
         self.state = PlayerState::Empty;
         beside::part(self);
@@ -389,12 +394,12 @@ impl Core {
     /// A frame of the interface begins: it hears again of what changes from now on.
     pub(super) fn look(&mut self) {
         let over = self.shown().map(|shown| shown.at);
-        self.news.look(Glance::of(self), turn::head(self), over);
+        self.news.look((Glance::of(self), self.position()), turn::head(self), over);
     }
 
     /// Has the interface hear of these `marks` while playing, or of every picture.
     pub(super) fn watch(&mut self, marks: Option<Marks>) {
-        self.news.marks = marks;
+        self.news.watch(marks);
     }
 
     /// Has a forward play end at `at`, as at the clip's end; none lets it play to that.
@@ -416,9 +421,9 @@ impl Core {
         self.is_unseen
     }
 
-    /// Whether the decoder and the pictures are gone (`super::rest`).
+    /// Whether the decoder is gone (`super::rest`).
     pub(super) fn is_resting(&self) -> bool {
-        self.is_resting
+        self.rest != Rest::No
     }
 
     /// Whether the picture chosen with this `number` for the clip with that one is still to be shown.
@@ -501,7 +506,7 @@ impl Core {
 
     /// Paused: shows sample `target`, from the ring or from the decode thread.
     pub(super) fn show_sample(&mut self, target: usize, exact: bool) {
-        if self.is_resting || self.frames.chosen() == Some(target) {
+        if self.is_resting() || self.frames.chosen() == Some(target) {
             return;
         }
         if let Some(picture) = self.frames.held(target).cloned() {

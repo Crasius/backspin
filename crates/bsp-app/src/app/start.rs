@@ -13,6 +13,7 @@ use ui_base::platform::{self, PlacedWindow};
 use ui_base::runtime::Background;
 use ui_editor::strips::Stores;
 use ui_library::Sources;
+use ui_player::OneDecoder;
 use ui_settings::{Frames, Level, SettingsPage, Setup};
 use ui_theme::theme;
 use ui_theme::toasts::Toasts;
@@ -69,7 +70,8 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
     let background = Background::with_exit_wait(ctx.clone(), parts.exit_wait);
     let labels = settings.settings.auto_clips.verdict_labels;
     let strips = Stores { cold: parts.strips, kept: paths.kept_strips_dir().ok() };
-    let players = ClipPlayers::new(ctx, Arc::clone(&clock), parts.editor_sound, strips.clone());
+    let sound = (parts.editor_sound, &OneDecoder::default());
+    let players = ClipPlayers::new(ctx, Arc::clone(&clock), sound, strips.clone());
     let workers = (background.spawner(), strips.cold, strips.kept);
     let files = Arc::clone(&parts.editor_files);
     let pictures = (Shelf::of(&paths), Rc::clone(&parts.pick_picture));
@@ -107,7 +109,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         splits: split::Splits::new(files),
         recodes: recodes::Recodes::new(Arc::clone(&parts.library)),
         exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
-        stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
+        stage: Stage::new(ctx, editor, sound, &ui_state.value),
         clock,
         background,
         library: ui_state.value.library(sources.clone()),

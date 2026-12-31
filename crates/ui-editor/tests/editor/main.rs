@@ -36,6 +36,7 @@
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
 //! - [`language`]: a switch to German and back rewrites every word the stage keeps.
 //! - [`added`]: what add-ons add: names, details and moments on the strip, lanes, a panel.
+//! - [`added_player`]: the page's player in the views of add-ons beside it, with whose the keys are.
 //! - [`areas`]: add-ons around, beside and instead of the player's parts; on request
 //!   ([`areas_measure`]) what that costs a frame.
 //! - [`organise`]: the add-on for collections and tags itself, for the Viewer's tags and collections.
@@ -50,6 +51,7 @@
 
 #[cfg(test)]
 mod added;
+mod added_player;
 #[cfg(test)]
 mod areas;
 #[cfg(test)]

@@ -302,6 +302,12 @@ impl Editor {
         self.is_covered = is_covered;
     }
 
+    /// The user opened the clip: its pictures are wanted, and whoever else has the decoder gives it
+    /// ([`Player::take_over`]).
+    pub fn take_over(&mut self) {
+        self.player.take_over();
+    }
+
     /// The film stands still, also one that would begin once it is there.
     pub fn pause(&mut self) {
         self.plays_on = false;

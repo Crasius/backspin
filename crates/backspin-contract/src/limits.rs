@@ -83,7 +83,8 @@ impl std::fmt::Display for Refused {
                     f,
                     "in {name}, a number is none (0.0 / 0.0), a size is negative, a range ends \
                      before it starts, a key has no such name, conditions lie more than {} in \
-                     each other, there are more than {} players, or one tells of more than {} times",
+                     each other, there are more than {} players, one tells of more than {} times, or \
+                     a part of one shows another clip",
                     Cond::DEEPEST,
                     Played::PLAYERS,
                     Played::REACHES
@@ -142,7 +143,22 @@ fn menu(all: &[MenuEntry]) -> Result<(), Refused> {
 pub fn view(own: &Node) -> Result<(), Refused> {
     let mut size = Size::default();
     node(own, 1, &mut size)?;
-    fits(size)
+    fits(size)?;
+    shows_what_it_steers(own)
+}
+
+/// Whether each part of a player shows the clip that the view says its player has: the user steers what
+/// they see.
+fn shows_what_it_steers(root: &Node) -> Result<(), Refused> {
+    let mut other = None;
+    root.each(&mut |node| {
+        let Kind::Player { clip, key, .. } = &node.kind else { return };
+        let own = root.look.lives.iter().find(|own| own.key == *key).map(|own| &own.value);
+        if matches!(own, Some(LiveValue::Player(own)) if own.clip != *clip) {
+            other.get_or_insert(node);
+        }
+    });
+    other.map_or(Ok(()), |node| Err(Refused::BROKEN.within(node)))
 }
 
 /// The size of a tree that [`content`] let through.
@@ -547,8 +563,9 @@ fn part(own: &Part, level: usize, (size, work): (&mut Size, &mut usize)) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clip::ClipId;
     use crate::drawing::{Anchor, Color, Dot, Face};
-    use crate::view::{TextStyle, Tone};
+    use crate::view::{PlayerPart, TextStyle, Tone};
 
     /// Which of them it was.
     fn why(own: Result<(), Refused>) -> Result<(), &'static str> {
@@ -563,6 +580,24 @@ mod tests {
         let own = Err(Refused::Broken("Card \"Ahri\"".to_owned()));
         assert_eq!(view(&card(ahri)), own);
         assert_eq!(view(&card(slider(2.0, 0.0).into())), Err(Refused::Broken("Slider".into())));
+    }
+
+    /// Regression: a view showed one clip and its controls played another.
+    #[test]
+    fn a_player_shows_the_clip_it_plays() {
+        let clip = ClipId(7);
+        let part = |clip, key: &str| {
+            Node::from(Kind::Player { clip, key: key.into(), part: PlayerPart::Whole })
+        };
+        let page = |inside: Node| {
+            let value = LiveValue::Player(Box::new(Played { clip, ..Played::default() }));
+            let lives = vec![Live { key: "clip".into(), value, ..Live::default() }];
+            let look = Box::new(Look { lives, ..Look::default() });
+            view(&Node { children: vec![inside], look, ..Node::from(Kind::Column) })
+        };
+        assert_eq!(page(part(clip, "clip")), Ok(()));
+        assert_eq!(page(part(ClipId(8), "")), Ok(()), "a picture that nobody steers");
+        assert_eq!(page(part(ClipId(8), "clip")), Err(Refused::Broken("Player".into())));
     }
 
     fn deep(levels: usize) -> Node {

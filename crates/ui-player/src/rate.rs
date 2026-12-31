@@ -12,6 +12,7 @@
 //!   its pitch by the mixer's time-stretch (`audio::stretch`); slower than half speed a
 //!   time-stretch smears words into an echo, so it is silent, and the transport says so.
 
+use backspin_contract::view::{SPEEDS, speed_near};
 use bsp_i18n::t;
 
 /// How fast and in which direction the clip plays.
@@ -87,9 +88,17 @@ impl Default for Speed {
 
 impl Speed {
     pub const NORMAL: Self = Self(100);
-    /// The speeds the transport offers, slowest first (the web's video players' steps up to 2 times).
-    pub const ALL: [Self; 7] =
-        [Self(25), Self(50), Self(75), Self(100), Self(125), Self(150), Self(200)];
+    /// The speeds the transport offers, slowest first (the web's video players' steps up to 2 times): those a
+    /// clip also has in a view of an add-on.
+    pub const ALL: [Self; SPEEDS.len()] = {
+        let mut all = [Self::NORMAL; SPEEDS.len()];
+        let mut at = 0;
+        while at < all.len() {
+            all[at] = Self(SPEEDS[at]);
+            at += 1;
+        }
+        all
+    };
     /// The slowest speed that still sounds (module doc, Sound).
     const SLOWEST_SOUND: Self = Self(50);
 
@@ -106,13 +115,7 @@ impl Speed {
 
     /// The listed speed nearest to so many `times` the recorded one.
     pub fn of(times: f32) -> Self {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "clamped before"
-        )]
-        let percent = (times * 100.0).round().clamp(0.0, 1000.0) as u16;
-        Self::nearest(percent)
+        Self(speed_near(times))
     }
 
     /// How many times as fast as it was recorded.

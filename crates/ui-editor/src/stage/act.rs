@@ -46,6 +46,7 @@ use bsp_model::time::TimeSpan;
 use egui::{Context, Event, Id, Rangef};
 use ui_player::{Listening, Player, PlayerState, Speed};
 use ui_theme::toasts::take_retry;
+use ui_widgets::keeps;
 
 use super::receive::SAVE_RETRY;
 use super::session::{Course, Cut, Delete, Drag, Grab, Session};
@@ -63,6 +64,8 @@ pub(super) enum Intent {
     /// A key's command or a click on the picture (Space's): full screen answers it with its pill
     /// or the play flash, and it stops the end card's countdown.
     Key(Command),
+    /// A view of an add-on has the clip play or stand ([`super::steered`]).
+    Play(bool),
     /// The end card's Play next and its countdown: the next clip opens playing.
     PlayNext,
     /// A click on the strip, the frame there; or on a moment, the frame of its landing.
@@ -238,8 +241,12 @@ pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
     };
     let is_viewer = editor.mode == Mode::Viewer;
     let intents = &mut editor.intents;
+    let kept = keeps::kept(ctx);
     ctx.input_mut(|input| {
         input.events.retain(|event| {
+            if kept.takes(event) {
+                return true;
+            }
             let typed = match event {
                 Event::Text(text) => keys::typed(text, focus),
                 // Ctrl+C reaches egui as a copy: in the Viewer it copies the clip's file
@@ -284,6 +291,11 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
                 run(editor, command);
                 if editor.fullscreen.is_on {
                     full::answer(editor, command, before, now);
+                }
+            }
+            Intent::Play(is_on) => {
+                if is_on != (editor.player.state() == PlayerState::Playing) {
+                    run(editor, Command::TogglePlay);
                 }
             }
             Intent::PlayNext => full::play_next(editor),

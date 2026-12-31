@@ -1,12 +1,12 @@
 //! A clip's player in a view: what the view says of it ([`Played`]), what of it stands where
 //! ([`PlayerPart`]), what a hand does to it ([`Steer`]) and how it goes ([`Playing`]).
 //!
-//! **It never starts by itself.** Nothing here says so to the app: only [`Steer`] plays it, and that
-//! comes of a hand. What a view says moves and bounds it.
+//! **It never starts by itself.** Only [`Steer`] plays it, and that comes of a press of the user's
+//! ([`super::Gesture::is_press`]). What a view says moves and bounds it.
 //!
 //! **Whose time it is.** Whoever has a real player says in every frame where that is
-//! ([`Playing::stands`]), and [`Playing::orders`] is what it has to do. Without one, in an add-on's
-//! tests and in a picture of a view, the time that goes by plays it.
+//! ([`Playing::stands`]), and what [`Playing::steer`] gives back is theirs to do. Without one, in an
+//! add-on's tests and in a picture of a view, the time that goes by plays it.
 
 use serde::{Deserialize, Serialize};
 
@@ -60,8 +60,18 @@ impl Played {
     }
 }
 
+/// The speeds a clip plays at, in percent of the one it was recorded at, the slowest first.
+pub const SPEEDS: [u16; 7] = [25, 50, 75, 100, 125, 150, 200];
+
+/// That of the [`SPEEDS`] nearest to so many `times` the recorded one.
+pub fn speed_near(times: f32) -> u16 {
+    let away = |own: &u16| (f32::from(*own) / 100.0 - times).abs();
+    SPEEDS.into_iter().min_by(|a, b| away(a).total_cmp(&away(b))).unwrap_or(100)
+}
+
 /// What of a player a node shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum PlayerPart {
     /// The picture with the controls below it.
     #[default]
@@ -85,7 +95,7 @@ pub enum Steer {
     Drag(f64),
     /// So many pictures on, or back.
     Step(i32),
-    /// So many times as fast as it was recorded.
+    /// So many times as fast as it was recorded: at the nearest of the [`SPEEDS`].
     Speed(f32),
     /// The view says another start.
     Bring(f64),
@@ -100,6 +110,9 @@ pub struct PlayerNow {
     pub is_at_rest: bool,
     /// How often the user took it somewhere: such a way does not come to what lies on it.
     pub jumps: u32,
+    /// The same for how often what the view says brought it somewhere, which is no news to the
+    /// add-on.
+    pub brought: u32,
     /// So many times as fast as it was recorded.
     pub speed: f32,
 }
@@ -107,7 +120,7 @@ pub struct PlayerNow {
 impl Default for PlayerNow {
     /// It stands at the start.
     fn default() -> Self {
-        Self { at: 0.0, is_playing: false, is_at_rest: true, jumps: 0, speed: 1.0 }
+        Self { at: 0.0, is_playing: false, is_at_rest: true, jumps: 0, brought: 0, speed: 1.0 }
     }
 }
 
@@ -121,7 +134,6 @@ pub(super) struct Playing {
     /// The last place at rest the add-on knows of. `None` while the next one is its own doing.
     rests_at: Option<f64>,
     tells: Vec<Value>,
-    orders: Vec<Steer>,
 }
 
 /// A step in a player nobody shows: how long a picture is there.
@@ -136,7 +148,6 @@ impl Playing {
             is_real: false,
             rests_at: None,
             tells: Vec::new(),
-            orders: Vec::new(),
         }
     }
 
@@ -166,15 +177,15 @@ impl Playing {
         PlayerNow { at: self.at(own, now), ..self.now }
     }
 
-    /// The view says `new` of it where it said `before`.
-    pub(super) fn follow(&mut self, before: &Played, new: &Played, now: f64) {
+    /// The view says `new` of it where it said `before`. What comes back is as with [`Self::steer`].
+    pub(super) fn follow(&mut self, before: &Played, new: &Played, now: f64) -> Option<Steer> {
         self.pass(before, now);
-        if before.at != new.at {
-            self.steer(new, Steer::Bring(new.at.secs()), now);
-        }
+        let is_brought = before.at != new.at;
+        let order = is_brought.then(|| self.steer(new, Steer::Bring(new.at.secs()), now));
         if self.is_moving() && new.is_beyond(self.now.at) {
             self.now.at = new.part().map_or(self.now.at, |(from, _)| from);
         }
+        order.flatten()
     }
 
     /// Somebody shows it, and this is where it is.
@@ -182,7 +193,7 @@ impl Playing {
         let before = std::mem::replace(&mut self.now, now);
         self.is_real = true;
         let is_taken = before.jumps != now.jumps;
-        if before.is_playing && !is_taken {
+        if before.is_playing && !is_taken && before.brought == now.brought {
             match own.part() {
                 Some((from, to)) if now.at < before.at => {
                     self.comes_to(own, |at| at > before.at && at <= to);
@@ -197,12 +208,13 @@ impl Playing {
         self.rest(own);
     }
 
-    pub(super) fn steer(&mut self, own: &Played, to: Steer, now: f64) {
+    /// It does `to`, or that comes back for whoever shows it to do.
+    pub(super) fn steer(&mut self, own: &Played, to: Steer, now: f64) -> Option<Steer> {
         if matches!(to, Steer::Bring(_)) {
             self.rests_at = None;
         }
         if self.is_real {
-            return self.orders.push(to);
+            return Some(to);
         }
         self.pass(own, now);
         if !matches!(to, Steer::Bring(_) | Steer::Speed(_)) {
@@ -224,9 +236,10 @@ impl Playing {
                 let at = self.now.at + f64::from(pictures) * PICTURE;
                 self.go(at.clamp(0.0, own.length.secs()), now);
             }
-            Steer::Speed(speed) => self.now.speed = speed,
+            Steer::Speed(speed) => self.now.speed = f32::from(speed_near(speed)) / 100.0,
             Steer::Bring(at) => self.go(at.clamp(0.0, own.length.secs()), now),
         }
+        None
     }
 
     const fn go(&mut self, at: f64, now: f64) {
@@ -306,11 +319,6 @@ impl Playing {
         self.rest(own);
         std::mem::take(&mut self.tells)
     }
-
-    /// What whoever shows it has to do.
-    pub(super) fn orders(&mut self) -> Vec<Steer> {
-        std::mem::take(&mut self.orders)
-    }
 }
 
 #[cfg(test)]
@@ -380,8 +388,7 @@ mod tests {
             PlayerNow { at, is_playing, is_at_rest, jumps, ..PlayerNow::default() }
         };
         player.stands(&own, at(0.0, false, 0));
-        player.steer(&own, Steer::Play(true), 0.0);
-        assert_eq!(player.orders(), [Steer::Play(true)]);
+        assert_eq!(player.steer(&own, Steer::Play(true), 0.0), Some(Steer::Play(true)));
         assert!(!player.is_playing(), "it plays when that player does");
         player.stands(&own, at(4.0, true, 0));
         player.stands(&own, at(12.5, true, 0));
@@ -397,11 +404,40 @@ mod tests {
         assert_eq!(player.tells(&own, 9.0), [Value::Number(12.6)]);
         // It lands on the picture that is there, not on the time the add-on says.
         let new = Played { at: secs(8), ..own.clone() };
-        player.follow(&own, &new, 9.0);
-        assert_eq!(player.orders(), [Steer::Bring(8.0)]);
+        assert_eq!(player.follow(&own, &new, 9.0), Some(Steer::Bring(8.0)));
         player.stands(&new, at(7.99, false, 1));
         assert_eq!(player.tells(&new, 9.0), []);
         player.stands(&new, at(9.0, false, 2));
         assert_eq!(player.tells(&new, 9.0), [Value::Number(9.0)]);
+    }
+
+    /// Regression: a view that brought a playing clip past a moment heard that playing came to it.
+    #[test]
+    fn where_the_add_on_brings_a_playing_clip_it_passes_nothing() {
+        let own = clip();
+        let mut player = Playing::new(&own);
+        let at = |at, brought| {
+            let (is_playing, is_at_rest) = (true, false);
+            PlayerNow { at, is_playing, is_at_rest, brought, ..PlayerNow::default() }
+        };
+        player.stands(&own, at(2.0, 0));
+        player.stands(&own, at(10.0, 1));
+        assert_eq!(player.tells(&own, 9.0), [], "over what lies at 5");
+        player.stands(&own, at(12.5, 1));
+        assert_eq!(player.tells(&own, 9.0), [Value::Index(0)], "it plays on from there");
+        let part = Played { repeats: Some([secs(4), secs(13)]), ..own };
+        player.stands(&part, at(5.5, 2));
+        assert_eq!(player.tells(&part, 9.0), [], "nor is that the end of the part");
+    }
+
+    /// Regression: without a real player a clip ran three times as fast, which no player does.
+    #[test]
+    fn it_plays_at_the_nearest_speed_there_is() {
+        let own = clip();
+        let mut player = Playing::new(&own);
+        player.steer(&own, Steer::Speed(3.0), 0.0);
+        player.steer(&own, Steer::Play(true), 0.0);
+        assert_eq!(player.at(&own, 1.0).to_bits(), 2.0_f64.to_bits());
+        assert_eq!([0.0, 0.3, 0.9, 1.0, 9.0].map(speed_near), [25, 25, 100, 100, 200]);
     }
 }

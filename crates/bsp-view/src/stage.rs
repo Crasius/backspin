@@ -197,6 +197,10 @@ pub trait Stage<'d>: Sized {
     /// nobody else gets it.
     fn key(&mut self, on: &Self::Floor, key: &str, takes: &dyn Fn(Keys) -> bool) -> Option<Keys>;
 
+    /// `key` belongs to what has the keyboard, where `takes` says yes to what is held: whoever is asked for
+    /// it before the view is drawn again leaves it to the view.
+    fn keeps(&mut self, _: &Self::Floor, _key: &str, _takes: &dyn Fn(Keys) -> bool) {}
+
     /// Where what has the keyboard stands, if it is on this floor, and whether the user moves with
     /// it: when the app draws its ring.
     fn focus(&self, on: &Self::Floor) -> Option<(Rect, bool)>;
@@ -272,6 +276,10 @@ pub trait Stage<'d>: Sized {
 
     /// Has that player do something.
     fn steers(&mut self, _key: &str, _own: &Played, _to: Steer) {}
+
+    /// The view as it was drawn changes when that player's time passes one of `at`, in seconds, and else not
+    /// for as long as it plays.
+    fn watches(&mut self, _key: &str, _own: &Played, _at: Vec<f64>) {}
 
     /// How many clips the wall shows, in the app's words.
     fn shown_count(&self) -> String;

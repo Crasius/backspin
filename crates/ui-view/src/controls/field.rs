@@ -14,6 +14,7 @@ use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::{pointer, text};
 use ui_widgets::controls::field;
 use ui_widgets::controls::options::{self, Look, ROW, Step};
+use ui_widgets::keeps;
 
 use crate::painter::Drawer;
 use crate::stage::eid;
@@ -211,7 +212,7 @@ fn offer(
         },
     );
     walk(ui, field, &ids);
-    let escaped = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    let escaped = keeps::take(ctx, Key::Escape);
     if escaped || pointer::closes_popup(ctx, frame, Some(field.rect)) {
         ui.data_mut(|data| data.insert_temp(away_id, typed.to_owned()));
         field.request_focus();

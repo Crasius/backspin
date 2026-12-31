@@ -24,7 +24,7 @@ use ui_theme::text;
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_widgets::controls::menu;
-use ui_widgets::{elide, focus, glyph};
+use ui_widgets::{elide, focus, glyph, keeps};
 
 pub(crate) use self::keys::keys;
 use self::naming::Naming;
@@ -333,7 +333,7 @@ fn lock_arrows(ui: &Ui, response: &Response) {
             horizontal_arrows: true,
             ..EventFilter::default()
         };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+        keeps::focused(ui, response.id, filter);
     }
 }
 

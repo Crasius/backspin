@@ -53,9 +53,15 @@ impl Eyes {
     }
 
     pub(super) fn does(&mut self, effects: &[Effect]) -> Vec<Heard> {
+        self.does_by(effects, true)
+    }
+
+    /// The same for a hand that presses something, or does not.
+    pub(super) fn does_by(&mut self, effects: &[Effect], is_press: bool) -> Vec<Heard> {
         let now = self.now;
+        let does = if is_press { Lives::does } else { Lives::does_in_passing };
         let mut heard: Vec<_> =
-            effects.iter().filter_map(|own| self.lives.does(own, now)).collect();
+            effects.iter().filter_map(|own| does(&mut self.lives, own, now)).collect();
         // What a player has to say of it.
         heard.extend(self.lives.tick(now).heard);
         heard
@@ -567,7 +573,7 @@ impl<T: Addon> Shown<'_, T> {
         };
         let eyes = self.eyes();
         let said = eyes.lives.says(&does, eyes.now);
-        let heard = eyes.does(&does);
+        let heard = eyes.does_by(&does, what.is_press());
         self.hears(heard);
         let value = if what == Gesture::Hover { Value::Bool(true) } else { Value::Hand(at) };
         let value = said.unwrap_or(value);

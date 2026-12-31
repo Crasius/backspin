@@ -8,13 +8,13 @@
 //! painter's hand, so what was picked waits there until the view is drawn ([`picked`]).
 
 use backspin_contract::link::Cause;
-use backspin_contract::view::{Effect, Kind, MenuEntry, Node, On, Value};
+use backspin_contract::view::{Effect, Kind, MenuEntry, Node, Value};
 use bsp_view::Stage as _;
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Rect, Response, Ui};
 use ui_widgets::controls::menu;
 
 use crate::menu::{Choice, Line, Rests, held, lines_by, show as shown};
-use crate::painter::{Drawer, Hand};
+use crate::painter::{Drawer, Hand, clicks};
 
 /// What a pick of an entry does.
 #[derive(Clone, Debug)]
@@ -29,6 +29,8 @@ enum Then {
     Nothing,
     /// The entry as the menu said it when it opened; what opens in answer stands under this.
     Runs(Choice, Option<(Rect, egui::Id)>),
+    /// One that only does something here, as the menu said it when it opened.
+    Stands(Choice),
     /// An entry of what the view shows now.
     Acts(u32),
 }
@@ -36,9 +38,16 @@ enum Then {
 /// What the user picked in the menus of the view happens, once the view is drawn.
 pub(crate) fn picked(d: &mut Drawer<'_, '_>) {
     for Picked { does, then } in std::mem::take(&mut d.stage.picked) {
+        // The menu may be older than the view: then nothing of the pick happens, and the user is told.
+        if let Then::Runs(choice, _) | Then::Stands(choice) = &then
+            && !d.stage.painter.places.still_has(choice)
+        {
+            d.stage.painter.places.says_gone(&choice.whose.addon);
+            continue;
+        }
         let value = d.does(&does).unwrap_or(Value::None);
         match then {
-            Then::Nothing => {}
+            Then::Nothing | Then::Stands(_) => {}
             Then::Runs(choice, under) => {
                 let places = d.stage.painter.places;
                 places.choose_with(&choice, value);
@@ -75,8 +84,12 @@ fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Picked>> {
         let whose = added.whose((*about).clone());
         Choice { whose, entry: answer.map(|answer| (answer, action)) }
     };
-    let runs = |action| Then::Runs(choice(action), None);
-    let mut all = lines_by(entries, &|own| pick(own, runs));
+    let runs = |entry: &MenuEntry| match entry.action {
+        Some(action) => Then::Runs(choice(action), None),
+        // Nobody hears this number: it only stands with the answer it came in.
+        None => Then::Stands(choice(0)),
+    };
+    let mut all = lines_by(entries, &|own| pick(own, runs(own)));
     if answer.is_none() {
         for line in all.iter_mut().filter(|line| !line.is_separator()) {
             line.rests = Rests::Silent;
@@ -85,11 +98,15 @@ fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Picked>> {
     all
 }
 
-/// What a pick of `entry` does, where it does anything; `then` is what its action comes to.
-fn pick(entry: &MenuEntry, then: impl FnOnce(u32) -> Then) -> Option<Picked> {
+/// What a pick of `entry` does, where it does anything; `then` is what comes after what happens here.
+fn pick(entry: &MenuEntry, then: Then) -> Option<Picked> {
     let is_something = entry.action.is_some() || !entry.does.is_empty();
-    let then = entry.action.map_or(Then::Nothing, then);
     is_something.then(|| Picked { does: entry.does.clone(), then })
+}
+
+/// What an entry of the view as it stands now comes to.
+fn acts(entry: &MenuEntry) -> Then {
+    entry.action.map_or(Then::Nothing, Then::Acts)
 }
 
 /// Runs the entry whose key is pressed, while `is_listening`.
@@ -101,7 +118,7 @@ pub(crate) fn keys(hand: &mut Hand<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_l
         keys(hand, ui, &entry.entries, true);
         let is_free = !entry.key.is_empty() && entry.disabled_because.is_none();
         if is_free
-            && let Some(own) = pick(entry, Then::Acts)
+            && let Some(own) = pick(entry, acts(entry))
             && let Some(key) = shortcut(&entry.key)
             && is_pressed(ui.ctx(), key)
         {
@@ -116,14 +133,14 @@ pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
         && !key.is_empty()
         && is_typed(ui.ctx(), key)
     {
-        d.act(node, On::Click, Value::None);
+        clicks(d, ui, node);
     }
     if d.is_on_wall(node) {
         for entry in &node.look.menu {
             let is_held = |key: &KeyboardShortcut| key.modifiers.command;
             let key = shortcut(&entry.key).filter(is_held);
             if entry.disabled_because.is_none()
-                && let Some(own) = pick(entry, Then::Acts)
+                && let Some(own) = pick(entry, acts(entry))
                 && key.is_some_and(|key| is_pressed(ui.ctx(), key))
             {
                 d.stage.picked.push(own);

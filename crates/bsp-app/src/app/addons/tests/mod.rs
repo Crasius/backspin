@@ -21,7 +21,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use bsp_store::packages::{Choices, PACKAGE_FILE};
 use serde_json::Value;
-use ui_player::{ClipSource, Env, Nowhere, Player, PlayerState, Sound};
+use ui_player::{ClipSource, Env, Nowhere, OneDecoder, Player, PlayerState, Sound};
 use ui_theme::test_support::wait::{Wake, Wakes};
 
 use super::fake::{self, FakeDial, Serve, Shelf};
@@ -185,7 +185,8 @@ fn a_job_ends_with_its_outcome_or_with_its_storage() {
 
 /// A player without sound and without a window, and what its decode thread made of `clip`.
 fn play(clip: ClipSource) -> (Player, PlayerState) {
-    let env = Env { clock: standing_clock(), sound: Sound::Off, wake: wake(), redraw: wake() };
+    let (clock, decoder) = (standing_clock(), OneDecoder::default());
+    let env = Env { clock, sound: Sound::Off, wake: wake(), redraw: wake(), decoder };
     let mut player = Player::with_surface(env, Box::new(Nowhere));
     player.open_source(clip);
     until("the clip to open", || {

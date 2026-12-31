@@ -32,6 +32,7 @@ use egui::{
 use ui_theme::theme::motion;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
+use ui_widgets::keeps;
 use ui_widgets::layout::{page, panel, row, stage as frame};
 
 use crate::areas::region;
@@ -472,6 +473,12 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         hands::key(ui, key, takes)
     }
 
+    fn keeps(&mut self, ui: &Ui, key: &str, takes: &dyn Fn(Keys) -> bool) {
+        if let Some(key) = egui::Key::from_name(key) {
+            keeps::keep(ui.ctx(), key, |held| takes(hands::held(held)));
+        }
+    }
+
     fn focus(&self, ui: &Ui) -> Option<(Rect, bool)> {
         hands::focused(ui).map(|(own, is_seen)| (area(own), is_seen))
     }
@@ -604,9 +611,16 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
     }
 
     fn steers(&mut self, key: &str, own: &Played, to: Steer) {
-        let (whose, is_resting) = (self.whose(key, own), self.is_resting());
-        if let Some(players) = self.painter.players.as_mut().filter(|_| !is_resting) {
+        let whose = self.whose(key, own);
+        if let Some(players) = self.painter.players.as_mut().filter(|_| whose.is_live) {
             players.steer(whose, to);
+        }
+    }
+
+    fn watches(&mut self, key: &str, own: &Played, at: Vec<f64>) {
+        let whose = self.whose(key, own);
+        if let Some(players) = &mut self.painter.players {
+            players.watches(whose, at);
         }
     }
 

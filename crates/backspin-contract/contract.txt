@@ -1,4 +1,4 @@
-Contract 6. Written by tests/schema.rs; `?` may be left out.
+Contract 7. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand

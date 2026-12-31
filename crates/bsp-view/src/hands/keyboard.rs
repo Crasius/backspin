@@ -73,6 +73,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                     let own = answering(&look.hands, same, keys).and_then(|at| look.hands.get(at));
                     own.is_some_and(|own| std::ptr::eq(own, hand))
                 };
+                self.stage.keeps(on, key, &takes);
                 let Some(keys) = self.stage.key(on, key, &takes) else { continue };
                 has_typed = true;
                 let said = self.does(&hand.does);

@@ -82,10 +82,8 @@ pub(super) struct Adds {
     pub panel: Option<Name>,
     /// The parts of the clip's details.
     pub details: super::viewer::Parts,
-    /// A view goes with the time of the page's player ([`super::steered`]).
-    pub is_followed: bool,
-    /// Where the user holds that player's playhead in a view.
-    pub held_at: Option<TimeSpan>,
+    /// The times of the page's clip at which a view on the page changes ([`super::steered`]).
+    pub changes: Vec<TimeSpan>,
 }
 
 /// Where add-ons add something beside or under an open clip.

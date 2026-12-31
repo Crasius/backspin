@@ -7,7 +7,10 @@
 //!
 //! - **What a view says at its making** (a start, a part, the tracks) is not for this player: the clip, its
 //!   kept part and its sound are the user's here.
-//! - **Its picture** stands on the page already. A view that shows it once more has the clip's still.
+//! - **Its picture** stands on the page already, and so does why it does not play. A view that shows it once
+//!   more has the clip's still.
+//! - **When the page is drawn** for them while the clip plays: where something they show of its time changes
+//!   ([`super::marks`]). The playhead on a row of pictures goes on without the page.
 //! - **The players of other clips** are those of whoever draws the page.
 
 use backspin_contract::clip;
@@ -18,6 +21,7 @@ use ui_player::{Listening, PlayerState, Speed};
 use ui_view::{Film, Level, Players, Strip, Whose};
 
 use super::act::Intent;
+use super::marks::Playhead;
 use super::{Editor, Tick};
 use crate::logic::keys::Command;
 use crate::strips::StripKey;
@@ -28,10 +32,11 @@ pub(super) struct Steered<'a> {
     now: PlayerNow,
     level: Level,
     strip: Strip,
+    playhead: Option<Playhead>,
     orders: Vec<Steer>,
     heard: Option<Level>,
-    /// A view goes with its time.
-    is_followed: bool,
+    /// The times at which a view changes.
+    changes: Vec<TimeSpan>,
     others: Option<&'a mut dyn Players>,
 }
 
@@ -44,20 +49,22 @@ impl<'a> Steered<'a> {
         let strip = strip.map(|own| Strip { cells: own.cells.clone(), aspect: own.aspect });
         let player = &editor.player;
         let now = PlayerNow {
-            at: player.position().as_secs_f64(),
+            at: player.position_seen().as_secs_f64(),
             is_playing: player.state() == PlayerState::Playing,
             is_at_rest: player.is_at_rest(),
             jumps: player.jumps(),
             speed: player.speed().times(),
+            ..PlayerNow::default()
         };
         Self {
             clip: session.map(|session| clip::ClipId(session.entry.id.as_u128())),
             now,
             level: Level { volume, is_muted: muted },
             strip: strip.unwrap_or_default(),
+            playhead: session.map(|session| Playhead::of(player, session)),
             orders: Vec::new(),
             heard: None,
-            is_followed: false,
+            changes: Vec::new(),
             others,
         }
     }
@@ -66,35 +73,21 @@ impl<'a> Steered<'a> {
         self.clip == Some(clip)
     }
 
-    /// The page is drawn: what the views had its player do becomes its intents.
+    /// The page is drawn: what the views had its player do becomes its intents, in the same order.
     pub(super) fn done(self, editor: &mut Editor) {
-        let mut held_at = None;
         for order in self.orders {
             let intent = match order {
                 Steer::PlayOrPause => Intent::Command(Command::TogglePlay),
-                Steer::Play(is_on) => {
-                    if is_on == (editor.player.state() == PlayerState::Playing) {
-                        continue;
-                    }
-                    Intent::Command(Command::TogglePlay)
-                }
+                Steer::Play(is_on) => Intent::Play(is_on),
                 Steer::GoTo(at) => Intent::Seek(TimeSpan::from_secs_f64(at)),
-                Steer::Drag(at) => {
-                    held_at = Some(TimeSpan::from_secs_f64(at));
-                    continue;
-                }
+                Steer::Drag(at) => Intent::Scrub(TimeSpan::from_secs_f64(at)),
                 Steer::Step(pictures) => Intent::Command(Command::Step(pictures.into())),
                 Steer::Speed(speed) => Intent::Speed(Speed::of(speed)),
                 Steer::Bring(_) => continue,
             };
             editor.intents.push(intent);
         }
-        // A hand that rests lets the exact picture come.
-        if let Some(at) = held_at.filter(|_| held_at != editor.adds.held_at) {
-            editor.intents.push(Intent::Scrub(at));
-        }
-        editor.adds.held_at = held_at;
-        editor.adds.is_followed = self.is_followed;
+        editor.adds.changes = self.changes;
         if let Some(Level { volume, is_muted }) = self.heard {
             editor.intents.push(Intent::Listen(Listening { volume, muted: is_muted }));
         }
@@ -104,7 +97,6 @@ impl<'a> Steered<'a> {
 impl Players for Steered<'_> {
     fn now(&mut self, whose: Whose<'_>) -> PlayerNow {
         if self.is_own(whose.own.clip) {
-            self.is_followed = true;
             return self.now;
         }
         let at = whose.own.at.secs();
@@ -133,8 +125,29 @@ impl Players for Steered<'_> {
         self.orders.push(to);
     }
 
+    fn watches(&mut self, whose: Whose<'_>, at: Vec<f64>) {
+        if self.is_own(whose.own.clip) {
+            self.changes.extend(at.into_iter().map(TimeSpan::from_secs_f64));
+        } else if let Some(players) = &mut self.others {
+            players.watches(whose, at);
+        }
+    }
+
+    fn fault(&self, whose: Whose<'_>) -> Option<String> {
+        let others = self.others.as_ref().filter(|_| !self.is_own(whose.own.clip))?;
+        others.fault(whose)
+    }
+
+    fn playhead(&mut self, whose: Whose<'_>, pixels: f32) -> Option<ui_view::Playhead> {
+        if self.is_own(whose.own.clip) {
+            return self.playhead.clone().map(Playhead::along);
+        }
+        self.others.as_mut()?.playhead(whose, pixels)
+    }
+
     fn film(&mut self, ui: &mut Ui, whose: Whose<'_>, rect: Rect, corners: CornerRadius) -> Film {
-        let others = self.others.as_mut().filter(|_| self.clip != Some(whose.own.clip));
+        let is_own = self.is_own(whose.own.clip);
+        let others = self.others.as_mut().filter(|_| !is_own);
         others.map_or(Film::Still(None), |players| players.film(ui, whose, rect, corners))
     }
 

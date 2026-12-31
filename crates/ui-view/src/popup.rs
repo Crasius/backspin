@@ -4,12 +4,11 @@
 
 use backspin_contract::link::About;
 use backspin_contract::place::Content;
-use egui::{
-    Area, Context, Id, Key, Modifiers, Order, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2,
-};
+use egui::{Area, Context, Id, Key, Order, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use ui_theme::pointer;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, motion, style};
+use ui_widgets::keeps;
 
 use crate::painter::Painter;
 use crate::places::{Added, Picked};
@@ -75,8 +74,7 @@ impl Frame<'_> {
                 draw(ui);
             });
         });
-        ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
-            || pointer::closes_popup(ctx, frame, Some(self.anchor))
+        keeps::take(ctx, Key::Escape) || pointer::closes_popup(ctx, frame, Some(self.anchor))
     }
 }
 

@@ -649,16 +649,6 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         true
     }
 
-    /// Does what a click on a node does; whether the add-on hears of it, so that something may open
-    /// under it ([`Stage::opens_under`]). For the painter's own controls: a hand of the node's own
-    /// ([`backspin_contract::view::Hand`]) answers in place of its action.
-    pub fn clicked(&mut self, on: &S::Floor, node: &Node) -> bool {
-        self.keeps_and_shows(on, node);
-        let keys = self.stage.keys(on);
-        let its_own = self.alive.find(node).and_then(|at| self.click_of_its_own(at, keys));
-        its_own.unwrap_or_else(|| self.act(node, On::Click, Value::None))
-    }
-
     /// What a click on a node does in the app, whoever hears of it.
     pub(crate) fn keeps_and_shows(&mut self, on: &S::Floor, node: &Node) {
         if !node.look.keeps.is_empty() {

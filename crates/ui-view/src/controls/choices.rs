@@ -3,12 +3,13 @@
 
 use backspin_contract::view::Choice;
 use bsp_i18n::t;
-use egui::{Area, Id, Key, Modifiers, Order, Response, ScrollArea, Sense, Ui, vec2};
+use egui::{Area, Id, Key, Order, Response, ScrollArea, Sense, Ui, vec2};
 use ui_theme::pointer;
 use ui_theme::theme::style;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::controls::options::{self, Lead, Look, ROW};
+use ui_widgets::keeps;
 
 use super::picker::fitting;
 use crate::look;
@@ -60,7 +61,7 @@ pub(super) fn choose(
             picked = choices_in(ui, id, &mut open, (choices, chosen));
         });
     });
-    let is_escaped = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    let is_escaped = keeps::take(ctx, Key::Escape);
     let is_closed =
         picked.is_some() || is_escaped || pointer::closes_popup(ctx, frame, Some(owner.rect));
     ui.data_mut(|data| {

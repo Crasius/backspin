@@ -2,9 +2,10 @@
 //! tooltips stand.
 
 use bsp_view::Floating;
-use egui::{Area, Key, Modifiers, Order, Sense, Ui};
+use egui::{Area, Key, Order, Sense, Ui};
 use ui_theme::pointer;
 use ui_theme::theme::{Palette, motion, style};
+use ui_widgets::keeps;
 
 use crate::stage::{eid, rect};
 
@@ -28,6 +29,6 @@ pub(crate) fn show(ui: &Ui, palette: &Palette, own: Floating, then: impl FnOnce(
 
 /// Whether the user closes it: Escape, or a press beside it and what it belongs to.
 pub(crate) fn closes(ui: &Ui, own: Floating) -> bool {
-    ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+    keeps::take(ui.ctx(), Key::Escape)
         || pointer::closes_popup(ui.ctx(), rect(own.rect), Some(rect(own.anchor)))
 }

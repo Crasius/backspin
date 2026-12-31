@@ -70,6 +70,14 @@ pub enum Gesture {
     Newer,
 }
 
+impl Gesture {
+    /// Whether the user presses something: only that starts a player. The pointer that comes over a
+    /// node and its wheel start none, for the user has decided nothing by them.
+    pub const fn is_press(&self) -> bool {
+        !matches!(self, Self::Wheel | Self::Hover | Self::Newer)
+    }
+}
+
 /// A button of the mouse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Button {

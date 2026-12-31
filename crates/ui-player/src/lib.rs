@@ -13,6 +13,8 @@
 //!   code), decodes video on the GPU's own decoder and nowhere else (`bsp_decode`; a clip the GPU
 //!   does not take fails with the refusal's sentence, [`FailReason::Video`]), decodes the audio
 //!   tracks' AAC into one lock-free ring per track, and opens the output device.
+//! - **One decoder for all.** Players that share one ([`OneDecoder`]) hand it on: a clip that has it plays or
+//!   stands, the others stand at their last picture without one (`share`).
 //! - **A film's thread** (`player::beside`, one per video the user laid over the clip) follows the clip and
 //!   hands its pictures to the interface, which draws them ([`Player::lay`], `ui_shell::over`).
 //! - **A picture** the user laid over the clip follows nothing: a worker of the caller's puts it on the card
@@ -96,6 +98,7 @@ mod player;
 mod rate;
 mod render;
 mod seek;
+mod share;
 mod state;
 mod step_ring;
 mod still;
@@ -114,6 +117,7 @@ pub use rate::{Rate, Speed};
 #[cfg(feature = "test-support")]
 pub use render::Samples;
 pub use render::{Colour, Picture, SLIVER, contain, fit};
+pub use share::OneDecoder;
 pub use state::{
     AudioTrack, ByteTimes, ClipInfo, FailReason, Listening, PlayerState, Shown, TrackInfo,
 };

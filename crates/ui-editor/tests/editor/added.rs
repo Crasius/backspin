@@ -14,6 +14,7 @@ use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
 use backspin_contract::view::{Icon, Kind, Look, Node, On, Reaction, TextStyle, Tone};
 use backspin_contract::{Blob, decode, encode};
+use bsp_media::test_support::TempDir;
 use bsp_model::clip::InputOverlay;
 use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
@@ -226,7 +227,7 @@ fn of_a_match() -> Vec<(Contribution, Content)> {
 }
 
 /// The sample clip in `mode` with `host`'s add-on on it.
-pub fn open(name: &str, mode: Mode, host: &Host) -> (Rig, impl Sized + use<>) {
+pub fn open(name: &str, mode: Mode, host: &Host) -> (Rig, TempDir) {
     let (mut rig, dir) = board(name, mode, None, BOARD_KINDS);
     rig.harness.state_mut().added = Some(host.places());
     // The add-on is known, its answers arrive, and they are drawn.

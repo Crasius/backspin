@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use backspin_contract::clip::{ClipId, millis, secs};
 use backspin_contract::link::ToHost;
-use backspin_contract::view::{Kind, Live, LiveValue, Node, Played, PlayerPart, Value};
+use backspin_contract::view::{
+    Button, Effect, Gesture, Hand, Kind, Live, LiveValue, MenuEntry, Node, Played, PlayerPart,
+    Value, Weight,
+};
 use bsp_model::ids;
 use bsp_model::settings::Theme;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
@@ -29,6 +32,8 @@ use crate::app::nav::Page;
 
 /// What the add-on hears of a player.
 const TELLS: u32 = 7;
+/// The page these stand on.
+const MATCHES: &str = "matches/matches";
 
 /// What a view says of the player `key` with clip `id`, which lasts three seconds.
 fn played(key: &str, id: u128, own: Played) -> Live {
@@ -67,7 +72,7 @@ fn started(name: &str, piece: &str, view: Node) -> (Stage, FakeHost, Arc<ManualC
 
 /// The app on the page of an add-on that shows `page`.
 fn shown(name: &str, page: Node) -> (Stage, FakeHost, Arc<ManualClock>) {
-    let mut started = started(name, "matches/matches", page);
+    let mut started = started(name, MATCHES, page);
     click(&mut started.0, Role::Tab, "Match history");
     started
 }
@@ -270,6 +275,268 @@ fn another_clip_that_plays_beside_the_open_one_pauses_that() {
     stage.until("the other clip to play", runs);
     assert_eq!(open(&stage), Some(ids::ClipId::from_u128(2)));
     assert_eq!(viewers_film(stage.harness.state()).state(), PlayerState::Ready);
+}
+
+fn clip(id: u128) -> ids::ClipId {
+    ids::ClipId::from_u128(id)
+}
+
+/// A button that has the players do this; the add-on hears `action`.
+fn button(label: &str, does: Vec<Effect>, action: Option<u32>) -> Node {
+    let (label, weight) = (label.to_owned(), Weight::Normal);
+    let mut button = Node::from(Kind::Button { label, icon: None, weight, is_busy: false });
+    let what = Gesture::Click(Button::Left);
+    button.look.hands = vec![Hand { what, does, action, ..Hand::default() }];
+    button
+}
+
+fn plays(key: &str) -> Effect {
+    Effect::Play(key.to_owned(), true)
+}
+
+/// These parts of one player of clip 1.
+fn only(parts: Vec<Node>, own: Played) -> Node {
+    page(Kind::Column, parts, vec![played("only", 1, own)])
+}
+
+/// Regression: every picture of a clip that played had the whole page drawn, also one that only asks for the
+/// time with a click.
+#[test]
+fn a_page_is_drawn_while_a_clip_plays_only_where_what_it_shows_changes() {
+    let changes = |name: &str, parts: Vec<Node>| {
+        let (mut stage, _, clock) = shown(name, only(parts, Played::default()));
+        play(&mut stage, 0);
+        play_on(&mut stage, &clock, 3);
+        film(stage.harness.state()).watched().expect("the page says when it is drawn").at
+    };
+    let note = button("Note", vec![Effect::Says("only".to_owned())], Some(9));
+    let button = part("only", 1, PlayerPart::PlayButton);
+    let reads = vec![part("only", 1, PlayerPart::Picture), button, note];
+    assert_eq!(changes("players-reads", reads), []);
+    let shows = changes("players-shows", vec![part("only", 1, PlayerPart::Controls)]);
+    assert_eq!(shows, [TimeSpan::ZERO, TimeSpan::from_secs(1)], "the second it says");
+}
+
+/// Regression: a view that said a part once its clip was over had it play again.
+#[test]
+fn a_clip_that_is_over_stays_so_when_the_view_says_a_part() {
+    let whole = |repeats| {
+        only(vec![part("only", 1, PlayerPart::Whole)], Played { repeats, ..Played::default() })
+    };
+    let (mut stage, host, clock) = shown("players-over", whole(None));
+    play(&mut stage, 0);
+    play_on(&mut stage, &clock, 28);
+    clock.advance(TimeSpan::from_secs(1));
+    stage.until("the end", |app| film(app).state() == PlayerState::Ended);
+    let [from, to] = [500, 1500];
+    host.now_shows(MATCHES, whole(Some([millis(from), millis(to)])));
+    stage.settle();
+    assert_eq!(film(stage.harness.state()).state(), PlayerState::Ended);
+    play(&mut stage, 0);
+    stage.until("the part", runs);
+    let at = film(stage.harness.state()).position();
+    assert!((TimeSpan::from_millis(from)..TimeSpan::from_millis(to)).contains(&at), "{at:?}");
+}
+
+/// Regression: a player whose parts had gone from their view played on, and kept its decoder.
+#[test]
+fn a_player_that_is_not_in_its_view_any_more_is_let_go() {
+    let (mut stage, host, _) = shown("players-gone", two_beside_each_other());
+    play(&mut stage, 0);
+    stage.until("the film to play", runs);
+    let right = vec![part("right", 2, PlayerPart::Whole)];
+    host.now_shows(MATCHES, page(Kind::Row, right, vec![played("right", 2, Played::default())]));
+    stage.settle();
+    assert_eq!(open(&stage), None);
+    ui_player::test_support::decoders_ended();
+}
+
+/// Regression: the page of an add-on that had stopped still played, and its buttons still worked.
+#[test]
+fn an_add_on_that_stopped_has_no_player() {
+    let (mut stage, host, _) = shown("players-stopped", two_beside_each_other());
+    play(&mut stage, 0);
+    stage.until("the film to play", runs);
+    host.stop("matches", "It crashed.");
+    stage.settle();
+    assert_eq!(open(&stage), None);
+    ui_player::test_support::decoders_ended();
+}
+
+/// Regression: sound began, or went on, in a window that nobody saw.
+#[test]
+fn a_window_nobody_sees_pauses_the_clip_and_it_stays_so() {
+    let (mut stage, _, _) = shown("players-unseen", two_beside_each_other());
+    let minimizes = |stage: &mut Stage, is_minimized: bool| {
+        let viewports = &mut stage.harness.input_mut().viewports;
+        let window = viewports.get_mut(&egui::ViewportId::ROOT).expect("the window");
+        window.minimized = Some(is_minimized);
+        stage.harness.run_steps(2);
+    };
+    let stands = |stage: &mut Stage| {
+        stage.until("the clip", |app| film(app).shown().is_some());
+        film(stage.harness.state()).state() == PlayerState::Ready
+    };
+    play(&mut stage, 0);
+    stage.run_just_until(|stage| film(stage.harness.state()).state() == PlayerState::Loading);
+    minimizes(&mut stage, true);
+    minimizes(&mut stage, false);
+    assert!(stands(&mut stage), "one that was about to begin");
+    play(&mut stage, 0);
+    stage.until("the film to play", runs);
+    minimizes(&mut stage, true);
+    assert_eq!(film(stage.harness.state()).state(), PlayerState::Ready);
+    minimizes(&mut stage, false);
+    assert!(stands(&mut stage), "the user has it go on");
+}
+
+/// Regression: the clip viewer and a clip beside it had a decoder each.
+#[test]
+fn the_viewer_and_a_clip_beside_it_have_one_decoder_by_turns() {
+    let mut stage = beside_the_viewer("players-decoder", 2);
+    stage.until("the viewer's picture", |app| viewers_film(app).shown().is_some());
+    play(&mut stage, 0);
+    stage.until("the clip beside it to play", runs);
+    let decoders = |stage: &Stage| {
+        let app = stage.harness.state();
+        [viewers_film(app), film(app)].map(Player::has_decoder)
+    };
+    let of_the_viewer = viewers_film(stage.harness.state());
+    assert!(of_the_viewer.shown().is_some(), "the viewer keeps its picture");
+    assert_eq!(decoders(&stage), [false, true]);
+    stage.harness.key_press(Key::Space);
+    stage.until("the viewer to play", |app| {
+        let film = viewers_film(app);
+        film.state() == PlayerState::Playing && !film.waits_for_picture()
+    });
+    assert_eq!(decoders(&stage), [true, false]);
+    let film = film(stage.harness.state());
+    assert_eq!((film.state(), film.shown().is_some()), (PlayerState::Ready, true));
+}
+
+/// Regression: an entry of a menu whose view had gone on since still had its clip play, before the user read
+/// that the entry is gone.
+#[test]
+fn an_entry_of_a_menu_that_is_too_old_plays_nothing() {
+    let entry = |label: &str, action| MenuEntry {
+        label: label.to_owned(),
+        does: vec![plays("only")],
+        action,
+        ..MenuEntry::default()
+    };
+    let entries = vec![entry("Play and tell", Some(9)), entry("Just play", None)];
+    let more = Node::from(Kind::Menu { label: "More".to_owned(), icon: None, entries });
+    let picture = part("only", 1, PlayerPart::Picture);
+    let view = only(vec![picture, more], Played::default());
+    let (mut stage, host, _) = shown("players-menu", view.clone());
+    for label in ["Play and tell", "Just play"] {
+        stage.harness.get_by_label("More").click();
+        stage.settle();
+        for _ in 0..9 {
+            host.now_shows(MATCHES, view.clone());
+            stage.settle();
+        }
+        stage.harness.get_by_label(label).click();
+        stage.settle();
+        assert_eq!(open(&stage), None, "{label}");
+    }
+    stage.harness.get_by_label("More").click();
+    stage.settle();
+    stage.harness.get_by_label("Just play").click();
+    stage.until("the film to play", runs);
+}
+
+/// Regression: a clip that got another file while it was open went on from the old one.
+#[test]
+fn a_clip_whose_file_changes_is_let_go() {
+    let (mut stage, _, _) = shown("players-changed", two_beside_each_other());
+    play(&mut stage, 0);
+    stage.until("the film to play", runs);
+    let library = &mut stage.harness.state_mut().library;
+    let mut entry = library.entry(clip(1)).expect("the clip").clone();
+    entry.modified = WallTime::from_unix_millis(entry.modified.as_unix_millis() + 1000);
+    library.put(entry);
+    stage.settle();
+    assert_eq!(open(&stage), None);
+}
+
+/// Regression: of two players in one click the one the view names last played, and a second "play" took the
+/// first one back.
+#[test]
+fn what_a_click_has_the_players_do_happens_in_its_order() {
+    let mut view = two_beside_each_other();
+    let last = button("Left at last", vec![plays("right"), plays("left")], None);
+    let twice = button("Right twice", vec![plays("right"), plays("right")], None);
+    view.children.extend([last, twice]);
+    let (mut stage, ..) = shown("players-order", view);
+    for (label, id) in [("Left at last", 1), ("Right twice", 2)] {
+        stage.harness.get_by_role_and_label(Role::Button, label).click();
+        stage.until(label, |app| {
+            app.players.clip() == Some(clip(id)) && film(app).state() != PlayerState::Loading
+        });
+        stage.settle();
+        let app = stage.harness.state();
+        assert_eq!((app.players.clip(), film(app).state()), (Some(clip(id)), PlayerState::Playing));
+    }
+}
+
+/// Regression: a clip that had failed after it opened stood still with the click that opened it again, and a
+/// bar alone did not say why it failed.
+#[test]
+fn a_clip_that_failed_plays_with_the_next_click_once_its_file_is_whole() {
+    let bar = only(vec![part("only", 1, PlayerPart::Controls)], Played::default());
+    let (mut stage, ..) = shown("players-again", bar);
+    let video = stage.harness.state().library.entry(clip(1)).expect("the clip").video_path.clone();
+    let whole = std::fs::read(&video).unwrap();
+    let mut broken = whole.clone();
+    let pictures = whole.windows(4).position(|own| own == b"mdat").expect("its pictures") + 4;
+    let size = <[u8; 4]>::try_from(&whole[pictures - 8..pictures - 4]).unwrap();
+    let end = pictures - 8 + usize::try_from(u32::from_be_bytes(size)).unwrap();
+    broken[pictures..end].fill(0);
+    std::fs::write(&video, broken).unwrap();
+    play(&mut stage, 0);
+    stage.until("the reason", |app| matches!(film(app).state(), PlayerState::Failed(_)));
+    stage.settle();
+    assert!(film(stage.harness.state()).clip().is_some(), "it opened");
+    let PlayerState::Failed(reason) = film(stage.harness.state()).state() else { return };
+    assert!(stage.harness.query_by_label(reason.sentence()).is_some());
+    std::fs::write(&video, whole).unwrap();
+    play(&mut stage, 0);
+    stage.until("the film to play", runs);
+}
+
+/// Regression: a step before the clip was open went on by a picture of a clip of sixty a second.
+#[test]
+fn the_first_step_goes_to_the_clips_own_next_picture() {
+    let on = button("On", vec![Effect::Step("only".to_owned(), 1)], None);
+    let view = only(vec![part("only", 1, PlayerPart::Picture), on], Played::default());
+    let (mut stage, ..) = shown("players-step", view);
+    click(&mut stage, Role::Button, "On");
+    stage.until("its picture", |app| film(app).shown().is_some());
+    let at = film(stage.harness.state()).position();
+    assert!((TimeSpan::from_millis(33)..TimeSpan::from_millis(34)).contains(&at), "{at:?}");
+}
+
+/// Regression: a hand that held the playhead and did not move had a frame drawn after each frame.
+#[test]
+fn a_hand_that_rests_on_the_pictures_asks_for_no_frame() {
+    let strip = only(vec![part("only", 1, PlayerPart::Strip)], Played::default());
+    let (mut stage, ..) = shown("players-rest", strip);
+    let row = stage.harness.get_by_role_and_label(Role::Slider, "Position in the clip").rect();
+    let at = row.center();
+    stage.harness.event(egui::Event::PointerMoved(at));
+    let modifiers = egui::Modifiers::NONE;
+    let button = PointerButton::Primary;
+    stage.harness.event(egui::Event::PointerButton { pos: at, button, pressed: true, modifiers });
+    stage.harness.step();
+    stage.harness.event(egui::Event::PointerMoved(at + egui::vec2(40.0, 0.0)));
+    stage.until("the picture there", |app| film(app).shown().is_some());
+    let rests = (0..60).any(|_| {
+        stage.harness.step();
+        let output = &stage.harness.output().viewport_output[&egui::ViewportId::ROOT];
+        !output.repaint_delay.is_zero()
+    });
+    assert!(rests, "it goes on when the hand does");
 }
 
 /// The players in a view, dark and light (`BSP_SHOTS`).

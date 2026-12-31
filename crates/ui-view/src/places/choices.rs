@@ -67,6 +67,18 @@ impl Places {
         self.failed.borrow_mut().push((addon.to_owned(), t!("menu.gone").to_owned()));
     }
 
+    /// Whether what the user picked still means what they read: its add-on runs, knows the answer it
+    /// stood in, and they have not hidden it since.
+    pub fn still_has(&self, choice: &Choice) -> bool {
+        let Choice { whose, entry } = choice;
+        let Some((Answer { view, revision }, _)) = entry else {
+            return self.named(whose).is_some();
+        };
+        let (keys, open) = (self.keys.borrow(), self.open.borrow());
+        let own = keys.get(view).and_then(|key| open.get(key));
+        !self.is_hidden(whose) && own.is_some_and(|own| own.knows(*revision))
+    }
+
     /// Has the add-on do `action` as it stood in `answer`; whether it still knows that one.
     fn act_on(&self, answer: Answer, action: u32, value: Value) -> bool {
         let Answer { view, revision } = answer;

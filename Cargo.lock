@@ -5905,6 +5905,7 @@ dependencies = [
 name = "ui-player"
 version = "0.8.0"
 dependencies = [
+ "backspin-contract",
  "bsp-decode",
  "bsp-gpu",
  "bsp-i18n",

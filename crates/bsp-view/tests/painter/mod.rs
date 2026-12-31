@@ -13,7 +13,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Color as Hue;
 use backspin_contract::link::Cause;
 use backspin_contract::view::{
-    Button, Cursor, Keys, Kind, Node, On, Reaction, Shows, TextStyle, Value,
+    Button, Cursor, Keys, Kind, Node, On, Played, PlayerNow, Reaction, Shows, Steer, TextStyle,
+    Value,
 };
 use bsp_view::{
     Carried, Color, Event, Floating, Group, Id, Landing, Measured, Paint, Pos, Probe, Reach, Rect,
@@ -40,6 +41,13 @@ pub struct Tiny {
     pub pressed: Option<Id>,
     memory: HashMap<(Id, TypeId), Arc<dyn Any + Send + Sync>>,
     pub sent: Vec<(u32, Value)>,
+    /// Who caused each of them.
+    pub causes: Vec<Cause>,
+    /// How its one player is in the frame, what that was told to do, and at which of its times the view
+    /// changes.
+    pub player: Option<PlayerNow>,
+    pub steered: Vec<Steer>,
+    pub changes_at: Vec<f64>,
     /// What the hand did for the next frame, and where it is.
     pub events: Vec<Event>,
     pub pointer: Option<Pos>,
@@ -379,8 +387,21 @@ impl<'d> Stage<'d> for Tiny {
         format!("{own:.*}", usize::from(digits))
     }
 
-    fn send(&mut self, action: u32, value: Value, _: Cause) {
+    fn send(&mut self, action: u32, value: Value, cause: Cause) {
         self.sent.push((action, value));
+        self.causes.push(cause);
+    }
+
+    fn player(&mut self, _: &str, _: &Played) -> Option<PlayerNow> {
+        self.player
+    }
+
+    fn steers(&mut self, _: &str, _: &Played, to: Steer) {
+        self.steered.push(to);
+    }
+
+    fn watches(&mut self, _: &str, _: &Played, at: Vec<f64>) {
+        self.changes_at = at;
     }
 
     fn keep_typed(&mut self, _: &Floor, _: &[String]) {}

@@ -29,6 +29,7 @@ use ui_shell::over::{Laid, Over, Picture};
 
 use self::follower::{Follower, Next, Source};
 use super::core::Core;
+use super::rest::Rest;
 use super::{lock, turn};
 use crate::clock::span_to_duration;
 use crate::decode::Wake;
@@ -93,7 +94,7 @@ fn course(core: &Core) -> Course {
         at: standing.unwrap_or_else(|| core.position()),
         pace: if is_playing && !core.waits_for_picture() { pace } else { 0 },
         jump: core.jumps,
-        is_dark: core.is_resting || !has_pictures,
+        is_dark: core.rest == Rest::Gone || !has_pictures,
         is_unseen: core.is_unseen,
     }
 }

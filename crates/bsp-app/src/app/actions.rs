@@ -161,7 +161,8 @@ pub fn run_library_actions(
             Action::Open(clip) => app.stage.open(ctx, &app.library, clip),
             Action::Trim(clip) => app.stage.open_trim(ctx, &app.library, clip),
             Action::Split(clip) => super::split::start(app, ctx, clip),
-            Action::Prefetch(clip) if app.library.is_here(clip) => {
+            // One that plays in a view of an add-on keeps the decoder.
+            Action::Prefetch(clip) if app.library.is_here(clip) && !app.players.is_open() => {
                 app.stage.prefetch(&app.library, clip);
             }
             // A clip loaded ahead for a tile the pointer left, or one that went, lets go.

@@ -24,7 +24,7 @@ use super::composed::Level;
 use super::{At, Spot, Surface, ask_view, region};
 use crate::controls::menus;
 use crate::nodes::items;
-use crate::painter::{Drawer, Painter, Paints};
+use crate::painter::{Drawer, Painter, Paints, clicks};
 use crate::places::Added;
 
 /// Who goes along.
@@ -282,6 +282,19 @@ pub(crate) struct Seen<'l>(pub &'l mut dyn FnMut(&Added, &About, &Node));
 impl Goes for Seen<'_> {
     fn sees<'d>(&mut self, _: &Ui, d: &mut Drawer<'d, '_>, node: &'d Node) {
         (self.0)(d.stage.added, d.stage.about, node);
+    }
+}
+
+/// Has each node clicked of which somebody says that its key was pressed, and each of its tools.
+pub(crate) struct Pressed<'l>(pub &'l mut dyn FnMut(&Node) -> bool);
+
+impl Goes for Pressed<'_> {
+    fn sees<'d>(&mut self, ui: &Ui, d: &mut Drawer<'d, '_>, node: &'d Node) {
+        for own in once(node).chain(&node.tools) {
+            if (self.0)(own) {
+                clicks(d, ui, own);
+            }
+        }
     }
 }
 

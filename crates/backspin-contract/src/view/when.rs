@@ -129,9 +129,16 @@ impl Cond {
         match self {
             Self::Is(State::Newer) => None,
             Self::Is(state) => Some(own.is(*state)),
-            Self::Live { key, from, to } => {
-                own.live(key).map(|[now, _]| *from <= now && now <= *to)
-            }
+            Self::Live { key, from, to } => own.live(key).map(|[now, _]| {
+                let is_so = *from <= now && now <= *to;
+                let between = match now {
+                    _ if is_so => [*from, *to],
+                    _ if now < *from => [f32::NEG_INFINITY, *from],
+                    _ => [*to, f32::INFINITY],
+                };
+                own.looks_the_same(key, between);
+                is_so
+            }),
             Self::Plays(key) => own.live(key).map(|[_, plays]| plays > 0.0),
             Self::Wide { from, below } => Some(*from <= wide && wide < *below),
             Self::High { from, below } => Some(*from <= high && high < *below),
@@ -150,6 +157,9 @@ pub trait Around {
     /// What the value of this name is now, across and down where it has two; for an empty one what
     /// the nearest range or point is. The second number of a player is 1 while it plays.
     fn live(&self, key: &str) -> Option<[f32; 2]>;
+    /// What was made of that value looks the same as long as its first number lies between these two:
+    /// for whoever draws anew only what changes.
+    fn looks_the_same(&self, _key: &str, _between: [f32; 2]) {}
     /// The room it is asked for ([`Cond::Wide`]) and the height of the place ([`Cond::High`]).
     fn room(&self) -> [f32; 2];
     /// Whether `cond` holds for the nearest node around it with this name.

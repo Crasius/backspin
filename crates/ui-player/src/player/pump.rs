@@ -27,6 +27,7 @@ use ui_shell::film::{self, Film, Place, Projected, Projector, Rang};
 
 use super::core::Core;
 use super::frames::Chosen;
+use super::rest::Rest;
 use super::turn::{Word, turn};
 use super::{lock, rest};
 use crate::decode::{ClipSource, Wake};
@@ -155,8 +156,10 @@ fn run(
         if turned.picture.is_some() {
             waiting = turned.picture;
         }
-        if turned.is_resting {
+        if turned.rest != Rest::No {
             waiting = None;
+        }
+        if turned.rest == Rest::Gone {
             stage.let_go();
         }
         let Some(Chosen { picture, number }) = &waiting else {
@@ -604,6 +607,24 @@ mod tests {
         rig.ring(Rang::Bell);
         rig.show(0, Ok(Projected::New));
         assert_eq!(rig.rests(), None);
+        assert_eq!(rig.seen(), (Some(0), false));
+    }
+
+    /// Regression: a clip that gave its decoder to another player would lose its picture with it.
+    #[test]
+    fn a_clip_without_its_decoder_keeps_what_it_shows() {
+        let rig = Rig::new();
+        rig.expect(&Asked::Rest(None));
+        rig.bring(0, Role::Shown);
+        rig.ring(Rang::Bell);
+        rig.show(0, Ok(Projected::New));
+        rig.rests();
+        rig.bring(30, Role::Shown);
+        rig.ring(Rang::Bell);
+        rig.expect(&Asked::Wait);
+        rest::park(&mut lock(&rig.core));
+        rig.ring(Rang::Bell);
+        assert_eq!(rig.rests(), None, "it lets nothing go, and shows no picture that waited");
         assert_eq!(rig.seen(), (Some(0), false));
     }
 

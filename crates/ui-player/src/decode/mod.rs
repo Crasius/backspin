@@ -53,6 +53,7 @@ use bsp_model::time::{Clock, TimeSpan};
 
 use crate::audio::shared::Shared;
 use crate::render::Picture;
+use crate::share::Share;
 use crate::state::{ClipInfo, FailReason};
 
 /// Frames decoded ahead of the UI's due queue while playing. Our budget: four frames hide the
@@ -259,7 +260,7 @@ impl DecodeThread {
     pub(crate) fn spawn(
         clip: ClipSource,
         sound: Sound,
-        gpu: Option<Gpu>,
+        (gpu, share): (Option<Gpu>, Share),
         clock: Arc<dyn Clock>,
         wake: Wake,
     ) -> io::Result<Self> {
@@ -274,7 +275,7 @@ impl DecodeThread {
                 // Declared first, so it counts out after the thread's own values are dropped.
                 #[cfg(feature = "test-support")]
                 let _counted_out_last = counted;
-                let start = worker::Start { clip, sound, gpu, clock, wake };
+                let start = worker::Start { clip, sound, gpu, share, clock, wake };
                 worker::run(start, inbox, outbox, &shared);
             })?;
         Ok(Self { commands: Some(commands), outputs, thread: handle.thread().clone(), progress })

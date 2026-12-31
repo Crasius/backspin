@@ -16,6 +16,8 @@ pub type Heard = (u32, Value);
 #[derive(Clone, Debug, Default)]
 pub struct Lives {
     all: Vec<Held>,
+    /// What the players that somebody shows have to do, one after the other.
+    orders: Vec<(String, Steer)>,
     /// The user wants less motion: a clock is seen at its end while its time goes by.
     is_still: bool,
 }
@@ -162,7 +164,8 @@ pub fn eased(ease: Ease, seconds: f64) -> (f32, bool) {
 /// What [`Lives::tick`] found.
 #[derive(Debug, Default, PartialEq)]
 pub struct Ticked {
-    /// Clocks that came to their end.
+    /// What time itself brought: clocks that came to their end, and what players tell of. The user did
+    /// nothing for it.
     pub heard: Vec<Heard>,
     /// Something moves: draw the next frame.
     pub is_moving: bool,
@@ -178,6 +181,7 @@ impl Lives {
             return;
         }
         let mut before = std::mem::take(&mut self.all);
+        let mut orders = Vec::new();
         self.all = said
             .iter()
             .map(|live| {
@@ -206,7 +210,8 @@ impl Lives {
                             (LiveValue::Player(before), Some(player))
                                 if before.clip == said.clip =>
                             {
-                                player.follow(before, said, now);
+                                let order = player.follow(before, said, now);
+                                orders.extend(order.map(|to| (live.key.clone(), to)));
                             }
                             _ => own = new,
                         },
@@ -215,6 +220,7 @@ impl Lives {
                 own
             })
             .collect();
+        self.orders.append(&mut orders);
     }
 
     fn find(&mut self, key: &str) -> Option<&mut Held> {
@@ -241,6 +247,19 @@ impl Lives {
     pub fn number(&self, key: &str, now: f64) -> Option<f64> {
         let own = self.all.iter().find(|own| own.live.key == key)?;
         Some(own.seen(now, self.is_still)[0])
+    }
+
+    /// The same for a hand that presses nothing ([`super::Gesture::is_press`]): it stops a player and
+    /// starts none.
+    pub fn does_in_passing(&mut self, effect: &Effect, now: f64) -> Option<Heard> {
+        let is_player = |key: &str| self.players().any(|(own, _)| own == key);
+        match effect {
+            Effect::Play(key, true) if is_player(key) => None,
+            Effect::Flip(key) if is_player(key) => {
+                self.does(&Effect::Play(key.clone(), false), now)
+            }
+            _ => self.does(effect, now),
+        }
     }
 
     /// Does it, and says what the add-on hears of it.
@@ -295,8 +314,10 @@ impl Lives {
     /// make way for one that plays.
     pub fn steer(&mut self, key: &str, to: Steer, now: f64) -> bool {
         let Some((own, player)) = self.find(key).and_then(Held::played_mut) else { return false };
-        player.steer(own, to, now);
-        if player.is_playing() {
+        let order = player.steer(own, to, now);
+        let is_playing = player.is_playing();
+        self.orders.extend(order.map(|to| (key.to_owned(), to)));
+        if is_playing {
             for other in self.all.iter_mut().filter(|own| own.live.key != key) {
                 if let Some((own, player)) = other.played_mut() {
                     player.gives_way(own, now);
@@ -325,14 +346,9 @@ impl Lives {
         }
     }
 
-    /// What the players that somebody shows have to do, by their names.
+    /// What the players that somebody shows have to do, by their names, in the order it was said.
     pub fn orders(&mut self) -> Vec<(String, Steer)> {
-        let mut all = Vec::new();
-        for own in &mut self.all {
-            let orders = own.player.as_mut().map(Playing::orders).unwrap_or_default();
-            all.extend(orders.into_iter().map(|to| (own.live.key.clone(), to)));
-        }
-        all
+        std::mem::take(&mut self.orders)
     }
 
     /// What the add-on hears in place of what the hand brings, when one of `effects` says so. To ask
@@ -577,6 +593,50 @@ mod tests {
         lives.follow(&[live("right", player(3))], 4.0);
         assert_eq!(lives.get("right", 5.0), Some([0.0, 0.0]));
         assert_eq!(lives.tick(5.0), Ticked::default());
+    }
+
+    fn player(key: &str, clip: u128) -> Live {
+        let own = Played { clip: ClipId(clip), length: Span(20_000), ..Played::default() };
+        live(key, LiveValue::Player(Box::new(own)))
+    }
+
+    /// Regression: a clip began to play under a pointer that rested where an answer put a new part.
+    #[test]
+    fn a_pointer_in_passing_stops_a_player_and_starts_none() {
+        let mut lives = Lives::default();
+        lives.follow(&[player("left", 1), live("open", LiveValue::Flag(false))], 0.0);
+        let plays = |lives: &Lives| lives.get("left", 1.0).unwrap()[1] > 0.0;
+        let [play, flip] = [Effect::Play("left".into(), true), Effect::Flip("left".into())];
+        for own in [&play, &flip] {
+            lives.does_in_passing(own, 1.0);
+            assert!(!plays(&lives), "{own:?}");
+        }
+        lives.does(&play, 1.0);
+        assert!(plays(&lives), "a click does");
+        lives.does_in_passing(&flip, 1.0);
+        assert!(!plays(&lives));
+        let told = lives.does_in_passing(&Effect::Flip("open".into()), 1.0);
+        assert_eq!(told, Some((1, Value::Bool(true))), "what plays nothing goes on as before");
+    }
+
+    /// Regression: of two players a click began, the one the view named last played, whichever the click
+    /// named last.
+    #[test]
+    fn real_players_hear_what_a_hand_did_in_its_order() {
+        let mut lives = Lives::default();
+        lives.follow(&[player("left", 1), player("right", 2)], 0.0);
+        for key in ["left", "right"] {
+            lives.stands(key, PlayerNow::default());
+        }
+        let [left, right] = ["left", "right"].map(|key| Effect::Play(key.into(), true));
+        for effect in [&right, &left, &Effect::Play("left".into(), false)] {
+            lives.does(effect, 1.0);
+        }
+        let [left, right] = ["left", "right"].map(str::to_owned);
+        let play = |is_on| Steer::Play(is_on);
+        let all = [(right, play(true)), (left.clone(), play(true)), (left, play(false))];
+        assert_eq!(lives.orders(), all);
+        assert_eq!(lives.orders(), []);
     }
 
     #[test]

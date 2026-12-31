@@ -345,7 +345,7 @@ impl Widget for Player {
     fn nature(&self, _: &Node) -> Nature {
         let gives = match self.part {
             PlayerPart::Whole | PlayerPart::Picture => Gives::Way,
-            PlayerPart::Strip | PlayerPart::Controls | PlayerPart::PlayButton => Gives::WithParts,
+            _ => Gives::WithParts,
         };
         Nature { gives, ..Nature::BLOCK }
     }
@@ -382,6 +382,8 @@ impl Widget for Player {
             PlayerPart::Strip => PLAYER_STRIP,
             PlayerPart::Controls => PLAYER_BAR,
             PlayerPart::PlayButton => PLAY_BUTTON,
+            // One this version does not know.
+            _ => 0.0,
         }
     }
 
@@ -395,7 +397,7 @@ impl Widget for Player {
                 Some((Kind::Picture(Picture::Clip(self.clip)), Vec::new()))
             }
             // Controls are left out of a picture.
-            PlayerPart::Strip | PlayerPart::Controls | PlayerPart::PlayButton => None,
+            _ => None,
         }
     }
 }

@@ -6,7 +6,10 @@
 //! - **The row of pictures** goes to a place: at once with a click, and with the hand while it is held.
 //!   The arrows go [`SKIP`] seconds there.
 //! - **Whose time.** All of it is drawn from what the core knows of the player in this frame, whoever plays
-//!   it.
+//!   it. The words of the time change once a second, and the playhead goes on without the page
+//!   ([`Players::playhead`]).
+//! - **One that does not play** says why where the user sees it: over its picture, else in its controls. A
+//!   click on the play button has it try again.
 //!
 //! [`Kind::Player`]: backspin_contract::view::Kind::Player
 
@@ -26,7 +29,7 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::filmstrip::{self, fraction_at};
 use ui_widgets::controls::{playing, slider, tabs};
-use ui_widgets::focus;
+use ui_widgets::{focus, keeps};
 
 use super::{clips, words};
 use crate::painter::Drawer;
@@ -49,6 +52,8 @@ struct Seen<'d> {
     key: &'d str,
     own: Played,
     now: PlayerNow,
+    /// Why it does not play.
+    why: Option<String>,
     id: egui::Id,
 }
 
@@ -63,12 +68,16 @@ pub(crate) fn draw<'d>(
         return clips::large(&mut view.stage, ui, clip, (id, rect));
     };
     let Some(name) = view.stage.painter.parts.title_of(clip) else { return };
-    let seen = Seen { clip, name, key, own, now, id: eid(id) };
+    let whose = view.stage.whose(key, &own);
+    let players = view.stage.painter.players.as_deref();
+    let why = players.and_then(|players| players.fault(whose));
+    let seen = Seen { clip, name, key, own, now, why, id: eid(id) };
     match part {
         PlayerPart::Whole => {
             let bar = rect.with_min_y(rect.bottom() - core::PLAYER_BAR);
             whole_picture(view, ui, &seen, rect.with_max_y(bar.top()));
-            controls(view, ui, &seen, bar);
+            // The picture says why.
+            controls(view, ui, &Seen { why: None, ..seen }, bar);
         }
         PlayerPart::Picture => {
             picture(view, ui, &seen, rect);
@@ -77,11 +86,15 @@ pub(crate) fn draw<'d>(
         PlayerPart::Strip => strip(view, ui, &seen, rect),
         PlayerPart::Controls => controls(view, ui, &seen, rect),
         PlayerPart::PlayButton => {
-            let is_clicked = ui_widgets::within(ui, rect, |ui| play_button(ui, &seen)).clicked();
+            let is_clicked =
+                ui_widgets::within(ui, rect, |ui| play_button(ui, &seen, seen.why.as_deref()))
+                    .clicked();
             if is_clicked {
                 view.steer(key, Steer::PlayOrPause);
             }
         }
+        // One this version does not know.
+        _ => {}
     }
 }
 
@@ -153,9 +166,12 @@ fn fails(ui: &Ui, rect: Rect, id: egui::Id, why: &str) {
     ui.painter().galley(at, words, palette.text_primary);
 }
 
-fn play_button(ui: &mut Ui, seen: &Seen<'_>) -> Response {
+/// `why` it does not play belongs to the button's name where nothing else says it.
+fn play_button(ui: &mut Ui, seen: &Seen<'_>, why: Option<&str>) -> Response {
     let is_playing = seen.now.is_playing;
     let name = if is_playing { t!("player.pause") } else { t!("player.play") };
+    let failed = why.map(|why| format!("{name}. {why}"));
+    let name = failed.as_deref().unwrap_or(name);
     playing::play_button(ui, seen.id.with("play"), is_playing, name, playing::Look::Disc)
 }
 
@@ -181,8 +197,37 @@ fn granted(room: f32, wide: impl Fn(Wish) -> f32) -> &'static [Wish] {
     &WISHES[..count]
 }
 
+/// The bar of a clip that does not play: the button that tries again, and why.
+fn failed_controls(
+    view: &mut Drawer<'_, '_>,
+    ui: &mut Ui,
+    (seen, why): (&Seen<'_>, &str),
+    rect: Rect,
+) {
+    let ink = view.stage.palette.text_strong;
+    let is_clicked = ui_widgets::within(ui, rect, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0 * GAP;
+            let is_clicked = play_button(ui, seen, None).clicked();
+            let words = text::line(ui, why, TypeRole::Control.font(), ink, ui.available_width());
+            let (rect, response) = ui.allocate_exact_size(words.size(), Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(Role::Label, true, why));
+            ui.painter().galley(rect.min, words, ink);
+            response.on_hover_text(why);
+            is_clicked
+        })
+        .inner
+    });
+    if is_clicked {
+        view.steer(seen.key, Steer::PlayOrPause);
+    }
+}
+
 /// The app's bar: play, the steps and the time at its left, the sound and the speeds at its right.
 fn controls(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect) {
+    if let Some(why) = &seen.why {
+        return failed_controls(view, ui, (seen, why), rect);
+    }
     let palette = view.stage.palette;
     let level = view.stage.painter.players.as_deref().map(Players::level);
     let labels = SPEEDS.map(|(speed, digits)| speed_label(speed, digits));
@@ -191,6 +236,8 @@ fn controls(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect)
     let chosen = chosen.unwrap_or(SPEEDS.len());
 
     let (at, length) = (time(seen.now.at, 0), time(seen.own.length.secs(), 0));
+    let second = seen.now.at.floor();
+    view.looks_the_same(seen.key, [second, second + 1.0]);
     let words = format!("{at} / {length}");
     let font = TypeRole::Control.font();
     let words = text::line(ui, &words, font, palette.text_strong, f32::INFINITY);
@@ -209,7 +256,7 @@ fn controls(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect)
     ui_widgets::within(ui, rect, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            if play_button(ui, seen).clicked() {
+            if play_button(ui, seen, None).clicked() {
                 to = Some(Steer::PlayOrPause);
             }
             if has(Wish::Steps) {
@@ -286,19 +333,26 @@ fn strip(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect) {
     let to = match response.interact_pointer_pos() {
         Some(pointer) => {
             let at = f64::from(fraction_at(row, pointer.x)) * length;
-            let is_held = response.dragged() || response.drag_stopped();
+            // A hand that rests has said where it is.
+            let has_moved = ui.input(|input| input.pointer.delta() != Vec2::ZERO);
+            let is_held = response.drag_started() || (response.dragged() && has_moved);
             let held = is_held.then_some(Steer::Drag(at));
             if response.clicked() { Some(Steer::GoTo(at)) } else { held }
         }
         None => by_keys(ui, &response, seen),
     };
     if ui.is_rect_visible(rect) {
-        let players = view.stage.painter.players.as_deref_mut();
-        let Strip { cells, aspect } = players.map(|own| own.strip(seen.clip)).unwrap_or_default();
+        let whose = view.stage.whose(seen.key, &seen.own);
+        let mut players = view.stage.painter.players.as_deref_mut();
+        let strip = players.as_mut().map(|own| own.strip(seen.clip));
+        let Strip { cells, aspect } = strip.unwrap_or_default();
+        let pixels = row.width() * ui.ctx().pixels_per_point();
+        let playhead = players.and_then(|own| own.playhead(whose, pixels));
         let shown = filmstrip::Strip {
             frames: &cells,
             frame_aspect: aspect,
             playhead: Some(share),
+            follow: playhead.as_deref(),
             hover: response.hover_pos().map(|pointer| fraction_at(row, pointer.x)),
             ..filmstrip::Strip::default()
         };
@@ -316,7 +370,7 @@ fn by_keys(ui: &Ui, response: &Response, seen: &Seen<'_>) -> Option<Steer> {
         return None;
     }
     let arrows = EventFilter { horizontal_arrows: true, ..EventFilter::default() };
-    ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, arrows));
+    keeps::focused(ui, response.id, arrows);
     let ways = [(Key::ArrowLeft, -SKIP), (Key::ArrowRight, SKIP)];
     let pressed = |(key, by): (Key, f64)| {
         let is_pressed = ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));

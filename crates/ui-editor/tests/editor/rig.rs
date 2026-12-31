@@ -22,9 +22,11 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 
+use backspin_contract::view::Shows;
 use bsp_i18n::{Language, set_language};
 use bsp_media::test_support::TempDir;
 use bsp_model::game::GameId;
+use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
 use bsp_model::time::{Clock, ManualClock, Timestamp};
 use bsp_store::library::ClipEntry;
@@ -36,10 +38,11 @@ use ui_base::platform::PickedPicture;
 use ui_base::runtime::{Background, ColdTier};
 use ui_editor::overlay_export::{ExportFailure, Exporter};
 use ui_editor::{DiskFiles, Editor, EditorAction, EditorEnv, Labels, Mode, OpenClip, Places};
-use ui_player::{Env, Picture, Player, Sound, Surface};
+use ui_player::{Env, OneDecoder, Picture, Player, Sound, Surface};
 use ui_theme::test_support::clip_audit::{self, Window};
 use ui_theme::test_support::wait::Wakes;
 use ui_theme::toasts::Toasts;
+use ui_view::{Own, Parts};
 use ui_widgets::feedback::toast;
 
 use crate::file::Collections;
@@ -191,6 +194,7 @@ impl Rig {
             sound: Sound::Off,
             wake: wakes.wake(),
             redraw: wakes.wake(),
+            decoder: OneDecoder::default(),
         };
         let painted = Arc::new(Mutex::new(Painted::default()));
         let surface =
@@ -401,6 +405,25 @@ impl Rig {
     }
 }
 
+/// What the views of add-ons know of the library: the open clip alone.
+struct OpenOne(Option<ClipId>);
+
+impl Parts for OpenOne {
+    fn title_of(&self, clip: backspin_contract::clip::ClipId) -> Option<String> {
+        (self.0? == ClipId::from_u128(clip.0)).then(|| "Triple on B site".to_owned())
+    }
+
+    fn touched(&mut self, _: backspin_contract::clip::ClipId, _: &egui::Response, _: Own) {}
+
+    fn show_on_wall(&mut self, _: &str, _: &Shows) {}
+
+    fn on_wall(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn close(&mut self) {}
+}
+
 /// One frame of the shell: the page's ground, the stage under the room at the top, then the
 /// toasts in the room it leaves free.
 fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
@@ -412,7 +435,8 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
     let page = Rect::from_min_max(pos2(whole.left(), whole.top() + shell.top), whole.max);
     let mut stage = ui.new_child(UiBuilder::new().id_salt("stage").max_rect(page));
     stage.set_clip_rect(page);
-    let (mut pictures, mut parts) = (ui_view::NoPictures, ui_view::NoParts);
+    let (mut pictures, mut parts) =
+        (ui_view::NoPictures, OpenOne(editor.clip().map(|clip| clip.id)));
     let places = if let Some(added) = &shell.added {
         added.begin_frame();
         added

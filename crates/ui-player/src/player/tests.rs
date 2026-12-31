@@ -11,6 +11,7 @@ use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::FrameRate;
 
 use super::core::{Core, REST};
+use super::rest::Rest;
 use super::turn::turn;
 use super::{Env, Marks, inbox, rest, view};
 use crate::audio::gain;
@@ -20,6 +21,7 @@ use crate::decode::{Command, DecodeThread, Delivered, Opened, Role, Sound};
 use crate::rate::{Rate, Speed};
 use crate::render::{Colour, Picture};
 use crate::seek::{Timing, VideoIndex};
+use crate::share::OneDecoder;
 use crate::state::{ClipInfo, Listening, PlayerState, TrackInfo};
 
 const OUTPUT_RATE: u32 = 48_000;
@@ -35,6 +37,7 @@ pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
         sound: Sound::Off,
         wake: Arc::new(|| {}),
         redraw: Arc::new(|| {}),
+        decoder: OneDecoder::default(),
     };
     let mut player = Core::new(env, None);
     let samples: Vec<SampleInfo> = (0..90_u32)
@@ -487,11 +490,11 @@ fn a_clip_that_is_still_loading_rests_too_and_shows_its_picture_once_somebody_se
         rest::rest(&mut player);
         assert!(matches!(commands.try_recv(), Ok(Command::Rest)));
         let player = &mut reopen(player, &audio);
-        assert!(turn(player).is_resting);
+        assert_eq!(turn(player).rest, Rest::Gone);
         assert_eq!(shows(&commands), []);
         rest::show_up(player);
         assert_eq!(shows(&commands), [(target, true)]);
-        assert!(!turn(player).is_resting);
+        assert_eq!(turn(player).rest, Rest::No);
     }
 }
 
@@ -518,4 +521,65 @@ fn a_play_comes_to_its_marks_when_no_picture_does() {
     assert_eq!(next(&mut player), to_picture, "a picture brings the mark before it along");
     player.set_unseen(true);
     assert_eq!(next(&mut player), Duration::from_millis(996), "nobody looks: the clip's end");
+}
+
+/// Regression: a page that shows another second is drawn once for it. The marks it then asked for lay
+/// elsewhere, which counted as news and had it drawn a second time.
+#[test]
+fn a_page_that_asks_for_other_marks_hears_nothing_new_before_the_next_one() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let (decode, _commands) = DecodeThread::detached();
+    player.decode = Some(decode);
+    let around = |from, to| {
+        let (every, head) = (ms(60_000), ms(60_000));
+        Some(Marks { every, at: vec![ms(from), ms(to)], head, over: vec![], turns: vec![] })
+    };
+    player.watch(around(0, 501));
+    player.set_rate(Rate::Forward2);
+    deliver_play(&mut player, None, 0);
+    player.look();
+    clock.advance(ms(251));
+    assert!(turn(&mut player).is_news, "the page has another second to show");
+    player.look();
+    player.watch(around(500, 1_001));
+    assert!(!turn(&mut player).is_news, "it has shown that");
+    // One that is passed while the page is drawn is news all the same.
+    clock.advance(ms(250));
+    player.look();
+    clock.advance(ms(1));
+    player.watch(around(1_001, 1_003));
+    assert!(turn(&mut player).is_news);
+}
+
+/// Another player takes the decoder: the clip stands at its last picture, which stays, asks for nothing, and
+/// goes on from there when it has its turn again.
+#[test]
+fn a_parked_clip_keeps_its_picture_and_goes_on_from_it() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+    let (decode, commands) = DecodeThread::detached();
+    player.decode = Some(decode);
+    player.set_rate(Rate::Forward2);
+    for index in 0..3 {
+        deliver_play(&mut player, None, index);
+    }
+    clock.advance(ms(17));
+    show(&mut player);
+    assert_eq!(player.shown().map(|shown| shown.index), Some(1));
+
+    rest::park(&mut player);
+    assert_eq!((player.state(), turn(&mut player).rest), (PlayerState::Ready, Rest::Parked));
+    assert!(matches!(commands.try_iter().last(), Some(Command::Rest)));
+    assert_eq!(player.shown().map(|shown| shown.index), Some(1));
+    assert!(player.is_at_rest(), "that is where it stands");
+    // What moves it meanwhile asks for no picture.
+    player.seek(ms(1_000));
+    assert_eq!(shows(&commands), []);
+    rest::come_back(&mut player);
+    assert_eq!(shows(&commands), [(30, true)]);
+
+    rest::park(&mut player);
+    rest::rest(&mut player);
+    assert_eq!((player.shown(), turn(&mut player).rest), (None, Rest::Gone), "its card went too");
 }

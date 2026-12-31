@@ -2,18 +2,22 @@
 //!
 //! - **One plays.** All of them share one player, which is empty until the user has one of them do something:
 //!   then it opens that one's clip. What a view says opens nothing. The one before it stays at its time, as a
-//!   still. The clip viewer has a player of its own; of two that play, the one that began last goes on
-//!   ([`begin`]).
+//!   still. The clip viewer has a player of its own, and the two have one decoder by turns
+//!   ([`ui_player::OneDecoder`]): the one the user began last goes on, the other stands at its last picture.
 //! - **What the view says** of the open one holds while it plays: the part that repeats, what is heard.
-//! - **Its file** is looked up after the frame ([`end`]): while a page is drawn, the library is the page's.
-//! - **It ends** with the first frame that does not draw its view, and when its clip is deleted. A stage of an
-//!   add-on and the clip viewer pause it as they open.
+//! - **Its file** is looked up after the frame ([`end`]): while a page is drawn, the library is the page's. A
+//!   file that changes, moves or goes is let go in the same frame.
+//! - **It ends** with the first frame that does not draw it, with its add-on, and with its clip. A stage of an
+//!   add-on, the clip viewer and a window nobody sees pause it, and it does not go on by itself.
+//! - **When the page is drawn** for it: where what the views show of its time changes
+//!   ([`Players::watches`]). The picture and the playhead go on without the page.
 //! - **How loud** is the user's own level in the clip viewer, which changes with this one.
 //!
-//! **Bound:** one decoder, a time for each player on the page, and the rows of pictures of the clips on it in
-//! [`ui_editor::strips::HOT_BUDGET`]. A page without players holds none of it.
+//! **Bound:** one decoder with the clip viewer, a time for each player on the page, and the rows of pictures
+//! of the clips on it in [`ui_editor::strips::HOT_BUDGET`]. A page without players holds none of it.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -22,12 +26,15 @@ use backspin_contract::op::Track;
 use backspin_contract::view::{Played, PlayerNow, Steer};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::ids;
-use bsp_model::time::{Clock, TimeSpan};
+use bsp_model::time::{Clock, TimeSpan, WallTime};
+use bsp_model::units::ByteSize;
+use bsp_store::library::ClipEntry;
 use egui::{Context, CornerRadius, Id, Rect, Ui};
 use ui_editor::Playback;
 use ui_editor::strips::{self, Made, Stores, StripKey, Strips};
-use ui_player::{Env, Listening, Place, Player, PlayerState, Sound, Speed};
-use ui_view::{Film, Level, Players, Strip, Whose};
+use ui_library::Library;
+use ui_player::{Env, Listening, Marks, OneDecoder, Place, Player, PlayerState, Sound, Speed};
+use ui_view::{Film, Level, Players, Playhead, Strip, Whose};
 
 use super::library_id;
 use crate::app::App;
@@ -35,8 +42,8 @@ use crate::app::App;
 /// What a view shows and about what, and what it calls its player.
 type Name = (Id, String);
 
-/// A step in a clip that is not open yet: how long a picture is there.
-const PICTURE: f64 = 1.0 / 60.0;
+/// Longer than a clip: nothing on the page changes by itself.
+const NEVER: TimeSpan = TimeSpan::from_secs(24 * 3600);
 
 /// One of the players on the page.
 struct One {
@@ -46,11 +53,14 @@ struct One {
     speed: Speed,
     /// How often the user took it somewhere ([`PlayerNow::jumps`]).
     jumps: u32,
+    /// The same for the view ([`PlayerNow::brought`]).
+    brought: u32,
 }
 
 impl One {
     fn new(own: &Played) -> Self {
-        Self { clip: own.clip, at: span(own.at.secs()), speed: Speed::NORMAL, jumps: 0 }
+        let (at, speed) = (span(own.at.secs()), Speed::NORMAL);
+        Self { clip: own.clip, at, speed, jumps: 0, brought: 0 }
     }
 
     /// The time of its still; at the start it is the clip's own picture.
@@ -59,8 +69,9 @@ impl One {
     }
 
     fn now(&self) -> PlayerNow {
-        let speed = self.speed.times();
-        PlayerNow { at: self.at.as_secs_f64(), jumps: self.jumps, speed, ..PlayerNow::default() }
+        let &Self { at, speed, jumps, brought, .. } = self;
+        let (at, speed) = (at.as_secs_f64(), speed.times());
+        PlayerNow { at, jumps, brought, speed, ..PlayerNow::default() }
     }
 }
 
@@ -71,10 +82,36 @@ struct Open {
     is_new: bool,
     /// It plays as soon as it can.
     plays: bool,
+    /// It plays a part that repeats: then its end is not the end of the play.
+    goes_round: bool,
+    /// So many pictures the user went on, or back, before its clip was there to count them.
+    steps: i32,
     /// Its still until the first picture is there.
     still: Option<Span>,
-    /// Where the user holds the playhead.
-    held_at: Option<TimeSpan>,
+    /// What was opened; none for a clip that was gone.
+    file: Option<File>,
+}
+
+/// The file of a clip as the library had it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct File {
+    path: PathBuf,
+    size: ByteSize,
+    modified: WallTime,
+    is_here: bool,
+}
+
+impl File {
+    fn of(library: &Library, clip: ClipId) -> Option<Self> {
+        let entry = library.entry(library_id(clip)?)?;
+        let is_here = library.is_here(entry.id);
+        Some(Self {
+            path: entry.video_path.clone(),
+            size: entry.size,
+            modified: entry.modified,
+            is_here,
+        })
+    }
 }
 
 /// The clip viewer, as it was in the frame before.
@@ -88,8 +125,15 @@ pub struct ClipPlayers {
     player: Player,
     all: HashMap<Name, One>,
     open: Option<Open>,
-    /// The views that were drawn in this frame.
+    /// The views that were drawn in this frame, and the players they named.
     drawn: HashSet<Id>,
+    named: HashSet<Name>,
+    /// When something they show of the open one's time changes, and how far its playhead goes until it is
+    /// drawn elsewhere.
+    changes: Vec<TimeSpan>,
+    step: Option<TimeSpan>,
+    /// Nobody sees the window.
+    is_unseen: bool,
     rows: Rows,
     viewer: Viewer,
     /// The level the user set in this frame.
@@ -110,13 +154,23 @@ fn track_of(kind: AudioTrackKind) -> Track {
 }
 
 impl ClipPlayers {
-    /// Players with `sound` that read and keep their rows of pictures in `stores`.
-    pub fn new(ctx: &Context, clock: Arc<dyn Clock>, sound: Sound, stores: Stores) -> Self {
+    /// Players with `sound` that have `decoder` by turns with the clip viewer, and read and keep their rows of
+    /// pictures in `stores`.
+    pub fn new(
+        ctx: &Context,
+        clock: Arc<dyn Clock>,
+        (sound, decoder): (Sound, &OneDecoder),
+        stores: Stores,
+    ) -> Self {
         Self {
-            player: Player::new(Env::new(ctx, clock, sound), Place::Within),
+            player: Player::new(Env::new(ctx, clock, sound).sharing(decoder), Place::Within),
             all: HashMap::new(),
             open: None,
             drawn: HashSet::new(),
+            named: HashSet::new(),
+            changes: Vec::new(),
+            step: None,
+            is_unseen: false,
             rows: Rows::new(stores),
             viewer: Viewer::default(),
             heard: None,
@@ -126,7 +180,7 @@ impl ClipPlayers {
     /// The one that plays stands still.
     pub fn pause(&mut self) {
         if let Some(open) = &mut self.open {
-            open.plays = false;
+            (open.plays, open.goes_round) = (false, false);
         }
         if self.player.state() == PlayerState::Playing {
             self.player.pause();
@@ -141,9 +195,18 @@ impl ClipPlayers {
         }
     }
 
-    /// Whether anybody sees the window: while nobody does, the sound plays on and no picture is made.
+    /// Whether anybody sees the window. While nobody does none of them plays, and none goes on afterwards.
     pub fn set_unseen(&mut self, is_unseen: bool) {
+        self.is_unseen = is_unseen;
+        if is_unseen {
+            self.pause();
+        }
         self.player.set_unseen(is_unseen);
+    }
+
+    /// Whether one of them has a clip.
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
     }
 
     /// Lets the pictures go; those that are drawn next are made anew.
@@ -193,8 +256,15 @@ impl ClipPlayers {
             let Some(one) = self.all.get(name) else { return };
             self.player.set_speed(one.speed);
             let still = one.still();
-            let name = name.clone();
-            self.open = Some(Open { name, is_new: true, plays: false, still, held_at: None });
+            self.open = Some(Open {
+                name: name.clone(),
+                is_new: true,
+                plays: false,
+                goes_round: false,
+                steps: 0,
+                still,
+                file: None,
+            });
         } else if matches!(self.player.state(), PlayerState::Failed(_))
             && let Some(open) = &mut self.open
         {
@@ -215,26 +285,42 @@ impl ClipPlayers {
 
     /// The open player goes by what the view says of it now.
     fn follow(&mut self, own: &Played) {
+        let Some(open) = self.open.as_mut().filter(|open| !open.is_new) else { return };
+        let steps = std::mem::take(&mut open.steps);
+        if steps != 0 {
+            self.player.step(steps);
+        }
         let part = own.part().map(|(from, to)| (span(from), span(to)));
         self.player.set_stop(part.map(|(_, to)| to));
         self.hears(own);
-        let is_beyond = own.is_beyond(self.player.position().as_secs_f64());
+        let is_beyond = own.is_beyond(self.player.position_seen().as_secs_f64());
         let state = self.player.state();
         let Some(open) = &mut self.open else { return };
         let plays = std::mem::take(&mut open.plays);
+        let went_round = std::mem::replace(&mut open.goes_round, false);
         match (state, part) {
             (PlayerState::Ready | PlayerState::Ended, _) if plays => {
                 if let Some((from, _)) = part.filter(|_| is_beyond) {
                     self.player.seek(from);
                 }
                 self.player.play();
+                open.goes_round = part.is_some();
             }
-            // Around the end of the part.
-            (PlayerState::Ended, Some((from, _))) => {
+            // Around the end of the part. A clip that was over before the view said one stays so.
+            (PlayerState::Ended, Some((from, _))) if went_round => {
                 self.player.seek(from);
                 self.player.play();
+                open.goes_round = true;
             }
-            (PlayerState::Playing, Some((from, _))) if is_beyond => self.player.seek(from),
+            (PlayerState::Playing, Some((from, _))) => {
+                open.goes_round = true;
+                if is_beyond {
+                    self.player.seek(from);
+                    if let Some(one) = self.all.get_mut(&open.name) {
+                        one.brought += 1;
+                    }
+                }
+            }
             (PlayerState::Loading, _) => open.plays = plays,
             _ => {}
         }
@@ -262,20 +348,14 @@ impl ClipPlayers {
 
     /// What only the user does.
     fn by_hand(&mut self, name: &Name, own: &Played, to: Steer) {
-        self.takes(name);
-        let plays = self.is_playing();
-        let held_at = match to {
-            Steer::Drag(at) => Some(self.within(own, at)),
-            _ => None,
-        };
-        let Some(open) = &mut self.open else { return };
-        if held_at.is_some() && held_at == open.held_at {
-            // The hand rests.
+        if self.is_unseen {
             return;
         }
-        open.held_at = held_at;
+        self.takes(name);
+        let (plays, runs) = (self.is_playing(), self.player.state() == PlayerState::Playing);
+        let Some(open) = &mut self.open else { return };
         match to {
-            Steer::Play(true) => open.plays = !plays,
+            Steer::Play(true) => open.plays = !runs,
             Steer::PlayOrPause if !plays => open.plays = true,
             Steer::GoTo(at) if !own.is_beyond(at) => {}
             _ => self.pause(),
@@ -294,15 +374,20 @@ impl ClipPlayers {
     /// Where the user takes the open player, when `to` is such a way.
     fn moves(&mut self, name: &Name, own: &Played, to: Steer) -> Option<TimeSpan> {
         let is_there = self.player.clip().is_some();
+        let open = self.open.as_mut()?;
         let at = match to {
-            Steer::GoTo(at) | Steer::Drag(at) => self.within(own, at),
-            Steer::Step(pictures) if is_there => {
+            Steer::Step(pictures) if is_there && !open.is_new => {
                 self.player.step(pictures);
-                return Some(self.player.position());
+                return Some(self.player.position_seen());
             }
+            // Where its pictures lie is known once it is there.
             Steer::Step(pictures) => {
-                let before = self.all.get(name)?.at.as_secs_f64();
-                self.within(own, before + f64::from(pictures) * PICTURE)
+                open.steps += pictures;
+                return Some(self.all.get(name)?.at);
+            }
+            Steer::GoTo(at) | Steer::Drag(at) => {
+                open.steps = 0;
+                self.within(own, at)
             }
             _ => return None,
         };
@@ -313,29 +398,54 @@ impl ClipPlayers {
         }
         Some(at)
     }
+
+    /// The page is drawn: when it is drawn next while the open one plays.
+    fn marks(&mut self) {
+        let mut at = std::mem::take(&mut self.changes);
+        at.sort_unstable();
+        at.dedup();
+        let head = self.step.take().unwrap_or(NEVER);
+        let marks = Marks { every: NEVER, at, head, over: Vec::new(), turns: Vec::new() };
+        self.player.watch(Some(marks));
+    }
 }
 
 impl Players for ClipPlayers {
     fn now(&mut self, whose: Whose<'_>) -> PlayerNow {
         let name = self.known(whose);
+        self.named.insert(name.clone());
+        if !whose.is_live && self.has_open(&name) {
+            self.close();
+        }
+        let is_open = self.has_open(&name);
+        let is_there = is_open && self.player.clip().is_some();
+        if is_there {
+            self.follow(whose.own);
+        }
         let still = self.all.get(&name).map(One::now).unwrap_or_default();
-        if !self.has_open(&name) {
+        if !is_open {
             return still;
         }
-        let mut at = still.at;
-        if self.player.clip().is_some() {
-            self.follow(whose.own);
-            at = self.player.position().as_secs_f64();
-        }
+        let at = if is_there { self.player.position_seen().as_secs_f64() } else { still.at };
         let is_playing = self.is_playing();
         PlayerNow { at, is_playing, is_at_rest: !is_playing && self.player.is_at_rest(), ..still }
+    }
+
+    fn watches(&mut self, whose: Whose<'_>, at: Vec<f64>) {
+        if self.has_open(&(whose.view, whose.key.to_owned())) {
+            self.changes.extend(at.into_iter().map(span));
+        }
     }
 
     fn steer(&mut self, whose: Whose<'_>, to: Steer) {
         let name = self.known(whose);
         let is_open = self.has_open(&name);
         match to {
-            Steer::Play(false) if !is_open => {}
+            Steer::Play(false) => {
+                if is_open {
+                    self.pause();
+                }
+            }
             // Neither opens a clip.
             Steer::Speed(speed) => {
                 let speed = Speed::of(speed);
@@ -350,9 +460,10 @@ impl Players for ClipPlayers {
                 let at = if is_open { self.within(whose.own, at) } else { span(at) };
                 if let Some(one) = self.all.get_mut(&name) {
                     one.at = at;
+                    one.brought += 1;
                 }
                 if is_open {
-                    self.player.seek(at);
+                    self.player.bring(at);
                 }
             }
             _ => self.by_hand(&name, whose.own, to),
@@ -364,15 +475,42 @@ impl Players for ClipPlayers {
         let Some(open) = self.open.as_ref().filter(|open| open.name == name) else {
             return Film::Still(self.all.get(&name).and_then(One::still));
         };
-        if let PlayerState::Failed(reason) = self.player.state() {
-            return Film::Fails(reason.sentence().to_owned());
+        let still = open.still;
+        if let Some(why) = self.fault(whose) {
+            return Film::Fails(why);
         }
         self.player.show(ui, rect, corners);
-        if self.player.shown().is_some() { Film::Shown } else { Film::Still(open.still) }
+        if self.player.shown().is_some() { Film::Shown } else { Film::Still(still) }
+    }
+
+    fn fault(&self, whose: Whose<'_>) -> Option<String> {
+        let open = self.open.as_ref()?;
+        let is_it = !open.is_new && (open.name.0, open.name.1.as_str()) == (whose.view, whose.key);
+        match self.player.state() {
+            PlayerState::Failed(reason) if is_it => Some(reason.sentence().to_owned()),
+            _ => None,
+        }
     }
 
     fn strip(&mut self, clip: ClipId) -> Strip {
         self.rows.of(clip)
+    }
+
+    fn playhead(&mut self, whose: Whose<'_>, pixels: f32) -> Option<Playhead> {
+        let name = (whose.view, whose.key.to_owned());
+        if !self.has_open(&name) || self.player.clip().is_none() {
+            return None;
+        }
+        let length = whose.own.length.secs();
+        let step = span(length / f64::from(pixels.max(1.0)));
+        self.step = Some(self.step.map_or(step, |own| own.min(step)));
+        let head = self.player.head();
+        Some(Box::new(move |painter, rect, shapes| {
+            head.paint(painter, rect, move |at| {
+                let part = if length > 0.0 { at.as_secs_f64() / length } else { 0.0 };
+                shapes(ui_theme::narrow(part))
+            });
+        }))
     }
 
     fn level(&self) -> Level {
@@ -426,11 +564,17 @@ impl Rows {
     /// Has the rows of this frame's clips made, and lets the others go.
     fn end(app: &mut App, ctx: &Context) {
         let own = &mut app.players.rows;
-        let height = strips::pixel_height(ctx.pixels_per_point());
         own.keys.clear();
-        for clip in std::mem::take(&mut own.asked) {
-            let entry = library_id(clip).and_then(|clip| app.library.entry(clip));
-            let Some(entry) = entry else { continue };
+        let entry = |clip| Some((clip, app.library.entry(library_id(clip)?)?));
+        let mut asked: Vec<_> = own.asked.drain(..).filter_map(entry).collect();
+        asked.sort_by_key(|(clip, _)| *clip);
+        asked.dedup_by_key(|(clip, _)| *clip);
+        let size = |(_, entry): &(ClipId, &ClipEntry)| {
+            [entry.sidecar.video.width, entry.sidecar.video.height]
+        };
+        let sizes: Vec<_> = asked.iter().map(size).collect();
+        let height = strips::height_of_all(&sizes, ctx.pixels_per_point());
+        for (clip, entry) in asked {
             let (key, send) = (StripKey::of(entry, height), own.send.clone());
             own.keys.insert(clip, key);
             // Nobody listens once the app is gone.
@@ -464,7 +608,8 @@ pub fn begin(app: &mut App, ctx: &Context) {
     let has_come = (now.is_open && !before.is_open) || (now.plays && !before.plays);
     if has_come {
         own.pause();
-    } else if now.plays && own.is_playing() {
+    } else if own.is_playing() {
+        // One that would begin in the viewer once it is there does not either.
         own.viewer.plays = false;
         app.stage.pause();
     }
@@ -473,22 +618,32 @@ pub fn begin(app: &mut App, ctx: &Context) {
 /// All is drawn: what nobody drew ends, and a clip the user began opens.
 pub fn end(app: &mut App, ctx: &Context) {
     let own = &mut app.players;
-    let drawn = std::mem::take(&mut own.drawn);
-    if own.open.as_ref().is_some_and(|open| !drawn.contains(&open.name.0)) {
+    let (drawn, named) = (std::mem::take(&mut own.drawn), std::mem::take(&mut own.named));
+    let is_there = |name: &Name| drawn.contains(&name.0) && named.contains(name);
+    let is_kept = |open: &Open| {
+        let clip = own.all.get(&open.name).map(|one| one.clip);
+        let file = clip.and_then(|clip| File::of(&app.library, clip));
+        is_there(&open.name) && (open.is_new || open.file == file)
+    };
+    if own.open.as_ref().is_some_and(|open| !is_kept(open)) {
         own.close();
+        ctx.request_repaint();
     }
-    own.all.retain(|(view, _), _| drawn.contains(view));
+    own.all.retain(|name, _| is_there(name));
     if let Some(open) = own.open.as_mut().filter(|open| open.is_new)
         && let Some(one) = own.all.get(&open.name)
     {
         open.is_new = false;
-        let entry = library_id(one.clip).and_then(|clip| app.library.entry(clip));
+        open.file = File::of(&app.library, one.clip);
         // One that is gone fails with the player's own words for it.
-        let video = entry.map(|entry| entry.video_path.clone()).unwrap_or_default();
+        let video = open.file.as_ref().map(|file| file.path.clone()).unwrap_or_default();
+        // The user began it.
+        own.player.take_over();
         own.player.open(&video);
         own.player.seek(one.at);
         ctx.request_repaint();
     }
+    own.marks();
     if let Some(Listening { volume, muted }) = own.heard.take() {
         let playback = Playback { volume, muted, ..app.stage.editor().playback() };
         app.stage.set_playback(playback);

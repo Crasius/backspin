@@ -6,7 +6,8 @@
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::view::{Played, PlayerNow, Steer};
-use egui::{CornerRadius, Id, Rect, TextureId, Ui};
+use egui::{CornerRadius, Id, Painter, Rect, TextureId, Ui};
+use ui_widgets::controls::filmstrip::AtPlayhead;
 
 /// Whose player it is.
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +18,9 @@ pub struct Whose<'a> {
     pub key: &'a str,
     /// What the view says of it.
     pub own: &'a Played,
+    /// The add-on runs and has said so since it does. What the user still sees of one that ended plays
+    /// nothing.
+    pub is_live: bool,
 }
 
 /// What stands in the place of a film.
@@ -47,10 +51,18 @@ pub struct Strip {
     pub aspect: f32,
 }
 
+/// Paints on a painter, cut at a rect, what goes with the playhead, wherever that is while the page stands
+/// (`ui_widgets::controls::filmstrip::Strip::follow`).
+pub type Playhead = Box<dyn Fn(&Painter, Rect, AtPlayhead)>;
+
 /// The players of the app, for the views it draws.
 pub trait Players {
     /// How this one is in the frame. What [`Players::steer`] had it do is so from then on.
     fn now(&mut self, whose: Whose<'_>) -> PlayerNow;
+
+    /// The view changes when this one's time passes one of `at`, in seconds, and for as long as it plays else
+    /// not: nobody draws the page before.
+    fn watches(&mut self, whose: Whose<'_>, at: Vec<f64>);
 
     /// Has it do something.
     fn steer(&mut self, whose: Whose<'_>, to: Steer);
@@ -58,8 +70,15 @@ pub trait Players {
     /// Draws its film into `rect`, and says what is there now.
     fn film(&mut self, ui: &mut Ui, whose: Whose<'_>, rect: Rect, corners: CornerRadius) -> Film;
 
+    /// Why it does not play, for whoever draws its controls.
+    fn fault(&self, whose: Whose<'_>) -> Option<String>;
+
     /// The pictures of `clip`, made once somebody asks for them.
     fn strip(&mut self, clip: ClipId) -> Strip;
+
+    /// What draws the playhead of this one along a row so many `pixels` wide. None where it stands until the
+    /// page is drawn.
+    fn playhead(&mut self, whose: Whose<'_>, pixels: f32) -> Option<Playhead>;
 
     fn level(&self) -> Level;
     fn set_level(&mut self, level: Level);

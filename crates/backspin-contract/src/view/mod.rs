@@ -40,7 +40,7 @@ pub use hands::{
 pub use kind::{BoardPart, Choice, Count, Create, Figure, Kind, Phrase, PickRow, Sizing};
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use lives::{Heard, Lives, Ticked, eased};
-pub use player::{Played, PlayerNow, PlayerPart, Steer};
+pub use player::{Played, PlayerNow, PlayerPart, SPEEDS, Steer, speed_near};
 pub use run::{Form, Run, Says, WordLine};
 pub use sheet::{SheetParts, SheetWidth};
 pub use style::{

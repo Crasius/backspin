@@ -14,6 +14,7 @@
 //!
 //! **Bound**: one memory per node with a look of its own that was drawn in the last frame.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -200,6 +201,8 @@ pub(crate) struct Alive<'d> {
     /// asked. With it the core finds out who a hand and a key are for.
     pub is_on: bool,
     pub is_moving: bool,
+    /// Between which times of a player something in this frame looks the same (`hands::players`).
+    pub looks: RefCell<Vec<(String, [f64; 2])>>,
     /// The tool that watches the view.
     probe: Option<Rc<Probe>>,
 }
@@ -323,6 +326,11 @@ impl<'d> Alive<'d> {
 
     pub fn kept(&self) -> MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Something of this frame looks the same while the player called `key` is between these two.
+    pub fn notes(&self, key: &str, between: [f64; 2]) {
+        self.looks.borrow_mut().push((key.to_owned(), between));
     }
 
     pub fn find(&self, node: &Node) -> Option<usize> {
@@ -535,6 +543,24 @@ struct Eyes<'a, 'd> {
     width: f32,
 }
 
+/// The least time of a clip after which something in a view is drawn anew, in seconds (our own number): a
+/// picture of a clip of sixty a second.
+const PICTURE: f64 = 1.0 / 60.0;
+/// How long after its time a change is drawn, so that whoever asks then finds it.
+const AFTER: f64 = 0.001;
+
+impl<'d> Eyes<'_, 'd> {
+    /// What the user turns with the node or the nearest one around it: its id, the name of the value and
+    /// where that is by itself.
+    fn turns(&self) -> Option<(Id, &'d str, [f64; 2])> {
+        let mut chain = self.alive.chain(Some(self.at));
+        chain.find_map(|(_, own)| {
+            let (key, at) = turned(own.what.look())?;
+            Some((own.id, key, at))
+        })
+    }
+}
+
 impl Around for Eyes<'_, '_> {
     fn is(&self, state: State) -> bool {
         let Some(entry) = self.alive.entry(self.at) else { return false };
@@ -568,9 +594,7 @@ impl Around for Eyes<'_, '_> {
         if !key.is_empty() {
             return self.kept.lives.get(key, self.alive.world.now);
         }
-        let mut chain = self.alive.chain(Some(self.at));
-        let own = chain.find_map(|(_, own)| Some((own.id, turned(own.what.look())?)));
-        let (id, (key, at)) = own?;
+        let (id, key, at) = self.turns()?;
         if !key.is_empty() {
             return self.live(key);
         }
@@ -578,6 +602,14 @@ impl Around for Eyes<'_, '_> {
         #[expect(clippy::cast_possible_truncation, reason = "a look is drawn with these")]
         let now = now.map(|own| own as f32);
         Some(now)
+    }
+
+    fn looks_the_same(&self, key: &str, [from, to]: [f32; 2]) {
+        let key = if key.is_empty() { self.turns().map_or(key, |(_, key, _)| key) } else { key };
+        let Some((_, player)) = self.kept.lives.player(key, self.alive.world.now) else { return };
+        let from = f64::from(from).min(player.at - PICTURE) - AFTER;
+        let to = f64::from(to).max(player.at + PICTURE) + AFTER;
+        self.alive.notes(key, [from, to]);
     }
 
     fn room(&self) -> [f32; 2] {

@@ -14,6 +14,8 @@ workspace = true
 doctest = false
 
 [dependencies]
+# The speeds a clip plays at, which an add-on's tests have too.
+backspin-contract.workspace = true
 bsp-i18n.workspace = true
 bsp-model.workspace = true
 bsp-media.workspace = true

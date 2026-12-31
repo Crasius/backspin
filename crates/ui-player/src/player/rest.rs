@@ -3,6 +3,8 @@
 //! - **Rest** ([`rest`], [`come_back`]). Every decoded picture and the decoder go; the clip, its position
 //!   and its sound stay, and the pictures are decoded anew. A clip that is still loading rests too: it
 //!   opens without a picture.
+//! - **Parked** ([`park`]). Another player has the decoder (`crate::share`): the clip stands, and the picture
+//!   on the screen stays there. It comes back when it has its turn again, and never by itself.
 //! - **A lost device is not a failed clip** ([`lose_card`]). The player rests and tries again after a
 //!   pause that grows, or when the window has another device and shows it there, whichever is first.
 //! - **A failure ends all of it** ([`fail`]): the picture, the sound, the clock and the decode thread.
@@ -12,6 +14,7 @@ use bsp_model::time::TimeSpan;
 use super::core::Core;
 use super::transport;
 use crate::decode::Command;
+use crate::rate::Rate;
 use crate::state::{FailReason, PlayerState};
 
 /// The first pause before a player whose device was lost tries again; each further one is twice as long. A
@@ -20,28 +23,63 @@ pub(super) const PAUSE: TimeSpan = TimeSpan::from_millis(250);
 /// How often it tries: 16 s in all.
 pub(super) const MOST_TRIES: u32 = 6;
 
+/// Whether the decoder of a clip and its pictures are there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Rest {
+    #[default]
+    No,
+    /// Only the picture on the screen is.
+    Parked,
+    Gone,
+}
+
 /// Lets go of the decoder and every picture (module doc): their device is gone or is given back.
 pub(super) fn rest(core: &mut Core) {
     core.tries_at = None;
-    if core.decode.is_none() || std::mem::replace(&mut core.is_resting, true) {
+    if core.decode.is_none() || core.rest == Rest::Gone {
         return;
     }
+    core.frames.clear();
+    if let Some(held) = &mut core.held {
+        held.first = None;
+    }
+    let_go(core, Rest::Gone);
+}
+
+/// It is another player's turn with the decoder (module doc).
+pub(super) fn park(core: &mut Core) {
+    core.tries_at = None;
+    if core.decode.is_none() || core.is_resting() {
+        return;
+    }
+    let was_playing = core.state == PlayerState::Playing;
+    transport::set_rate(core, Rate::Paused);
+    if core.state == PlayerState::Ended {
+        core.state = PlayerState::Ready;
+    }
+    core.scrub = None;
+    core.frames.park();
+    if was_playing {
+        // It stands on the picture that is there, not on one that was due.
+        core.cursor = core.frames.accepted().unwrap_or(core.cursor);
+    }
+    let_go(core, Rest::Parked);
+}
+
+fn let_go(core: &mut Core, rest: Rest) {
+    core.rest = rest;
     if core.state == PlayerState::Loading {
         // The poster its thread shows by itself is gone with the decoder.
         core.start_at.get_or_insert(TimeSpan::ZERO);
     }
-    core.frames.clear();
     core.asked = None;
-    if let Some(held) = &mut core.held {
-        held.first = None;
-    }
     core.generation += 1;
     core.send(Command::Rest);
 }
 
 /// The device of the pictures is gone, or fails (module doc).
 pub(super) fn lose_card(core: &mut Core) {
-    if core.is_resting {
+    if core.is_resting() {
         return;
     }
     rest(core);
@@ -64,7 +102,7 @@ pub(super) fn show_up(core: &mut Core) {
 /// Decodes the pictures anew after a [`rest`]. A play goes on meanwhile, with its sound.
 pub(super) fn come_back(core: &mut Core) {
     core.tries_at = None;
-    if !std::mem::take(&mut core.is_resting) {
+    if std::mem::take(&mut core.rest) == Rest::No {
         return;
     }
     let (at, Some(video)) = (core.position(), core.video()) else { return };

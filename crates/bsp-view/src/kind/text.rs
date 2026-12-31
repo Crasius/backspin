@@ -106,9 +106,22 @@ fn said<'a, 'd, S: Stage<'d>>(
         };
         run.text.replacen("{}", &number, 1)
     };
+    let looks = |now: f32| {
+        let (digits, is_whole) = match form {
+            Form::Number(digits) => (*digits, false),
+            Form::Time(digits) => (*digits, *digits == 0),
+            Form::OneOf(_) => (0, false),
+        };
+        // A few more would be finer than an amount is.
+        let parts = 10_f32.powi(i32::from(digits.min(4)));
+        // What is rounded changes in the middle between two.
+        let least = if is_whole { 0.0 } else { 0.5 };
+        let step = (now * parts + least).floor() - least;
+        [step / parts, (step + 1.0) / parts]
+    };
     let at = view.alive.find(node);
-    let now =
-        at.map_or(number.at, |at| view.alive.ask(at, view.given.width, |eyes| number.now(eyes)));
+    let ask = |at| view.alive.ask(at, view.given.width, |eyes| number.now_as(eyes, looks));
+    let now = at.map_or(number.at, ask);
     // It keeps the room of the longest, so nothing beside it moves while it runs.
     let ends = number.follows.as_deref().into_iter().flat_map(|own| own.along.iter());
     let mut all: Vec<String> = match form {

@@ -39,6 +39,9 @@
 //! - **Rest** ([`VideoPart::rest`]). The decoder goes with everything it holds on the graphics card; the
 //!   next show or play opens one on the card there is then. A clip that card does not take fails as
 //!   at its open.
+//! - **By turns** (`crate::share`). It has a decoder only while it is its player's turn, and makes none before
+//!   that of the player before is gone. A job that comes when it is another one's turn is dropped: the player
+//!   asks again when it has its turn.
 //! - **A card that is gone** ([`VideoPart::take_card_gone`]), because its driver is updated or reset, is no
 //!   fault of the clip: the decoder rests, also when the clip opens at that moment, and the player
 //!   asks again.
@@ -55,6 +58,7 @@ use super::worker::Outbox;
 use super::{AHEAD, BEHIND, Delivered, LEAD, Output, POOL_FRAMES, Progress, Role};
 use crate::render::{Colour, Picture};
 use crate::seek::{Timing, VideoIndex};
+use crate::share::{Held, Share};
 use crate::state::FailReason;
 
 /// A failure on one sample: its bytes did not read, or the decoder failed on them.
@@ -95,6 +99,12 @@ enum Job {
     Play { generation: u64, from: usize },
 }
 
+/// A decoder and its player's turn, which ends after it.
+struct Decoding {
+    decoder: Decoder,
+    _turn: Held,
+}
+
 pub(super) struct VideoPart {
     track: usize,
     index: Arc<VideoIndex>,
@@ -103,8 +113,9 @@ pub(super) struct VideoPart {
     room: Room,
     /// The GPU the caller named; `None` for the process's (`bsp_decode::open`).
     gpu: Option<Gpu>,
+    share: Share,
     /// None while it rests.
-    decoder: Option<Decoder>,
+    decoder: Option<Decoding>,
     /// The clip's first keyframe, which the check before the open read, until the first sample goes in.
     first: Option<FrameData>,
     data: FrameData,
@@ -124,7 +135,7 @@ pub(super) struct VideoPart {
 impl VideoPart {
     /// Opens the clip's video on the decoder of `gpu`, or of the process's, or fails with why it does
     /// not decode there: nothing else decodes it.
-    pub(super) fn open(file: &Mp4File, gpu: Option<Gpu>) -> Result<Self, FailReason> {
+    pub(super) fn open(file: &Mp4File, gpu: Option<Gpu>, share: Share) -> Result<Self, FailReason> {
         let track = file.video_track().ok_or(FailReason::NoVideo)?;
         let source = file.track(track).ok_or(FailReason::NoVideo)?;
         let spec = source.spec.as_video().ok_or(FailReason::NoVideo)?;
@@ -132,8 +143,8 @@ impl VideoPart {
         let first = bsp_decode::check(file, track).map_err(FailReason::Video)?;
         let index = VideoIndex::new(&Timing::of(source)).ok_or(FailReason::Damaged)?;
         let room = Room { held: POOL_FRAMES, is_reordered: source.is_reordered() };
-        let decoder = match decoder(gpu.as_ref(), (&spec.config, room)) {
-            Ok(decoder) => Some(decoder),
+        let decoder = match decoder(&share, gpu.as_ref(), (&spec.config, room)) {
+            Ok(decoder) => decoder,
             // The first picture asks for it again.
             Err(why) if why.is_lost_card() => None,
             Err(why) => return Err(FailReason::Video(why)),
@@ -145,6 +156,7 @@ impl VideoPart {
             config: spec.config.clone(),
             room,
             gpu,
+            share,
             decoder,
             first,
             data: FrameData::default(),
@@ -237,7 +249,9 @@ impl VideoPart {
     fn has_lost_card(&self, error: &SampleError) -> bool {
         match error {
             SampleError::Read(_) => false,
-            SampleError::Decode(_) => self.decoder.as_ref().is_some_and(Decoder::is_lost),
+            SampleError::Decode(_) => {
+                self.decoder.as_ref().is_some_and(|own| own.decoder.is_lost())
+            }
             // The clip had a decoder before, so whatever fails for another one, short of a refusal, is
             // the card's.
             SampleError::Refused(why) => matches!(why, DecodeError::NoAdapter) || why.is_failure(),
@@ -293,8 +307,8 @@ impl VideoPart {
     }
 
     fn restart_at(&mut self, keyframe: usize) {
-        if let Some(decoder) = &mut self.decoder {
-            decoder.flush();
+        if let Some(own) = &mut self.decoder {
+            own.decoder.flush();
         }
         self.primed = false;
         self.next = keyframe;
@@ -314,10 +328,14 @@ impl VideoPart {
 
     fn feed(&mut self, file: &Mp4File, sink: &mut Sink<'_>) -> Result<(), SampleError> {
         if self.decoder.is_none() {
-            let opened = decoder(self.gpu.as_ref(), (&self.config, self.room));
-            self.decoder = Some(opened.map_err(SampleError::Refused)?);
+            let opened = decoder(&self.share, self.gpu.as_ref(), (&self.config, self.room));
+            self.decoder = opened.map_err(SampleError::Refused)?;
         }
-        let Some(decoder) = &mut self.decoder else { return Ok(()) };
+        let Some(Decoding { decoder, .. }) = &mut self.decoder else {
+            // Another player's turn (module doc, By turns).
+            self.job = Job::Idle;
+            return Ok(());
+        };
         let is_start = !std::mem::replace(&mut self.primed, true);
         if is_start {
             decoder.prime()?;
@@ -394,15 +412,19 @@ fn reason_of(error: DecodeError) -> FailReason {
     }
 }
 
-/// A decoder on `gpu`, or on one of the process's (`bsp_decode::open`).
+/// A decoder on `gpu`, or on one of the process's (`bsp_decode::open`); none while it is another player's
+/// turn.
 fn decoder(
+    share: &Share,
     gpu: Option<&Gpu>,
     (config, room): (&VideoConfig, Room),
-) -> Result<Decoder, DecodeError> {
-    match gpu {
+) -> Result<Option<Decoding>, DecodeError> {
+    let Some(turn) = share.waits() else { return Ok(None) };
+    let decoder = match gpu {
         Some(gpu) => Decoder::open(gpu, config, room),
         None => bsp_decode::open(config, room),
-    }
+    }?;
+    Ok(Some(Decoding { decoder, _turn: turn }))
 }
 
 /// Whom the frames go to under the current job, asked before a frame is decoded, so only one that goes

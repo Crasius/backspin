@@ -25,6 +25,7 @@ use super::{Sink, VideoPart};
 use crate::decode::worker::Outbox;
 use crate::decode::{AHEAD, BEHIND, LEAD, OUTPUTS, Output, Progress, Role};
 use crate::due::{DueQueue, Timed};
+use crate::share::{OneDecoder, Share};
 use crate::state::FailReason;
 
 /// Clock frames per decoded frame.
@@ -36,6 +37,13 @@ impl Timed for Queued {
     fn at(&self) -> TimeSpan {
         at(self.0)
     }
+}
+
+/// The share of a player that has a decoder for itself.
+fn alone() -> Share {
+    let share = OneDecoder::default().share();
+    share.takes(|| Arc::new(|| {}));
+    share
 }
 
 /// When the fixture's sample `index` is presented.
@@ -50,7 +58,8 @@ fn a_decoder_slower_than_the_clip_shows_a_new_frame_for_each_one_and_stays_withi
     write_clip(&path, &[], None);
     let file = Mp4File::open(&path).unwrap();
     // Each frame right after its sample: a step is one frame.
-    let mut video = VideoPart::open(&file, Some(bsp_decode::test_support::pattern())).unwrap();
+    let mut video =
+        VideoPart::open(&file, Some(bsp_decode::test_support::pattern()), alone()).unwrap();
     let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
     let mut outbox = Outbox::new(sender, Arc::new(|| {}));
     let progress = Progress::default();
@@ -109,7 +118,7 @@ fn outcome(
     write_clip(&path, &[], None);
     let file = Mp4File::open(&path).unwrap();
     let gpu = bsp_decode::test_support::failing(damaged, DecodeError::Damaged);
-    let mut video = VideoPart::open(&file, Some(gpu)).unwrap();
+    let mut video = VideoPart::open(&file, Some(gpu), alone()).unwrap();
     let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
     let mut outbox = Outbox::new(sender, Arc::new(|| {}));
     let progress = Progress::default();
@@ -151,7 +160,7 @@ fn an_exact_seek_late_in_a_gop_takes_out_only_the_frames_it_sends() {
     write_clip(&path, &[], None);
     let file = Mp4File::open(&path).unwrap();
     let gpu = bsp_decode::test_support::counting(&DRAWN);
-    let mut video = VideoPart::open(&file, Some(gpu)).unwrap();
+    let mut video = VideoPart::open(&file, Some(gpu), alone()).unwrap();
     let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
     let mut outbox = Outbox::new(sender, Arc::new(|| {}));
     let progress = Progress::default();

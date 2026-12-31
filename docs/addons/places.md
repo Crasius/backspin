@@ -193,8 +193,8 @@ A panel that has nothing to say about a clip returns `None`, and the whole panel
 fn panel(&self, clip: &Clip) -> Option<View> {
     let scenario = clip.session("scenario")?;
     let runs = clips::find().game(&clip.game).all();
-    let runs = runs.iter().filter(|own| own.session("scenario") == Some(scenario));
-    Some(column((heading(scenario), clip_grid(runs.map(|own| own.id)))))
+    let runs = runs.iter().filter(|run| run.session("scenario") == Some(scenario));
+    Some(column((heading(scenario), clip_grid(runs.map(|run| run.id)))))
 }
 ```
 
@@ -302,7 +302,7 @@ app.opens("match");
 
 ```rust
 // .. and says in its view what it is about
-region("match").about(&own.id)
+region("match").about(&this_match.id)
 ```
 
 Yours fills it, and neither of you knows the other:

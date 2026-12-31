@@ -106,8 +106,8 @@ impl Discord {
         Ok(())
     }
 
-    fn over(&self, own: MatchOver) {
-        info(format!("won: {}", own.won));
+    fn over(&self, event: MatchOver) {
+        info(format!("won: {}", event.won));
     }
 
     fn tell(&self) {
@@ -154,6 +154,7 @@ struct Riot {
     matches: State<Vec<Match>>,
 }
 
+#[component]
 struct Phone {
     clip: Clip,
     address: State<Option<String>>,
@@ -182,7 +183,7 @@ impl Phone {
 }
 
 fn show(clip: Clip) {
-    sheet::open("Send to your phone", Phone { clip, address: State::default() });
+    sheet::open("Send to your phone", Phone::new(clip));
 }
 
 #[interface("backspin.tags/1")]
@@ -222,9 +223,9 @@ mod tests {
         let mut app = TestApp::<Discord>::new();
         app.secret("webhook", "https://discord.com/api/webhooks/1/x");
         app.answer_http(404, "Unknown webhook");
-        let own = app.clip(clip("cs2"));
+        let ace = app.clip(clip("cs2"));
 
-        app.pick("Send to Discord", [own]);
+        app.pick("Send to Discord", [ace]);
 
         assert_eq!(app.failed(), ["The server answered 404"]);
     }

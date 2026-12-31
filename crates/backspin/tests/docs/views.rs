@@ -12,40 +12,45 @@ struct Match {
 }
 
 #[derive(Default)]
+struct League;
+
+impl Addon for League {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("matches", "Matches", Matches::new);
+    }
+}
+
+#[component]
 struct Matches {
     matches: State<Vec<Match>>,
     search: State<String>,
     only_wins: State<bool>,
 }
 
-impl Addon for Matches {
-    fn setup(app: &mut Setup<Self>) {
-        app.page("matches", "Matches", Self::page);
+impl Component for Matches {
+    fn view(&self) -> View {
+        let matches = self.matches.get();
+        column((
+            row((title("Matches"), spacer(), button("Reload").quiet().on_click(Self::reload))),
+            matches.iter().map(|this_match| self.line(this_match)).collect::<Vec<_>>(),
+        ))
     }
 }
 
 impl Matches {
-    fn page(&self) -> View {
-        let own = self.matches.get();
-        column((
-            row((title("Matches"), spacer(), button("Reload").quiet().on_click(Self::reload))),
-            own.iter().map(|own| self.line(own)).collect::<Vec<_>>(),
-        ))
-    }
-
-    fn line(&self, own: &Match) -> View {
-        column((title(&own.champion), own.note.as_ref().map(|note| text(note))))
+    fn line(&self, this_match: &Match) -> View {
+        column((title(&this_match.champion), this_match.note.as_ref().map(|note| text(note))))
     }
 
     fn head(&self) -> View {
         row((field(&self.search).placeholder("Search"), toggle(&self.only_wins)))
     }
 
-    fn buttons(&self, own: &Match) -> View {
+    fn buttons(&self, this_match: &Match) -> View {
         row((
             button("Reload").on_click(Self::reload),
-            button("Open").on_click(Self::open.with(own.id)),
-            item(&own.champion, ()).on_rename(Self::rename.with(own.id)),
+            button("Open").on_click(Self::open.with(this_match.id)),
+            item(&this_match.champion, ()).on_rename(Self::rename.with(this_match.id)),
         ))
     }
 
@@ -54,7 +59,7 @@ impl Matches {
     }
 
     fn open(&self, id: Id) {
-        self.matches.update(|own| own.retain(|own| own.id == id));
+        self.matches.update(|matches| matches.retain(|this_match| this_match.id == id));
     }
 
     fn rename(&self, id: Id, name: String) {
@@ -75,14 +80,15 @@ impl Prism {
 
     fn take_note(&self, id: Id, note: String) -> Result {
         self.matches.try_update(|matches| {
-            let own = matches.iter_mut().find(|own| own.id == id).context("This match is gone")?;
-            own.note = Some(note);
+            let this_match =
+                matches.iter_mut().find(|other| other.id == id).context("This match is gone")?;
+            this_match.note = Some(note);
             Ok(())
         })
     }
 
-    fn line(&self, own: &Match) -> View {
-        text(&own.champion).into_view()
+    fn line(&self, this_match: &Match) -> View {
+        text(&this_match.champion).into_view()
     }
 
     fn page(&self) -> View {
@@ -90,7 +96,7 @@ impl Prism {
         if matches.is_empty() {
             return empty(Icon::TROPHY, "No match yet", "Play one and it stands here.");
         }
-        column(matches.iter().map(|own| self.line(own)).collect::<Vec<_>>())
+        column(matches.iter().map(|this_match| self.line(this_match)).collect::<Vec<_>>())
     }
 }
 
@@ -127,14 +133,14 @@ impl Keys {
             .on_change(Self::placed)
     }
 
-    fn choose(&self, own: Picked) {
-        self.chosen.set(own.key);
+    fn choose(&self, picked: Picked) {
+        self.chosen.set(picked.key);
     }
 
-    fn placed(&self, own: Placed) {
+    fn placed(&self, placed: Placed) {
         self.keys.update(|keys| {
-            for key in keys.iter_mut().filter(|key| key.id == own.key) {
-                (key.at, key.size) = (own.at, own.size);
+            for key in keys.iter_mut().filter(|key| key.id == placed.key) {
+                (key.at, key.size) = (placed.at, placed.size);
             }
         });
     }

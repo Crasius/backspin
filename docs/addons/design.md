@@ -36,10 +36,10 @@ Nothing here runs per frame in your add-on. You say what a thing looks like and 
 ## Looks
 
 ```rust
-fn card(&self, own: &Match) -> View {
+fn card(&self, this_match: &Match) -> View {
     row((
-        picture(letters(&own.champion)).size(40.0),
-        label(&own.champion).grow(),
+        picture(letters(&this_match.champion)).size(40.0),
+        label(&this_match.champion).grow(),
         button("Play").hidden().when(within("match", Hover | FocusWithin), Painted::shown),
     ))
     .group("match")
@@ -47,12 +47,12 @@ fn card(&self, own: &Match) -> View {
     .corners(Corners::Card)
     .fill(Color::Surface)
     .edge(1.0, Color::Line)
-    .when(own.is_won, |look| look.edge(1.0, Tone::Good))
+    .when(this_match.is_won, |look| look.edge(1.0, Tone::Good))
     .when(Hover, |look| look.fill(Color::HOVER))
     .when(Pressed, |look| look.scale(0.99))
     .when(narrow(420.0), |look| look.pad(Space::Small))
     .eases(120)
-    .on_click(Self::open.with(own.id))
+    .on_click(Self::open.with(this_match.id))
 }
 ```
 
@@ -73,7 +73,7 @@ Colours have names, not numbers: `Tone::Good`, `Color::Surface`, `Color::Tone(To
 
 ## States
 
-`.when(state, |own| ..)` says what is different while something is so.
+`.when(state, |look| ..)` says what is different while something is so.
 
 | Who knows it | States |
 |---|---|
@@ -81,19 +81,19 @@ Colours have names, not numbers: `Tone::Good`, `Color::Surface`, `Color::Tone(To
 | The control | `Checked`, `Mixed`, `Open`, `Empty`, `Renaming`, `Unsent` |
 | You, by a word on the view | `Selected`, `Disabled`, `Busy`, `Invalid`, `ReadOnly` |
 | The surroundings | `narrow(520.0)`, `wide(..)`, `low(..)`, `high(..)`, `Light`, `Dark`, `LessMotion`, `WindowBehind`, `GameRuns`, `HostGone` |
-| Your data | Any `bool`: `.when(own.is_won, ..)` |
+| Your data | Any `bool`: `.when(this_match.is_won, ..)` |
 
 - Join them with `&`, `|` and `!`: `.when(Hover & !Selected, ..)`.
 - `within("match", Hover)` asks the nearest view around it with `.group("match")`. That is how a button appears while the pointer is anywhere on its card.
 - `anywhere("Tide", Hover)` asks all that say `.group("Tide")`, wherever they stand: the line of a team in a chart lights up while the pointer is on its name below it, and the other way round.
-- A look under the pointer changes paint only. `.when(Hover, |own| own.width(..))` does not compile, because a card that grows would push its neighbour under the pointer.
+- A look under the pointer changes paint only. `.when(Hover, |look| look.width(..))` does not compile, because a card that grows would push its neighbour under the pointer.
 - `narrow` and `wide` ask for the room this view has, not for the window. The same card is right on a page and in the panel beside the player.
 
 You never write what is always true: the ring around what has the keyboard, the pale look of what is disabled, less motion for who asked Windows for it.
 
 ## Motion
 
-`.eases(120)` lets a look run to its new one in so many milliseconds, `.eases(Ease::spring(240))` with a little swing. `.appears(160, |own| own.opacity(0.0))` says where it comes from when it is new. What is `.gone()` folds away when it eases.
+`.eases(120)` lets a look run to its new one in so many milliseconds, `.eases(Ease::spring(240))` with a little swing. `.appears(160, |look| look.opacity(0.0))` says where it comes from when it is new. What is `.gone()` folds away when it eases.
 
 What moves by itself follows a `clock`:
 
@@ -121,7 +121,7 @@ A page that is two columns where there is room and one where there is not:
 ```rust
 fn beside(&self) -> View {
     column((self.list(), self.details()))
-        .when(wide(760.0), |own| own.across().gap(Space::Large))
+        .when(wide(760.0), |look| look.across().gap(Space::Large))
 }
 ```
 
@@ -143,17 +143,21 @@ fn cover(&self) -> View {
 ## Hands
 
 ```rust
-fn clicks(&self, own: &Match) -> View {
-    self.card(own)
-        .on(Click, Self::open.with(own.id))
-        .on(Click.ctrl(), Self::add.with(own.id))
-        .on(Click.middle(), Self::queue.with(own.id))
-        .on(DoubleClick, Self::rename.with(own.id))
-        .on(Key::DELETE, Self::remove.with(own.id))
+impl Component for MatchCard {
+    fn view(&self) -> View {
+        card(self.name_line())
+            .named(&self.this_match.champion)
+            .on(Click, &self.on_open)
+            .on(Click.middle(), Self::play_later)
+            .on(DoubleClick, Self::rename)
+            .on(Key::DELETE, &self.on_remove)
+    }
 }
 ```
 
-One of these lines answers, never two: a click with Ctrl runs `add` alone. A drag is no click any more, and neither is a hold.
+The card is a [component](components.md) that knows its match, so no line has to say which one it is about. Two lines call a method of the card, and two are outputs: whoever made the card hears them.
+
+One of these lines answers, never two: a click with the middle button runs `play_later` alone. A drag is no click any more, and neither is a hold.
 
 Enter and Space click what has the keyboard, unless it has a line of its own for the key. A key is heard once, by the innermost that has it.
 
@@ -196,22 +200,27 @@ What carries a name can be dragged, and what takes it says so. The app does the 
 ```rust
 fn week(&self) -> View {
     let day = |name: &'static str| {
-        let all = self.matches.get().into_iter().filter(|own| own.day == name);
-        column((title(name), each(all, |own| own.id, |own| self.movable(&own))))
+        let on_this_day = self.matches.get().into_iter().filter(|played| played.day == name);
+        let cards = each(
+            on_this_day,
+            |this_match| this_match.id,
+            |this_match| self.movable(&this_match),
+        );
+        column((title(name), cards))
             .takes_items(format!("Move to {name}"), Self::moved_to.with(name))
-            .when(DropOver, |own| own.fill(Color::HOVER))
+            .when(DropOver, |look| look.fill(Color::HOVER))
     };
     row((day("Saturday"), day("Sunday")))
 }
 ```
 
 ```rust
-fn movable(&self, own: &Match) -> View {
-    card(label(&own.champion))
-        .drags(own.id)
+fn movable(&self, this_match: &Match) -> View {
+    card(label(&this_match.champion))
+        .drags(this_match.id)
         .drags_with(self.picked.get())
-        .drags_as(chip(&own.champion))
-        .takes_order("Move here", Self::moved_beside.with(own.id))
+        .drags_as(chip(&this_match.champion))
+        .takes_order("Move here", Self::moved_beside.with(this_match.id))
 }
 ```
 
@@ -219,13 +228,13 @@ Your handler gets a `Carried`: `.item`, or `.all()` with what was picked and wen
 
 | You write | The user can |
 |---|---|
-| `.drags(own.id)` | take it in the hand |
+| `.drags(this_match.id)` | take it in the hand |
 | `.drags_with(picked)` | take all that is picked, when it is one of them |
-| `.drags_as(chip(&own.champion))` | see past what they carry: this is under the pointer in place of the whole card |
+| `.drags_as(chip(&this_match.champion))` | see past what they carry: this is under the pointer in place of the whole card |
 | `.takes_items("Move to Sunday", ..)` | drop on it |
 | `.takes_order("Move here", ..)` | drop before and after it |
 | both, with `.takes_beside("Move here")` for the order | do either: at the edges beside it, in the middle on it |
-| `.refuses([own.id], None, "It cannot go into itself")` | read why not; with `""` it is left to what is around it |
+| `.refuses([this_match.id], None, "It cannot go into itself")` | read why not; with `""` it is left to what is around it |
 | `.takes_clips(\|count\| format!("Add {count}"), ..)` | drop clips from the wall |
 
 - Before and after are above and below in a column, left and right in a row, a `wrap` and a `grid`. You do not say which.
@@ -293,9 +302,9 @@ Five stars, by mouse, wheel and keyboard, in a dozen lines:
 ```rust
 fn stars(&self) -> View<f64> {
     range("How good was it?", &self.stars, 0.0..=5.0).step(1.0).by(Turn::Cells(5)).face(|at| {
-        let star = |own: u8| {
-            let is_on = at.at_least(own);
-            icon(Icon::STAR).ink(Color::Faint).when(is_on, |own| own.ink(Tone::Warning))
+        let star = |stars: u8| {
+            let is_on = at.at_least(stars);
+            icon(Icon::STAR).ink(Color::Faint).when(is_on, |look| look.ink(Tone::Warning))
         };
         row((1..=5).map(star).collect::<Vec<_>>())
     })
@@ -311,7 +320,7 @@ fn modes(&self) -> View {
             .pad(Space::Medium)
             .corners(Corners::Card)
             .edge(1.0, Color::Line)
-            .when(Checked, |own| own.edge(2.0, Tone::Accent));
+            .when(Checked, |look| look.edge(2.0, Tone::Accent));
         pickable(name, self.mode.get() == at, tile).on_click(Self::pick.with(at))
     };
     walk(
@@ -327,10 +336,11 @@ A `drawing` has units of its own and scales to its room. An `area` in it can do 
 
 ```rust
 fn map(&self) -> View {
-    drawing(Drawing::new(200.0, 200.0)).area("a", |own| {
-        own.polygon([[20.0, 20.0], [90.0, 24.0], [80.0, 90.0]])
+    drawing(Drawing::new(200.0, 200.0)).area("a", |shape| {
+        shape
+            .polygon([[20.0, 20.0], [90.0, 24.0], [80.0, 90.0]])
             .fill(Color::Tone(Tone::Accent).faded(0.2))
-            .when(Hover, |own| own.fill(Color::Tone(Tone::Accent).faded(0.4)))
+            .when(Hover, |look| look.fill(Color::Tone(Tone::Accent).faded(0.4)))
             .named("Site A, 14 kills")
             .on_click(Self::site.with("a"))
     })
@@ -359,8 +369,8 @@ fn crosshair(&self, days: Vec<String>, kills: Vec<f32>) -> View {
 A part of a view you need twice is a function. It takes what it shows and returns a `View`.
 
 ```rust
-fn tile(own: Style) -> Style {
-    own.pad(Space::Medium).corners(Corners::Card).fill(Color::Surface)
+fn tile(style: Style) -> Style {
+    style.pad(Space::Medium).corners(Corners::Card).fill(Color::Surface)
 }
 ```
 
@@ -368,208 +378,13 @@ fn tile(own: Style) -> Style {
 fn player(name: &str, kills: u32) -> View {
     row((picture(letters(name)).round().size(28.0), label(name).grow(), text(kills).number()))
         .styled(tile)
-        .when(Hover, |own| own.fill(Color::HOVER))
+        .when(Hover, |look| look.fill(Color::HOVER))
 }
 ```
 
 `.styled(tile)` puts a look with a name on anything.
 
-A function can also tell what the user did. It takes an `Output` and puts it where the click is, and whoever calls it says where that leads:
-
-```rust
-fn note_line(note: &Note, on_delete: Output) -> View {
-    row((text(&note.text).grow(), button("Delete").on_click(on_delete)))
-}
-```
-
-```rust
-let line_of = |note: Note| note_line(&note, Output::to(Self::delete_note.with(note.id)));
-column(each(self.notes.get(), |note| note.id, line_of))
-```
-
-What a function remembers is a `local`. Every row of an `each(..)` has its own; elsewhere `scope("left", || ..)` gives one more room for its names, and the log names the line if you forget.
-
-```rust
-fn counter(name: &str) -> View {
-    let count = local(name, 0);
-    let more = count.clone();
-    button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
-}
-```
-
-### Components
-
-Write a component when a part has handlers of its own, or remembers and tells more than one thing. For everything else a function is shorter.
-
-A component is a struct. Its fields say what goes in, what comes out and what it remembers:
-
-```rust
-/// One note. The user can change its words or delete it.
-#[component]
-struct NoteRow {
-    note: Note,
-    on_save: Output<String>,
-    on_delete: Output,
-    is_editing: State<bool>,
-    new_text: State<String>,
-}
-
-impl Component for NoteRow {
-    fn view(&self) -> View {
-        if self.is_editing.get() {
-            row((field(&self.new_text).grow(), button("Save").on_click(Self::save)))
-        } else {
-            row((
-                text(&self.note.text).grow(),
-                button("Edit").on_click(Self::edit),
-                button("Delete").on_click(&self.on_delete),
-            ))
-        }
-    }
-}
-
-impl NoteRow {
-    fn edit(&self) {
-        self.new_text.set(self.note.text.clone());
-        self.is_editing.set(true);
-    }
-
-    fn save(&self) {
-        self.on_save.send(self.new_text.get());
-        self.is_editing.set(false);
-    }
-}
-```
-
-`#[component]` writes `NoteRow::new(..)` with the inputs, and a method for everything that can be left out. So a view uses it like any other part:
-
-```rust
-fn notes(&self) -> View {
-    let row_of = |note: Note| {
-        let id = note.id;
-        NoteRow::new(note)
-            .on_save(Self::change_note.with(id))
-            .on_delete(Self::delete_note.with(id))
-    };
-    column(each(self.notes.get(), |note| note.id, row_of))
-}
-
-fn change_note(&self, id: NoteId, text: String) {
-    self.notes.update(|notes| {
-        if let Some(note) = notes.iter_mut().find(|note| note.id == id) {
-            note.text = text;
-        }
-    });
-}
-
-fn delete_note(&self, id: NoteId) {
-    self.notes.update(|notes| notes.retain(|note| note.id != id));
-}
-```
-
-`Self::edit` in the row runs on the row the user clicked, and only that one opens. After a handler the whole view is drawn again, and every row keeps what it remembers.
-
-| A field | is | Whoever uses it writes |
-|---|---|---|
-| `note: Note` | something it needs | `NoteRow::new(note)`, in the order of the fields |
-| `time: Option<Span>` | something it can do without | `.time(secs(47))`, an `Option` of it, or nothing |
-| `#[default(3)] lines: u32` | the same, with a value to begin with | `.lines(5)`, or nothing |
-| `on_save: Output<String>` | something it tells | `.on_save(Self::change_note)`, or nothing |
-| `is_editing: State<bool>` | something it remembers; `#[default(true)]` says how it begins, and can name an input: `#[default(note.text.clone())]` | nothing |
-| `counts: Memo<Counts>` | something it worked out from what it remembers, [not from an input](#good-to-know) | nothing |
-| `volume: Binding<f64>` | a value of somebody else that it changes | `&self.volume` |
-| `children: Vec<View>` | what stands in it | what `column(..)` takes too |
-| `names: Vec<String>` | several words | `["Mon", "Tue"]`, or an iterator |
-
-An output can also bring what it is about. The row then has a handler that says so:
-
-```rust
-/// A tag of a clip, with a cross to take it off.
-#[component]
-struct Tag {
-    name: String,
-    on_remove: Output<String>,
-}
-
-impl Component for Tag {
-    fn view(&self) -> View {
-        let cross = button("").icon(Icon::X).hint("Remove").on_click(Self::remove);
-        row((text(&self.name), cross))
-    }
-}
-
-impl Tag {
-    fn remove(&self) {
-        self.on_remove.send(self.name.clone());
-    }
-}
-```
-
-```rust
-fn tags(&self) -> View {
-    row(each(self.tags.get(), String::clone, |name| Tag::new(name).on_remove(Self::remove_tag)))
-}
-```
-
-Let the output bring it when every user of the component would add the same `.with(..)`. Leave it out when they want to know different things.
-
-#### Good to know
-
-- **Which is which.** A component is known by the line that makes it, so what comes and goes before it changes nothing. In a list `each(..)` tells them apart. Where one line makes several without it, as in a long `list(..)`, say `.id(..)`; the log names the line if you forget. What the user typed goes with the id too. What is no longer shown forgets everything, such as a row that scrolls out of a `list(..)`.
-- **When it begins.** `NoteRow::new(..)` only says what is to stand there. It is drawn, remembers and works from the moment a view shows it: a clock in a closed folder stands still, and one that you make for a dialog starts with the dialog.
-- **What you give it is `Clone`.** The same row can stand in two views, each with a state of its own, so each needs its inputs. Write `#[derive(Clone)]` over `Note`; the compiler names the field if you forget.
-- **A `Memo` does not notice another input.** It is worked out again when a value it read changes, such as a `State` or a `Binding`. An input is no such value. So say which one the component is about, `Summary::new(played).id(played.id)`, or take a `Binding`.
-- **Keep the data in a `State`, not a view.** `view` makes the view of it each time. One that is kept can hold on to the component that made it, and then neither ever goes.
-- **Work of its own.** `async fn run(&self) -> Result` in `impl Component` begins when the component appears and ends when it is gone: a picture to load, a number to count up.
-- **When nobody listens.** Telling does no harm then. `self.on_delete.is_heard()` says it, for a button that is better left out.
-- **What the user did arrives.** They open a dialog from a row, the row goes meanwhile, they save: the row's handler still runs and hands on what they saved. Only what the row remembered itself changes nothing any more.
-- **In a dialog.** `impl Sheet for NoteRow {}` makes it the content of one: `sheet::open("Note", NoteRow::new(note).on_save(Self::change_note.with(id)))`. It begins anew each time it opens, so what it begins with goes into its inputs or a `#[default(..)]`.
-
-A place of the app can be a component as a whole. Name it in `setup`, or a method that returns it when it has inputs:
-
-```rust
-fn setup(app: &mut Setup<Self>) {
-    app.page("calendar", "Calendar", Self::calendar);
-    app.player_panel("Draft", Draft::new);
-}
-```
-
-```rust
-/// The month the user looks at, in the calendar of one player.
-fn calendar(&self) -> Calendar {
-    Calendar::new(self.player.get())
-}
-```
-
-```rust
-/// What the user writes about a clip.
-#[component]
-struct Draft {
-    clip: Clip,
-    words: State<String>,
-}
-```
-
-It is the add-on's then. When the user leaves the page and comes back, the month and the words are as they left them, and `run` goes on only while the page is shown. A panel beside the player remembers this for the clip that was open last.
-
-| What remembers | forgets |
-|---|---|
-| A component in a view | with the view |
-| A component that `setup` names | with the add-on, when it rests or Backspin closes |
-| `Saved` | nothing |
-
-A test opens a component alone, without an add-on around it:
-
-```rust
-#[test]
-fn a_changed_note_is_sent_once_the_user_saves_it() {
-    let saved = Received::default();
-    let note = Note { id: 1, text: "Smoke late".into() };
-    let mut row = TestApp::component(NoteRow::new(note).on_save(&saved));
-    row.click("Edit").types("Smoke too late").click("Save");
-    assert_eq!(saved.all(), ["Smoke too late"]);
-}
-```
+A part that also tells what the user did, or remembers something, is on a page of its own: [components.md](components.md).
 
 ## Look at it, and test it
 
@@ -583,7 +398,7 @@ fn play_appears_under_the_pointer() {
     let mut app = backspin::test::TestApp::<Matches>::new();
     let mut page = app.page("matches");
     let ahri = Match { id: 1, champion: "Ahri".into(), is_won: true, day: "Saturday".into() };
-    page.outside(|app| app.addon(|own| own.matches.set(vec![ahri])));
+    page.outside(|app| app.addon(|addon| addon.matches.set(vec![ahri])));
     assert!(!page.sees("Play"));
     page.hovers("Ahri");
     assert!(page.sees("Play"));

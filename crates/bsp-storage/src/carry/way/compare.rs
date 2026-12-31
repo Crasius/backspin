@@ -57,7 +57,7 @@ impl Way {
 
     fn compares_here(&self, entry: &ClipEntry) -> Result<Option<HeldFile>, Unable> {
         let held = holds(entry)?;
-        let is_it = holds_video(&self.at_x(entry)?, &entry.video_path, &self.stop)?;
+        let is_it = holds_video(&self.at_x(entry)?, &entry.video_path, &|| !self.is_on())?;
         Ok(is_it.then_some(held))
     }
 
@@ -71,7 +71,7 @@ impl Way {
                 return Err(Broken::Way(Unable::Move(folder.is_of(&self.from.name()))));
             }
             let _lane = self.lanes.take(&self.stop, false).ok_or(Unable::Stopped)?;
-            Ok(holds_video(&x, video, &self.stop).map_err(Unable::from)?)
+            Ok(holds_video(&x, video, &|| !self.is_on()).map_err(Unable::from)?)
         };
         let is_on = |_gone: u64| self.is_on();
         let found = prove_in_folder(&folder.at, (entry, &sidecar), proves, &is_on);

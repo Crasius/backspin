@@ -219,8 +219,6 @@ fn download(
     line: &dyn Target,
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Result<bool, TransferError> {
-    // A courtesy to a game that runs now (module doc, While a game runs).
-    site.facts.threads.place_current();
     let (map, held) = (site.download_file(entry.id), HeldParts::of(site.cache(), entry.id, copy));
     let bringing = Bringing { copy, dest: &entry.video_path, map: Some(&map), held: held.as_ref() };
     let proven = site.downloads(line, bringing, (stop, told))?.proven;
@@ -297,6 +295,8 @@ fn settle(
     } else if let Some(why) = site.place.keeps(entry) {
         Some(why.into())
     } else {
+        stop.stopped().then(|| kept!("stays.stopped"))
+    };
     // Said whatever else there is to say: without the mark this PC may take the video again.
     let not_marked = marked.err().map(|error| kept!("stays.not_marked", error = error.to_string()));
     let stays = match (stays, not_marked) {
@@ -305,8 +305,6 @@ fn settle(
     };
     let goes = || delete_there(site, (entry, copy), line).map_err(|why| words.stays_refused(why));
     let came_to = stays.map_or_else(goes, Err);
-        stop.stopped().then(|| kept!("stays.stopped"))
-    };
     let came_to = match came_to {
         Ok(came_to) => came_to,
         Err(why) => {
@@ -405,6 +403,8 @@ pub(in crate::copies) fn run(
     let copy = copy.ok_or_else(|| words.no_copy())?;
     let line = site.place.reach(&copy)?;
     let changed = || Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
+    // A courtesy to a game that runs now (module doc, While a game runs).
+    site.facts.threads.place_current();
     match on_copy {
         OnCopy::BringBack => bring_back(site, (&entry, &copy), &line, (stop, told)),
         OnCopy::Fetch => {

@@ -164,7 +164,7 @@ impl Way {
             }
             let _lane = self.lanes.take(&self.stop, false).ok_or(Unable::Stopped)?;
             if let Some(x) = x {
-                return Ok(holds_video(x, temp, &self.stop).map_err(Unable::from)?);
+                return Ok(holds_video(x, temp, &|| !self.is_on()).map_err(Unable::from)?);
             }
             let _held = self.memory()?;
             Ok(is_same_video(&entry.video_path, temp, &is_on)?)

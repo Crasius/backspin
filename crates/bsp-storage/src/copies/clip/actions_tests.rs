@@ -23,6 +23,7 @@ use bsp_store::library::catalogue::Catalogue;
 use super::*;
 use crate::copies::front::Facts;
 use crate::copies::{Kind, Words};
+use crate::threads::NetworkThreads;
 
 /// Others may read the file, and nobody may replace it.
 const FILE_SHARE_READ: u32 = 1;
@@ -527,6 +528,19 @@ fn a_copy_stays_when_it_has_a_file_more_by_now() {
     assert!(said.contains("the clip's copy there is another one by now"), "{said}");
     assert_eq!((outcome, away.state()), (Outcome::ChangedInPart, (true, 1, 4, true)));
     assert_eq!(away.bucket().deleted(), 0);
+}
+
+/// Regression: beside a game the picture and the input track came on any processor, also the game's: the thread
+/// asked where it may run only once the video came.
+#[test]
+fn a_bring_back_beside_a_game_keeps_to_the_recorders_processors() {
+    let (away, stop) = (Away::new("back-placed", true), StopSignal::new());
+    away.site.facts.set_no_game(false);
+    away.bucket().meanwhile(Call::Read, |_| {
+        assert_eq!(NetworkThreads::placed_for(), Some(true));
+    });
+    run(&away.site, OnCopy::BringBack, &away.entry.id.to_string(), (&stop, &|_, _| {})).unwrap();
+    assert_eq!(away.state(), (true, 0, 0, true));
 }
 
 /// Whether the first copy that the sidecar of `entry` names stands for its video.

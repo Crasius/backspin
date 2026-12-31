@@ -23,7 +23,7 @@
   },
   "account": {
     "title": "Konto",
-    "invited": "Zurzeit im geschlossenen Test, nur mit Einladung oder Geschenk.",
+    "start_hint": "Melde dich im Browser mit deiner E-Mail an und wähle einen Plan.",
     "start": "Loslegen",
     "in_browser": "Mach in deinem Browser weiter. Diese Seite folgt von selbst.",
     "open_again": "Erneut öffnen",

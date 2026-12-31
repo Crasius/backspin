@@ -85,9 +85,18 @@ fn sent_in_parts_of(bench: &Bench, target: &FakeTarget, video: &[u8], part_size:
 
 /// Brings `copy` back as the product does.
 fn back(bench: &Bench, target: &FakeTarget, copy: &CloudCopy) -> Result<Downloaded, TransferError> {
+    back_in_parts_of(PART_SIZE, (bench, target), copy)
+}
+
+/// The same in a build that cuts a clip into parts of `part_size`.
+fn back_in_parts_of(
+    part_size: u64,
+    (bench, target): (&Bench, &FakeTarget),
+    copy: &CloudCopy,
+) -> Result<Downloaded, TransferError> {
     let dest = &bench.path(BACK);
     bench.with(target, |own| {
-        let (part_size, lanes) = (ByteSize::from_bytes(PART_SIZE), Arc::clone(&own.lanes));
+        let (part_size, lanes) = (ByteSize::from_bytes(part_size), Arc::clone(&own.lanes));
         let bringing = Bringing { copy, dest, map: None, held: None };
         Transfer { part_size, lanes, ..*own }.download(bringing, &|_, _| {})
     })
@@ -124,6 +133,33 @@ fn a_clip_comes_back_and_plays_whatever_parts_it_went_up_in() {
             assert!(into[..] == video[at..at + 1000], "parts of {mib} MiB, from {at} on");
         }
     }
+}
+
+/// Every part is somebody's and nobody's twice, in groups that go together, and no thread has nothing to do.
+#[test]
+fn the_threads_that_sum_a_clip_take_its_parts_by_turns() {
+    let cut = |parts: u64| PartPlan::cut(ByteSize::from_bytes(parts * PART_SIZE), PART_SIZE);
+    let ends = |own: &Vec<u32>| (own.first().copied(), own.last().copied(), own.len());
+    let shares =
+        |parts, threads| -> Vec<_> { shared(cut(parts), threads).iter().map(ends).collect() };
+    assert_eq!(shares(8, 4), [(Some(1), Some(8), 8)]);
+    assert_eq!(shares(27, 2), [(Some(1), Some(24), 16), (Some(9), Some(27), 11)]);
+    assert_eq!(shares(27, 1), [(Some(1), Some(27), 27)]);
+    let mut all = shared(cut(77), 4).concat();
+    all.sort_unstable();
+    assert!(all.into_iter().eq(1..=77));
+}
+
+/// The threads end in any order, and the sums of the parts are held against the copy in theirs.
+#[test]
+fn a_clip_of_many_groups_of_parts_is_proven() {
+    // Whole pages, as the product's parts are: what is no such goes through the cache, on one thread.
+    let (page, video) = (4096, bytes(41 * 4096 + 500));
+    let (bench, target) = (Bench::new("many-parts"), FakeTarget::new());
+    let copy = sent_in_parts_of(&bench, &target, &video, page);
+    assert_eq!(count_of_parts(&copy.etag), Some(42));
+    assert!(back_in_parts_of(page, (&bench, &target), &copy).unwrap().proven);
+    assert!(fs::read(bench.path(BACK)).unwrap() == video, "all of it");
 }
 
 /// The count of the parts does not tell a cut that is no whole number of mebibytes. The copy is not taken

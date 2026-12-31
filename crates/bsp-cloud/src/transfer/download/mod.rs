@@ -28,8 +28,10 @@
 //!   object's follows from them. Then the file is read again and held against the same sums: who asked
 //!   for the video may let go of the copy, so what counts is what the disk holds, not what came.
 //! - **Any other** by its size and its `ETag`, which follows from the MD5s of the parts it went up in
-//!   ([`PartPlan::of_object`]). They are made from the file, eight parts at once, on a thread that
-//!   follows the pieces (`bsp-download-sums`).
+//!   ([`PartPlan::of_object`]). They are made from the file, eight parts at once, on threads that
+//!   follow the pieces (`bsp-download-sums`). The runs of a clip that has as many as there are lanes all
+//!   end with it, and what they brought is summed only then. So on an SSD four such groups are read
+//!   side by side; a hard disk's head would go to and fro between them.
 //!
 //! A copy that is not verified has an `ETag` of another kind; its download is checked by size
 //! only and reported as [`Downloaded::proven`] `false`.
@@ -38,15 +40,17 @@
 //! progress for the app.
 //!
 //! # Memory
-//! One buffer of `ROOM` and one connection's for each run on its way, and the sums' (`super::summing`).
+//! One buffer of `ROOM` and one connection's for each run on its way, and the sums' (`super::summing`): a block
+//! for each of up to eight parts in each group, 2 MiB from an SSD.
 
 mod board;
 mod partial;
 mod share;
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Scope;
 
 use bsp_i18n::text;
@@ -63,6 +67,7 @@ use crate::CloudCopy;
 use crate::pace::stopped_error;
 use crate::pages::Pages;
 use crate::source::HeldParts;
+use crate::sums::AT_ONCE;
 use crate::target::{ByteRange, Cut, ErrorClass, Problem, RemoteRef, Sink, Target, TargetError};
 use crate::verify::{
     Crc64Nvme, Md5, Mismatch, bare_etag, crc64_of_parts, expected_etag, is_of_parts,
@@ -73,6 +78,10 @@ pub(super) const ROOM: usize = 1 << 20;
 /// What a file is cut into (our own): the least a connection is asked for, because the round trip of a
 /// request costs more below. Larger for a file that would have more than 10,000 ([`PartPlan`]).
 const PIECE: u64 = 1 << 20;
+/// Groups of parts that are summed at once from an SSD (module doc, Proof; our own): one thread went on for
+/// 0.3 to 0.4 s after a clip of 400 MB had come in 1.3 s \[measured over a line of 2.5 Gbit/s made on one PC, no
+/// real storage\].
+const SUMMING: usize = 4;
 
 /// A finished download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,20 +156,21 @@ impl Downloading<'_, '_> {
         self.progress.begin(held, total);
         told(held, total);
         let parts = PartPlan::of_object(copy.size, self.part_size.as_bytes(), &copy.etag);
-        let mut md5s = Vec::new();
+        let md5s = Mutex::default();
         let runs = (self.lanes.cap(), self.part_size.as_bytes());
         let board = Board::new(partial, (self.progress, self.pace.clock), runs);
         std::thread::scope(|scope| {
-            let (board, md5s) = (&board, &mut md5s);
+            let (board, md5s) = (&board, &md5s);
             let failed = &|error| board.fail(error);
             // It counts before the sums ask whether anybody still fetches.
             self.one_more(scope, board, bringing);
-            if copy.crc64nvme.is_none() {
+            let at_once = if partial.is_on_ssd() { SUMMING } else { 1 };
+            let shares = if copy.crc64nvme.is_none() { shared(parts, at_once) } else { Vec::new() };
+            for numbers in shares {
                 let sums = move || {
                     self.lanes.entered();
-                    match sums_of(board, parts) {
-                        Ok(own) => *md5s = own,
-                        Err(error) => board.fail(error),
+                    if let Err(error) = sum_up(board, (parts, &numbers), md5s) {
+                        board.fail(error);
                     }
                 };
                 spawn(scope, ("bsp-download-sums", sums), failed);
@@ -168,6 +178,8 @@ impl Downloading<'_, '_> {
             board.watch(&|done| told(done.min(total), total));
         });
         board.ended()?;
+        let md5s = md5s.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let md5s: Vec<Md5> = md5s.into_values().collect();
         let is_proven = proves(copy, partial, (&md5s, parts))?;
         // The MD5s were made from the file.
         if copy.crc64nvme.is_some() && self.look_again(partial)? > 0 {
@@ -271,23 +283,38 @@ fn goes_on(error: &TransferError) -> bool {
     }
 }
 
-/// The MD5s of `parts`, each made once the bytes are in the file.
-fn sums_of(board: &Board<'_>, parts: PartPlan) -> Result<Vec<Md5>, TransferError> {
+/// The numbers of `parts` for at most `threads` that sum them up: each takes a group by turns, so that all of
+/// them follow the pieces.
+fn shared(parts: PartPlan, threads: usize) -> Vec<Vec<u32>> {
+    let numbers: Vec<u32> = (1..=parts.count()).collect();
+    let groups: Vec<&[u32]> = numbers.chunks(AT_ONCE).collect();
+    let threads = groups.len().min(threads);
+    let own = |first| groups.iter().skip(first).step_by(threads).copied().flatten().copied();
+    (0..threads).map(|first| own(first).collect()).collect()
+}
+
+/// Makes the MD5s of the parts `numbers` of a cut, each once its bytes are in the file, and puts them into
+/// `md5s` by their numbers.
+fn sum_up(
+    board: &Board<'_>,
+    (parts, numbers): (PartPlan, &[u32]),
+    md5s: &Mutex<BTreeMap<u32, Md5>>,
+) -> Result<(), TransferError> {
     let source = board.source()?;
     let is_over = || board.failed();
     let summing =
         Summing { source: &source, plan: parts, is_md5: true, is_crc: false, is_over: &is_over };
-    let mut md5s = Vec::new();
-    let numbers: Vec<u32> = (1..=parts.count()).collect();
     summing.run(
-        &numbers,
+        numbers,
         &|group| {
             let last = group.last().and_then(|last| parts.part(*last));
             last.is_some_and(|last| board.waits_for(last.start + last.len))
         },
-        &mut |_, Sum { md5, .. }| md5s.extend(md5),
-    )?;
-    Ok(md5s)
+        &mut |number, Sum { md5, .. }| {
+            let mut md5s = md5s.lock().unwrap_or_else(PoisonError::into_inner);
+            md5s.extend(md5.map(|md5| (number, md5)));
+        },
+    )
 }
 
 /// Holds what came against the copy (module doc, Proof); whether it is proven.

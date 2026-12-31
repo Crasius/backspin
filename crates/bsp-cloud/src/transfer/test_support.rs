@@ -155,7 +155,8 @@ impl Bench {
         target: &dyn Target,
         video: &Path,
     ) -> Result<CloudCopy, TransferError> {
-        fs::write(video.with_extension("json"), Self::sidecar()).unwrap();
+        let wrote = fs::write(video.with_extension("json"), Self::sidecar());
+        assert!(wrote.is_ok(), "the sidecar: {wrote:?}");
         let (id, journal) = (Self::target_id(), self.journal());
         self.with(target, |transfer| {
             transfer.upload_clip(&ClipUpload {

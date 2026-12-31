@@ -23,7 +23,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::beside::Followers;
 use super::frames::Frames;
-use super::turn::{Glance, Marks, News};
+use super::turn::{Glance, Marks, News, Word};
 use super::{Env, beside, transport, turn};
 use crate::audio::gain;
 use crate::audio::shared::Shared;
@@ -388,7 +388,8 @@ impl Core {
 
     /// A frame of the interface begins: it hears again of what changes from now on.
     pub(super) fn look(&mut self) {
-        self.news.look(Glance::of(self), turn::head(self));
+        let over = self.shown().map(|shown| shown.at);
+        self.news.look(Glance::of(self), turn::head(self), over);
     }
 
     /// Has the interface hear of these `marks` while playing, or of every picture.
@@ -426,18 +427,17 @@ impl Core {
     }
 
     /// [`Self::accept`], if `clip` is still the open one.
-    pub(super) fn accepted(&mut self, clip: u64, index: usize) -> bool {
-        self.holds(clip) && self.accept(index)
+    pub(super) fn accepted(&mut self, clip: u64, index: usize) -> Word {
+        if self.holds(clip) { self.accept(index) } else { Word::Nothing }
     }
 
-    /// The desktop took frame `index`: the interface may name it from now on. Whether it has to hear of
-    /// it.
-    pub(super) fn accept(&mut self, index: usize) -> bool {
+    /// The desktop took frame `index`: the interface may name it from now on. What it has to hear of it.
+    pub(super) fn accept(&mut self, index: usize) -> Word {
         self.losses = 0;
         self.frames.accept(index);
         transport::release(self);
         beside::tell(self);
-        self.news.tell(Glance::of(self))
+        turn::took(self)
     }
 
     /// Up to where pictures show for a forward play at `position`: the one at the stop is no part of it

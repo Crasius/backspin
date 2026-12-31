@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::area;
 use backspin_contract::link::About;
@@ -133,7 +134,7 @@ pub(crate) struct Standing<'a> {
 
 /// What a contribution shows in an area in this frame.
 pub(crate) struct Seen {
-    pub content: Rc<Content>,
+    pub content: Arc<Content>,
     /// What it is about: the clip before, while it rests.
     pub about: About,
     pub size: Size,
@@ -145,7 +146,7 @@ pub(crate) struct Seen {
 pub(super) struct Last {
     addon: String,
     about: About,
-    content: Rc<Content>,
+    content: Arc<Content>,
     size: Size,
     /// Since when it stands without an answer.
     since: Option<f64>,
@@ -370,7 +371,7 @@ impl Places {
             return None;
         }
         let since = was.since.unwrap_or(at.now);
-        let (content, about) = (Rc::clone(&was.content), was.about.clone());
+        let (content, about) = (Arc::clone(&was.content), was.about.clone());
         (at.now - since < STANDS).then_some(Seen {
             content,
             about,
@@ -447,7 +448,7 @@ impl Places {
         let own = Last {
             addon: level.added.addon.clone(),
             about: about.clone(),
-            content: Rc::clone(content),
+            content: Arc::clone(content),
             size: *size,
             since: *since,
             frame: self.frame.get(),

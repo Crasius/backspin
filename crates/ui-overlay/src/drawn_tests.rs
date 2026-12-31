@@ -112,7 +112,15 @@ fn the_mesh_is_built_once_per_frame_on_screen_and_again_when_the_frame_changes()
         let steps = Steps::every(FrameRate { num: 60, den: 1 });
         let moment = Moment::new(at, Runs::Stands, steps, whole);
         let source = Source { clip: ClipId::SAMPLE, input: &input, moment, places: &desk.places };
-        let scene = Scene { source, layer, look: &look, board: None, surface: PICTURE, scale: 1.0 };
+        let scene = Scene {
+            source,
+            layer,
+            look: &look,
+            board: None,
+            plays: None,
+            surface: PICTURE,
+            scale: 1.0,
+        };
         // The answer to a frame's question is there with the next frame.
         for _ in 0..3 {
             desk.places.begin_frame();

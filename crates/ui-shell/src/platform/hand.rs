@@ -5,15 +5,15 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, IsWindowVisible, MSG,
-    PostMessageW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SendMessageW, SetWindowPos, ShowWindowAsync, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
+    IsWindow, IsWindowVisible, MSG, PostMessageW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, ShowWindowAsync,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEWHEEL, WM_PAINT,
 };
 use winit::window::Window;
 
 /// The window of a test.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Hand(isize);
 
 /// Runs a message loop inside this message until [`LEAVE`], as Windows does while a window is sized.
@@ -63,6 +63,24 @@ impl Hand {
     /// Asks the window to close, as the taskbar does.
     pub(crate) fn close(self) {
         self.post(WM_CLOSE, 0);
+    }
+
+    /// The same, and returns when the window took it.
+    pub(crate) fn close_at_once(self) {
+        // SAFETY: a message to the test's own window, without pointers; the call waits for its thread.
+        unsafe { SendMessageW(self.window(), WM_CLOSE, None, None) };
+    }
+
+    /// Every window of its thread, itself among them.
+    pub(crate) fn all(self) -> Vec<Self> {
+        // SAFETY: a plain question about the test's own window; it asks for no process.
+        let thread = unsafe { GetWindowThreadProcessId(self.window(), None) };
+        super::second::windows_of(thread).into_iter().map(|own| Self(own.0 as isize)).collect()
+    }
+
+    pub(crate) fn exists(self) -> bool {
+        // SAFETY: a plain question, also about a window that is gone.
+        unsafe { IsWindow(Some(self.window())) }.as_bool()
     }
 
     /// Turns the mouse wheel over the window by one notch.

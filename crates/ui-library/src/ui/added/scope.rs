@@ -22,6 +22,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
@@ -76,7 +77,7 @@ impl Default for Lists {
 #[derive(Clone)]
 pub(crate) struct Section {
     pub added: Rc<Added>,
-    pub content: Option<Rc<Content>>,
+    pub content: Option<Arc<Content>>,
 }
 
 impl Section {
@@ -89,7 +90,7 @@ impl Section {
 
     fn is_same(&self, other: &Self) -> bool {
         let content = match (&self.content, &other.content) {
-            (Some(own), Some(other)) => Rc::ptr_eq(own, other),
+            (Some(own), Some(other)) => Arc::ptr_eq(own, other),
             (own, other) => own.is_none() && other.is_none(),
         };
         content && Rc::ptr_eq(&self.added, &other.added)
@@ -114,7 +115,7 @@ struct Shown {
     /// The rail has the line: without it the wall goes back to all clips.
     is_in_rail: bool,
     /// What its clips are from; none when they came along.
-    answer: Option<Rc<Content>>,
+    answer: Option<Arc<Content>>,
 }
 
 impl Lists {
@@ -269,7 +270,8 @@ pub(in crate::ui) fn take(page: &mut Page<'_>) {
     }
     let Some(Content::Clips { clips, .. }) = answer.as_deref() else { return };
     let from = lists.shown().filter(|shown| shown.own == own).and_then(|own| own.answer.as_ref());
-    let is_same = from.is_some_and(|from| answer.as_ref().is_some_and(|now| Rc::ptr_eq(from, now)));
+    let is_same =
+        from.is_some_and(|from| answer.as_ref().is_some_and(|now| Arc::ptr_eq(from, now)));
     if !is_same {
         page.derived.show_only(Some(ids(clips)));
     }

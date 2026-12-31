@@ -58,6 +58,8 @@ struct Work {
     came: u64,
     /// Ends its call.
     cut: Arc<Cut>,
+    /// Held while it writes ([`Worker::writes`]).
+    writing: Arc<Mutex<()>>,
 }
 
 impl Work {
@@ -125,11 +127,6 @@ impl<'p> Board<'p> {
         state.working += 1;
         state.works.push(Work::default());
         Some(Worker { board: self, number: state.works.len() - 1 })
-    }
-
-    /// The first `len` bytes of `pages` go to `at` of the file.
-    pub(super) fn write(&self, pages: &mut Pages, len: usize, at: u64) -> io::Result<()> {
-        self.partial.write(pages, len, at)
     }
 
     /// The file, to read it again beside what is fetched.
@@ -241,8 +238,9 @@ impl<'p> Worker<'_, 'p> {
         run.next = run.end.saturating_sub(count).max(run.next);
         other.run.end = run.next;
         // What came of the piece it is in the middle of does not count any more.
-        let (lost, cut) = if other.run.is_over() {
-            (std::mem::take(&mut other.within), Some(Arc::clone(&other.cut)))
+        let (lost, over) = if other.run.is_over() {
+            let hold = (Arc::clone(&other.cut), Arc::clone(&other.writing));
+            (std::mem::take(&mut other.within), Some(hold))
         } else {
             (0, None)
         };
@@ -252,8 +250,10 @@ impl<'p> Worker<'_, 'p> {
         state.came -= lost;
         drop(state);
         self.board.progress.take_back(lost);
-        if let Some(cut) = cut {
+        if let Some((cut, writing)) = over {
             cut.end();
+            // What it writes at this moment is there before anything of this thread, and nothing of it after.
+            drop(writing.lock().unwrap_or_else(PoisonError::into_inner));
         }
         tracing::debug!("{count} pieces of a download go over a faster connection.");
         true
@@ -313,6 +313,18 @@ impl<'p> Worker<'_, 'p> {
         drop(state);
         self.board.progress.add(bytes);
         true
+    }
+
+    /// The first `len` bytes of `pages`, of its piece, go to `at` of the file; `false` when the piece is not its
+    /// any more, and then nothing is written. The other connection brings all of it, and the sums may have read
+    /// that: what this one had would change the file behind them.
+    pub(super) fn writes(&self, pages: &mut Pages, len: usize, at: u64) -> io::Result<bool> {
+        let writing = self.work(|own| Arc::clone(&own.writing)).unwrap_or_default();
+        let _held = writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.goes_on().is_none() {
+            return Ok(false);
+        }
+        self.board.partial.write(pages, len, at).map(|()| true)
     }
 
     /// Its piece is in the file, with this checksum; the next one of its run.

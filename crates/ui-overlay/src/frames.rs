@@ -4,8 +4,10 @@
 //! - **A picture that stands** asks for the one moment it shows, to the millisecond: a seek, a scrub
 //!   and a frame step show the layer of the frame the user sees.
 //! - **One that runs** asks for stretches of half a second or so ([`Steps::stretch`]), the one it is
-//!   in and the next `AHEAD` in its direction ([`Moment::stretches`]). They are counted from the
+//!   in and those of the next `AHEAD` in its direction ([`Moment::stretches`]). They are counted from the
 //!   clip's start ([`Steps`]) and begin at a multiple of their length, so each is asked for once.
+//!   The page under a layer that goes on by itself (`crate::roll`) is drawn once a second, so it asks for
+//!   more than that at once.
 //! - **One that begins again** ([`Moment::looping`], the sample the settings play) has its first
 //!   stretch after its last.
 //! - **At most `MOST_FRAMES` a second** on the screen: of a faster clip each stands for two of its
@@ -17,8 +19,9 @@ use bsp_model::units::FrameRate;
 
 /// The fewest frames of a stretch (ours).
 const STRETCH: u32 = 30;
-/// The stretches asked for beyond the one on the screen (ours).
-const AHEAD: u64 = 2;
+/// How much of the clip beyond the stretch on the screen is asked for (ours): a page that is drawn once a
+/// second has half a second left for the add-on's answer.
+const AHEAD: TimeSpan = TimeSpan::from_millis(1_500);
 /// The most frames of a layer per second (ours: a usual fast screen).
 const MOST_FRAMES: u32 = 144;
 
@@ -73,6 +76,15 @@ impl Steps {
         u64::try_from(frame).unwrap_or(u64::MAX)
     }
 
+    /// The earliest time at which [`Self::at`] says the frame `number`.
+    pub fn begins(self, number: u64) -> TimeSpan {
+        let whole = u128::from(self.den) * 10_000_000;
+        let hns = (4 * u128::from(number)).saturating_sub(1) * whole;
+        TimeSpan::from_hns(
+            i64::try_from(hns.div_ceil(4 * u128::from(self.num))).unwrap_or(i64::MAX),
+        )
+    }
+
     /// Where the frame `number` stands in the clip.
     pub fn from(self, number: u64) -> Span {
         let ms = u128::from(number) * u128::from(self.den_ms()) / u128::from(self.num);
@@ -92,9 +104,10 @@ pub enum Runs {
     Back,
 }
 
-/// Frames to ask for: the first one's time and how many, and which of them is on the screen.
+/// Frames to ask for: the first one's number and time and how many, and which of them is on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stretch {
+    pub first: u64,
     pub from: Span,
     pub count: u32,
     pub shown: Option<usize>,
@@ -126,7 +139,13 @@ impl Moment {
 
     /// The one moment, for a layer that is not drawn the same way for long enough.
     pub fn alone(&self) -> [Stretch; 1] {
-        [Stretch { from: Span(self.at.as_hns() / 10_000), count: 1, shown: Some(0) }]
+        let first = self.frame_at(self.at);
+        [Stretch { first, from: Span(self.at.as_hns() / 10_000), count: 1, shown: Some(0) }]
+    }
+
+    /// The number of the frame on the screen at `at`.
+    pub fn frame_at(&self, at: TimeSpan) -> u64 {
+        self.steps.at(at).min(self.last)
     }
 
     /// What to ask for, what is on the screen first (module doc).
@@ -134,17 +153,19 @@ impl Moment {
         if self.runs == Runs::Stands {
             return self.alone().to_vec();
         }
-        let shown = self.steps.at(self.at).min(self.last);
+        let shown = self.frame_at(self.at);
         let count = self.steps.stretch();
         let length = u64::from(count);
         let (this, most) = (shown / length, self.last / length);
-        let next = (1..=AHEAD).filter_map(|by| match (self.runs, self.is_looping) {
+        let ahead = self.steps.at(AHEAD).div_ceil(length);
+        let next = (1..=ahead).filter_map(|by| match (self.runs, self.is_looping) {
             (Runs::Back, false) => this.checked_sub(by),
             (Runs::Back, true) => Some((this + (most + 1) * by - by) % (most + 1)),
             (_, false) => Some(this + by).filter(|next| *next <= most),
             (_, true) => Some((this + by) % (most + 1)),
         });
         let stretch = |number: u64| Stretch {
+            first: number * length,
             from: self.steps.from(number * length),
             count,
             shown: (number == this).then(|| usize::try_from(shown % length).unwrap_or(0)),
@@ -192,6 +213,19 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_begins_with_the_first_time_that_shows_it() {
+        for rate in [FrameRate::fps(60), FrameRate::new(144_000, 1_001), FrameRate::fps(240)] {
+            let steps = Steps::of(rate);
+            for number in (1..300).chain(500_000..500_300) {
+                let begins = steps.begins(number);
+                let before = begins - TimeSpan::from_hns(1);
+                assert_eq!((steps.at(before), steps.at(begins)), (number - 1, number), "{rate:?}");
+            }
+            assert_eq!(steps.begins(0), TimeSpan::ZERO);
+        }
+    }
+
+    #[test]
     fn a_clip_that_plays_asks_for_the_stretch_it_is_in_and_the_next_ones() {
         let asked = |moment: Moment| {
             let all = moment.stretches();
@@ -199,14 +233,14 @@ mod tests {
             let from: Vec<i64> = all.iter().map(|own| own.from.0).collect();
             (from, all[0].shown)
         };
-        assert_eq!(asked(at(800, Runs::Forward)), (vec![500, 1_000, 1_500], Some(18)));
+        assert_eq!(asked(at(800, Runs::Forward)), (vec![500, 1_000, 1_500, 2_000], Some(18)));
         assert_eq!(asked(at(800, Runs::Back)), (vec![500, 0], Some(18)), "none before the start");
         assert_eq!(asked(at(9_700, Runs::Forward)).0, [9_500], "nor past the end");
     }
 
     #[test]
     fn a_clip_that_stands_asks_for_the_moment_it_shows() {
-        let one = Stretch { from: Span(1_234), count: 1, shown: Some(0) };
+        let one = Stretch { first: 74, from: Span(1_234), count: 1, shown: Some(0) };
         assert_eq!(at(1_234, Runs::Stands).stretches(), [one]);
     }
 
@@ -215,6 +249,6 @@ mod tests {
         let period = TimeSpan::from_millis(4_000);
         let near = Moment::looping(TimeSpan::from_millis(3_900), Runs::Forward, period);
         let from: Vec<i64> = near.stretches().iter().map(|own| own.from.0).collect();
-        assert_eq!(from, [3_750, 0, 250]);
+        assert_eq!(from, [3_750, 0, 250, 500, 750, 1_000, 1_250]);
     }
 }

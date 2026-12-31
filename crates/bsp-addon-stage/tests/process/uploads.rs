@@ -16,6 +16,7 @@ use bsp_model::time::TimeSpan;
 
 use super::page::Stand;
 use super::rig::{OWN, Rig, Running, addon_id, clip_id, in_game};
+use super::service::problem;
 use super::sharing::{ORIGINAL, SHARE, share, stop_sharing};
 use bsp_storage::testing::{await_files, read_start};
 
@@ -211,6 +212,34 @@ fn net_an_upload_resumes_and_one_that_ran_out_starts_over() {
         assert!(state.uploads.is_empty(), "the one that ran out was cleared");
         assert_eq!(state.objects.len(), 6, "two clips, each with its picture and its sidecar");
     }
+    running.stop();
+}
+
+/// Regression: an upload that has every part by its journal, whose time ran out and that the store lacks a part
+/// of, was taken for one that may be finished later. It held its space until its journal was six days old.
+#[test]
+fn net_an_ended_upload_that_lacks_a_part_gives_its_space_back() {
+    let rig = Rig::signed_in(GB);
+    let video = rig.clip(1, 2 * PART + 1000);
+    crash(&rig);
+    let journals = rig.paths.addon_dir(&addon_id()).join("uploads");
+    for (name, _) in kept(&journals) {
+        let mut journal = Journal::load(&journals.join(&name)).expect("a whole journal");
+        journal.file_size = journal.bytes_done();
+        journal.save(&journals.join(name)).expect(OWN);
+    }
+    // Nobody goes on with it: the clip is gone.
+    for file in [video.with_extension("json"), video] {
+        fs::remove_file(file).expect(OWN);
+    }
+    rig.service.set(|state| {
+        state.uploads.values_mut().for_each(|upload| upload.is_ended = true);
+        state.once.push(("POST", "/complete", 409, problem("parts-missing")));
+    });
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    ready(&running);
+    rig.service.until("the ended upload is given up", |state| state.uploads.is_empty());
+    assert!(rig.service.now().once.is_empty(), "it was asked for once more before");
     running.stop();
 }
 

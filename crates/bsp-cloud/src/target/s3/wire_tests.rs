@@ -283,17 +283,20 @@ fn a_piece_that_is_over_is_not_sent() {
 }
 
 /// Regression: a `200` that names a failure in its body stopped the storage as one that is no S3 service. It
-/// is what it names, and the part goes again.
+/// is what it names, and the part goes again. So it does when the answer names nothing: an empty `ETag` counted
+/// as a part that is there, and none at all stopped the storage.
 #[test]
 fn a_part_the_target_does_not_name_is_none() {
     let canned = serve(vec![
         answer("200 OK", &[], "<Error><Code>InternalError</Code></Error>"),
-        answer("200 OK", &[], ""),
+        answer("200 OK", &[], "<html>"),
+        answer("200 OK", &[("ETag", "\"\"")], ""),
     ]);
     let target = target(&canned, false);
-    let refused = || send(&target, &session(Some("up-1"), false), 1, b"hello").unwrap_err();
-    assert_eq!(refused().problem, Problem::Busy);
-    assert_eq!(refused().problem, Problem::Unsupported, "it does not speak S3 as expected");
+    for named in ["a failure", "nothing", "an empty one"] {
+        let sent = send(&target, &session(Some("up-1"), false), 1, b"hello");
+        assert_eq!(sent.map(drop).map_err(|error| error.problem), Err(Problem::Busy), "{named}");
+    }
 }
 
 fn remote(etag: Option<&str>) -> RemoteRef {

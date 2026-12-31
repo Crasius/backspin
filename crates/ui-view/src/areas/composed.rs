@@ -18,6 +18,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::area::is_inside;
 use backspin_contract::link::About;
@@ -87,7 +88,7 @@ impl Level {
         let has_original = part.holds_original();
         let (added, nest) = (Rc::clone(&self.added), self.nest.clone());
         let Seen { about, size, since, .. } = &self.seen;
-        let content = Rc::new(Content::View(part));
+        let content = Arc::new(Content::View(part));
         let seen = Seen { content, about: about.clone(), size: *size, since: *since };
         Self { added, seen, nest, has_original, put: RefCell::default() }
     }

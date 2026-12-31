@@ -452,7 +452,7 @@ pub(crate) fn paint(ui: &Ui, shown: &Shown, rect: Rect, corners: CornerRadius, y
         ui.painter_at(rect).image(shown.texture.id(), at, full, egui::Color32::WHITE);
         return;
     }
-    let uv = cover(shown.texture.size_vec2(), rect.size(), y);
+    let uv = cover(shown.texture.resolution_vec2(), rect.size(), y);
     egui::Image::new((shown.texture.id(), rect.size()))
         .uv(uv)
         .corner_radius(corners)

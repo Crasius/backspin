@@ -107,7 +107,7 @@ impl Default for Inner {
 }
 
 fn shown(texture: &TextureHandle) -> Shown {
-    Shown::Ready(texture.id(), texture.size_vec2())
+    Shown::Ready(texture.id(), texture.resolution_vec2())
 }
 
 impl Pictures for Shelf {
@@ -235,7 +235,7 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
         };
         slot.state = match image {
             Some(image) => {
-                shelf.memory.add(id, image.size, pass, now);
+                shelf.memory.add(id, image.resolution(), pass, now);
                 let name = "a picture of an add-on";
                 State::Ready(ctx.load_texture(name, image, TextureOptions::LINEAR))
             }
@@ -352,7 +352,7 @@ mod tests {
         let read = |name: &str, width, height| {
             let file = folder.join(name);
             image::GrayImage::new(width, height).save(&file).unwrap();
-            file_picture(&file, 64).map(|picture| picture.size)
+            file_picture(&file, 64).map(|picture| picture.resolution())
         };
         assert_eq!(read("good.png", 128, 64), Some([64, 32]));
         assert_eq!(read("high.png", 8, LARGEST + 1), None);

@@ -155,7 +155,7 @@ impl ThumbStore {
                     {
                         self.memory.remove(&old.key);
                     }
-                    self.memory.add(key.clone(), texture.size(), pass, now);
+                    self.memory.add(key.clone(), texture.resolution(), pass, now);
                     self.shown.insert(key.id, Shown { key, texture });
                 }
                 Err(why) => {
@@ -197,7 +197,7 @@ impl ThumbStore {
         }
         if let Some(shown) = self.shown.get(&entry.id) {
             self.memory.drawn(&shown.key, pass, now);
-            let [width, height] = shown.texture.size();
+            let [width, height] = shown.texture.resolution();
             return Thumb::Ready {
                 texture: shown.texture.id(),
                 size: vec2(points(width), points(height)),
@@ -292,7 +292,7 @@ impl ThumbStore {
 
     /// The pixels of the picture shown for `id`; `None` while its card has none.
     pub fn picture_size(&self, id: ClipId) -> Option<[usize; 2]> {
-        self.shown.get(&id).map(|shown| shown.texture.size())
+        self.shown.get(&id).map(|shown| shown.texture.resolution())
     }
 
     /// Whether a card waits for its picture.

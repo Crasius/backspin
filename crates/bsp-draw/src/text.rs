@@ -10,12 +10,12 @@
 //! - **Lines.** A text breaks at its spaces and line breaks; a word wider than the room breaks
 //!   anywhere. A text of one line is cut with an ellipsis.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use backspin_contract::drawing::Face as FaceName;
-use harfrust::{Feature, ShapeOptions, ShaperData, ShaperInstance, UnicodeBuffer};
+use harfrust::font::Blob;
+use harfrust::{Buffer, Feature, ShapeOptions, ShaperFont};
 use resvg::tiny_skia::{Path, PathBuilder};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
@@ -71,10 +71,17 @@ pub(crate) struct Glyph {
 }
 
 struct Face {
-    bytes: Cow<'static, [u8]>,
+    bytes: Blob,
+    /// The same bytes as `harfrust` reads them; it keeps what it found in them from text to text.
+    shaper: Option<harfrust::Font>,
 }
 
 impl Face {
+    fn new(bytes: impl Into<Blob>) -> Self {
+        let bytes = bytes.into();
+        Self { shaper: harfrust::Font::new(bytes.clone(), 0), bytes }
+    }
+
     fn font(&self) -> Option<FontRef<'_>> {
         FontRef::from_index(&self.bytes, 0).ok()
     }
@@ -128,12 +135,12 @@ pub(crate) fn system_bytes(file: &str) -> Option<Vec<u8>> {
 }
 
 fn system_face(file: &str) -> Option<Face> {
-    Some(Face { bytes: Cow::Owned(system_bytes(file)?) })
+    Some(Face::new(system_bytes(file)?))
 }
 
 impl Words {
     pub(crate) fn new() -> Self {
-        let inter = Face { bytes: Cow::Borrowed(INTER) };
+        let inter = Face::new(INTER);
         Self {
             faces: vec![inter],
             next_system: 0,
@@ -336,18 +343,20 @@ fn shape_run(
     (run, from): (&str, usize),
     glyphs: &mut Vec<Glyph>,
 ) {
-    let Ok(font) = harfrust::FontRef::from_index(&face.bytes, 0) else { return };
-    let data = ShaperData::new(&font);
-    let instance = ShaperInstance::from_variations(&font, [("wght", f32::from(weight))]);
-    let shaper = data.shaper(&font).instance(Some(&instance)).build();
-    let em = shaper.units_per_em().max(1) as f32;
-    let mut buffer = UnicodeBuffer::new();
-    buffer.push_str(run);
-    buffer.guess_segment_properties();
+    let Some(font) = &face.shaper else { return };
+    let font = font.instance_builder().variations([("wght", f32::from(weight))]).build();
+    let em = f32::from(font.units_per_em().max(1));
+    let mut line = Buffer::new();
+    line.push_str(run);
+    line.guess_segment_properties();
     // The figures alone: the same feature sets signs beside them, a hyphen too, as wide as one.
     let digits = run.char_indices().filter(|(_, letter)| letter.is_ascii_digit());
     let figures: Vec<Feature> = digits.map(|(at, _)| Feature::new(FIGURES, 1, at..=at)).collect();
-    let line = shaper.shape(buffer, ShapeOptions::new().features(&figures));
+    let options = ShapeOptions::new().features(&figures);
+    if let Err(error) = harfrust::shape(&ShaperFont::new(&font), &mut line, options) {
+        tracing::debug!("draw: a text has no letters: {error}");
+        return;
+    }
     for (info, place) in line.glyph_infos().iter().zip(line.glyph_positions()) {
         glyphs.push(Glyph {
             face: index,

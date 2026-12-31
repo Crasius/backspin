@@ -363,7 +363,7 @@ fn colours() -> PictureSource {
             });
         }
         let size = [usize::try_from(width).unwrap(), usize::try_from(width * 9 / 16).unwrap()];
-        let pixels = slope(size, seed).pixels.iter().flat_map(egui::Color32::to_array).collect();
+        let pixels = slope(size, seed).pixels().iter().flat_map(egui::Color32::to_array).collect();
         Ok(RgbaImage { width, height: width * 9 / 16, pixels })
     })
 }
@@ -748,7 +748,7 @@ fn draw((theme, look): (Theme, &str), (size, window): (Vec2, &str)) {
             _ => host(),
         };
         let (mut harness, _host, _scratch) =
-            stage_of(added, game.map(only).unwrap_or_default(), theme, size);
+            stage_of(added, game.map_or_default(only), theme, size);
         set_up(&mut harness);
         shots::save(&harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
     }

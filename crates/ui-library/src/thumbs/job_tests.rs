@@ -96,7 +96,7 @@ fn a_stored_picture_is_shown_without_the_decoder() {
     let (maker, decodes) = counting(&scratch);
     let shown = load(&request(&entry, 300.0), &scratch.tier(), &maker).unwrap();
     assert_eq!(decodes.load(Ordering::SeqCst), 0, "the stored picture, no video decode");
-    assert_eq!(shown.size, [320, 180], "scaled to the card's bucket");
+    assert_eq!(shown.resolution(), [320, 180], "scaled to the card's bucket");
     fs::remove_file(&entry.video_path).unwrap();
     let gone = load(&request(&entry, 300.0), &scratch.tier(), &maker);
     assert_eq!(gone.err(), Some(Unplayable::Missing), "a picture is no video");
@@ -104,10 +104,10 @@ fn a_stored_picture_is_shown_without_the_decoder() {
     // shows the picture that stayed (such a card once had none).
     let on_copy = Request { on_copy: true, ..request(&entry, 300.0) };
     let stayed = load(&on_copy, &scratch.tier(), &maker).unwrap();
-    assert_eq!(stayed.size, [320, 180], "the picture that stayed");
+    assert_eq!(stayed.resolution(), [320, 180], "the picture that stayed");
     fs::remove_file(picture::picture_path(&entry.video_path)).unwrap();
     let poster = load(&on_copy, &scratch.tier(), &maker).unwrap();
-    assert_eq!(poster.size, [16, 9], "no picture stayed: the poster, not a failure");
+    assert_eq!(poster.resolution(), [16, 9], "no picture stayed: the poster, not a failure");
     assert_eq!(decodes.load(Ordering::SeqCst), 0);
 }
 
@@ -122,7 +122,7 @@ fn the_backfill_writes_a_picture_once_and_never_twice() {
     assert!(keep(&request(&entry, 300.0), &tier, &maker));
     let shown = load(&request(&entry, 900.0), &tier, &maker).unwrap();
     assert_eq!(decodes.load(Ordering::SeqCst), 1, "made once, then read");
-    assert_eq!(shown.size, [816, 459], "the stored width, never scaled up");
+    assert_eq!(shown.resolution(), [816, 459], "the stored width, never scaled up");
 }
 
 #[test]
@@ -168,8 +168,8 @@ fn a_stand_in_comes_from_the_stored_picture_only() {
     let first = Request { wants_stand_in: true, ..request(&entry, 300.0) };
     let sizes = |request: &Request| {
         let mut sizes = Vec::new();
-        let sharp = super::load(request, &tier, &maker, |blurred| sizes.push(blurred.size));
-        sizes.push(sharp.unwrap().size);
+        let sharp = super::load(request, &tier, &maker, |blurred| sizes.push(blurred.resolution()));
+        sizes.push(sharp.unwrap().resolution());
         sizes
     };
     assert_eq!(sizes(&first), [[320, 180]], "nothing to blur yet");

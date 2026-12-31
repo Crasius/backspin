@@ -118,7 +118,7 @@ impl Picture {
             MiscFlags: 0,
         };
         let content = D3D11_SUBRESOURCE_DATA {
-            pSysMem: image.pixels.as_ptr().cast(),
+            pSysMem: image.pixels().as_ptr().cast(),
             SysMemPitch: size[0] * byte_size_of::<Color32>(),
             SysMemSlicePitch: 0,
         };
@@ -146,7 +146,7 @@ impl Picture {
     /// Replaces the part of the picture from `at` on by `image`.
     fn patch(&self, card: &Card, at: [usize; 2], image: &ColorImage) {
         let Some([left, top, right, bottom]) = part_of(self.size, at, image) else {
-            tracing::warn!(?at, size = ?image.size, of = ?self.size, "a change outside its picture");
+            tracing::warn!(?at, size = ?image.resolution(), of = ?self.size, "a change outside its picture");
             return;
         };
         let area = D3D11_BOX { left, top, front: 0, right, bottom, back: 1 };
@@ -157,7 +157,7 @@ impl Picture {
                 &self.texture,
                 0,
                 Some(&raw const area),
-                image.pixels.as_ptr().cast(),
+                image.pixels().as_ptr().cast(),
                 (right - left) * byte_size_of::<Color32>(),
                 0,
             );
@@ -167,8 +167,8 @@ impl Picture {
 
 /// An image's sides, checked: it holds a pixel for each place.
 fn size_of_image(image: &ColorImage) -> Result<[u32; 2], DrawError> {
-    let [width, height] = image.size;
-    let is_whole = width.checked_mul(height) == Some(image.pixels.len());
+    let [width, height] = image.resolution();
+    let is_whole = width.checked_mul(height) == Some(image.pixels().len());
     match (u32::try_from(width), u32::try_from(height)) {
         (Ok(width), Ok(height)) if is_whole => Ok([width, height]),
         _ => Err(DrawError::TooMuch("a picture's side")),

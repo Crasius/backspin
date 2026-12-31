@@ -90,7 +90,7 @@ fn visuals(palette: &Palette) -> Visuals {
     visuals.extreme_bg_color = palette.field;
     visuals.text_edit_bg_color = Some(palette.field);
     visuals.faint_bg_color = palette.panel;
-    visuals.code_bg_color = palette.field;
+    visuals.code.bg_color = palette.field;
     visuals.window_stroke = Stroke::new(1.0, palette.edge);
     visuals.window_corner_radius = CornerRadius::same(RADIUS_MEDIUM);
     visuals.menu_corner_radius = CornerRadius::same(RADIUS_MEDIUM);

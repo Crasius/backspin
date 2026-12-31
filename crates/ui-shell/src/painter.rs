@@ -112,18 +112,18 @@ impl Painter {
         let whole = &nothing_over(canvas.points());
         let parts = || {
             let mut calls = films.calls.iter();
+            let cleared = move |area| Part { area, blend: Blend::Clear, mesh: whole };
             let every = jobs.iter().flat_map(move |job| {
-                let call = match &job.primitive {
-                    Primitive::Mesh(_) => None,
-                    Primitive::Callback(_) => calls.next(),
-                };
-                let (own, live) = match call {
-                    None => (part(job, canvas), &[][..]),
-                    Some(Call::Hole(area)) => {
-                        (Some(Part { area: *area, blend: Blend::Clear, mesh: whole }), &[][..])
+                let (own, live) = match &job.primitive {
+                    Primitive::Mesh(_) => (part(job, canvas), &[][..]),
+                    Primitive::Clear(rect) => {
+                        (canvas.area(rect.intersect(job.clip_rect)).map(cleared), &[][..])
                     }
-                    Some(Call::Live(jobs)) => (None, &jobs[..]),
-                    Some(Call::Nothing) => (None, &[][..]),
+                    Primitive::Callback(_) => match calls.next() {
+                        Some(Call::Hole(area)) => (Some(cleared(*area)), &[][..]),
+                        Some(Call::Live(jobs)) => (None, &jobs[..]),
+                        Some(Call::Nothing) | None => (None, &[][..]),
+                    },
                 };
                 own.into_iter().chain(live.iter().filter_map(move |job| part(job, canvas)))
             });
@@ -291,6 +291,18 @@ mod tests {
         assert_eq!([at(8, 8), at(24, 24), at(40, 40)], [RED, NOTHING, RED]);
         assert_eq!(at(56, 56), BLUE, "a picture lives through the frame that frees it");
         assert_eq!(frame(&mut card, (vec![], &[]), &jobs)(56, 56), NOTHING, "and no longer");
+    }
+
+    #[test]
+    fn a_rect_egui_clears_is_empty_and_keeps_to_its_clip() {
+        let mut card = Offscreen::new().expect("Windows' software renderer");
+        let clear = ClippedPrimitive {
+            clip_rect: square(0.0, 32.0),
+            primitive: Primitive::Clear(square(16.0, 48.0)),
+        };
+        let jobs = [shown(square(0.0, 64.0), id(1)), clear];
+        let at = frame(&mut card, (vec![(id(1), plain(RED, 4))], &[]), &jobs);
+        assert_eq!([at(8, 8), at(24, 24), at(40, 40)], [RED, NOTHING, RED]);
     }
 
     /// The picture of a hover preview stayed bound to be read while the player's thread drew the next one

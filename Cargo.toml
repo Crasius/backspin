@@ -193,16 +193,16 @@ png = { version = "0.18", default-features = false }
 # The windows of the setup and of `cargo backspin`, on glow; the app has its own (ui-shell).
 # `clipboard`: without it egui-winit keeps an in-process clipboard, so Ctrl+V pastes nothing and
 # copied text never reaches Windows.
-eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
-egui = { version = "0.37", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
-egui_kittest = "0.37"
+eframe = { version = "0.38", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
+egui = { version = "0.38", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui_kittest = "0.38"
 # What kittest draws with: `backspin shot` gives all its pictures one graphics device.
-egui-wgpu = { version = "0.37", default-features = false }
+egui-wgpu = { version = "0.38", default-features = false }
 # The QR codes add-ons show (ui-view): text to modules, no pictures and no dependencies.
 qrcodegen = "1.8"
 # The app's own window (ui-shell): winit's, with egui's input and clipboard glue. The same versions
 # eframe brings to the setup.
-egui-winit = { version = "0.37", default-features = false, features = ["accesskit", "clipboard"] }
+egui-winit = { version = "0.38", default-features = false, features = ["accesskit", "clipboard"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # The window handle behind eframe's CreationContext, for the integrated caption (ui-base platform).
 raw-window-handle = "0.6"
@@ -248,13 +248,11 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 # The browser sign-in of the Backspin Cloud add-on: the authorization code flow with PKCE and the
 # refresh, without an HTTP client of its own; the add-on hands it the workspace's.
 oauth2 = { version = "5", default-features = false }
-# The service's timestamps (RFC 3339); oauth2 brings the crate along.
-chrono = { version = "0.4.31", default-features = false }
 # Glyph outlines of the Inter face for the cap labels an export burns in (bsp-input): the
 # font reader egui already links in the app, with variable-font weights; no hinting, no shaping.
-skrifa = { version = "0.44", default-features = false, features = ["std"] }
+skrifa = { version = "0.49", default-features = false, features = ["std"] }
 # Shapes the words of a drawn picture (bsp-draw) as egui shapes the app's: the crate egui links.
-harfrust = { version = "0.12", default-features = false, features = ["std"] }
+harfrust = { version = "0.15", default-features = false, features = ["std"] }
 # Tells `backspin dev` (tools/backspin) that a file of an add-on was saved; without its defaults,
 # which are for macOS.
 notify = { version = "9", default-features = false }

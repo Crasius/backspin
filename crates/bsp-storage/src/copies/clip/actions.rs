@@ -8,7 +8,8 @@
 //!   were. Only after a download proven against the copy is the clip marked as brought back
 //!   (`Sidecar::brought_back`: retention and the automatic upload leave it alone) and are its files
 //!   at the place deleted, and only while the video is still here once the mark is written: before it
-//!   the limits of this PC may take the video of a clip that a copy stands for. Where one of these cannot be done (the copy is not checked, nothing may
+//!   the limits of this PC may take the video of a clip that a copy stands for. Where one of these cannot
+//!   be done (the copy is not checked, a file that lies beside the video there did not come, nothing may
 //!   be deleted there, the mark was not written), the video stays here, the copy and its entry stay,
 //!   and the job ends as done in part, which the app shows as a warning that says why. The entry
 //!   says "Move back" where the copy will go and "Bring back" where it stays.
@@ -22,7 +23,8 @@
 //!   that the copy stands for nothing ([`delete_there`]). This program may end at any moment, and
 //!   nobody may take the video on the word of a copy that is not there any more.
 //! - **Fetch for a trim** or a move to another place: the same download with what is missing beside
-//!   the video, so the cut and the next place get all of it. The copy stays.
+//!   the video, so the cut and the next place get all of it. The copy stays, and the upload of the cut
+//!   replaces it: where a file beside the video does not come, the video does not either.
 //! - **Both** take from the cache what playing the clip has brought already and fetch only the rest.
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
 //!   app, before it deletes another copy of the clip.
@@ -224,22 +226,22 @@ fn bring_back(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     // First: once the video is here its copy goes, with all that lies beside it.
-    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
+    let lacks = bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
     let proven = match download(site, (entry, copy), line, (stop, told)) {
         Ok(proven) => proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
         Err(error) => return Err(kept!("clip.not_brought_back", error = error.words())),
     };
-    settle(site, (entry, copy), line, proven)
+    settle(site, (entry, copy), line, (proven, lacks))
 }
 
 /// The end of a Bring back whose video is in its place: marks the clip of `entry` and deletes `copy`
-/// when the download was `proven` (module doc, Bring back).
+/// when the download was `proven` and nothing beside it `lacks` (module doc, Bring back).
 fn settle(
     site: &Site,
     (entry, copy): (&ClipEntry, &CloudCopy),
     line: &dyn Target,
-    proven: bool,
+    (proven, lacks): (bool, Option<Kept>),
 ) -> Ran {
     let words = site.place.words();
     let changed = Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
@@ -257,6 +259,8 @@ fn settle(
     }
     let came_to = if !proven {
         Err(kept!("stays.not_proven"))
+    } else if let Some(why) = lacks {
+        Err(why)
     } else if !site.place.may_delete() {
         Err(words.stays_no_delete().into())
     } else if let Some(why) = site.place.keeps(entry) {
@@ -372,7 +376,9 @@ pub(in crate::copies) fn run(
                 return Ok((Outcome::Nothing, Some(here), None));
             }
             let not_fetched = |error| kept!("clip.not_fetched", error);
-            bring(line.as_ref(), &copy, &entry).map_err(not_fetched)?;
+            if let Some(why) = bring(line.as_ref(), &copy, &entry).map_err(not_fetched)? {
+                return Err(not_fetched(why));
+            }
             download(site, (&entry, &copy), line.as_ref(), (stop, told)).map_err(|error| {
                 let is_stop = matches!(error, TransferError::Stopped);
                 if is_stop { STOPPED.into() } else { not_fetched(error.words()) }

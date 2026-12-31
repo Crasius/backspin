@@ -112,6 +112,8 @@
   },
   "stays": {
     "not_proven": "no se pudo comprobar la descarga con ella",
+    "no_input": "no se pudieron traer de vuelta sus datos de inputs ({error})",
+    "no_picture": "no se pudo traer de vuelta su imagen de vista previa ({error})",
     "no_delete": "ahí no se puede eliminar nada",
     "not_marked": "no se pudo marcar el clip como traído de vuelta ({error})",
     "refused": "{place} no la eliminó ({error})"

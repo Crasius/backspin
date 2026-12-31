@@ -360,7 +360,7 @@ fn a_copy_that_cannot_be_deleted_stays_with_its_entry_and_the_toast_says_why() {
 #[test]
 fn a_copy_stays_when_the_video_that_came_back_is_gone_again() {
     let away = Away::new("back-gone", true);
-    let settled = || settle(&away.site, (&away.entry, &away.copy), away.bucket(), true);
+    let settled = || settle(&away.site, (&away.entry, &away.copy), away.bucket(), (true, None));
     let said = settled().expect_err("no video is here").source();
     assert_eq!(said, "The clip was not brought back: its video did not stay on this PC.");
     assert_eq!((away.state(), away.bucket().deleted()), ((false, 1, 4, false), 0));
@@ -368,6 +368,45 @@ fn a_copy_stays_when_the_video_that_came_back_is_gone_again() {
     std::fs::write(&away.entry.video_path, b"another video").unwrap();
     settled().expect_err("another video is here");
     assert_eq!((away.state(), away.bucket().deleted()), ((true, 1, 4, false), 0));
+}
+
+/// Regression: the input track of a clip was not brought back, and the copy with the only one there is was
+/// deleted all the same. It stays until all that lies beside the video is here, and the toast says what did
+/// not come and why. A fetch, after which another video takes the place of the copy, ends with that.
+#[test]
+fn a_copy_stays_while_a_file_beside_its_video_did_not_come_back() {
+    let stop = StopSignal::new();
+    let cases = [("bspinput", "input data", "it does not read"), ("jpg", "preview picture", "")];
+    for (extension, what, why) in cases {
+        for is_fetch in [false, true] {
+            let away = Away::new("back-lacks", true);
+            let path = away.entry.video_path.with_extension(extension);
+            if extension == "jpg" {
+                // This PC cannot write it.
+                away.bucket().meanwhile(Call::Read, move |_| {
+                    std::fs::create_dir(&path).unwrap();
+                    std::fs::write(path.join("in the way"), b"").unwrap();
+                });
+            } else {
+                std::fs::write(path.with_extension("jpg"), b"own").unwrap();
+                let refused = TargetError::new(Problem::Rejected, why);
+                away.bucket().fail_next(Call::Read, 1, &refused);
+            }
+            let clip = away.entry.id.to_string();
+            let (said, is_back) = if is_fetch {
+                let ran = run(&away.site, OnCopy::Fetch, &clip, (&stop, &|_, _| {}));
+                (ran.expect_err("it would lose the file"), false)
+            } else {
+                let (outcome, sentence, _) = away.bring_back().0.expect("the video came back");
+                assert_eq!(outcome, Outcome::ChangedInPart);
+                (sentence.expect("a sentence says what stayed"), true)
+            };
+            let said = said.source();
+            assert!(said.contains(what) && said.contains(why), "{said}");
+            assert_eq!(said.contains("Its copy stays in the cloud storage"), is_back, "{said}");
+            assert_eq!((away.state(), away.bucket().deleted()), ((is_back, 1, 4, is_back), 0));
+        }
+    }
 }
 
 /// Whether the first copy that the sidecar of `entry` names stands for its video.

@@ -194,7 +194,7 @@ An automatic upload runs only while every gate is open; they are checked before 
 ### The library's view
 - A clip is on this PC, on this PC and in the cloud, or only in the cloud: sidecar and picture here, a verified copy, no video. Such a clip keeps its title, tags and collections without a network and takes nothing of the storage budgets.
 - Retention never deletes an object. A clip it would remove that has a usable copy loses only its video.
-- **Bring back** moves the clip: after a download proven against the copy, the copy is deleted. A download that was cut goes on where it was. Retention and the automatic upload then leave the clip alone until the user sends it away again (`brought_back`).
+- **Bring back** moves the clip: after a download proven against the copy, the copy is deleted, unless a file that lies beside the video there did not come too. A download that was cut goes on where it was. Retention and the automatic upload then leave the clip alone until the user sends it away again (`brought_back`).
 - **Moving clips from one place to another** (`bsp_storage::carry`) is the host's work: the app orders it, and it goes on without the app and after a restart. A clip that is not on this PC goes from place to place through memory alone. A copy in the first place is deleted only behind one that this PC made itself in the second, held against the sums of its bytes and looked at again right before the delete. So one whole copy is always left, whatever other PCs do meanwhile. Two versions of one clip, as after a cut at one place alone, both stay and the user hears it. A small file at both places makes a second PC wait with its move; no delete rests on it.
 
 ### Playing from the bucket

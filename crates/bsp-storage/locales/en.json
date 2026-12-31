@@ -112,6 +112,8 @@
   },
   "stays": {
     "not_proven": "the download could not be checked against it",
+    "no_input": "its input data could not be brought back ({error})",
+    "no_picture": "its preview picture could not be brought back ({error})",
     "no_delete": "nothing there can be deleted",
     "not_marked": "the clip could not be marked as brought back ({error})",
     "refused": "{place} did not delete it ({error})"

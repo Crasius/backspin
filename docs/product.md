@@ -64,7 +64,7 @@ Every game, input layer and storage is an add-on that runs in a sandbox and gets
 One that somebody else made is a file the user picks in Settings, Add-ons: Backspin says who made it, that it neither made nor checked it, and what it may do, and asks before it installs it.
 
 ## Settings
-- **First start.** A few pages before the library: the language and the codec test, settings that suit the PC, the sound and the clips folder, the games, what add-ons ask, and what the app does. Each page can be skipped, and Settings, General starts them again.
+- **First start.** A few pages before the library: the language and the codec test, settings that suit the PC, the hotkeys, the sound and the clips folder, the games, what add-ons ask, and what the app does. Each page can be skipped, and Settings, General starts them again.
 - **Per game.** Recording and Audio are the defaults for all games; a game follows them until you set a value for it. A change for the running game says what it does: it applies from the next use, applies now, or restarts the replay buffer, and then it waits for your Apply.
 
 ## Out of scope

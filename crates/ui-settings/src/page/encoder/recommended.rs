@@ -377,6 +377,12 @@ pub fn language(page: &mut SettingsPage, ui: &mut egui::Ui) {
     crate::ui::bind::setup::language(ui, page, now);
 }
 
+/// Draws the key that saves a clip at `ui`'s cursor; a click on it takes another.
+pub fn save_key(page: &mut SettingsPage, ui: &mut egui::Ui) {
+    let now = ui.input(|input| input.time);
+    crate::ui::bind::setup::save_key(ui, page, now);
+}
+
 /// Why there is no codec to recommend: the card that records encodes none, or each one failed its test.
 fn no_codec(page: &SettingsPage) -> Option<String> {
     page.gpus()?;

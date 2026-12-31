@@ -18,6 +18,13 @@ fn refused(here: &Path, args: &[&str]) -> String {
     words
 }
 
+/// The names of the files in a package in one file.
+fn inside(file: &Path) -> Vec<String> {
+    let file = std::fs::File::open(file).expect("the tool wrote it");
+    let zip = zip::ZipArchive::new(file).expect("it is a zip");
+    zip.file_names().map(|own| own.expect("it has a name").into_owned()).collect()
+}
+
 /// Whether it was fine, and its words.
 #[expect(clippy::disallowed_methods, reason = "a test waits for what it starts")]
 fn ends(here: &Path, args: &[&str]) -> (bool, String) {
@@ -49,11 +56,17 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
         backspin(&own, &["test"]);
         let packed = backspin(&own, &["pack", "--to", "packed"]);
         assert!(packed.contains(adds), "{packed}");
-        for file in ["addon.json", "addon.wasm", "locales/de.json"] {
-            assert!(own.join("packed").join(&name).join(file).is_file(), "{name}: {file}");
-        }
+        let files = inside(&own.join("packed").join(format!("{name}-0.1.0.bspaddon")));
+        assert_eq!(
+            files,
+            ["addon.json", "addon.wasm", "locales/de.json", "locales/es.json"],
+            "{name}"
+        );
     }
-    let package = std::fs::read_to_string(here.join("my-wall/packed/my-wall/addon.json")).unwrap();
+    backspin(&here.join("my-wall"), &["pack", "--folders", "--to", "packed"]);
+    let folder = here.join("my-wall/packed/my-wall");
+    assert!(folder.join("addon.cwasm").is_file(), "for this PC, as the shipped ones have it");
+    let package = std::fs::read_to_string(folder.join("addon.json")).unwrap();
     assert!(package.contains(r#"title": "Nach Tag""#), "it says itself in German too:\n{package}");
     let german = here.join("my-wall/locales/de.json");
     let words = std::fs::read_to_string(&german).unwrap().replace("by_day", "by_dya");
@@ -79,7 +92,7 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
     assert!(said.contains("nobody here knows what `my-wall` is called"), "{said}");
     backspin(&here, &["new", "my-colors", "theme"]);
     backspin(&here.join("my-colors"), &["pack", "--to", "packed"]);
-    assert!(here.join("my-colors/packed/my-colors/addon.json").is_file());
+    assert_eq!(inside(&here.join("my-colors/packed/my-colors-0.1.0.bspaddon")), ["addon.json"]);
 
     // One with a fault is told, and holds up no other.
     let own = here.join("my-page");
@@ -87,7 +100,7 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
     std::fs::write(own.join("bad-colors/addon.json"), "{").unwrap();
     let (is_fine, words) = ends(&own, &["pack", "--all", "--to", "again"]);
     assert!(!is_fine && words.contains("no package of bad-colors"), "{words}");
-    assert!(own.join("again/my-page/addon.wasm").is_file());
+    assert!(own.join("again/my-page-0.1.0.bspaddon").is_file());
 
     let manifest = std::fs::read_to_string(own.join("Cargo.toml")).unwrap();
     let icon = manifest.lines().find(|line| line.starts_with("icon")).unwrap();

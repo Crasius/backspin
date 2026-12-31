@@ -399,7 +399,7 @@ FromHost
   | Moves (Option<Box<MoveState>>)
   | MovePage (MovePage)
   | Failed addon: String what: String text: String detail?: String
-  | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish>
+  | WantsMore path: String package: Box<Package> sum: String wishes: Vec<Wish>
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp

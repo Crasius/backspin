@@ -6,8 +6,7 @@
 //! Backspin itself opens for a game the add-on brings: its files, ports and servers stand in a line
 //! for each game.
 
-use backspin_contract::link::AddonState;
-use backspin_contract::package::{Matter, Opening, Opens, Permission, Wish, is_this_pc};
+use backspin_contract::package::{Matter, Opening, Opens, Package, Permission, Wish, is_this_pc};
 use bsp_i18n::t;
 use bsp_model::game::GameId;
 use bsp_store::packages;
@@ -41,15 +40,15 @@ const KINDS: [Matter; 7] = [
     Matter::GraphicsCard,
 ];
 
-/// The lines of `addon`.
-pub fn of(addon: &AddonState) -> Vec<Told> {
-    let setup = &addon.package.setup;
+/// The lines of the add-on `package`.
+pub fn of(package: &Package) -> Vec<Told> {
+    let setup = &package.setup;
     let mut lines: Vec<Told> = Vec::new();
     for about in KINDS {
         let own = setup.rules.iter().find(|own| own.about == about).map(|own| own.rule.clone());
-        if let Some(rule) = own.or_else(|| unsaid(addon, about)) {
+        if let Some(rule) = own.or_else(|| unsaid(package, about)) {
             let servers = match about {
-                Matter::Network => addon.package.servers().map(str::to_owned).collect(),
+                Matter::Network => package.servers().map(str::to_owned).collect(),
                 _ => Vec::new(),
             };
             lines.push(Told { servers, ..Told::new(kind(about).to_owned(), rule) });
@@ -59,7 +58,7 @@ pub fn of(addon: &AddonState) -> Vec<Told> {
     lines.extend(newer.map(|own| Told::new(kind(own.about).to_owned(), own.rule.clone())));
     let others = setup.permissions.iter().filter(|wish| wish.permission.matter().is_none());
     lines.extend(others.map(asks_for));
-    lines.extend(games(&packages::opens(&addon.package)));
+    lines.extend(games(&packages::opens(package)));
     lines
 }
 
@@ -119,8 +118,8 @@ fn kind(about: Matter) -> &'static str {
 }
 
 /// The rule of a kind the add-on may do and says no sentence for.
-fn unsaid(addon: &AddonState, about: Matter) -> Option<String> {
-    let setup = &addon.package.setup;
+fn unsaid(package: &Package, about: Matter) -> Option<String> {
+    let setup = &package.setup;
     let own: Vec<_> =
         setup.permissions.iter().filter(|own| own.permission.matter() == Some(about)).collect();
     if about == Matter::Background {
@@ -179,17 +178,17 @@ mod tests {
 
     use super::*;
 
-    fn addon(permissions: &[(Permission, &str)]) -> AddonState {
-        let mut addon = AddonState::default();
+    fn addon(permissions: &[(Permission, &str)]) -> Package {
+        let mut addon = Package::default();
         let wish = |(permission, reason): &(Permission, &str)| Wish {
             permission: permission.clone(),
             reason: (*reason).to_owned(),
         };
-        addon.package.setup.permissions = permissions.iter().map(wish).collect();
+        addon.setup.permissions = permissions.iter().map(wish).collect();
         addon
     }
 
-    fn lines(addon: &AddonState) -> Vec<(String, String)> {
+    fn lines(addon: &Package) -> Vec<(String, String)> {
         of(addon).into_iter().map(|own| (own.kind, own.rule)).collect()
     }
 
@@ -206,7 +205,7 @@ mod tests {
             (internet("example.com"), "to keep them"),
             (internet("*.example.com"), "to keep them"),
         ]);
-        own.package.setup.works_in_background = true;
+        own.setup.works_in_background = true;
         let line = |kind: &str, rule: &str| (kind.to_owned(), rule.to_owned());
         let said = [
             line("Network", "Connects only to these servers."),
@@ -218,7 +217,7 @@ mod tests {
         assert_eq!(of(&own)[0].servers, ["example.com"]);
 
         let rule = "Uploads the clips you pick.".to_owned();
-        own.package.setup.rules = vec![Rule { about: Matter::Clips, rule: rule.clone() }];
+        own.setup.rules = vec![Rule { about: Matter::Clips, rule: rule.clone() }];
         assert_eq!(lines(&own)[1], ("Your clips".to_owned(), rule));
     }
 
@@ -236,7 +235,7 @@ mod tests {
     #[test]
     fn what_backspin_opens_for_a_game_has_a_line_of_its_own() {
         let mut own = addon(&[]);
-        own.package.setup.games = vec![
+        own.setup.games = vec![
             r#"{"id":"no-such-game","poll":{"port":2999},"report":{"hosts":["a.example"]}}"#.into(),
         ];
         let told = of(&own);

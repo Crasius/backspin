@@ -60,7 +60,7 @@ pub(super) fn show(
     (shown, all): (&Shown<'_>, &[&AddonState]),
     left: f32,
 ) -> Option<Asked> {
-    let told = [rules::of(shown.addon), others::told(shown.addon, all)].concat();
+    let told = [rules::of(&shown.addon.package), others::told(shown.addon, all)].concat();
     let asked = table(ui, (&shown.addon.package.id, &told), left);
     let right = ui.max_rect().right() - panel::ROW_PAD_X;
     let size = vec2(ui.available_width(), tokens::ROW_CONTROL + PAD);
@@ -71,7 +71,7 @@ pub(super) fn show(
 
 /// Draws what `addon` may do from `left` on.
 pub(super) fn rights(ui: &mut Ui, addon: &AddonState, left: f32) {
-    lines(ui, (&addon.package.id, &rules::of(addon)), left);
+    lines(ui, (&addon.package.id, &rules::of(&addon.package)), left);
 }
 
 /// Draws what is `told` of the add-on `id` from `left` on, where nothing in it can be clicked.
@@ -153,15 +153,22 @@ fn paint(ui: &Ui, entry: &Entry, (at, rules): (Pos2, f32)) {
     }
 }
 
+/// Who made `addon`, where it says so. A stranger's that says it is Backspin's does not.
+pub(super) fn author(addon: &AddonState) -> Option<&str> {
+    let own = addon.package.author.trim();
+    let is_true = addon.is_ours || !own.to_lowercase().contains("backspin");
+    (is_true && !own.is_empty()).then_some(own)
+}
+
 /// The version at the left end of `rect` and the buttons at its right end.
 fn foot_row(ui: &mut Ui, shown: &Shown<'_>, rect: Rect) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
     let package = &shown.addon.package;
     let version = &package.version;
     if !version.is_empty() {
-        let about = match package.author.trim() {
-            "" => t!("addons.version", version),
-            author => t!("addons.version_by", version, author),
+        let about = match author(shown.addon) {
+            None => t!("addons.version", version),
+            Some(author) => t!("addons.version_by", version, author),
         };
         let ink = palette.text_secondary;
         let words = text::line(ui, &about, TypeRole::Small.font(), ink, rect.width() / 2.0);

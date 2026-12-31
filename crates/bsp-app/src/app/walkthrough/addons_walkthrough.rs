@@ -237,7 +237,7 @@ fn fifteen_add_ons_fit_one_page_and_name_their_servers() {
     }
 }
 
-fn shot(stage: &mut Stage, theme: Theme, name: &str) {
+pub(super) fn shot(stage: &mut Stage, theme: Theme, name: &str) {
     ui_theme::theme::activate(&stage.harness.ctx, theme);
     stage.settle();
     if let Some(path) = shots::save(&stage.harness, name).unwrap() {

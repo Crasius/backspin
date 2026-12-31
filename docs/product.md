@@ -59,7 +59,7 @@ Optional and off by default (the design: `docs/architecture.md`, Cloud).
 - Your own pictures: a PNG or JPEG, such as a logo, lies over a clip in one list with the input layer. You drag and size it on the clip and choose when it shows, for one clip, a game or all games. "Save with overlay" puts it into a new video; an upload does not take it along.
 
 ## Add-ons
-Every game, input layer and storage is an add-on that runs in a sandbox and gets only what its manifest names (`docs/architecture.md`, Add-ons). Settings, Add-ons shows them by group and switches each one on or off. Ours come with Backspin; there is no store and no download.
+Every game, input layer and storage is an add-on that runs in a sandbox and gets only what its manifest names (`docs/architecture.md`, Add-ons). Settings, Add-ons shows them by group and switches each one on or off. Ours come with Backspin; there is no store and no download. One that somebody else made is a file the user opens: Backspin says who made it and what it may do, and asks before it installs it.
 
 ## Settings
 - **Per game.** Recording and Audio are the defaults for all games; a game follows them until you set a value for it. A change for the running game says what it does: it applies from the next use, applies now, or restarts the replay buffer, and then it waits for your Apply.

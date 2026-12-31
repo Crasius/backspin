@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 
 use bsp_cloud::target::fake::{Call, FakeTarget};
-use bsp_cloud::target::{Problem, Recorded};
+use bsp_cloud::target::{ErrorClass, Problem, Recorded};
 use bsp_cloud::{Objects, TargetId};
 use bsp_model::time::WallTime;
 
@@ -33,14 +33,25 @@ fn copy_at(place: &FakeTarget, at: u128) -> (ClipId, CloudCopy) {
 
 type Came = Result<Option<Answer>, TargetError>;
 
-/// What `count` clips come to that leave `place` at once, while the call of the first of them is held
-/// until all others wait and `meanwhile` happened. `looks` says of each whether it is where it goes.
+/// [`ends`] of clips none of which breaks off.
 fn leave(
+    place: &Arc<FakeTarget>,
+    count: u128,
+    how: (&Arc<StopSignal>, impl FnOnce()),
+    looks: impl Fn(u128) -> Result<bool, TargetError> + Copy + Send + 'static,
+) -> Vec<Came> {
+    ends(place, count, how, looks).into_iter().map(Option::unwrap).collect()
+}
+
+/// What `count` clips come to that leave `place` at once, while the call of the first of them is held
+/// until all others wait and `meanwhile` happened. `looks` says of each whether it is where it goes. `None` for
+/// one whose thread broke off.
+fn ends(
     place: &Arc<FakeTarget>,
     count: u128,
     (stop, meanwhile): (&Arc<StopSignal>, impl FnOnce()),
     looks: impl Fn(u128) -> Result<bool, TargetError> + Copy + Send + 'static,
-) -> Vec<Came> {
+) -> Vec<Option<Came>> {
     let together = Arc::new(Together::default());
     let ((begun, begins), (go, goes)) = (channel(), channel());
     place.meanwhile(Call::Delete, move |_place| {
@@ -62,7 +73,7 @@ fn leave(
     drop(together.came.wait_while(state, |state| state.waits < all).unwrap());
     meanwhile();
     go.send(()).unwrap();
-    std::iter::once(first).chain(others).map(|own| own.join().unwrap()).collect()
+    std::iter::once(first).chain(others).map(|own| own.join().ok()).collect()
 }
 
 /// All of the copy went.
@@ -117,6 +128,40 @@ fn a_clip_that_waited_is_looked_at_again_before_it_goes() {
     looked.sort_unstable();
     assert_eq!(looked, [1, 2, 3, 4], "the first one did not wait");
     assert_eq!((place.many(), place.objects().len()), (vec![1, 1, 2, 2], 4), "two went together");
+}
+
+/// Regression: a thread that broke off in its look or in its call was waited for by all others for good, also
+/// past a stop. They go on, and those that went with its call hear that nobody knows what came of it.
+#[test]
+fn a_clip_that_breaks_off_lets_the_others_go() {
+    let stop = Arc::new(StopSignal::new());
+    let new = || {
+        let place = Arc::new(FakeTarget::new());
+        place.takes_many();
+        place
+    };
+    let whole = || Some(WHOLE);
+
+    let place = new();
+    let looks = |at| if at == 1 { panic!("in its look") } else { Ok(true) };
+    let came = ends(&place, 4, (&stop, || {}), looks);
+    assert_eq!(came, [whole(), None, whole(), whole()]);
+    assert_eq!(place.objects().len(), 2, "all of the one that broke off");
+
+    let place = new();
+    let breaks = |place: &FakeTarget| place.meanwhile(Call::Delete, |_place| panic!("in its call"));
+    // At the first one's sidecar: it was alone in its call.
+    let came = ends(&place, 4, (&stop, || breaks(&place)), |_at| Ok(true));
+    assert_eq!(came, [None, whole(), whole(), whole()]);
+
+    let place = new();
+    let then = || place.meanwhile(Call::Delete, move |place| breaks(place));
+    let came = ends(&place, 4, (&stop, then), |_at| Ok(true));
+    assert_eq!(came[0], whole());
+    let others = &came[1..];
+    assert_eq!(others.iter().filter(|own| own.is_none()).count(), 1, "the one that asked for them");
+    let said = others.iter().flatten().filter_map(|own| own.as_ref().err());
+    assert!(said.map(TargetError::class).eq([ErrorClass::Later; 2]), "{others:?}");
 }
 
 /// A stop while a call is under way: that call says what it did, and nothing else is asked for.

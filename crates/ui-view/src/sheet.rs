@@ -89,8 +89,8 @@ pub fn width(places: &Places, added: &Added) -> f32 {
     reason = "a view and what stands around it are two topics"
 )]
 impl Painter<'_> {
-    /// An open dialog in `ui`, at most `tallest` high; whether the user closes it.
-    pub fn dialog(&mut self, ui: &mut Ui, own: Open<'_>, tallest: f32) -> bool {
+    /// An open dialog in `ui`, at most as high as the window has room for; whether the user closes it.
+    pub fn dialog(&mut self, ui: &mut Ui, own: Open<'_>) -> bool {
         let (about, content) = (About::None, self.places.show(own.added, About::None));
         let top = ui.cursor().top();
         if let Some(from) = own.from {
@@ -113,7 +113,7 @@ impl Painter<'_> {
         let size = foot.map(|foot| foot_size(&mut d, ui, foot, ui.available_width()));
         let below = tokens::SPACE_L + size.map_or(tokens::ROW_CONTROL, |size| size.y);
         if let Some(view) = view {
-            let room = tallest - (ui.cursor().top() - top) - below;
+            let room = dialog::tallest(ui.ctx()) - (ui.cursor().top() - top) - below;
             within(&mut d, ui, view, room.max(0.0));
         }
         let is_closed = if let (Some(foot), Some(size)) = (foot, size) {

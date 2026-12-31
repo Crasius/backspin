@@ -49,7 +49,7 @@ impl Desk {
         };
         if self.is_dialog {
             let (id, width) = (egui::Id::unique("dialog"), sheet::width(places, added));
-            let modal = dialog::show(ui.ctx(), id, width, |ui| painter.dialog(ui, own, 400.0));
+            let modal = dialog::show(ui.ctx(), id, width, |ui| painter.dialog(ui, own));
             self.left.extend(modal.inner.then_some(Leave::Closes));
         } else {
             let window = ui.ctx().content_rect();
@@ -310,7 +310,8 @@ fn the_foot_of_a_dialog_stays_while_its_view_scrolls() {
     let [length, make] = ["3:55", "Make a video"].map(|own| rect(&harness, own));
     assert_eq!((title.left(), length.left()), (first.left(), first.left()));
     assert_eq!(make.right() - length.left(), dialog::WIDE, "it is as wide as it says");
-    assert!(make.bottom() - title.top() <= 400.5, "and no higher than its room");
+    // All of the window but 48 above and below it, and its padding of 24.
+    assert_eq!((title.top(), make.bottom()), (48.0 + 24.0, WINDOW.y - 48.0 - 24.0));
     assert!(harness.query_by_label("Close").is_none(), "its own buttons stand there");
 }
 

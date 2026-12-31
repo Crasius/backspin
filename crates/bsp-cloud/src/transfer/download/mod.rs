@@ -62,7 +62,7 @@ use bsp_model::units::ByteSize;
 use bsp_store::library::FileIdentity;
 
 use self::board::{Board, Worker};
-use self::partial::Partial;
+use self::partial::{Partial, is_held};
 pub use self::partial::{forget_download, forget_expired_downloads};
 use super::summing::{Sum, Summing};
 use super::{Backoff, Lane, PartPlan, Transfer, TransferError, spawn};
@@ -291,6 +291,8 @@ fn goes_on(error: &TransferError) -> bool {
             matches!(error.class(), ErrorClass::Later | ErrorClass::Refused)
         }
         TransferError::Stopped => true,
+        // Whole, and another program has it while it takes its place.
+        TransferError::File { source, .. } => is_held(source),
         _ => false,
     }
 }

@@ -11,6 +11,7 @@ use bsp_media::ByteSource as _;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock as _, TimeSpan};
 use bsp_model::units::Bitrate;
+use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
 
 use super::super::test_support::{Bench, bytes};
 use super::super::{ClipUpload, Lanes, PART_SIZE, TRIES, TransferError, file_stamp};
@@ -633,8 +634,24 @@ fn what_came_stays_while_another_program_holds_the_file() {
         "nothing went, nothing came"
     );
 
-    assert!(bring(u64::MAX).unwrap().proven);
+    // One that lets nobody move the file, just when it is whole.
+    let scans = Mutex::new(None);
+    let opens = Box::new(|range: ByteRange| {
+        reads.lock().unwrap().push(range.start);
+        let mut open = fs::OpenOptions::new();
+        let own = open.read(true).share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0);
+        *scans.lock().unwrap() = own.open(dest.with_file_name(&beside(&dest)[0])).ok();
+        Ok(())
+    });
+    let watched = Watched { inner: &target, on_read: opens };
+    let held = bench.with(&watched, |transfer| transfer.download(bringing, &|_, _| {}));
+    assert!(matches!(held, Err(TransferError::File { .. })), "{held:?}");
+    assert!(scans.lock().unwrap().take().is_some());
     assert_eq!(*reads.lock().unwrap(), [3000], "the last piece alone");
+
+    assert!(bring(u64::MAX).unwrap().proven);
+    assert_eq!((fs::read(&dest).unwrap(), reads.lock().unwrap().len()), (bytes(3500), 1));
+    assert_eq!(beside(&dest), ["clip.mp4"]);
 }
 
 /// A copy may be let go of for the file that came, so the file is what is proven, not the bytes on

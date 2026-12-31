@@ -458,15 +458,35 @@ fn a_bucket_that_seals_what_it_keeps_is_set_up_and_proves_a_clip_by_its_checksum
         let open = bucket(false);
         fs::remove_file(&journal).unwrap();
         let there = bench.upload_to(&way(&open), &video);
-        fs::remove_file(&journal).unwrap();
         let from = way(&open);
-        let moved = bench.with(&target, |transfer| {
-            let lanes = Arc::clone(&transfer.lanes);
-            let stored = Some(Stored { at: &from, copy: &there });
-            Transfer { lanes, stored, like: Some(&there), ..*transfer }.upload_clip(&upload)
-        });
-        assert_whole(&sealed, &moved.unwrap(), &video);
+        // Of a clip that is also here, and of one that is not. Then back.
+        let moves = |to: &S3Target, like: &CloudCopy, stored: Option<Stored<'_>>| {
+            fs::remove_file(&journal).unwrap();
+            let moved = bench.with(to, |transfer| {
+                let lanes = Arc::clone(&transfer.lanes);
+                Transfer { lanes, stored, like: Some(like), ..*transfer }.upload_clip(&upload)
+            });
+            moved.unwrap()
+        };
+        assert_whole(&sealed, &moves(&target, &there, None), &video);
+        let stored = Some(Stored { at: &from, copy: &there });
+        assert_whole(&sealed, &moves(&target, &there, stored), &video);
+        let stored = Some(Stored { at: &target, copy: &copy });
+        assert_whole(&open, &moves(&from, &copy, stored), &video);
     }
+}
+
+/// Nothing but its checksum proves a part in such a bucket, so a test that did not see that is no pass.
+#[test]
+fn a_bucket_that_seals_what_it_keeps_has_to_prove_an_upload_in_parts() {
+    let sealed = Store::start(Ways::Keys);
+    sealed.meets(|asked| {
+        let begins = asked.method == "POST" && asked.query.contains_key("uploads");
+        let refused = || Reply::error("503 Service Unavailable", "ServiceUnavailable");
+        if begins { Act::Answer(refused()) } else { Act::Serve }
+    });
+    let failed = way(&sealed).check().unwrap_err();
+    assert!(failed.is(Problem::Busy), "{failed}");
 }
 
 /// Regression, seen at Backblaze: a move was stopped while a picture was on its way. The picture was there,

@@ -176,12 +176,14 @@ struct Run {
 }
 
 impl Run {
-    /// The whole object's CRC64NVME, where it is sent or is the proof.
-    fn crc64nvme(&self) -> Option<u64> {
+    /// The whole object's CRC64NVME, where it is sent or is the proof, also of a target that proves by
+    /// `target` and got the MD5s ahead for the copy the video has to be like.
+    fn crc64nvme(&self, target: Proof) -> Option<u64> {
         let parts = self.parts.iter().map(|part| (part.crc64nvme, part.len));
         // A target that names a file by its checksum alone takes no MD5.
         let is_only = self.parts.iter().all(|part| part.md5.is_none());
-        let is_wanted = self.session.checksum || self.proof == Proof::Checksum || is_only;
+        let is_kept = [self.proof, target].contains(&Proof::Checksum);
+        let is_wanted = self.session.checksum || is_kept || is_only;
         crc64_of_parts(parts).filter(|_| is_wanted)
     }
 
@@ -304,7 +306,7 @@ impl Uploading<'_, '_> {
         backoff: &mut Backoff,
     ) -> Result<Uploaded, TransferError> {
         // A session the target began without checksums is proven by size and ETag alone.
-        let crc64nvme = run.crc64nvme();
+        let crc64nvme = run.crc64nvme(self.target.proof());
         let sent_too = crc64nvme.filter(|_| run.session.checksum);
         let is_once = self.target.is_once(&run.session.object);
         let finished = self.attempt_on_lane(backoff, text!("call.finish"), || {

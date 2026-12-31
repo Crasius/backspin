@@ -151,8 +151,12 @@ impl Partial {
             Err(error) if is_held(&error) => return Err(error),
             Err(_) => return Ok(None),
         };
-        let has_its_length = partial.file.metadata().is_ok_and(|now| now.len() == partial.room());
-        Ok(has_its_length.then_some(partial))
+        let len = partial.file.metadata()?.len();
+        // One that could not take its place was cut to the video's length before.
+        if len == copy.size.as_bytes() {
+            partial.file.set_len(partial.room())?;
+        }
+        Ok([copy.size.as_bytes(), partial.room()].contains(&len).then_some(partial))
     }
 
     fn on(
@@ -373,7 +377,7 @@ impl Partial {
 }
 
 /// Whether a file did not open because another program has it.
-fn is_held(error: &io::Error) -> bool {
+pub(super) fn is_held(error: &io::Error) -> bool {
     let code = error.raw_os_error().map(i32::cast_unsigned);
     [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION].iter().any(|held| code == Some(held.0))
 }

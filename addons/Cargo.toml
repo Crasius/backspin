@@ -6,6 +6,8 @@ resolver = "3"
 # `examples/` is for the documentation and the tests; no download holds one.
 members = ["*/src/..", "examples/*/src/.."]
 
+# Each add-on that ships has a version of its own; a change of what others build on, a region or an
+# interface, is a new first number. This one is of the examples and of what several add-ons share.
 [workspace.package]
 version = "0.1.0"
 edition = "2024"

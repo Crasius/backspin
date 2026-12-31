@@ -285,6 +285,7 @@ impl Files {
 pub(crate) mod test_support {
     use std::sync::LazyLock;
 
+    use bsp_cloud::transfer::Lanes;
     use bsp_cloud::wait::Timing;
     use bsp_model::time::{ManualClock, Timestamp};
     use bsp_store::library;
@@ -320,7 +321,7 @@ pub(crate) mod test_support {
                 stays_in_use: Arc::new(|_object| false),
                 words: Words::new(Kind::Bucket, "Test"),
                 claims: Arc::default(),
-                seat: Row::new(Places::One).seat(Timing::Speed(1), false),
+                seat: Row::new(Places::One, Lanes::default()).seat(Timing::Speed(1), false),
             };
             let went = match work::run(job, &bench) {
                 Outcome::Clip { result, .. } => result.map(|stored| assert!(stored.verified)),

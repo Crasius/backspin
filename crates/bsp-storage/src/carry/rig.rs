@@ -2,7 +2,7 @@
 //! carrier's measurements and its crashes (`bsp_cloud::target::s3::hollow`). The clips have a length
 //! and no bytes on the disk.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -264,6 +264,8 @@ pub(super) struct Bucket {
     claims: Arc<Claims>,
     /// How often a copy stays because somebody watches it.
     pub(super) watched: AtomicU32,
+    /// The names of the threads that asked where they may run.
+    pub(super) placed: Arc<Mutex<BTreeSet<String>>>,
     /// Which account it is, or which bucket.
     place: &'static str,
     /// Where the PCs tell each other of their moves.
@@ -275,7 +277,8 @@ pub(super) struct Bucket {
 impl Bucket {
     pub(super) fn new(name: &'static str, journals: PathBuf, reach: Reaches) -> Self {
         let (claims, watched, meanwhile) = (Arc::default(), AtomicU32::new(0), Mutex::default());
-        Self { name, reach, journals, claims, watched, place: name, words: None, meanwhile }
+        let placed = Arc::default();
+        Self { name, reach, journals, claims, watched, placed, place: name, words: None, meanwhile }
     }
 
     /// The same storage set up for another `place`.
@@ -369,6 +372,11 @@ impl End for Bucket {
     fn at_once(&self) -> usize {
         let own = std::env::var("BSP_OPEN").ok().and_then(|own| own.parse().ok());
         own.unwrap_or(super::super::storage::TO_A_BUCKET)
+    }
+
+    fn place_current(&self) {
+        let own = std::thread::current().name().unwrap_or_default().to_owned();
+        self.placed.lock().unwrap().insert(own);
     }
 
     fn claim(&self, clip: ClipId, stop: &StopSignal) -> Option<Claim> {

@@ -163,6 +163,8 @@ pub(super) fn start<M: Send + 'static>(
 ) -> io::Result<JoinHandle<()>> {
     std::thread::Builder::new().name("bsp-copy".to_owned()).spawn(move || {
         let mut last = LastWord { job: bench.seat.job, post, said: false };
+        // First: the first time it lowers the thread's priority too, which background mode does further.
+        bench.seat.lanes.entered();
         if let Err(error) = crate::threads::begin_background_mode() {
             tracing::warn!("The copy thread reads at normal I/O priority: {error}");
         }

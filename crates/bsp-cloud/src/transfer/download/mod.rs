@@ -12,7 +12,9 @@
 //! # Threads
 //! A clip has a thread for each run that is on its way, which holds the lane, and one more that waits for the
 //! next lane as long as there are runs nobody fetches. So of a hundred clips that come at once there are as
-//! many threads and buffers as there are lanes, and one thread more for each clip.
+//! many threads and buffers as there are lanes, and one thread more for each clip. One without a checksum has
+//! threads for its sums besides (Proof): four at most when it comes by itself, one in a move of many
+//! ([`Transfer::asks_freely`]).
 //!
 //! # The file on the way
 //! It lies beside the target path (`partial`) and takes its place only once it is whole and proven,
@@ -30,8 +32,9 @@
 //! - **Any other** by its size and its `ETag`, which follows from the MD5s of the parts it went up in
 //!   ([`PartPlan::of_object`]). They are made from the file, eight parts at once, on threads that
 //!   follow the pieces (`bsp-download-sums`). The runs of a clip that has as many as there are lanes all
-//!   end with it, and what they brought is summed only then. So on an SSD four such groups are read
-//!   side by side; a hard disk's head would go to and fro between them.
+//!   end with it, and what they brought is summed only then. So of one that comes by itself to an SSD four
+//!   such groups are read side by side; a hard disk's head would go to and fro between them, and of many
+//!   clips the others are summed up meanwhile.
 //!
 //! A copy that is not verified has an `ETag` of another kind; its download is checked by size
 //! only and reported as [`Downloaded::proven`] `false`.
@@ -164,12 +167,14 @@ impl Downloading<'_, '_> {
             let failed = &|error| board.fail(error);
             // It counts before the sums ask whether anybody still fetches.
             self.one_more(scope, board, bringing);
-            let at_once = if partial.is_on_ssd() { SUMMING } else { 1 };
+            let at_once = if partial.is_on_ssd() && !self.asks_freely { SUMMING } else { 1 };
             let shares = if copy.crc64nvme.is_none() { shared(parts, at_once) } else { Vec::new() };
             for numbers in shares {
                 let sums = move || {
-                    self.lanes.entered();
-                    let is_over = || board.failed() || self.pace.wait.stopped();
+                    let is_over = || {
+                        self.lanes.entered();
+                        board.failed() || self.pace.wait.stopped()
+                    };
                     if let Err(error) = sum_up(board, (parts, &numbers), md5s, &is_over) {
                         board.fail(error);
                     }
@@ -196,7 +201,10 @@ impl Downloading<'_, '_> {
 
     /// Reads what `partial` has and forgets the pieces that are not what came; how many.
     fn look_again(&self, partial: &Partial) -> Result<usize, TransferError> {
-        let is_over = || self.pace.wait.stopped();
+        let is_over = || {
+            self.lanes.entered();
+            self.pace.wait.stopped()
+        };
         let lost = partial.look_again(&is_over)?;
         // Then not every one was read.
         if is_over() { Err(TransferError::Stopped) } else { Ok(lost) }
@@ -211,7 +219,6 @@ impl Downloading<'_, '_> {
     ) {
         let Some(worker) = board.joins() else { return };
         let fetches = move || {
-            self.lanes.entered();
             let Some(lane) = self.lanes.take(self.pace.wait, self.first) else {
                 return board.fail(TransferError::Stopped);
             };

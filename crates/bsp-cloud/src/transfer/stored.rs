@@ -23,14 +23,13 @@
 //! - **Any other part** is summed up as it passes too, and the answer to it has to name the MD5 of what
 //!   went ([`Proof::Passing`]).
 //! - **A target that wants the MD5 ahead of a part** says so by refusing the part without one. From
-//!   then on a part is held in memory ([`HELD`]), summed up and sent.
+//!   then on a part is held in memory ([`super::HELD`]), summed up and sent.
 
 use std::io::{self, Read};
 use std::path::Path;
 
 use bsp_i18n::text;
 
-use super::memory::{HELD, Holding};
 use super::summing::Sum;
 use super::{PART_SIZE, PartPlan, Transfer, TransferError};
 use crate::CloudCopy;
@@ -49,11 +48,6 @@ use crate::wait::Wait;
 const AGAIN: u32 = 2;
 /// Bytes read at a time where nobody takes them (our own).
 const BLOCK: usize = 1 << 18;
-
-/// Room for a part of `len` bytes in memory, once there is some; `None` when `wait` says stop.
-pub(super) fn room(wait: &dyn Wait, len: u64) -> Option<Holding<'static>> {
-    HELD.take(wait, len)
-}
 
 /// A copy a video is read from (module doc).
 #[derive(Clone, Copy)]

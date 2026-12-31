@@ -71,7 +71,6 @@ use bsp_store::library::clip_move::order::{Goes, Order, Stand};
 
 use self::crew::Crew;
 pub use self::ends::Board;
-use crate::uploads::count::{FIRST, lanes};
 
 /// How a move stands, for the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +148,7 @@ impl Carrier {
 
     /// The same with parts of this size.
     fn cut_in(tools: Tools, part_size: ByteSize) -> Self {
-        let crew = Arc::new(Crew::new(tools, Arc::new(lanes(FIRST)), part_size));
+        let crew = Arc::new(Crew::new(tools, part_size));
         let hears = Arc::downgrade(&crew);
         crew.board().tells(Arc::new(move || {
             if let Some(crew) = hears.upgrade() {

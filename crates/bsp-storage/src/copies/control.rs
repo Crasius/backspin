@@ -47,6 +47,7 @@ use bsp_cloud::gate::{WaitReason, game_gate};
 use bsp_cloud::measure::MeasureError;
 use bsp_cloud::settings::LineMeasurement;
 use bsp_cloud::target::{ErrorClass, Problem};
+use bsp_cloud::transfer::CONNECTIONS;
 use bsp_cloud::wait::Timing;
 use bsp_ipc::{PipeSender, StoragePipe};
 use bsp_model::addon::AddonId;
@@ -127,6 +128,7 @@ impl<D: Desk> Control<D> {
         });
         let gates = Gates::new(Arc::clone(&setup.clock), setup.recorder, connection, asks);
         let reads_again = setup.words.kind().reads_again();
+        let row = Row::new(places, setup.facts.lanes(CONNECTIONS));
         let moves = Moves {
             due: Due::new(Arc::clone(&setup.library), setup.addon.clone(), reads_again),
             paths: setup.paths,
@@ -143,7 +145,7 @@ impl<D: Desk> Control<D> {
             paused: false,
             counting: Counting::default(),
             sends: Sends::default(),
-            row: Row::new(places),
+            row,
             rates: Rates::default(),
             measuring: Measuring::default(),
             sweep_at: None,

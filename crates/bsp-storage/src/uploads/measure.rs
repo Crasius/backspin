@@ -29,16 +29,17 @@
 //! threshold unless the user set it by hand; never the rate limit), and the place keeps it
 //! (`crate::copies::Desk::measured`).
 
+use std::sync::Arc;
+
 use backspin_contract::storage::{Speed, SpeedTest};
 use bsp_cloud::LineCounters;
 use bsp_cloud::measure::{self, At, MeasureError, Probe, Step};
 use bsp_cloud::settings::{LineMeasurement, NetworkLimits};
 use bsp_cloud::target::Target;
-use bsp_cloud::transfer::CONNECTIONS;
+use bsp_cloud::transfer::{CONNECTIONS, Lanes};
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
-use super::count::lanes;
 use super::jobs::{Row, Seat, What};
 use super::line::Address;
 
@@ -186,13 +187,15 @@ pub struct Tools<'a> {
 /// Measures the line on the worker thread.
 pub fn run(tools: &Tools<'_>) -> Result<LineMeasurement, MeasureError> {
     let seat = tools.seat;
+    let places = Arc::clone(&seat.lanes);
+    let lanes = Lanes::new(CONNECTIONS).entering(move || places.entered());
     let probe = Probe {
         target: tools.target,
         clock: tools.clock,
         wait: &*seat.stop,
         progress: &seat.progress,
         steps: &seat.steps,
-        lanes: &lanes(CONNECTIONS),
+        lanes: &lanes,
         one_part_each: tools.one_part_each,
     };
     let mut counters = LineCounters::to(tools.address.resolve()?);

@@ -23,7 +23,7 @@ use crate::target::{
     ByteRange, Piece, PieceDone, Problem, Proof, Session, TargetError, failure_of,
 };
 use crate::transfer::small::arrived;
-use crate::transfer::stored::{holds_piece, room};
+use crate::transfer::stored::holds_piece;
 use crate::transfer::summing::{Sum, Summing};
 use crate::transfer::{Backoff, Lane, PartPlan, TransferError, spawn};
 use crate::verify::{FileStamp, bare_etag};
@@ -92,7 +92,10 @@ impl Uploading<'_, '_> {
         };
         let start = (self.lanes.cap(), self.pace.clock.now());
         let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, start);
-        let is_over = || book.failed();
+        let is_over = || {
+            self.lanes.entered();
+            book.failed()
+        };
         let sums = || {
             let source = match bytes {
                 Bytes::File(source) => source,
@@ -125,17 +128,12 @@ impl Uploading<'_, '_> {
                 let (book, sending, sums) = (&book, &sending, &sums);
                 let failed = &|error| book.fail(error);
                 if !summed.is_empty() {
-                    let sums = move || {
-                        self.lanes.entered();
-                        sums();
-                    };
                     spawn(scope, ("bsp-upload-sums", sums), failed);
                 }
                 for &number in &missing {
                     let Some(lane) = self.lane(book) else { break };
                     book.sends(if missing.last() == Some(&number) { u32::MAX } else { number });
                     let send = move || {
-                        self.lanes.entered();
                         let took = self.send_part(sending, book, number);
                         self.send_slowest(sending, book, (took, &lane));
                         drop(lane);
@@ -334,7 +332,7 @@ impl Uploading<'_, '_> {
         sending: &Sending<'_>,
         (number, range): (u32, ByteRange),
     ) -> (Result<Option<PieceDone>, TargetError>, Option<Unread>) {
-        let Some(_room) = room(self.pace.wait, range.len) else {
+        let Some(_room) = self.room(range.len) else {
             return (Err(TargetError::stopped(text!("call.part"))), None);
         };
         let held = sending.bytes.part(range, true).and_then(|mut passing| {

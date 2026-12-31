@@ -87,8 +87,9 @@ pub struct Transfer<'a> {
     /// An upload the user started by hand: its calls take the next free lane ([`lanes`],
     /// First).
     pub first: bool,
-    /// Its small calls take no lane: whoever runs many transfers at once bounds those, and a lane is
-    /// for bytes alone ([`lanes`]).
+    /// It is one of many that go at once, as in a move, and whoever runs them bounds what they do besides:
+    /// its small calls take no lane, which are for bytes alone ([`lanes`]), and the files beside a video go
+    /// ([`clip`]) and the sums are made ([`download`]) one after the other.
     pub asks_freely: bool,
     /// The copy its uploads read the video from, in the place of the file (`stored`).
     pub stored: Option<Stored<'a>>,
@@ -188,7 +189,7 @@ impl<'a> Transfer<'a> {
         self
     }
 
-    /// The same transfer, whose small calls take no lane.
+    /// The same transfer as one of many ([`Transfer::asks_freely`]).
     #[must_use]
     pub const fn asking_freely(mut self) -> Self {
         self.asks_freely = true;
@@ -238,6 +239,7 @@ impl<'a> Transfer<'a> {
             if self.pace.wait.stopped() {
                 return Err(TransferError::Stopped);
             }
+            self.lanes.entered();
             let error = match call() {
                 Ok(value) => {
                     backoff.succeeded();
@@ -283,6 +285,14 @@ impl<'a> Transfer<'a> {
             };
             call()
         })
+    }
+
+    /// Room for a part of `len` bytes in memory ([`HELD`]), once there is some; `None` when the transfer
+    /// was stopped.
+    fn room(&self, len: u64) -> Option<Holding<'static>> {
+        let room = HELD.take(self.pace.wait, len);
+        self.lanes.entered();
+        room
     }
 
     /// A back-off seeded by the clock.

@@ -41,6 +41,26 @@ fn a_move_waits_for_a_storage_that_is_not_there_and_goes_on_once_it_is() {
     assert!(!town.paths.clips_dir().join("cs2/clip 0.mp4").exists(), "no video came here");
 }
 
+/// Regression: beside a game the threads of a move ran on every processor, also the game's. Those of its
+/// clips and of their parts ask the storage they leave where they may run.
+#[test]
+fn the_threads_of_a_move_ask_where_they_may_run() {
+    let town = Town::new("carry-placed", 3);
+    let x = town.end("x", &town.x);
+    let placed = Arc::clone(&x.placed);
+    town.board.comes(Arc::new(x));
+    town.comes("y", &town.y);
+    let (carrier, _hears) = town.carrier();
+    carrier.start(town.order(y())).unwrap();
+    carrier.rest();
+    assert_eq!(carrier.shown().unwrap().done, 3);
+    let placed = placed.lock().unwrap();
+    assert!(
+        ["bsp-carry-clip", "bsp-upload-part"].iter().all(|own| placed.contains(*own)),
+        "{placed:?}"
+    );
+}
+
 /// The user switches a storage off in the middle: nothing fails, and the move goes on once it is back.
 #[test]
 fn a_storage_that_goes_in_the_middle_is_waited_for() {

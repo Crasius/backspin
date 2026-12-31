@@ -70,6 +70,9 @@ pub(crate) trait End: Send + Sync {
     /// Clips that go there at once at most: how many uploads it lets be open.
     fn at_once(&self) -> usize;
 
+    /// Says where the thread it is called on may run (PL-07; `crate::threads`).
+    fn place_current(&self);
+
     /// Has `clip` for itself there once nobody else works at it (`crate::claims`); `None` when
     /// `stop` came before.
     fn claim(&self, clip: ClipId, stop: &StopSignal) -> Option<Claim>;

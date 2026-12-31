@@ -137,15 +137,6 @@ fn carries(rate: u64, part: u64) -> usize {
     usize::try_from(rate.saturating_mul(SPAN) / part.max(1)).unwrap_or(usize::MAX)
 }
 
-/// `cap` lanes for clips. The threads on them run below normal priority (PL-07).
-pub(crate) fn lanes(cap: usize) -> Lanes {
-    Lanes::new(cap).entering(|| {
-        if let Err(error) = crate::threads::lower_thread_priority() {
-            tracing::debug!("A part's thread keeps normal priority: {error}");
-        }
-    })
-}
-
 /// The mean of the parts of clips of these `sizes`, which are cut into ones of `part`.
 pub(crate) fn mean_part(sizes: impl Iterator<Item = u64>, part: u64) -> u64 {
     let sum = |sum: (u64, u64), own: u64| (sum.0 + own, sum.1 + own.div_ceil(part.max(1)));

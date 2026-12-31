@@ -22,7 +22,7 @@ use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::source::Cache;
 use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{
-    Bringing, CONNECTIONS, Downloaded, Lanes, PART_SIZE, Transfer, TransferError, forget_download,
+    Bringing, CONNECTIONS, Downloaded, PART_SIZE, Transfer, TransferError, forget_download,
 };
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_i18n::Kept;
@@ -95,9 +95,7 @@ impl Site {
         let (pace, progress) = (Pace::new(self.clock.as_ref(), stop), Progress::new());
         let is_folder = self.place.words().kind() == Kind::Folder;
         let count = RefCell::new(Count::of_clips(self.brings.load(Ordering::Relaxed)));
-        let (lanes, facts) = (Lanes::new(count.borrow().now()), Arc::clone(&self.facts));
-        // Beside a game all of its threads run on the recorder's processors.
-        let lanes = Arc::new(lanes.entering(move || facts.threads.place_current()));
+        let lanes = Arc::new(self.facts.lanes(count.borrow().now()));
         let transfer = Transfer::new(line, &pace, &progress).sharing(Arc::clone(&lanes), false);
         let began = self.clock.now();
         let came = transfer.download(bringing, &|done, size| {

@@ -52,7 +52,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use super::count::{Count, lanes, mean_part};
+use super::count::{Count, mean_part};
 
 /// Clips in flight at once, and asked clips in flight at once (module doc, Side by side).
 pub const CLIPS_AT_ONCE: usize = 8;
@@ -212,8 +212,9 @@ pub struct Row {
 }
 
 impl Row {
-    pub fn new(places: Places) -> Self {
-        let (lanes, count) = (Arc::new(lanes(CONNECTIONS)), Count::of_clips(CONNECTIONS));
+    /// A row whose clips go on `lanes`, [`CONNECTIONS`] at first.
+    pub fn new(places: Places, lanes: Lanes) -> Self {
+        let (lanes, count) = (Arc::new(lanes), Count::of_clips(CONNECTIONS));
         Self { places, jobs: Vec::new(), lanes, count, next: 0, sent_before: 0 }
     }
 
@@ -360,6 +361,8 @@ mod tests {
     use bsp_cloud::wait::Wait;
 
     use super::*;
+    use crate::copies::front::Facts;
+    use crate::threads::NetworkThreads;
 
     const NOW: Timestamp = Timestamp::from_hns(1);
 
@@ -386,7 +389,7 @@ mod tests {
     #[test]
     fn eight_clips_go_at_once_and_an_asked_one_beside_them() {
         let target: Arc<dyn Target> = target();
-        let mut row = Row::new(Places::Several);
+        let mut row = Row::new(Places::Several, Lanes::default());
         for clip in 0..8 {
             assert!(row.has_place(false), "clip {clip}");
             start(&mut row, clip, false, &target);
@@ -395,7 +398,7 @@ mod tests {
         start(&mut row, 9, true, &target);
         assert!(row.flies(ClipId::from_u128(9)) && row.has_place(true));
 
-        let mut one = Row::new(Places::One);
+        let mut one = Row::new(Places::One, Lanes::default());
         assert!(one.has_place(false));
         start(&mut one, 1, false, &target);
         assert!(!one.has_place(false) && !one.has_place(true));
@@ -407,7 +410,7 @@ mod tests {
     fn the_lanes_of_a_row_follow_the_line() {
         let target: Arc<dyn Target> = target();
         for (places, before, after) in [(Places::Several, 48, 36), (Places::One, 16, 16)] {
-            let mut row = Row::new(places);
+            let mut row = Row::new(places, Lanes::default());
             assert_eq!(row.lanes.cap(), 16);
             let job = start(&mut row, 1, false, &target);
             row.jobs[0].progress().add(400_000_000);
@@ -444,7 +447,7 @@ mod tests {
     /// upload gave some back.
     #[test]
     fn a_stop_wakes_what_waits_for_memory() {
-        let mut row = Row::new(Places::Several);
+        let mut row = Row::new(Places::Several, Lanes::default());
         let seat = row.seat(Timing::Speed(1), false);
         let (stop, all) = (Arc::clone(&seat.stop), HELD.take(&*seat.stop, u64::MAX).unwrap());
         let target: Arc<dyn Target> = target();
@@ -457,12 +460,25 @@ mod tests {
         drop(all);
     }
 
+    /// Regression: beside a game the threads of an upload the user asked for ran on every processor, also the
+    /// game's. They look again whenever they waited for a lane.
+    #[test]
+    fn an_upload_beside_a_game_keeps_to_the_recorders_processors() {
+        let facts = Arc::<Facts>::default();
+        let seat = Row::new(Places::Several, facts.lanes(1)).seat(Timing::Speed(1), true);
+        for is_game in [true, false] {
+            facts.set_no_game(!is_game);
+            assert!(seat.lanes.take(&*seat.stop, true).is_some());
+            assert_eq!(NetworkThreads::placed_for(), Some(is_game));
+        }
+    }
+
     /// The files beside two clips go next to a full row of clips and take no clip's place; the clip
     /// itself waits for them, and a place for one job takes them only while nothing else goes.
     #[test]
     fn the_files_beside_a_video_take_no_place_of_a_clip() {
         let target: Arc<dyn Target> = target();
-        let mut row = Row::new(Places::Several);
+        let mut row = Row::new(Places::Several, Lanes::default());
         for clip in 0..7 {
             start(&mut row, clip, false, &target);
         }
@@ -476,7 +492,7 @@ mod tests {
         row.stop(Which::Beside);
         assert_eq!(row.jobs().iter().filter(|job| job.is_stopping()).count(), 2, "no clip");
 
-        let mut one = Row::new(Places::One);
+        let mut one = Row::new(Places::One, Lanes::default());
         assert!(one.has_place_beside());
         start(&mut one, 1, false, &target);
         assert!(!one.has_place_beside());
@@ -488,7 +504,7 @@ mod tests {
         let (shared, own) = (target(), target());
         let (automatic, by_hand): (Arc<dyn Target>, Arc<dyn Target>) =
             (Arc::clone(&shared) as _, Arc::clone(&own) as _);
-        let mut row = Row::new(Places::Several);
+        let mut row = Row::new(Places::Several, Lanes::default());
         let first = start(&mut row, 1, false, &automatic);
         start(&mut row, 2, false, &automatic);
         start(&mut row, 3, false, &automatic);

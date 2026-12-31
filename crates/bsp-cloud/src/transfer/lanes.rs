@@ -35,9 +35,11 @@
 //! the stop was set, so a taker between its look and its sleep misses neither.
 //!
 //! # Threads
-//! Each part in flight has a thread of its own for the length of its send. A process that
-//! wants those threads below normal priority hands [`Lanes::entering`] what a new thread does
-//! first.
+//! Each part in flight has a thread of its own for the length of its send, and the sums and the files
+//! beside a video have theirs. A process that says where such threads may run hands [`Lanes::entering`]
+//! what places the thread it runs on. Each has itself placed ([`Lanes::entered`]) before it works and
+//! after every wait, for a lane, for memory or for its next try, and before each block that is read for a
+//! sum: a game may have started meanwhile. So it has to cost next to nothing while nothing changed.
 
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -56,7 +58,7 @@ struct State {
     first_waiting: usize,
 }
 
-/// What a new thread of a part does first.
+/// Says where the thread it runs on may run.
 type Enter = Box<dyn Fn() + Send + Sync>;
 
 /// The lanes of every upload of a process (module doc).
@@ -96,7 +98,7 @@ impl Lanes {
         }
     }
 
-    /// The same lanes, whose threads call `enter` when they begin (module doc, Threads).
+    /// The same lanes, whose threads `enter` places (module doc, Threads).
     #[must_use]
     pub fn entering(mut self, enter: impl Fn() + Send + Sync + 'static) -> Self {
         self.enter = Some(Box::new(enter));
@@ -124,7 +126,7 @@ impl Lanes {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A thread that carries a part begins (module doc, Threads).
+    /// The thread it is called on works next (module doc, Threads).
     pub fn entered(&self) {
         if let Some(enter) = &self.enter {
             enter();
@@ -157,6 +159,7 @@ impl Lanes {
             self.freed.notify_all();
         }
         drop(state);
+        self.entered();
         // Lazily: a lane that was not taken must not be made, or its drop would free one.
         taken.then(|| Lane { lanes: self })
     }
@@ -240,6 +243,25 @@ mod tests {
             taker.join().unwrap();
         }
         assert_eq!(lanes.taken(), 0);
+    }
+
+    /// Regression: a thread was told where it may run when it began. A game that started while it waited for a
+    /// lane shared its processors with it.
+    #[test]
+    fn a_thread_that_waited_for_a_lane_looks_again_where_it_may_run() {
+        let looks = Arc::new(Mutex::new(0));
+        let looked = Arc::clone(&looks);
+        let lanes = Arc::new(Lanes::new(1).entering(move || *looked.lock().unwrap() += 1));
+        let held = lanes.take(&StopSignal::new(), false).unwrap();
+        let waiter = {
+            let lanes = Arc::clone(&lanes);
+            std::thread::spawn(move || lanes.take(&StopSignal::new(), false).is_some())
+        };
+        lanes.await_wanted();
+        let before = *looks.lock().unwrap();
+        drop(held);
+        assert!(waiter.join().unwrap());
+        assert_eq!(*looks.lock().unwrap(), before + 1);
     }
 
     #[test]

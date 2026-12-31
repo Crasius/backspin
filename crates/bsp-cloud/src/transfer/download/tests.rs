@@ -1,5 +1,6 @@
 //! Bringing a video back from the target in memory.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Barrier, Condvar, Mutex};
@@ -10,7 +11,7 @@ use bsp_model::time::{Clock as _, TimeSpan};
 use bsp_model::units::Bitrate;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{ClipUpload, PART_SIZE, TRIES, TransferError, file_stamp};
+use super::super::{ClipUpload, Lanes, PART_SIZE, TRIES, TransferError, file_stamp};
 use super::*;
 use crate::source::Cache;
 use crate::source::test_target::{env, open};
@@ -148,6 +149,45 @@ fn the_threads_that_sum_a_clip_take_its_parts_by_turns() {
     let mut all = shared(cut(77), 4).concat();
     all.sort_unstable();
     assert!(all.into_iter().eq(1..=77));
+}
+
+/// Regression: each clip of a move had four threads for its sums, where the move counts on one. And a thread
+/// was told where it may run when it began: the sums, which wait for the pieces, and a call that waits for its
+/// next try went on beside a game that had started meanwhile.
+#[test]
+fn the_threads_of_a_download_are_as_many_as_told_and_look_where_they_may_run() {
+    let looks = Arc::new(Mutex::new(Vec::new()));
+    let looked = Arc::clone(&looks);
+    let mut bench = Bench::new("threads-look");
+    bench.lanes = Arc::new(Lanes::new(1).entering(move || {
+        let own = std::thread::current();
+        looked.lock().unwrap().push((own.name().unwrap_or_default().to_owned(), own.id()));
+    }));
+    let target = FakeTarget::new();
+    // Its parts are summed up in three groups, and as on an SSD where the bench lies on one: whole pages.
+    let part = 16 << 10;
+    let copy = sent_in_parts_of(&bench, &target, &bytes(20 * 16 << 10), part);
+    target.fail_next(Call::Read, 2, &TargetError::new(Problem::Unreachable, "test"));
+    let dest = &bench.path(BACK);
+    let came = bench.with(&target, |own| {
+        let bringing = Bringing { copy: &copy, dest, map: None, held: None };
+        let (part_size, lanes) = (ByteSize::from_bytes(part), Arc::clone(&own.lanes));
+        let transfer = Transfer { asks_freely: true, part_size, lanes, ..*own };
+        transfer.download(bringing, &|_, _| {})
+    });
+    assert!(came.unwrap().proven);
+    // How often each of the threads of this name looked.
+    let of = |wanted: &str| {
+        let mut threads = HashMap::<ThreadId, usize>::new();
+        for (_, id) in looks.lock().unwrap().iter().filter(|(name, _)| name == wanted) {
+            *threads.entry(*id).or_default() += 1;
+        }
+        threads.into_values().collect::<Vec<_>>()
+    };
+    let sums = of("bsp-download-sums");
+    assert!(sums.len() == 1 && sums[0] > 3, "before each group: {sums:?}");
+    let parts = of("bsp-download-part");
+    assert!(parts.iter().any(|looks| *looks > 3), "before each try: {parts:?}");
 }
 
 /// The threads end in any order, and the sums of the parts are held against the copy in theirs.

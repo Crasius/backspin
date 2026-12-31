@@ -9,6 +9,7 @@ use bsp_cloud::plan::{PlanInput, plan_of};
 use bsp_cloud::settings::CloudSettings;
 use bsp_cloud::target::fake::{Call, FakeTarget, marked};
 use bsp_cloud::target::share::ShareTarget;
+use bsp_cloud::transfer::Lanes;
 use bsp_cloud::verify::{Crc64Nvme, Md5};
 use bsp_cloud::wait::Timing;
 use bsp_media::test_support::TempDir;
@@ -152,7 +153,7 @@ impl Shelf {
     }
 
     fn send_to(&self, place: &dyn Target, stays_in_use: &StaysInUse) -> Result<(), TransferError> {
-        let seat = Row::new(Places::One).seat(Timing::Speed(1), false);
+        let seat = Row::new(Places::One, Lanes::default()).seat(Timing::Speed(1), false);
         let sender = Sender {
             library: &self.library,
             addon: &self.addon,

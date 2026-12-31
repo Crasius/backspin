@@ -553,11 +553,20 @@ pub struct Reach<'d> {
     pub is_stop: bool,
     /// It takes the wheel in this frame, and what scrolls around it does not.
     pub takes_wheel: bool,
-    /// While it has the keyboard the arrows are its own and lead nowhere else.
-    pub takes_arrows: bool,
+    /// While it has the keyboard these arrows are its own.
+    pub arrows: Arrows,
     pub is: Is,
     /// What a screen reader calls it.
     pub name: Cow<'d, str>,
+}
+
+/// Which arrows of the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Arrows {
+    /// Left and Right.
+    pub across: bool,
+    /// Up and Down.
+    pub down: bool,
 }
 
 /// What something is for a screen reader, and what it says there.
@@ -611,7 +620,7 @@ impl<'d> Reach<'d> {
             // The arrows move what can be dragged.
             is_stop: is_clickable || look.drags.is_some(),
             takes_wheel: false,
-            takes_arrows: false,
+            arrows: Arrows::default(),
             is: Is::Button,
             name: look::name_of(node),
         })

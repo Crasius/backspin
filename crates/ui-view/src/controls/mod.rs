@@ -33,7 +33,7 @@ use crate::look;
 use crate::nodes::words;
 use crate::painter::{Drawer, Hand};
 use crate::parts::Own;
-use crate::stage::{area, eid};
+use crate::stage::{area, eid, hands};
 
 /// Beside the words of a dropdown: 12 before them, 8 to the 12 wide chevron, 10 after it.
 const DROPDOWN_ROOM: f32 = 42.0;
@@ -258,6 +258,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: 
     if let Some(response) = response {
         let own = d.stage.knows(response.id);
         d.keyed(node, own);
+        hands::keep_arrows(ui, &response, d.arrows_at(node));
         // An icon's hint is its name and its tooltip already.
         let is_said = match &node.kind {
             Kind::Button { label, .. } | Kind::Menu { label, .. } => label.is_empty(),

@@ -149,6 +149,7 @@ fn send_play(core: &Core, from: usize, at: TimeSpan, sound: Option<SoundFrom>) {
     if let Some(decode) = &core.decode {
         decode.progress().set_position(at);
     }
+    let from = (!core.is_resting()).then_some(from);
     core.send(Command::Play { generation: core.generation, from, sound });
 }
 
@@ -205,7 +206,7 @@ fn start_clock(core: &mut Core, rate: Rate, from: usize, video: &VideoIndex) -> 
     if let Some(audio) = &core.audio {
         audio.set_speed(core.speed);
     }
-    let comes = core.decode.is_some() && from <= *video.presented().end();
+    let comes = core.decode.is_some() && !core.is_resting() && from <= *video.presented().end();
     if comes && (core.starved || core.frames.upcoming().is_none()) {
         core.held = Some(Held { rate, first: None });
         if let Some(audio) = core.audio.as_ref().filter(|_| rate.sounds(core.speed)) {

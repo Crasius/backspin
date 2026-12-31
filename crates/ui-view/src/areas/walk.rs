@@ -285,12 +285,18 @@ impl Goes for Seen<'_> {
     }
 }
 
-/// Has each node clicked of which somebody says that its key was pressed, and each of its tools.
+/// Has each node clicked of which somebody says that its key was pressed, and each of its tools. One that
+/// cannot be used, for itself or for what it stands in, leaves its key to others, and so does one of an add-on
+/// that does not run.
 pub(crate) struct Pressed<'l>(pub &'l mut dyn FnMut(&Node) -> bool);
 
 impl Goes for Pressed<'_> {
     fn sees<'d>(&mut self, ui: &Ui, d: &mut Drawer<'d, '_>, node: &'d Node) {
-        for own in once(node).chain(&node.tools) {
+        if d.stage.run().is_none() || !d.is_usable(node) {
+            return;
+        }
+        let is_open = |own: &&Node| own.look.disabled_because.is_none();
+        for own in once(node).chain(&node.tools).filter(is_open) {
             if (self.0)(own) {
                 clicks(d, ui, own);
             }
@@ -311,7 +317,7 @@ impl Goes for Keys {
         width: f32,
     ) -> bool {
         let is_there =
-            !d.stage.is_resting() && (d.high(ui, node, id, width) > 0.0 || d.gives_way(ui, node));
+            d.stage.run().is_some() && (d.high(ui, node, id, width) > 0.0 || d.gives_way(ui, node));
         menus::keys(&mut d.stage, ui, &node.look.menu, is_there);
         menus::picked(d);
         is_there

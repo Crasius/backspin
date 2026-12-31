@@ -14,6 +14,7 @@ use bsp_model::clip::Trim;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
 use egui::{Id, Rangef};
+use ui_player::Turn;
 
 use super::jobs::OpKind;
 use super::overlay::Overlay;
@@ -97,8 +98,9 @@ pub(super) enum Reveal {
 /// Where an open clip's run stands, for playing on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Course {
-    /// Play once the player is ready: the clip before it played.
-    PlayWhenReady,
+    /// Play once the player is ready: the clip before it played. Not once the user did something with
+    /// another player since that turn.
+    PlayWhenReady(Turn),
     /// As the user and the player move it.
     Plays,
 }

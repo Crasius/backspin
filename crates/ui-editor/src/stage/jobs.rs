@@ -61,7 +61,7 @@ use crate::firsts::FirstKey;
 use crate::input;
 use crate::logic::export::{CutPlan, ExportPlan, OverlayExportPlan, take_others, written};
 use crate::overlay_export::{ExportFailure, ExportWatch, Exporter, OverlayExport};
-use crate::strips::{StripImage, StripKey};
+use crate::strips::Made;
 
 use super::overlay::share;
 pub use writes::{Op, OpKind, Writes, Written};
@@ -242,10 +242,7 @@ pub enum Done {
         id: ClipId,
         frames: Option<usize>,
     },
-    Strip {
-        key: StripKey,
-        result: Result<StripImage, String>,
-    },
+    Strip(Made),
     First {
         key: FirstKey,
         result: Result<bsp_media::RgbaImage, String>,

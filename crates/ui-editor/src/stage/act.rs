@@ -46,10 +46,12 @@ use bsp_model::time::TimeSpan;
 use egui::{Context, Event, Id, Rangef};
 use ui_player::{Listening, Player, PlayerState, Speed};
 use ui_theme::toasts::take_retry;
+use ui_view::Players;
 use ui_widgets::keeps;
 
 use super::receive::SAVE_RETRY;
 use super::session::{Course, Cut, Delete, Drag, Grab, Session};
+use super::steered::Order;
 use super::{Editor, EditorAction, Mode, files, full, mode, overlay, presets, strip};
 use crate::logic::keys::{self, Command, Focus};
 use crate::logic::moments;
@@ -72,6 +74,10 @@ pub(super) enum Intent {
     Seek(TimeSpan),
     /// A drag through the clip in a view of an add-on ([`super::steered`]).
     Scrub(TimeSpan),
+    /// There the pointer comes over something that shows this time.
+    Pass(TimeSpan),
+    /// The player of another clip in a view of an add-on does this.
+    Elsewhere(Order),
     /// A press on the strip took `Grab` at the time under the pointer, so far from it, while the
     /// strip stood there across the window.
     Grab(Grab, TimeSpan, f32, Rangef),
@@ -146,9 +152,13 @@ pub(super) fn sync(editor: &mut Editor) {
         }
         session.has_levels = true;
     }
-    if session.course == Course::PlayWhenReady && editor.player.state() == PlayerState::Ready {
+    if let Course::PlayWhenReady(turn) = session.course
+        && editor.player.state() == PlayerState::Ready
+    {
         session.course = Course::Plays;
-        editor.player.play();
+        if editor.player.holds(turn) {
+            editor.player.play();
+        }
     }
 }
 
@@ -158,7 +168,8 @@ pub(super) fn sync(editor: &mut Editor) {
 /// pointer moved.
 pub(super) fn ask_to_play(editor: &Editor, ctx: &Context) {
     let Some(session) = editor.session.as_ref() else { return };
-    if session.course == Course::PlayWhenReady && editor.player.state() == PlayerState::Ready {
+    let is_waiting = matches!(session.course, Course::PlayWhenReady(_));
+    if is_waiting && editor.player.state() == PlayerState::Ready {
         ctx.request_repaint();
     }
 }
@@ -233,7 +244,7 @@ pub(super) fn focus(editor: &Editor, ctx: &Context) -> Option<Focus> {
 
 /// Takes the key presses the stage answers as commands (UI-01: plain keys only, never while
 /// typing; the delete question keeps its keys).
-pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
+pub(super) fn take_keys(editor: &mut Editor, ctx: &Context, free: &mut keeps::Free) {
     let Some(focus) = focus(editor, ctx) else { return };
     let map = match editor.mode {
         Mode::Viewer => keys::viewer_command,
@@ -241,42 +252,36 @@ pub(super) fn take_keys(editor: &mut Editor, ctx: &Context) {
     };
     let is_viewer = editor.mode == Mode::Viewer;
     let intents = &mut editor.intents;
-    let kept = keeps::kept(ctx);
-    ctx.input_mut(|input| {
-        input.events.retain(|event| {
-            if kept.takes(event) {
+    free.take(ctx, |event| {
+        let typed = match event {
+            Event::Text(text) => keys::typed(text, focus),
+            // Ctrl+C reaches egui as a copy: in the Viewer it copies the clip's file
+            // (`Action::CopyFile`); a text field copies its own text.
+            Event::Copy if is_viewer && focus != Focus::Text => {
+                intents.push(Intent::CopyFile);
                 return true;
             }
-            let typed = match event {
-                Event::Text(text) => keys::typed(text, focus),
-                // Ctrl+C reaches egui as a copy: in the Viewer it copies the clip's file
-                // (`Action::CopyFile`); a text field copies its own text.
-                Event::Copy if is_viewer && focus != Focus::Text => {
-                    intents.push(Intent::CopyFile);
-                    return false;
-                }
-                _ => None,
-            };
-            if let Some(command) = typed {
-                intents.push(Intent::Key(command));
-                return false;
-            }
-            let Event::Key { key, pressed: true, repeat, modifiers, .. } = event else {
-                return true;
-            };
-            let Some(command) = map(*key, *modifiers, focus) else { return true };
-            let repeats =
-                matches!(command, Command::Step(_) | Command::Jump(_) | Command::Volume(_));
-            if !*repeat || repeats {
-                intents.push(Intent::Key(command));
-            }
-            false
-        });
+            _ => None,
+        };
+        if let Some(command) = typed {
+            intents.push(Intent::Key(command));
+            return true;
+        }
+        let Event::Key { key, pressed: true, repeat, modifiers, .. } = event else {
+            return false;
+        };
+        let Some(command) = map(*key, *modifiers, focus) else { return false };
+        let repeats = matches!(command, Command::Step(_) | Command::Jump(_) | Command::Volume(_));
+        if !*repeat || repeats {
+            intents.push(Intent::Key(command));
+        }
+        true
     });
 }
 
-/// Carries out this frame's intents.
-pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
+/// Carries out this frame's intents, those for the players of `others` among them: whichever player the user
+/// had do something last has the decoder.
+pub(super) fn apply(editor: &mut Editor, ctx: &Context, mut others: Option<&mut dyn Players>) {
     if take_retry(ctx, Id::unique(SAVE_RETRY)) {
         editor.intents.push(Intent::SaveNew);
     }
@@ -296,6 +301,11 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
             Intent::Play(is_on) => {
                 if is_on != (editor.player.state() == PlayerState::Playing) {
                     run(editor, Command::TogglePlay);
+                }
+            }
+            Intent::Elsewhere(order) => {
+                if let Some(players) = &mut others {
+                    order.goes_to(&mut **players);
                 }
             }
             Intent::PlayNext => full::play_next(editor),
@@ -519,6 +529,7 @@ fn points(editor: &mut Editor, intent: &Intent) {
     match intent {
         Intent::Seek(at) => editor.player.seek(playing.within(grid.snap(*at))),
         Intent::Scrub(at) => editor.player.scrub(playing.within(grid.snap(*at))),
+        Intent::Pass(at) => editor.player.bring(playing.within(grid.snap(*at))),
         Intent::Grab(grab, at, offset, across) => {
             if *grab != Grab::Scrub && editor.mode == Mode::Viewer {
                 editor.player.pause();

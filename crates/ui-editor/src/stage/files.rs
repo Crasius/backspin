@@ -197,6 +197,7 @@ pub(super) fn file(editor: &mut Editor, intent: &Intent) {
             session.has_levels = false;
             editor.opens += 1;
             editor.player.open(path);
+            editor.take_over();
         }
         Intent::OpenFolder => {
             let folder = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();

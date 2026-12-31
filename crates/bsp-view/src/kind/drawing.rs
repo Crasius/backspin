@@ -15,7 +15,7 @@ use crate::look::LEAST_WORDS;
 use crate::paint::outline::{self, Traced};
 use crate::paint::surface::{Along, Form, Frame, Group, Surface};
 use crate::plain::Parts;
-use crate::stage::{Is, Paint, Reach, Role, Stage};
+use crate::stage::{Arrows, Is, Paint, Reach, Role, Stage};
 use crate::view::View;
 
 pub(crate) struct Drawing<'a>(pub &'a Shapes);
@@ -249,7 +249,7 @@ fn touch<'d, S: Stage<'d>>(
         is_under: is_over,
         is_stop: false,
         takes_wheel: false,
-        takes_arrows: false,
+        arrows: Arrows::default(),
         is: Is::Button,
         name: look.said().into(),
     };

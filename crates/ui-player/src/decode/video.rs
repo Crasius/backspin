@@ -99,10 +99,10 @@ enum Job {
     Play { generation: u64, from: usize },
 }
 
-/// A decoder and its player's turn, which ends after it.
+/// A decoder, and the place it has until it is gone.
 struct Decoding {
     decoder: Decoder,
-    _turn: Held,
+    _place: Held,
 }
 
 pub(super) struct VideoPart {
@@ -419,12 +419,12 @@ fn decoder(
     gpu: Option<&Gpu>,
     (config, room): (&VideoConfig, Room),
 ) -> Result<Option<Decoding>, DecodeError> {
-    let Some(turn) = share.waits() else { return Ok(None) };
+    let Some(place) = share.waits() else { return Ok(None) };
     let decoder = match gpu {
         Some(gpu) => Decoder::open(gpu, config, room),
         None => bsp_decode::open(config, room),
     }?;
-    Ok(Some(Decoding { decoder, _turn: turn }))
+    Ok(Some(Decoding { decoder, _place: place }))
 }
 
 /// Whom the frames go to under the current job, asked before a frame is decoded, so only one that goes

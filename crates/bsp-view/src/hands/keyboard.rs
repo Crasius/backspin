@@ -15,7 +15,7 @@ use super::{Act, Did, turns};
 use crate::alive::Entry;
 use crate::geometry::Rect;
 use crate::id::Id;
-use crate::stage::Stage;
+use crate::stage::{Arrows, Stage};
 use crate::view::View;
 
 /// The keys that do what a click does.
@@ -100,6 +100,31 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// Takes the keys that press what has the keyboard, with what is held.
     fn presses(&mut self, on: &S::Floor) -> Option<Keys> {
         PRESSES.into_iter().filter_map(|key| self.stage.key(on, key, &|_| true)).last()
+    }
+
+    /// The arrows that do something in the view while `node`, a control of the painter's own, has the keyboard:
+    /// those of a walk it stands in.
+    pub fn arrows_at(&self, node: &Node) -> Arrows {
+        self.alive.find(node).map(|at| self.arrows_of(at)).unwrap_or_default()
+    }
+
+    /// The same for the entry `at` ([`Self::arrows`]).
+    pub(super) fn arrows_of(&self, at: usize) -> Arrows {
+        let mut taken = Arrows::default();
+        let usable = self.alive.chain(Some(at)).filter(|(at, _)| self.can_be_used(*at));
+        for (_, own) in usable {
+            let look = own.what.look();
+            let (across, down) = match look.does.as_deref() {
+                Some(Behaviour::Range(_) | Behaviour::Point(_)) => (true, true),
+                Some(Behaviour::Walk { way }) => {
+                    (turns::walks(*way, "ArrowLeft"), turns::walks(*way, "ArrowUp"))
+                }
+                _ => (false, false),
+            };
+            taken.across |= across || (!look.group.is_empty() && self.has_stops_over(&look.group));
+            taken.down |= down;
+        }
+        taken
     }
 
     /// The arrows on what is turned, walked, or has a pointer of its own.

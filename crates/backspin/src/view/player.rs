@@ -29,7 +29,8 @@
 //! | the time for a handler | [`Player::with_time`] |
 //!
 //! - **Only the user plays it.** What a view says of it moves and bounds it; nothing starts it but
-//!   what a hand does.
+//!   what a hand does. A pointer that only comes over something starts none either, and
+//!   [`Player::go_to`] then shows the clip's picture there without opening the clip.
 //! - **One plays at a time.** The one that was started last has the sound; the others stand, the clip
 //!   viewer's too.
 //! - The volume is the user's, in the app's controls.

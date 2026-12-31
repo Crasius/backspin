@@ -1,11 +1,17 @@
 //! One decoder for several players ([`OneDecoder`]).
 //!
-//! - **One has it.** Who takes it ([`Share::takes`]) has it until another player does or its clip closes.
-//!   The one before stands still at its last picture, without a decoder (`player::rest`, Parked).
-//! - **One after the other.** A decode thread makes its decoder only while it is the player's turn, and
-//!   before that it waits until the decoder of another player is gone ([`Share::waits`]). The interface
-//!   never waits: it only says whose turn it is.
-//! - **A player alone** has one of its own and waits for nobody.
+//! - **One place, and a number for who has it.** The player the user does something with takes the place
+//!   ([`Share::takes`]) and has it until another one takes it or its clip ends. Each time it goes to another
+//!   player it has the next number ([`Turn`]). What the user asked of a player and what is still to come of it,
+//!   a clip that opens, a play, steps, is wanted for as long as the number is the one it was asked under. What
+//!   they ask of the same player goes on under its number: it belongs together.
+//! - **Who loses the place hears its bell** and stands still by itself (`player::rest`, Parked), at its last
+//!   picture and without a decoder. Nobody waits for that, and one that has the place back by then goes on.
+//! - **One decoder after the other.** Every clip that is opened is a seat of its own. Its decode thread makes a
+//!   decoder only while the place is this seat's, and before that it waits until the last one is gone
+//!   ([`Share::waits`]): that of another player, or of the clip this player had before.
+//! - **The interface never waits**: it only says whose place it is.
+//! - **A player alone** has one of its own and gives it to nobody.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -15,137 +21,204 @@ use crate::decode::Wake;
 #[derive(Clone, Default)]
 pub struct OneDecoder(Arc<Shared>);
 
+/// Under which number a player has the place (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turn(u64);
+
 #[derive(Default)]
 struct Shared {
     state: Mutex<State>,
-    /// Whose turn it is has changed, or a decoder is gone.
+    /// Another one has the place, or a decoder is gone.
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct State {
-    players: u64,
-    turn: Option<Turn>,
-    /// Whose decoders there are: more than one only for a player that goes from clip to clip.
-    held: Vec<u64>,
-    /// The most players that had one at the same time.
+    seats: u64,
+    number: u64,
+    on: Option<On>,
+    /// How many decoders there are: at most one.
+    decoders: usize,
     #[cfg(any(test, feature = "test-support"))]
-    most: usize,
+    seen: Seen,
 }
 
-struct Turn {
-    player: u64,
-    /// Has it stand still, once another player has the decoder.
-    parks: Wake,
+/// What tests ask of it.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Default)]
+struct Seen {
+    /// The most decoders there were at the same time.
+    most: usize,
+    /// A thread waited for the last one to go.
+    has_waited: bool,
+    /// Whose there is.
+    holder: Option<u64>,
+}
+
+/// Who has the place.
+struct On {
+    seat: u64,
+    turn: Turn,
+    /// It has lost the place when it hears this.
+    bell: Wake,
 }
 
 impl State {
-    fn is_turn_of(&self, player: u64) -> bool {
-        self.turn.as_ref().is_some_and(|own| own.player == player)
+    fn next_seat(&mut self) -> u64 {
+        self.seats += 1;
+        self.seats
+    }
+
+    fn is_on(&self, seat: u64) -> bool {
+        self.on.as_ref().is_some_and(|on| on.seat == seat)
+    }
+
+    /// The place is that of `share`, under the next number. Who had it before.
+    fn goes_to(&mut self, share: &Share) -> Option<On> {
+        self.number += 1;
+        let (turn, bell) = (Turn(self.number), Arc::clone(&share.bell));
+        self.on.replace(On { seat: share.seat, turn, bell })
     }
 }
 
 impl OneDecoder {
-    /// The share of one more player.
+    /// The share of one more player, which has no clip.
     pub(crate) fn share(&self) -> Share {
-        let mut state = self.0.lock();
-        state.players += 1;
-        Share { of: Self(Arc::clone(&self.0)), player: state.players }
+        Share {
+            of: Self(Arc::clone(&self.0)),
+            seat: self.0.lock().next_seat(),
+            bell: Arc::new(|| {}),
+        }
     }
 
-    /// How many players had a decoder at the same time, at most.
+    /// How many decoders there were at the same time, at most.
     #[cfg(any(test, feature = "test-support"))]
     pub fn most_at_once(&self) -> usize {
-        self.0.lock().most
+        self.0.lock().seen.most
+    }
+
+    /// Blocks until a decode thread has waited for the decoder of another clip, or there are two of them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn until_one_waits(&self) {
+        let is_early = |state: &mut State| !state.seen.has_waited && state.decoders < 2;
+        drop(self.0.changed.wait_while(self.0.lock(), is_early));
     }
 }
 
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
-        // Whoever panicked left a turn that somebody has or nobody.
+        // Whoever panicked left a place that somebody has or nobody.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// What a player has of a decoder.
+/// What a player has of a decoder, for the clip it has open.
 #[derive(Clone)]
 pub(crate) struct Share {
     of: OneDecoder,
-    player: u64,
+    seat: u64,
+    bell: Wake,
 }
 
 impl Share {
+    /// The seat of the next clip of the same player, which keeps the place where that has it. It hears `bell`.
+    pub(crate) fn for_clip(&self, bell: Wake) -> Self {
+        let mut state = self.of.0.lock();
+        let seat = state.next_seat();
+        if let Some(on) = state.on.as_mut().filter(|on| on.seat == self.seat) {
+            (on.seat, on.bell) = (seat, Arc::clone(&bell));
+        }
+        drop(state);
+        self.of.0.changed.notify_all();
+        Self { of: self.of.clone(), seat, bell }
+    }
+
     #[cfg(feature = "test-support")]
     pub(crate) fn has_decoder(&self) -> bool {
-        self.of.0.lock().held.contains(&self.player)
+        self.of.0.lock().seen.holder == Some(self.seat)
     }
 
-    /// It is this player's turn from now on, and the one before parks. Whether that is new.
-    pub(crate) fn takes(&self, parks: impl FnOnce() -> Wake) -> bool {
-        let before = {
-            let mut state = self.of.0.lock();
-            if state.is_turn_of(self.player) {
-                return false;
-            }
-            state.turn.replace(Turn { player: self.player, parks: parks() })
-        };
-        // Its own lock is not taken under this one.
-        if let Some(Turn { parks, .. }) = before {
-            parks();
-        }
-        self.of.0.changed.notify_all();
-        true
+    pub(crate) fn is_on(&self) -> bool {
+        self.of.0.lock().is_on(self.seat)
     }
 
-    /// The same while it is nobody's turn; whether it is this player's now.
-    pub(crate) fn takes_if_free(&self, parks: impl FnOnce() -> Wake) -> bool {
+    /// Whether the place is this one's since before `turn` was given out for it.
+    pub(crate) fn holds(&self, turn: Turn) -> bool {
+        let state = self.of.0.lock();
+        state.on.as_ref().is_some_and(|on| on.seat == self.seat && on.turn == turn)
+    }
+
+    /// The place is this one's from now on.
+    pub(crate) fn takes(&self) -> Turn {
         let mut state = self.of.0.lock();
-        let turn = || Turn { player: self.player, parks: parks() };
-        state.turn.get_or_insert_with(turn).player == self.player
+        if let Some(on) = state.on.as_ref().filter(|on| on.seat == self.seat) {
+            return on.turn;
+        }
+        let before = state.goes_to(self);
+        let turn = Turn(state.number);
+        drop(state);
+        self.of.0.changed.notify_all();
+        if let Some(On { bell, .. }) = before {
+            bell();
+        }
+        turn
     }
 
-    /// Its clip is closed: the turn is the next one's who asks.
+    /// The same while the place is nobody's; whether it is this one's now.
+    pub(crate) fn takes_if_free(&self) -> bool {
+        let mut state = self.of.0.lock();
+        if state.on.is_none() {
+            state.goes_to(self);
+        }
+        state.is_on(self.seat)
+    }
+
+    /// Its clip is closed, or will not play: the place is the next one's who asks.
     pub(crate) fn gives_back(&self) {
-        self.of.0.lock().turn.take_if(|own| own.player == self.player);
+        self.of.0.lock().on.take_if(|on| on.seat == self.seat);
         self.of.0.changed.notify_all();
     }
 
-    /// Waits, on a decode thread, until no other player has a decoder. `None` when it is not this one's turn
+    /// Waits, on a decode thread, until the last decoder is gone. `None` when the place is not this clip's
     /// (any more): then it makes none.
     pub(crate) fn waits(&self) -> Option<Held> {
-        let own = self.player;
-        let is_early =
-            |state: &mut State| state.is_turn_of(own) && state.held.iter().any(|held| *held != own);
         let shared = &self.of.0;
+        let is_early = |state: &mut State| {
+            let is_early = state.is_on(self.seat) && state.decoders > 0;
+            #[cfg(any(test, feature = "test-support"))]
+            if is_early && !std::mem::replace(&mut state.seen.has_waited, true) {
+                shared.changed.notify_all();
+            }
+            is_early
+        };
         let state = shared.changed.wait_while(shared.lock(), is_early);
         let mut state = state.unwrap_or_else(PoisonError::into_inner);
-        if !state.is_turn_of(own) {
+        if !state.is_on(self.seat) {
             return None;
         }
-        state.held.push(own);
+        state.decoders += 1;
         #[cfg(any(test, feature = "test-support"))]
         {
-            let mut all = state.held.clone();
-            all.sort_unstable();
-            all.dedup();
-            state.most = state.most.max(all.len());
+            state.seen.most = state.seen.most.max(state.decoders);
+            state.seen.holder = Some(self.seat);
+            shared.changed.notify_all();
         }
-        Some(Held(self.clone()))
+        Some(Held(self.of.clone()))
     }
 }
 
 /// A decoder is there. Whoever has one drops it before this.
-pub(crate) struct Held(Share);
+pub(crate) struct Held(OneDecoder);
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let Share { of, player } = &self.0;
-        let mut state = of.0.lock();
-        if let Some(at) = state.held.iter().position(|own| own == player) {
-            state.held.swap_remove(at);
-        }
+        let shared = &self.0.0;
+        let mut state = shared.lock();
+        state.decoders -= 1;
+        #[cfg(any(test, feature = "test-support"))]
+        state.seen.holder.take();
         drop(state);
-        of.0.changed.notify_all();
+        shared.changed.notify_all();
     }
 }
 
@@ -155,30 +228,71 @@ mod tests {
 
     use super::*;
 
-    fn parks(count: &Arc<AtomicUsize>) -> impl FnOnce() -> Wake + use<> {
-        let count = Arc::clone(count);
-        move || {
-            Arc::new(move || {
-                count.fetch_add(1, Ordering::SeqCst);
-            })
-        }
+    /// A bell, and how often it rang.
+    fn bell() -> (Wake, Arc<AtomicUsize>) {
+        let count = Arc::new(AtomicUsize::new(0));
+        let rings = Arc::clone(&count);
+        (Arc::new(move || _ = rings.fetch_add(1, Ordering::SeqCst)), count)
+    }
+
+    fn two() -> (OneDecoder, [(Share, Arc<AtomicUsize>); 2]) {
+        let one = OneDecoder::default();
+        let seats = [(); 2].map(|()| {
+            let (bell, count) = bell();
+            (one.share().for_clip(bell), count)
+        });
+        (one, seats)
+    }
+
+    /// A decode thread that asks for a decoder; whether it gets one.
+    fn asks(share: &Share) -> std::thread::JoinHandle<bool> {
+        let share = share.clone();
+        std::thread::spawn(move || share.waits().is_some())
+    }
+
+    #[test]
+    fn the_place_is_one_players_and_who_loses_it_hears_its_bell() {
+        let (_, [(left, lost), (right, _)]) = two();
+        assert!(left.waits().is_none(), "nobody has the place");
+        assert!(left.takes_if_free());
+        assert!(!right.takes_if_free(), "that would take it from the other one");
+        assert!(right.waits().is_none());
+        let first = left.takes();
+        assert_eq!((first, lost.load(Ordering::SeqCst)), (left.takes(), 0), "it had it");
+
+        let second = right.takes();
+        assert_eq!(lost.load(Ordering::SeqCst), 1);
+        assert!(right.holds(second) && !left.holds(first) && !left.is_on());
+        assert_ne!(left.takes(), first, "what was asked under the first number is over");
+        assert!(!right.holds(second));
     }
 
     #[test]
     fn a_player_makes_no_decoder_before_the_other_ones_is_gone() {
-        let one = OneDecoder::default();
-        let (left, right, parked) = (one.share(), one.share(), Arc::default());
-        assert!(left.waits().is_none(), "nobody's turn");
-        assert!(left.takes_if_free(parks(&parked)));
-        let held = left.waits().expect("its turn");
-        assert!(!right.takes_if_free(parks(&parked)), "that would take it from the other one");
-        assert!(right.waits().is_none());
-        assert_eq!(parked.load(Ordering::SeqCst), 0);
+        let (one, [(left, _), (right, _)]) = two();
+        left.takes();
+        let held = left.waits().expect("its place");
+        right.takes();
+        assert!(left.waits().is_none(), "it has lost the place");
+        let waiting = asks(&right);
+        one.until_one_waits();
+        drop(held);
+        assert!(waiting.join().expect("it ends"));
+        assert_eq!(one.most_at_once(), 1);
+    }
 
-        assert!(right.takes(parks(&parked)) && !right.takes(parks(&parked)));
-        assert_eq!(parked.load(Ordering::SeqCst), 1);
-        assert!(left.waits().is_none(), "it has lost its turn");
-        let waiting = std::thread::spawn(move || right.waits().is_some());
+    /// Regression: the next clip of the same player had its decoder beside that of the clip before, which was
+    /// still reading.
+    #[test]
+    fn the_next_clip_of_a_player_waits_for_the_decoder_of_the_one_before() {
+        let (one, [(before, _), _]) = two();
+        let turn = before.takes();
+        let held = before.waits().expect("its place");
+        let next = before.for_clip(bell().0);
+        assert!(next.holds(turn), "it is the same player");
+        assert!(before.waits().is_none(), "that clip is closed");
+        let waiting = asks(&next);
+        one.until_one_waits();
         drop(held);
         assert!(waiting.join().expect("it ends"));
         assert_eq!(one.most_at_once(), 1);
@@ -187,15 +301,14 @@ mod tests {
     /// One that waits for a decoder it needs no more goes home.
     #[test]
     fn whoever_closes_its_clip_waits_no_longer() {
-        let one = OneDecoder::default();
-        let (left, right, parked) = (one.share(), one.share(), Arc::default());
-        left.takes(parks(&parked));
+        let (one, [(left, _), (right, _)]) = two();
+        left.takes();
         let _held = left.waits();
-        right.takes(parks(&parked));
-        let waits = right.clone();
-        let waiting = std::thread::spawn(move || waits.waits().is_none());
+        right.takes();
+        let waiting = asks(&right);
+        one.until_one_waits();
         right.gives_back();
-        assert!(waiting.join().expect("it ends"));
-        assert!(left.takes_if_free(parks(&parked)));
+        assert!(!waiting.join().expect("it ends"));
+        assert!(left.takes_if_free());
     }
 }

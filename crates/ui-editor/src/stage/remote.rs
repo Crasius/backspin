@@ -246,11 +246,13 @@ impl Remote {
         }
     }
 
-    /// "Try again": the copy opens anew and shows the moment the clip stood at.
+    /// "Try again": the copy opens anew and shows the moment the clip stood at. Its picture is wanted, whoever
+    /// had the decoder meanwhile.
     fn try_again(&mut self, player: &mut Player) {
         let at = player.position();
         self.resume = self.resume.or(Some(at)).filter(|at| *at > TimeSpan::ZERO);
         player.close();
+        player.take_over();
         self.timed = None;
         let old = std::mem::replace(&mut self.phase, connect(&self.open, &self.wake));
         if let Phase::Playing(stream) = old {

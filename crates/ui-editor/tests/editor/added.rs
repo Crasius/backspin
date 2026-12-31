@@ -9,7 +9,8 @@ use std::rc::Rc;
 use backspin_contract::clip::{Moment, Span};
 use backspin_contract::drawing::{Anchor, Color, Drawing, Shape};
 use backspin_contract::layer::{Drawn, Layer, LayerWords, Spot};
-use backspin_contract::link::{About, AddonState, FromHost, ToHost};
+use backspin_contract::link::{About, AddonState, Condition, FromHost, ToHost};
+use backspin_contract::message::ViewId;
 use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Contribution, Mark, Place};
 use backspin_contract::view::{Icon, Kind, Look, Node, On, Reaction, TextStyle, Tone};
@@ -37,8 +38,12 @@ pub struct Told {
     shows: Vec<(String, Content)>,
     /// How each layer paints a frame at a time.
     paints: Vec<(String, Paint)>,
+    /// The add-ons as they were said last.
+    addons: Vec<AddonState>,
     queue: VecDeque<FromHost>,
     sent: Vec<ToHost>,
+    /// The view each contribution was asked for as, the last one at the end.
+    asked: Vec<(String, ViewId)>,
     /// How often one answered anew.
     answers: u64,
 }
@@ -54,6 +59,7 @@ impl Link for Host {
     fn send(&self, message: ToHost) {
         let mut told = self.0.borrow_mut();
         if let ToHost::Show { view, contribution, about, .. } = &message {
+            told.asked.push((contribution.clone(), *view));
             let content = told.shows.iter().find(|(id, _)| id == contribution);
             let paint = told.paints.iter().find(|(id, _)| id == contribution);
             let painted = paint.and_then(|(_, paint)| frames(about, *paint));
@@ -130,11 +136,8 @@ impl Host {
     /// The add-on answers anew: `id`, wherever it was asked for last, shows this from now on.
     pub fn now_shows(&self, id: &str, content: Content) {
         let mut told = self.0.borrow_mut();
-        let asked = told.sent.iter().rev().find_map(|message| match message {
-            ToHost::Show { view, contribution, .. } if contribution == id => Some(*view),
-            _ => None,
-        });
-        let view = asked.expect("it was asked");
+        let asked = told.asked.iter().rev().find(|(own, _)| own == id);
+        let view = asked.expect("it was asked").1;
         told.answers += 1;
         let (revision, blob) = (1 + told.answers, Blob(encode(&content)));
         told.queue.push_back(FromHost::Shown { view, revision, content: blob });
@@ -143,7 +146,18 @@ impl Host {
     }
 
     pub fn say(&self, addons: Vec<AddonState>) {
-        self.0.borrow_mut().queue.push_back(FromHost::Addons(addons));
+        let mut told = self.0.borrow_mut();
+        told.addons.clone_from(&addons);
+        told.queue.push_back(FromHost::Addons(addons));
+    }
+
+    /// The programs of all add-ons end.
+    pub fn stops(&self) {
+        let mut addons = self.0.borrow().addons.clone();
+        for own in &mut addons {
+            own.condition = Condition::Stopped("It crashed.".to_owned());
+        }
+        self.say(addons);
     }
 
     pub fn places(&self) -> Places {

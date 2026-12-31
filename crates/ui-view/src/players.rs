@@ -9,6 +9,8 @@ use backspin_contract::view::{Played, PlayerNow, Steer};
 use egui::{CornerRadius, Id, Painter, Rect, TextureId, Ui};
 use ui_widgets::controls::filmstrip::AtPlayhead;
 
+use crate::places::Run;
+
 /// Whose player it is.
 #[derive(Clone, Copy, Debug)]
 pub struct Whose<'a> {
@@ -18,9 +20,9 @@ pub struct Whose<'a> {
     pub key: &'a str,
     /// What the view says of it.
     pub own: &'a Played,
-    /// The add-on runs and has said so since it does. What the user still sees of one that ended plays
-    /// nothing.
-    pub is_live: bool,
+    /// The run of the add-on whose answer the view is ([`Places::run_of`](crate::Places::run_of)). What the
+    /// user still sees of one that is over plays nothing.
+    pub run: Option<Run>,
 }
 
 /// What stands in the place of a film.

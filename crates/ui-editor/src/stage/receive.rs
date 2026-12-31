@@ -37,9 +37,7 @@ pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, t
                     session.counted(frames);
                 }
             }
-            Done::Strip { key, result } => {
-                editor.strips.arrived(ctx, key, result, (tick.pass, tick.now));
-            }
+            Done::Strip(made) => editor.strips.arrived(ctx, made, (tick.pass, tick.now)),
             Done::First { key, result } => {
                 editor.firsts.arrived(ctx, key, result, (tick.pass, tick.now));
             }

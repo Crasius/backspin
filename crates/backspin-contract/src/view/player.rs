@@ -93,6 +93,8 @@ pub enum Steer {
     GoTo(f64),
     /// The same while the user holds it.
     Drag(f64),
+    /// The same by a pointer that comes over something: it opens no clip and takes no other player's place.
+    Pass(f64),
     /// So many pictures on, or back.
     Step(i32),
     /// So many times as fast as it was recorded: at the nearest of the [`SPEEDS`].
@@ -223,7 +225,7 @@ impl Playing {
         match to {
             Steer::PlayOrPause => self.play(own, !self.now.is_playing, now),
             Steer::Play(is_on) => self.play(own, is_on, now),
-            Steer::GoTo(at) => {
+            Steer::GoTo(at) | Steer::Pass(at) => {
                 self.go(at.clamp(0.0, own.length.secs()), now);
                 self.now.is_playing &= !own.is_beyond(at);
             }

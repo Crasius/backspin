@@ -86,6 +86,11 @@ const KEEP_STRETCHES: u64 = 4;
 const MOST_MESSAGES: usize = 256;
 const MOST_BYTES: usize = 1 << 20;
 
+/// One run of an add-on, from its first answer until it stops or its host is gone ([`Places::run_of`]). No two
+/// are the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run(u64);
+
 /// How the move of clips stands, as the host said it; none while there is no move.
 pub struct MoveSaid(pub Option<Box<MoveState>>);
 
@@ -104,6 +109,9 @@ pub struct Places {
     /// The add-ons that are on by the host's own word.
     confirmed: RefCell<HashSet<String>>,
     open: RefCell<HashMap<Key, Open>>,
+    /// The run of each add-on that runs and was asked for, and the number of the last.
+    runs: RefCell<HashMap<String, Run>>,
+    last_run: Cell<u64>,
     keys: RefCell<HashMap<ViewId, Key>>,
     asked: RefCell<Vec<Asked>>,
     /// The clips whose layers the host wants in a file, each with the number of its ask.
@@ -174,6 +182,8 @@ impl Places {
             switched: RefCell::default(),
             confirmed: RefCell::default(),
             open: RefCell::default(),
+            runs: RefCell::default(),
+            last_run: Cell::new(0),
             keys: RefCell::default(),
             asked: RefCell::default(),
             to_draw: RefCell::default(),
@@ -559,8 +569,9 @@ impl Places {
         self.cancelled.take()
     }
 
-    /// The host is gone: its questions and its jobs are nobody's any more.
+    /// The host is gone: its questions and its jobs are nobody's any more, and no add-on runs.
     pub fn forget_host(&self) {
+        self.end_all_runs();
         self.asked.borrow_mut().clear();
         self.to_draw.borrow_mut().clear();
         self.waiting.borrow_mut().clear();

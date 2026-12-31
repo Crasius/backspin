@@ -233,7 +233,7 @@ fn is_press(event: &Event, key: &str) -> bool {
 /// so wide.
 pub(in crate::stage) fn take_keys(
     editor: &mut Editor,
-    ui: &Ui,
+    (ui, free): (&Ui, &mut keeps::Free),
     (here, details): (&Here, Option<f32>),
     painter: &mut Painter<'_>,
 ) {
@@ -245,16 +245,17 @@ pub(in crate::stage) fn take_keys(
         details.filter(|_| !is_covered(editor, here))
     };
     let Some(width) = width.filter(|_| editor.mode == Mode::Viewer && !is_typing) else { return };
-    let (mut opens, kept) = (false, keeps::kept(ctx));
+    let mut opens = false;
     let mut is_pressed = |node: &Node| {
         let key = key_of(node);
-        if key.is_empty() || !takes_click(node) || node.look.disabled_because.is_some() {
+        if key.is_empty() || !takes_click(node) {
             return false;
         }
-        let is_taken = ctx.input_mut(|input| {
-            let before = input.events.len();
-            input.events.retain(|event| kept.takes(event) || !is_press(event, key));
-            input.events.len() < before
+        let mut is_taken = false;
+        free.take(ctx, |event| {
+            let is_it = is_press(event, key);
+            is_taken |= is_it;
+            is_it
         });
         opens |= is_taken && matches!(node.kind, Kind::Opener { .. });
         is_taken

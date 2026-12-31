@@ -91,6 +91,7 @@ use ui_overlay::layers::Layers;
 use ui_player::{Listening, Player, PlayerState};
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
+use ui_widgets::keeps;
 
 use crate::firsts::{FirstFrames, FirstKey};
 use crate::logic::export::{Labels, take_others};
@@ -312,7 +313,7 @@ impl Editor {
     pub fn pause(&mut self) {
         self.plays_on = false;
         if let Some(session) = &mut self.session
-            && session.course == Course::PlayWhenReady
+            && matches!(session.course, Course::PlayWhenReady(_))
         {
             session.course = Course::Plays;
         }
@@ -438,15 +439,17 @@ impl Editor {
             // What add-ons have in the page is laid out and takes its keys first, then their parts of
             // the details, then the app its own.
             let laid = self.lay_out(ui, (&places, lanes), tick, (&here, painter.as_mut()));
+            let mut free = keeps::free(&ctx);
             if let Some(painter) = painter.as_mut() {
-                viewer::added::take_keys(self, ui, (&here, laid.details), painter);
+                let page = (&*ui, &mut free);
+                viewer::added::take_keys(self, page, (&here, laid.details), painter);
             }
-            act::take_keys(self, &ctx);
+            act::take_keys(self, &ctx, &mut free);
             self.sliders.clear();
             self.on_stage(tick, (&here, painter), |stage| {
                 frame::draw(ui, stage, (&mut places, lanes), &laid);
             });
-            steered.done(self);
+            let others = steered.done(self);
             if let Some(session) = self.session.as_mut().filter(|_| !places.strip.is_positive()) {
                 act::drag_back(session, &mut self.player, self.mode);
             }
@@ -454,7 +457,7 @@ impl Editor {
                 remote::show(ui, remote, places.picture, &mut self.player);
             }
             on_copy::show(self, ui, places.picture);
-            act::apply(self, &ctx);
+            act::apply(self, &ctx, others);
             if let Some(places) = at_host {
                 viewer::added::settle(self, places);
             }

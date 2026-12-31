@@ -40,7 +40,9 @@ pub use looks::Looks;
 pub use nodes::clips::order::{At, Order};
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Own, Parts, Pictures, Shown};
-pub use places::{Added, Around, Asked, For, Kept, Link, MoveSaid, Pick, Picked, Places, Wants};
+pub use places::{
+    Added, Around, Asked, For, Kept, Link, MoveSaid, Pick, Picked, Places, Run, Wants,
+};
 pub use players::{Film, Level, Players, Playhead, Strip, Whose};
 
 bsp_i18n::catalog!("en", "de", "es");

@@ -82,7 +82,7 @@ pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
         Marks {
             every: if editor.remote.is_some() { FAR_AWAY } else { SECOND },
             at: at((session.duration(), if has_fill { CELLS } else { 1 }), moments),
-            head: step(session.duration(), line.width() * ctx.pixels_per_point()),
+            head: Some(step(session.duration(), line.width() * ctx.pixels_per_point())),
             over: over.changes,
             turns: over.turns,
         }

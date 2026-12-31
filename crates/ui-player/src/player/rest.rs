@@ -3,11 +3,16 @@
 //! - **Rest** ([`rest`], [`come_back`]). Every decoded picture and the decoder go; the clip, its position
 //!   and its sound stay, and the pictures are decoded anew. A clip that is still loading rests too: it
 //!   opens without a picture.
-//! - **Parked** ([`park`]). Another player has the decoder (`crate::share`): the clip stands, and the picture
-//!   on the screen stays there. It comes back when it has its turn again, and never by itself.
+//! - **Parked** ([`follow`]). Another player has the place for a decoder (`crate::share`): the clip stands, and
+//!   the picture on the screen stays there. It finds that out itself, with the bell it hears then or when the
+//!   interface looks, so one that has the place back by then goes on. It comes back when it has the place
+//!   again, and never by itself.
+//! - **A clip that rests has no work for a decoder**: it moves and plays on without pictures, and does not wait
+//!   for one ([`super::transport`]).
 //! - **A lost device is not a failed clip** ([`lose_card`]). The player rests and tries again after a
 //!   pause that grows, or when the window has another device and shows it there, whichever is first.
-//! - **A failure ends all of it** ([`fail`]): the picture, the sound, the clock and the decode thread.
+//! - **A failure ends all of it** ([`fail`]): the picture, the sound, the clock, the decode thread, and its
+//!   hold on the place.
 
 use bsp_model::time::TimeSpan;
 
@@ -46,13 +51,18 @@ pub(super) fn rest(core: &mut Core) {
     let_go(core, Rest::Gone);
 }
 
-/// It is another player's turn with the decoder (module doc).
-pub(super) fn park(core: &mut Core) {
-    core.tries_at = None;
-    if core.decode.is_none() || core.is_resting() {
+/// Parks where another player has the place for a decoder (module doc).
+pub(super) fn follow(core: &mut Core) {
+    if core.decode.is_none() || core.share.is_on() {
         return;
     }
+    core.tries_at = None;
     let was_playing = core.state == PlayerState::Playing;
+    if core.is_resting() && !was_playing {
+        return;
+    }
+    // Without a device not even the picture on the screen is there.
+    let rest = if core.rest == Rest::Gone { Rest::Gone } else { Rest::Parked };
     transport::set_rate(core, Rate::Paused);
     if core.state == PlayerState::Ended {
         core.state = PlayerState::Ready;
@@ -63,7 +73,7 @@ pub(super) fn park(core: &mut Core) {
         // It stands on the picture that is there, not on one that was due.
         core.cursor = core.frames.accepted().unwrap_or(core.cursor);
     }
-    let_go(core, Rest::Parked);
+    let_go(core, rest);
 }
 
 fn let_go(core: &mut Core, rest: Rest) {
@@ -125,4 +135,5 @@ pub(super) fn fail(core: &mut Core, reason: FailReason) {
     core.tries_at = None;
     core.decode = None;
     core.state = PlayerState::Failed(reason);
+    core.share.gives_back();
 }

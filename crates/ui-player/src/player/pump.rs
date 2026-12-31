@@ -522,7 +522,7 @@ mod tests {
             core.watch(Some(Marks {
                 every: ms(100),
                 at: vec![ms(60)],
-                head: ms(40),
+                head: Some(ms(40)),
                 over: vec![],
                 turns: vec![],
             }));
@@ -556,7 +556,7 @@ mod tests {
             let (mut core, ms) = (lock(&rig.core), TimeSpan::from_millis);
             // The second picture shows at 33 ms and the fourth at 100.
             let over = vec![ms(20), ms(80), ms(90)];
-            let (every, head) = (ms(9_000), ms(9_000));
+            let (every, head) = (ms(9_000), Some(ms(9_000)));
             core.watch(Some(Marks { every, at: vec![], head, over, turns: vec![] }));
             core.set_rate(Rate::Forward2);
             core.look();
@@ -622,7 +622,7 @@ mod tests {
         rig.bring(30, Role::Shown);
         rig.ring(Rang::Bell);
         rig.expect(&Asked::Wait);
-        rest::park(&mut lock(&rig.core));
+        tests::another_takes_the_place(&lock(&rig.core));
         rig.ring(Rang::Bell);
         assert_eq!(rig.rests(), None, "it lets nothing go, and shows no picture that waited");
         assert_eq!(rig.seen(), (Some(0), false));

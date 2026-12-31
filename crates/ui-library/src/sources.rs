@@ -9,8 +9,10 @@ use bsp_decode::DecodeError;
 use bsp_decode::stills::{self, StillError};
 use bsp_i18n::t;
 use bsp_media::{MediaError, RgbaImage};
+use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment};
 use bsp_store::library::{self, ClipEntry, DeleteOutcome, Trigger};
 
@@ -124,34 +126,36 @@ fn unplayable(error: StillError) -> Unplayable {
 pub trait Writes: Send + Sync {
     fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry>;
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
-    /// `trigger` is [`Trigger::OwnerSelection`] for a clip of a selection, whose summary line the
-    /// page logged once.
+    /// Deletes the files the clip of `entry` had when the user saw it. `trigger` is
+    /// [`Trigger::OwnerSelection`] for a clip of a selection, whose summary line the page logged once.
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
-    /// Keeps `jpeg` as the picture beside `video` (`bsp_store::library::picture`).
-    fn write_picture(&self, video: &Path, jpeg: &[u8]) -> io::Result<()>;
+    /// Keeps `jpeg` as the picture of `clip` beside its `video` (`bsp_store::library::picture`).
+    fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()>;
 }
 
 /// The writes of the shipped app: `bsp_store`'s atomic sidecar and picture writes, its rename of
-/// the file pair and its delete for good, each with the clip's picture.
-pub struct DiskWrites;
+/// the file pair and its delete for good, each with the clip's picture. The library hears of each.
+pub struct DiskWrites {
+    pub library: Arc<Catalogue>,
+}
 
 impl Writes for DiskWrites {
     /// Only the flag: retention protects a favourite by it, and taking the star back gives the
     /// clip back to retention.
     fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry> {
-        library::update_sidecar(entry, |sidecar| sidecar.favourite = is_favourite)
+        library::update_sidecar(&self.library, entry, |sidecar| sidecar.favourite = is_favourite)
     }
 
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
-        library::rename(entry, title)
+        library::rename(&self.library, entry, title)
     }
 
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        Ok(library::delete_clips(std::slice::from_ref(entry), trigger))
+        Ok(library::delete_clips(&self.library, std::slice::from_ref(entry), trigger))
     }
 
-    fn write_picture(&self, video: &Path, jpeg: &[u8]) -> io::Result<()> {
-        picture::write_picture(video, jpeg).map(drop)
+    fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()> {
+        picture::write_picture(&self.library, clip, video, jpeg).map(drop)
     }
 }
 
@@ -159,6 +163,8 @@ impl Writes for DiskWrites {
 #[derive(Clone)]
 pub struct Sources {
     pub paths: AppPaths,
+    /// The app's hold of the library.
+    pub library: Arc<Catalogue>,
     pub clock: Arc<dyn Clock>,
     /// The local time's offset from UTC in minutes, read at each refresh, so the day headers
     /// follow a time zone or daylight saving change.
@@ -171,12 +177,14 @@ impl Sources {
     /// The shipped app's sources: the user's folders, the app's clock, Windows' time zone, the
     /// GPU's decoder (`bsp_decode::stills`) and the writes on disk.
     pub fn on_disk(paths: AppPaths, clock: Arc<dyn Clock>) -> Self {
+        let library = Catalogue::of(&paths);
         Self {
             paths,
+            library: Arc::clone(&library),
             clock,
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(decode_picture),
-            writes: Arc::new(DiskWrites),
+            writes: Arc::new(DiskWrites { library }),
         }
     }
 }

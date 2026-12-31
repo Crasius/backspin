@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use backspin_contract::link::{About, Condition, ToHost};
+use backspin_contract::link::{About, Cause, Condition, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
@@ -68,7 +68,7 @@ impl Places {
         let Some(own) = own.filter(|own| own.knows(revision)) else { return false };
         own.has_acted = true;
         let value = Value::None;
-        self.link.send(ToHost::Act { view, revision, action, value, by_itself: false });
+        self.link.send(ToHost::Act { view, revision, action, value, cause: Cause::User });
         true
     }
 

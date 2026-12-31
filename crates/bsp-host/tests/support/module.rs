@@ -124,7 +124,14 @@ impl Module {
 /// What a prepared line of code can ask, for a module whose messages lie at `room`.
 fn looks(room: usize) -> String {
     format!(
-        r";; Whether the host's answer to a question of eight bytes holds these seven bytes. It
+        r";; Calls itself without an end, as `coach::Coach::thread` does, and puts something on the
+      ;; stack each time. Like that of a real module it begins at a number and grows down to 0.
+      (global $stack (mut i32) (i32.const 0x10000))
+      (func $_ZN5coach5Coach6thread17h0123456789abcdefE
+        (global.set $stack (i32.sub (global.get $stack) (i32.const 0x1000)))
+        (i32.store (global.get $stack) (i32.const 1))
+        (call $_ZN5coach5Coach6thread17h0123456789abcdefE))
+      ;; Whether the host's answer to a question of eight bytes holds these seven bytes. It
       ;; takes the room of the message, whose number is gone then.
       (func $says (param $question i64) (param $seven i64) (result i32)
         (local $at i32) (local $end i32)

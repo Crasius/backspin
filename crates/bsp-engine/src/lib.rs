@@ -17,7 +17,7 @@
 //! | video (`bsp-engine video`) | session | `FramePacer`, output lease, `Converter::convert`; the black-capture check (`frame::content`); the HUD detector (below); NVENC open (lazily, at the first frame's size), `register`, `submit`, `drain`, `push_video` into the ring, the recording's video feed | its input, until the pacer's next slot closes or the statistics are due; after a repeat NVENC's frames in flight, each at most one frame period; while a cut or a recording's end waits for a frame NVENC holds (`ring::order`), that frame, a period at a time |
 //! | audio capture (`bsp-audio <track>`, up to 3) | session (bsp-audio) | WASAPI process loopback of the game tree and of all but it, the microphone; the audio queues | the WASAPI event |
 //! | audio encoder (`bsp-engine audio`) | session | pops every track's queue, `AacEncoder::encode`, `push_audio` into the ring, the track's feed of a recording | its input: a queue's second chunk or end, each chunk while a cut or a recording's end waits for one (`ring::order`), or a command |
-//! | disk (`bsp-engine disk`) | the program, from its first engine on | clip files (`ClipWriter`), their input tracks and sidecars, recovery of a recording a crash left behind, today's auto-clip bytes | its job channel |
+//! | disk (`bsp-engine disk`) | the program, from its first engine on | clip files (`ClipWriter`), `clip-state.json`, their input tracks and sidecars, recovery of the recording or clip a crash left behind, today's auto-clip bytes | its job channel |
 //! | recording writer (`bsp-engine recording`) | one recording | `FragmentWriter`, `recording-state.json`, the input track, the sidecar | its feeds |
 //! | GSI listener (`gsi-listener`) | while `integrations.installed` lists an API (bsp-events) | loopback HTTP from every push game (CS2, Dota 2) | `WSAPoll` |
 //! | poll (`poll <game>`, one per poll API) | while a running game has that poll source, one thread per game (`poll`, bsp-events) | one round a second against the game's loopback API (League of Legends: HTTPS GET on `127.0.0.1:2999`), its updates to the control channel | its socket (500 ms connect, 1 s read), then the stop channel for a second |
@@ -92,7 +92,8 @@
 //! game's package) on the video thread (`frame::convert`, design in
 //! `detect`):
 //!
-//! - **Setup**, once per session on the control thread: `bsp_gpu::RegionStats::new` with the
+//! - **Setup** on the control thread, when the video stages begin and when the game's package brings
+//!   other rules while they run (`detect::renew`): `bsp_gpu::RegionStats::new` with the
 //!   profile's regions and colour classes, the masks from `RegionStats::masks` (allocated once)
 //!   and `bsp_detect::Detector::new`. A game change is a new session with its own detector or none.
 //! - **Per frame**, on each arrival's surface before its lease moves into the pacer:
@@ -198,6 +199,7 @@ mod e2e_tests;
 pub use bsp_capture::programs::{RunningProgram, running_programs};
 pub use clips::disk::writes::Writes;
 pub use control::{AddonDoor, RunBook, TellHost};
+pub use detect::reads_its_screen;
 pub use devices::recording_gpu;
 pub use engine::{Engine, EngineError, GameCodes, HostSide, Kept};
 

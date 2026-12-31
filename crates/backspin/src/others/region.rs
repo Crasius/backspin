@@ -159,13 +159,16 @@ pub(crate) fn not_ours(name: &str) {
     run::say_once(Level::Error, name, &says);
 }
 
-/// A method about what stands in a region: `fn(&self) -> View`, or with what the region is about.
-/// `S` is what its name says of that.
+/// What stands in a place: a method `fn(&self) -> View`, one with what the place is about, or what
+/// makes a component, `Calendar::new`. `S` is what the place is about.
 #[diagnostic::on_unimplemented(
-    message = "this method does not fit the area",
-    label = "not a view about what the area is about",
-    note = "write a method `fn name(&self) -> View`, or one that takes what the area is about: \
-            `fn name(&self, clip: &Clip) -> View` in the player",
+    message = "this does not fit the place",
+    label = "not a view about what the place is about",
+    note = "write a method `fn name(&self) -> View`, or one that takes what the place is about: \
+            `fn name(&self, clip: &Clip) -> View` in the player; a closure says what it takes, \
+            `|coach: &Self| ..`",
+    note = "or name what makes a component: `Calendar::new`, and in the player `Notes::new` with a \
+            `Clip` as its only input",
     note = "for a region of another add-on: `fn name(&self, about: Id) -> View`, where `Id` is \
             what it says with `.about(..)`"
 )]
@@ -185,6 +188,10 @@ pub struct About<A>(PhantomData<A>);
 pub struct Typed;
 #[doc(hidden)]
 pub struct Known<S: ?Sized>(PhantomData<S>);
+#[doc(hidden)]
+pub struct Made;
+#[doc(hidden)]
+pub struct MadeFrom;
 
 impl<T, S: ?Sized, V, F: Fn(&T) -> V + 'static> Fills<T, S, Plain> for F {
     type Gives = V;
@@ -208,6 +215,22 @@ impl<T, S: Given + ?Sized, V, F: Fn(&T, &S) -> V + 'static> Fills<T, AnyArea, Kn
     fn of(&self, this: &T, region: &str, about: &Subject) -> Option<V> {
         let given = known::<S>(region, about)?;
         Some(self(this, &given))
+    }
+}
+
+/// What makes a component, `Calendar::new`.
+impl<T, S: ?Sized, V, F: Fn() -> V + 'static> Fills<T, S, Made> for F {
+    type Gives = V;
+    fn of(&self, _: &T, _: &str, _: &Subject) -> Option<V> {
+        Some(self())
+    }
+}
+
+/// The same from what the place is about, `Notes::new` in the player.
+impl<T, S: Given + ?Sized, V, F: Fn(S::Owned) -> V + 'static> Fills<T, S, MadeFrom> for F {
+    type Gives = V;
+    fn of(&self, _: &T, region: &str, about: &Subject) -> Option<V> {
+        known::<S>(region, about).map(|given| self(given.into_owned()))
     }
 }
 

@@ -1,8 +1,8 @@
 //! A page of settings an add-on draws itself: its two halves, what stands between the rows of a
 //! card, and the controls that hold a value of their own kind.
 
-use backspin_contract::link::ToHost;
-use backspin_contract::view::{Figure, Kind, Node, On, Tone, Value};
+use backspin_contract::link::{Cause, ToHost};
+use backspin_contract::view::{Figure, Gesture, Hand, Kind, Node, On, Tone, Value};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::vec2;
@@ -185,6 +185,25 @@ fn an_add_on_hears_that_the_user_came_and_came_back() {
     harness.state_mut().show(on(keys(("", 0)), On::Arrive, 9));
     harness.run();
     assert_eq!(done(&harness), [(9, Value::Bool(true))], "once, however often it is drawn");
+}
+
+/// The host keeps an add-on awake for what the user did in it, and for nothing else.
+#[test]
+fn an_add_on_hears_who_caused_something() {
+    let clicks = on(button("Test", Weight::Normal), On::Click, 5);
+    let mut page = on(node(Kind::Column, vec![clicks]), On::Arrive, 9);
+    page.look.hands = vec![Hand { what: Gesture::Hover, action: Some(7), ..Hand::default() }];
+    let mut harness = bench(keys(("", 0)));
+    harness.state_mut().show(page);
+    harness.run();
+    harness.get_by_label("Test").hover();
+    harness.run();
+    harness.get_by_label("Test").click();
+    harness.run();
+    let heard = harness.state().heard().into_iter().map(|(action, _, cause)| (action, cause));
+    // They came to the page, and then their pointer to the window.
+    let came = (9, Cause::Arrival);
+    assert_eq!(heard.collect::<Vec<_>>(), [came, came, (7, Cause::Page), (5, Cause::User)]);
 }
 
 #[test]

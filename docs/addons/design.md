@@ -36,10 +36,10 @@ Nothing here runs per frame in your add-on. You say what a thing looks like and 
 ## Looks
 
 ```rust
-fn card(&self, own: &Match) -> View {
+fn card(&self, this_match: &Match) -> View {
     row((
-        picture(letters(&own.champion)).size(40.0),
-        label(&own.champion).grow(),
+        picture(letters(&this_match.champion)).size(40.0),
+        label(&this_match.champion).grow(),
         button("Play").hidden().when(within("match", Hover | FocusWithin), Painted::shown),
     ))
     .group("match")
@@ -47,12 +47,12 @@ fn card(&self, own: &Match) -> View {
     .corners(Corners::Card)
     .fill(Color::Surface)
     .edge(1.0, Color::Line)
-    .when(own.is_won, |look| look.edge(1.0, Tone::Good))
+    .when(this_match.is_won, |look| look.edge(1.0, Tone::Good))
     .when(Hover, |look| look.fill(Color::HOVER))
     .when(Pressed, |look| look.scale(0.99))
     .when(narrow(420.0), |look| look.pad(Space::Small))
     .eases(120)
-    .on_click(Self::open.with(own.id))
+    .on_click(Self::open.with(this_match.id))
 }
 ```
 
@@ -73,7 +73,7 @@ Colours have names, not numbers: `Tone::Good`, `Color::Surface`, `Color::Tone(To
 
 ## States
 
-`.when(state, |own| ..)` says what is different while something is so.
+`.when(state, |look| ..)` says what is different while something is so.
 
 | Who knows it | States |
 |---|---|
@@ -81,19 +81,19 @@ Colours have names, not numbers: `Tone::Good`, `Color::Surface`, `Color::Tone(To
 | The control | `Checked`, `Mixed`, `Open`, `Empty`, `Renaming`, `Unsent` |
 | You, by a word on the view | `Selected`, `Disabled`, `Busy`, `Invalid`, `ReadOnly` |
 | The surroundings | `narrow(520.0)`, `wide(..)`, `low(..)`, `high(..)`, `Light`, `Dark`, `LessMotion`, `WindowBehind`, `GameRuns`, `HostGone` |
-| Your data | Any `bool`: `.when(own.is_won, ..)` |
+| Your data | Any `bool`: `.when(this_match.is_won, ..)` |
 
 - Join them with `&`, `|` and `!`: `.when(Hover & !Selected, ..)`.
 - `within("match", Hover)` asks the nearest view around it with `.group("match")`. That is how a button appears while the pointer is anywhere on its card.
 - `anywhere("Tide", Hover)` asks all that say `.group("Tide")`, wherever they stand: the line of a team in a chart lights up while the pointer is on its name below it, and the other way round.
-- A look under the pointer changes paint only. `.when(Hover, |own| own.width(..))` does not compile, because a card that grows would push its neighbour under the pointer.
+- A look under the pointer changes paint only. `.when(Hover, |look| look.width(..))` does not compile, because a card that grows would push its neighbour under the pointer.
 - `narrow` and `wide` ask for the room this view has, not for the window. The same card is right on a page and in the panel beside the player.
 
 You never write what is always true: the ring around what has the keyboard, the pale look of what is disabled, less motion for who asked Windows for it.
 
 ## Motion
 
-`.eases(120)` lets a look run to its new one in so many milliseconds, `.eases(Ease::spring(240))` with a little swing. `.appears(160, |own| own.opacity(0.0))` says where it comes from when it is new. What is `.gone()` folds away when it eases.
+`.eases(120)` lets a look run to its new one in so many milliseconds, `.eases(Ease::spring(240))` with a little swing. `.appears(160, |look| look.opacity(0.0))` says where it comes from when it is new. What is `.gone()` folds away when it eases.
 
 What moves by itself follows a `clock`:
 
@@ -121,7 +121,7 @@ A page that is two columns where there is room and one where there is not:
 ```rust
 fn beside(&self) -> View {
     column((self.list(), self.details()))
-        .when(wide(760.0), |own| own.across().gap(Space::Large))
+        .when(wide(760.0), |look| look.across().gap(Space::Large))
 }
 ```
 
@@ -143,17 +143,21 @@ fn cover(&self) -> View {
 ## Hands
 
 ```rust
-fn clicks(&self, own: &Match) -> View {
-    self.card(own)
-        .on(Click, Self::open.with(own.id))
-        .on(Click.ctrl(), Self::add.with(own.id))
-        .on(Click.middle(), Self::queue.with(own.id))
-        .on(DoubleClick, Self::rename.with(own.id))
-        .on(Key::DELETE, Self::remove.with(own.id))
+impl Component for MatchCard {
+    fn view(&self) -> View {
+        card(self.name_line())
+            .named(&self.this_match.champion)
+            .on(Click, &self.on_open)
+            .on(Click.middle(), Self::play_later)
+            .on(DoubleClick, Self::rename)
+            .on(Key::DELETE, &self.on_remove)
+    }
 }
 ```
 
-One of these lines answers, never two: a click with Ctrl runs `add` alone. A drag is no click any more, and neither is a hold.
+The card is a [component](components.md) that knows its match, so no line has to say which one it is about. Two lines call a method of the card, and two are outputs: whoever made the card hears them.
+
+One of these lines answers, never two: a click with the middle button runs `play_later` alone. A drag is no click any more, and neither is a hold.
 
 Enter and Space click what has the keyboard, unless it has a line of its own for the key. A key is heard once, by the innermost that has it.
 
@@ -196,22 +200,27 @@ What carries a name can be dragged, and what takes it says so. The app does the 
 ```rust
 fn week(&self) -> View {
     let day = |name: &'static str| {
-        let all = self.matches.get().into_iter().filter(|own| own.day == name);
-        column((title(name), each(all, |own| own.id, |own| self.movable(&own))))
+        let on_this_day = self.matches.get().into_iter().filter(|played| played.day == name);
+        let cards = each(
+            on_this_day,
+            |this_match| this_match.id,
+            |this_match| self.movable(&this_match),
+        );
+        column((title(name), cards))
             .takes_items(format!("Move to {name}"), Self::moved_to.with(name))
-            .when(DropOver, |own| own.fill(Color::HOVER))
+            .when(DropOver, |look| look.fill(Color::HOVER))
     };
     row((day("Saturday"), day("Sunday")))
 }
 ```
 
 ```rust
-fn movable(&self, own: &Match) -> View {
-    card(label(&own.champion))
-        .drags(own.id)
+fn movable(&self, this_match: &Match) -> View {
+    card(label(&this_match.champion))
+        .drags(this_match.id)
         .drags_with(self.picked.get())
-        .drags_as(chip(&own.champion))
-        .takes_order("Move here", Self::moved_beside.with(own.id))
+        .drags_as(chip(&this_match.champion))
+        .takes_order("Move here", Self::moved_beside.with(this_match.id))
 }
 ```
 
@@ -219,13 +228,13 @@ Your handler gets a `Carried`: `.item`, or `.all()` with what was picked and wen
 
 | You write | The user can |
 |---|---|
-| `.drags(own.id)` | take it in the hand |
+| `.drags(this_match.id)` | take it in the hand |
 | `.drags_with(picked)` | take all that is picked, when it is one of them |
-| `.drags_as(chip(&own.champion))` | see past what they carry: this is under the pointer in place of the whole card |
+| `.drags_as(chip(&this_match.champion))` | see past what they carry: this is under the pointer in place of the whole card |
 | `.takes_items("Move to Sunday", ..)` | drop on it |
 | `.takes_order("Move here", ..)` | drop before and after it |
 | both, with `.takes_beside("Move here")` for the order | do either: at the edges beside it, in the middle on it |
-| `.refuses([own.id], None, "It cannot go into itself")` | read why not; with `""` it is left to what is around it |
+| `.refuses([this_match.id], None, "It cannot go into itself")` | read why not; with `""` it is left to what is around it |
 | `.takes_clips(\|count\| format!("Add {count}"), ..)` | drop clips from the wall |
 
 - Before and after are above and below in a column, left and right in a row, a `wrap` and a `grid`. You do not say which.
@@ -293,9 +302,9 @@ Five stars, by mouse, wheel and keyboard, in a dozen lines:
 ```rust
 fn stars(&self) -> View<f64> {
     range("How good was it?", &self.stars, 0.0..=5.0).step(1.0).by(Turn::Cells(5)).face(|at| {
-        let star = |own: u8| {
-            let is_on = at.at_least(own);
-            icon(Icon::STAR).ink(Color::Faint).when(is_on, |own| own.ink(Tone::Warning))
+        let star = |stars: u8| {
+            let is_on = at.at_least(stars);
+            icon(Icon::STAR).ink(Color::Faint).when(is_on, |look| look.ink(Tone::Warning))
         };
         row((1..=5).map(star).collect::<Vec<_>>())
     })
@@ -311,7 +320,7 @@ fn modes(&self) -> View {
             .pad(Space::Medium)
             .corners(Corners::Card)
             .edge(1.0, Color::Line)
-            .when(Checked, |own| own.edge(2.0, Tone::Accent));
+            .when(Checked, |look| look.edge(2.0, Tone::Accent));
         pickable(name, self.mode.get() == at, tile).on_click(Self::pick.with(at))
     };
     walk(
@@ -327,10 +336,11 @@ A `drawing` has units of its own and scales to its room. An `area` in it can do 
 
 ```rust
 fn map(&self) -> View {
-    drawing(Drawing::new(200.0, 200.0)).area("a", |own| {
-        own.polygon([[20.0, 20.0], [90.0, 24.0], [80.0, 90.0]])
+    drawing(Drawing::new(200.0, 200.0)).area("a", |shape| {
+        shape
+            .polygon([[20.0, 20.0], [90.0, 24.0], [80.0, 90.0]])
             .fill(Color::Tone(Tone::Accent).faded(0.2))
-            .when(Hover, |own| own.fill(Color::Tone(Tone::Accent).faded(0.4)))
+            .when(Hover, |look| look.fill(Color::Tone(Tone::Accent).faded(0.4)))
             .named("Site A, 14 kills")
             .on_click(Self::site.with("a"))
     })
@@ -359,8 +369,8 @@ fn crosshair(&self, days: Vec<String>, kills: Vec<f32>) -> View {
 A part of a view you need twice is a function. It takes what it shows and returns a `View`.
 
 ```rust
-fn tile(own: Style) -> Style {
-    own.pad(Space::Medium).corners(Corners::Card).fill(Color::Surface)
+fn tile(style: Style) -> Style {
+    style.pad(Space::Medium).corners(Corners::Card).fill(Color::Surface)
 }
 ```
 
@@ -368,19 +378,84 @@ fn tile(own: Style) -> Style {
 fn player(name: &str, kills: u32) -> View {
     row((picture(letters(name)).round().size(28.0), label(name).grow(), text(kills).number()))
         .styled(tile)
-        .when(Hover, |own| own.fill(Color::HOVER))
+        .when(Hover, |look| look.fill(Color::HOVER))
 }
 ```
 
-`.styled(tile)` puts a look with a name on anything. What a component remembers is a `local`: every row of an `each(..)` has its own, and elsewhere `scope("left", || ..)` gives one more room for its names.
+`.styled(tile)` puts a look with a name on anything.
+
+A part that also tells what the user did, or remembers something, is on a page of its own: [components.md](components.md).
+
+## Dialogs and stages
+
+What an add-on opens over the app is a component too:
+
+| You want | Write |
+|---|---|
+| a dialog | `sheet::open("New folder", NewFolder::new())` |
+| a few lines at what the user just clicked | `sheet::popup("Sort", Sort::new())` |
+| all of the window, as the clip viewer has it | `sheet::stage("Old Mill, 8 : 5", Round::new())` |
+
+What stands around its view is said in `impl Sheet`. The title, the X and Esc are there without a word:
 
 ```rust
-fn counter(name: &str) -> View {
-    let count = local(name, 0);
-    let more = count.clone();
-    button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
+impl Sheet for NewFolder {
+    fn foot(&self) -> View {
+        row((
+            button("Cancel").on_click(sheet::close),
+            button("Create").primary().on_click(Self::create),
+        ))
+    }
 }
 ```
+
+| Method | is | Without it |
+|---|---|---|
+| `head` | a line over the title | no line |
+| `foot` | the buttons at the bottom right, which stay while the view scrolls | a dialog has Close |
+| `width` | how wide a dialog is: `Width::Small`, `Normal` or `Wide` | `Normal` |
+| `previous`, `next` | the arrows of a stage, each a button that leads on | no arrow |
+| `keys` | what keys do while the user does not type; a stage names them at the bottom | only Esc |
+| `unsaved` | what the user would lose if it closed now | it closes at once |
+
+The cards of a stage are `surface(..)`. The last one has the title, the X and the foot. A view without one stands on a single card:
+
+```rust
+fn view(&self) -> View {
+    row((surface(self.scene()).grow(), surface(self.notes()).width(348.0)))
+}
+```
+
+The app asks before something is lost, with your sentence, whatever the user does to leave: Esc, the X, a click beside the cards, an arrow, closing the window. `sheet::close()` never asks:
+
+```rust
+fn unsaved(&self) -> Option<String> {
+    (!self.note.get().is_empty()).then(|| "Your note is not saved.".to_owned())
+}
+```
+
+- There is one stage at a time. Another one takes its place.
+- Over the clip viewer the film pauses, and closing the stage leads back to it.
+- `app::open(..)` opens a page or a clip under the stage, so close the stage first.
+- When the add-on stops while its stage is open, the app says so there and offers to start it again. What was typed is gone then, so a long text belongs in a `Saved`.
+
+A test opens what the user opens, and `app.sheet()` is what stands there:
+
+```rust
+#[test]
+fn a_note_that_is_not_saved_is_asked_about() {
+    let mut app = TestApp::<Review>::new();
+    app.page("rounds").click("Look at the round");
+    let mut round = app.sheet();
+    assert!(round.unsaved().is_none());
+    round.types("Hold the ramp");
+    assert_eq!(round.unsaved(), Some("Your note is not saved."));
+    round.click("Save");
+    assert!(round.unsaved().is_none());
+}
+```
+
+`.shot("a round")` on it makes a picture with everything the app draws around it.
 
 ## Look at it, and test it
 
@@ -394,7 +469,7 @@ fn play_appears_under_the_pointer() {
     let mut app = backspin::test::TestApp::<Matches>::new();
     let mut page = app.page("matches");
     let ahri = Match { id: 1, champion: "Ahri".into(), is_won: true, day: "Saturday".into() };
-    page.outside(|app| app.addon(|own| own.matches.set(vec![ahri])));
+    page.outside(|app| app.addon(|addon| addon.matches.set(vec![ahri])));
     assert!(!page.sees("Play"));
     page.hovers("Ahri");
     assert!(page.sees("Play"));

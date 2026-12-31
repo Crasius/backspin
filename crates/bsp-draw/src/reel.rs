@@ -1,5 +1,5 @@
-//! The layers add-ons draw over a clip, on their way into an export: the lists of shapes the player
-//! showed, in a file the app writes and the export worker reads.
+//! What lies over a clip, on its way into an export: the lists of shapes add-ons drew for the player, and
+//! which films the user laid there, in a file the app writes and the export worker reads.
 //!
 //! - **The file** ([`Writer`], [`Reader`]) starts with the [`Reel`] and goes on with [`Stretch`]es
 //!   in the order of their time, each with its length before it. The reader holds one stretch a
@@ -7,11 +7,16 @@
 //! - **Where a layer stands** ([`Stands`]) is the editor's rule: its middle as shares of the
 //!   picture, its size in pixels of the picture it was painted for. A drawing fills it, with its
 //!   own proportions and in its middle.
+//! - **Films** ([`Film`]), pictures and videos, stand in the file's head with their own files' names: no
+//!   add-on draws them, and a clip that has nothing else over it has a file of layers without a stretch.
+//! - **One stack.** A film says how many of the drawn layers lie under it, and the films lie in the order of
+//!   the list, so the head alone says who covers whom ([`Reel::place_of_layer`], [`Reel::place_of_film`]).
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
 
 use backspin_contract::drawing::Drawing;
-use backspin_contract::{decode, encode};
+use backspin_contract::{decode, encode, try_encode};
 use serde::{Deserialize, Serialize};
 
 /// The longest stretch a reader takes: far more than half a second of any layer.
@@ -26,8 +31,72 @@ pub struct Reel {
     pub size: [f32; 2],
     /// How many frames of a layer there are, and in how many seconds.
     pub rate: [u32; 2],
-    /// How many layers there are, the lowest first.
+    /// How many drawn layers there are, the lowest first.
     pub layers: u32,
+    /// The films between and over them, the lowest first (module doc, One stack).
+    pub films: Vec<Film>,
+}
+
+/// A picture or a video the user laid over the clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Film {
+    /// How many of [`Reel::layers`] lie under it, no fewer than under the film before it.
+    pub over: u32,
+    /// Which film of the clip it is, for a sentence about it.
+    pub id: u32,
+    pub file: PathBuf,
+    pub source: Source,
+    /// The clip's times from which on and before which it shows, in 100 ns; the whole clip without.
+    pub shown: Option<[i64; 2]>,
+    /// It fills this, whatever its own proportions are.
+    pub stands: Stands,
+    /// The radius of its corners in pixels of [`Reel::size`].
+    pub round: f32,
+}
+
+/// What a film's file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Source {
+    /// A PNG.
+    Picture,
+    /// An MP4 whose first picture shows at the clip's time `start`, in 100 ns, which may lie before the clip.
+    Video { start: i64 },
+}
+
+impl Film {
+    /// The film's own time at the clip's time `at`, both in 100 ns; `None` while it does not show. Whether a
+    /// video has a picture then is its file's to say.
+    pub fn time_at(&self, at: i64) -> Option<i64> {
+        let is_on = self.shown.is_none_or(|[from, to]| (from..to).contains(&at));
+        let start = match self.source {
+            Source::Picture => at,
+            Source::Video { start } => start,
+        };
+        is_on.then(|| at.saturating_sub(start))
+    }
+}
+
+impl Reel {
+    /// The place of drawn layer `layer` in the whole stack, 0 the lowest.
+    pub fn place_of_layer(&self, layer: u32) -> usize {
+        let under = self.films.iter().filter(|film| film.over <= layer).count();
+        usize::try_from(layer).unwrap_or(usize::MAX).saturating_add(under)
+    }
+
+    /// The place of film `film` in the whole stack.
+    pub fn place_of_film(&self, film: usize) -> Option<usize> {
+        let over = self.films.get(film)?.over;
+        usize::try_from(over).ok()?.checked_add(film)
+    }
+
+    /// Whether a reader takes it.
+    fn is_sound(&self) -> bool {
+        let count = u32::try_from(self.films.len()).unwrap_or(u32::MAX);
+        !self.rate.contains(&0)
+            && self.layers.saturating_add(count) <= LAYERS
+            && self.films.is_sorted_by_key(|film| film.over)
+            && self.films.iter().all(|film| film.over <= self.layers)
+    }
 }
 
 /// Where a layer stands (module doc).
@@ -55,7 +124,8 @@ pub struct Writer<W>(W);
 
 impl<W: Write> Writer<W> {
     pub fn new(mut out: W, reel: &Reel) -> io::Result<Self> {
-        put(&mut out, &encode(reel))?;
+        // A file's name need not be text.
+        put(&mut out, &try_encode(reel).map_err(io::Error::other)?)?;
         Ok(Self(out))
     }
 
@@ -107,8 +177,7 @@ pub struct Reader<R> {
 
 impl<R: Read + Seek> Reader<R> {
     pub fn new(mut from: R) -> io::Result<Self> {
-        let reel = take::<Reel>(&mut from)?
-            .filter(|reel| !reel.rate.contains(&0) && reel.layers <= LAYERS);
+        let reel = take::<Reel>(&mut from)?.filter(Reel::is_sound);
         let missing = || io::Error::new(io::ErrorKind::InvalidData, "no file of layers");
         let reel = reel.ok_or_else(missing)?;
         let start = from.stream_position()?;
@@ -153,9 +222,59 @@ impl<R: Read + Seek> Reader<R> {
 mod tests {
     use super::*;
 
+    /// Three drawn layers and a film over as many of them as `over` says for each.
+    fn reel(over: &[u32]) -> Reel {
+        let film = |over: &u32| Film {
+            over: *over,
+            id: 0x3f9a_2c71,
+            file: PathBuf::from("clip.film-3f9a2c71"),
+            source: Source::Video { start: -40 },
+            shown: Some([0, 100]),
+            stands: Stands::default(),
+            round: 12.0,
+        };
+        let films = over.iter().map(film).collect();
+        Reel { size: [1920.0, 1080.0], rate: [50, 1], layers: 3, films }
+    }
+
+    #[test]
+    fn films_stand_between_the_drawn_layers_in_one_stack() {
+        for (over, films, layers) in [
+            (&[][..], &[][..], [0, 1, 2]),
+            (&[0, 0], &[0, 1], [2, 3, 4]),
+            (&[0, 2, 3], &[0, 3, 5], [1, 2, 4]),
+            (&[3, 3], &[3, 4], [0, 1, 2]),
+        ] {
+            let mut file = Vec::new();
+            Writer::new(&mut file, &reel(over)).unwrap().finish().unwrap();
+            let reader = Reader::new(io::Cursor::new(file)).unwrap();
+            let read = reader.reel();
+            assert_eq!(*read, reel(over));
+            let of_films: Vec<_> =
+                (0..over.len()).filter_map(|at| read.place_of_film(at)).collect();
+            assert_eq!(of_films, films, "films over {over:?}");
+            assert_eq!([0, 1, 2].map(|at| read.place_of_layer(at)), layers, "under {over:?}");
+        }
+        // Two places for one layer, or none: somebody else's file.
+        for over in [&[4][..], &[2, 1]] {
+            let mut file = Vec::new();
+            Writer::new(&mut file, &reel(over)).unwrap().finish().unwrap();
+            assert!(Reader::new(io::Cursor::new(file)).is_err(), "{over:?}");
+        }
+    }
+
+    #[test]
+    fn a_film_has_its_own_time_while_it_shows() {
+        let [video] = &reel(&[0]).films[..] else { panic!("one film") };
+        let times = [-1, 0, 99, 100].map(|at| video.time_at(at));
+        assert_eq!(times, [None, Some(40), Some(139), None]);
+        let always = Film { shown: None, ..video.clone() };
+        assert_eq!([-50, 100].map(|at| always.time_at(at)), [Some(-10), Some(140)]);
+    }
+
     #[test]
     fn a_reader_finds_every_frame_of_every_layer_also_in_a_second_pass() {
-        let reel = Reel { size: [1920.0, 1080.0], rate: [50, 1], layers: 2 };
+        let reel = Reel { layers: 2, ..reel(&[]) };
         let stands = Stands { middle: [0.5; 2], size: [200.0, 100.0] };
         let mut writer = Writer::new(Vec::new(), &reel).unwrap();
         for (layer, first, frames) in [(0, 0, 1..4), (1, 0, 11..14), (0, 3, 4..6), (1, 3, 14..15)] {

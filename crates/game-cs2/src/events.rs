@@ -8,8 +8,9 @@
 //! - **The multi-kill is a streak of kills with tiers**: CS2 reports rounds, so the user picks
 //!   among 2K, 3K, 4K and Ace, five or more counting as Ace, the whole enemy team. It is only
 //!   declared: the trigger policy counts a round's kills itself, and no event has this kind.
-//! - **No clutch:** the player's own feed does not say how many teammates are alive (module
-//!   `tracker`, Clutch), so nothing emits one and nothing is declared.
+//! - **A clutch carries how many enemies it was against** (module `clutch`), and none when that
+//!   is not known for certain: then it is named without a number. It is on by default, since a
+//!   round won alone is a moment worth a clip whatever its kills would make.
 
 use bsp_i18n::text;
 use bsp_model::event::{ClipDefault, EventDef, Mark, Role, ValueWords, Words};
@@ -32,6 +33,27 @@ pub static MULTI_KILL: EventDef = EventDef {
     role: Role::Streak { of: "kill", tiers: &[2, 3, 4, 5] },
     counts_as: None,
     weight: 40,
+};
+
+/// A round won as the last one alive of the player's side; its value is the enemies alive when the
+/// player was left alone, 0 when that is not known (module doc).
+pub static CLUTCH: EventDef = EventDef {
+    id: "clutch",
+    words: Words {
+        one: text!("events.clutch.one"),
+        many: text!("events.clutch.many"),
+        title: text!("events.clutch.title"),
+        hint: Some(text!("events.clutch.hint")),
+    },
+    value: Some(ValueWords {
+        pattern: text!("events.clutch.against"),
+        named: &[(0, text!("events.clutch.one"))],
+    }),
+    mark: Mark::Trophy,
+    clip: ClipDefault::new(true, 6, 4),
+    role: Role::Moment,
+    counts_as: None,
+    weight: 45,
 };
 
 /// A kill by a headshot.
@@ -139,4 +161,4 @@ pub static DEATH: EventDef = EventDef {
 
 /// Counter-Strike 2's kinds in the order its page lists their targets.
 pub const EVENTS: &[&EventDef] =
-    &[&MULTI_KILL, &HEADSHOT, &ONE_TAP, &KILL, &ROUND_WIN, &MATCH_WIN, &DEATH];
+    &[&MULTI_KILL, &CLUTCH, &HEADSHOT, &ONE_TAP, &KILL, &ROUND_WIN, &MATCH_WIN, &DEATH];

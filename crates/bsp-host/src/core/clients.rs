@@ -12,24 +12,24 @@
 //! was, since a window waits for the word. The recorder needs none of it.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, JobState, SPEAKS, ToHost, Who, Whose,
+    About, AddonState, Cause, Condition, FromHost, JobState, MOVES, STAND, ToHost, Who, Whose,
 };
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::FaultKind;
 use backspin_contract::package::Package;
+use backspin_contract::view::Value;
 use backspin_contract::{CONTRACT, answer};
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
-use bsp_store::packages::in_order;
+use bsp_store::packages::{in_order, needs};
 
 use super::asks::{Ask, Asker};
-use super::{Core, Own, Then, Untold};
+use super::{Core, Event, Own, Then, Untold};
 use crate::keep::By;
 use crate::library::fault;
 use crate::runner::clicks::Click;
@@ -56,8 +56,8 @@ pub(super) struct Open {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Peer {
     pub(super) who: Who,
-    /// How far it speaks ([`SPEAKS`]).
-    speaks: u32,
+    /// How far it speaks (`backspin_contract::link::SPEAKS`).
+    pub(super) speaks: u32,
 }
 
 impl Peer {
@@ -123,11 +123,8 @@ impl Core {
                     self.hide(view);
                 }
             }
-            ToHost::Act { view, revision, action, value, by_itself } => {
-                let Some(&view) = self.view_of.get(&(client, view)) else { return };
-                let Some(id) = self.views.get(&view).map(|open| open.addon.clone()) else { return };
-                let click = Click { window: client, number: 0, is_waited_for: !by_itself };
-                self.act(&id, Letter::Act { click, view, revision, action, value });
+            ToHost::Act { view, revision, action, value, cause } => {
+                self.act((client, view), cause, (revision, action, value));
             }
             ToHost::Run(whose) => self.picked(client, whose),
             ToHost::Answer { ask, result } => self.answered(client, ask, result),
@@ -155,7 +152,11 @@ impl Core {
             }
             ToHost::SetSecrets { addon, values } => self.set_secrets(&addon, values),
             ToHost::CancelJob(job) => self.cancel_job(job),
-            ToHost::Install { path } => self.install(client, Path::new(&path)),
+            ToHost::Move(ask) => self.move_asked(client, ask),
+            ToHost::Install { path, agreed } => self.install(client, path, agreed),
+            ToHost::LookForUpdates => self.look_for_updates(),
+            ToHost::Update { addon } => self.update(client, addon),
+            ToHost::GoBack { addon } => self.go_back(client, &addon),
             ToHost::Remove { addon } => self.remove(client, &addon),
             ToHost::Reload { addon } => self.reload(&addon),
             ToHost::Running(runs) => self.games_changed(runs),
@@ -172,17 +173,24 @@ impl Core {
                     self.finish(&key, result);
                 }
             }
-            ToHost::Language(language) => {
-                let own = &self.parts.shared.language;
-                own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
-                self.parts.librarian.speak(language);
-                // Their names and titles are in it too.
-                self.untold = Untold::Packages;
-                self.tell();
-                self.everybody_hears(&ToAddon::Changed(Changed::Language));
-            }
+            ToHost::Language(language) => self.speak(language),
             ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
         }
+    }
+
+    /// The user reads everything in this language from now on.
+    fn speak(&mut self, language: String) {
+        let own = &self.parts.shared.language;
+        own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
+        self.parts.librarian.speak(language);
+        let events = self.parts.events.clone();
+        self.parts.librarian.after(move || {
+            let _ending = events.send(Event::Spoken);
+        });
+        // The names and titles of the add-ons are in it too.
+        self.untold = Untold::Packages;
+        self.tell();
+        self.everybody_hears(&ToAddon::Changed(Changed::Language));
     }
 
     fn set_secrets(&mut self, id: &str, values: Vec<(String, String)>) {
@@ -196,21 +204,27 @@ impl Core {
         self.storage_changed(id);
     }
 
-    /// The user did something in what the add-on `id` showed. It never starts one: what it means
-    /// went with the start that drew it.
-    fn act(&mut self, id: &str, act: Letter) {
-        let Letter::Act { click, view, revision, action, value } = act else { return };
-        let up = self.addons.get(id).and_then(|own| own.up.as_ref());
+    /// Something happened in a view, which has a number of the window's own. It never starts an
+    /// add-on: what it means went with the start that drew it.
+    fn act(
+        &mut self,
+        (window, view): (ClientId, ViewId),
+        cause: Cause,
+        (revision, action, value): (u64, u32, Value),
+    ) {
+        let Some(&view) = self.view_of.get(&(window, view)) else { return };
+        let Some(id) = self.views.get(&view).map(|open| open.addon.clone()) else { return };
+        let up = self.addons.get(&id).and_then(|own| own.up.as_ref());
         let is_its = up.is_some_and(|up| up.run == start_of(revision));
-        let window = click.window;
-        let own = match (is_its, click.is_waited_for) {
-            (true, true) => self.clicked(window, id),
-            (true, false) => self.passed(window, id),
-            (false, true) => return self.is_stale(window, id),
-            (false, false) => None,
+        let click = match (is_its, cause) {
+            (true, Cause::User) => self.used(window, &id),
+            (true, Cause::Arrival) => self.clicked(window, &id),
+            (true, Cause::Page) => self.passed(window, &id),
+            (false, Cause::User | Cause::Arrival) => return self.is_stale(window, &id),
+            (false, Cause::Page) => None,
         };
-        if let Some(click) = own {
-            self.wake(id, Letter::Act { click, view, revision, action, value });
+        if let Some(click) = click {
+            self.wake(&id, Letter::Act { click, view, revision, action, value });
         }
     }
 
@@ -219,7 +233,7 @@ impl Core {
         let Whose { addon, stamp, contribution, about, .. } = whose;
         let is_it = |own: &Own| stamp == 0 || stamp == own.found.stamp;
         let runs = self.addons.get(&addon).is_some_and(is_it) && self.start(&addon).is_some();
-        let Some(click) = runs.then(|| self.clicked(window, &addon)).flatten() else {
+        let Some(click) = runs.then(|| self.used(window, &addon)).flatten() else {
             return self.is_stale(window, &addon);
         };
         let wall = self.parts.shared.wall();
@@ -240,7 +254,18 @@ impl Core {
         self.send(window, &message);
     }
 
-    /// The user did something of a running add-on; it may open one thing for it.
+    /// The user did something of a running add-on, which its `State` may hold ([`Core::runs_on`]).
+    fn used(&mut self, window: ClientId, id: &str) -> Option<Click> {
+        let is_in_a_window = self.clients.get(&window).is_some_and(|own| own.is_window());
+        let up = self.addons.get_mut(id)?.up.as_mut()?;
+        if is_in_a_window && !std::mem::replace(&mut up.is_used, true) {
+            up.mail.stay(true);
+        }
+        self.clicked(window, id)
+    }
+
+    /// The user came to a view of a running add-on, or did something in it; it may open one thing
+    /// for it.
     fn clicked(&mut self, window: ClientId, id: &str) -> Option<Click> {
         let click = Click { window, number: self.next_number(), is_waited_for: true };
         let up = self.addons.get_mut(id)?.up.as_mut()?;
@@ -272,6 +297,7 @@ impl Core {
             self.told = self.stands();
         }
         self.clients.insert(client, peer);
+        self.let_rest();
         self.behave();
         if let Some(due) = self.leaves.take() {
             self.times.cancel(due);
@@ -281,6 +307,10 @@ impl Core {
         if peer.is_window() {
             // Also when there are none: a window may still show those of the host before.
             self.send(client, &FromHost::Jobs(self.job_list()));
+            if peer.speaks >= MOVES {
+                self.send(client, &self.move_now());
+            }
+            self.tell_updates(Some(client));
         }
         if peer.who == Who::App {
             self.ask_what_waits();
@@ -292,6 +322,7 @@ impl Core {
         if was.is_some_and(|own| own.who == Who::Recorder) && self.newest(Who::Recorder).is_none() {
             self.recorder_gone();
         }
+        self.forget_updates();
         self.behave();
         let views: Vec<ViewId> = self
             .views
@@ -302,6 +333,7 @@ impl Core {
         for view in views {
             self.hide(view);
         }
+        self.let_rest();
         self.view_of.retain(|(own, _), _| *own != client);
         let asks: Vec<u64> =
             self.asks.iter().filter(|(_, ask)| ask.client == client).map(|(id, _)| *id).collect();
@@ -340,7 +372,8 @@ impl Core {
         self.leaves = None;
         // Work somebody started goes on after the window was closed.
         if self.clients.is_empty() {
-            if self.jobs.is_empty() { self.is_over = true } else { self.leave_later() }
+            let is_done = self.jobs.is_empty() && !self.is_carrying();
+            if is_done { self.is_over = true } else { self.leave_later() }
         }
     }
 
@@ -412,6 +445,7 @@ impl Core {
         if !std::mem::replace(&mut self.is_told_jobs, true) {
             self.windows_hear(&FromHost::Jobs(self.job_list()));
         }
+        self.tell_updates(None);
     }
 
     fn tell_addons(&mut self, is_whole: bool) {
@@ -424,7 +458,7 @@ impl Core {
         let is_new = |own: &&AddonState| self.told.get(&own.package.id) != Some(*own);
         let changed: Vec<AddonState> = now.values().filter(is_new).cloned().collect();
         self.told = now;
-        let is_told_whole = |own: &Peer| is_whole || own.speaks < SPEAKS;
+        let is_told_whole = |own: &Peer| is_whole || own.speaks < STAND;
         let windows = || self.clients.iter().filter(|(_, own)| own.is_window());
         if windows().any(|(_, own)| is_told_whole(own)) {
             let whole = FromHost::Addons(self.states());
@@ -468,6 +502,7 @@ impl Core {
             folder: own.found.folder.display().to_string(),
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),
+            rests: own.rests.clone(),
             refused: own.choice.refused.clone(),
             hidden: own.choice.hidden.iter().cloned().collect(),
             settings: own.keep.settings(None).unwrap_or_default(),
@@ -477,20 +512,19 @@ impl Core {
             memory: own.usage.memory.load(Ordering::Relaxed),
             cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
             is_ours: own.found.is_ours,
+            is_loaded: own.found.is_ours && !own.found.is_shipped && own.found.came_with.is_none(),
+            came_with: own.found.came_with.clone(),
             storage: self.stores_as(&own.package.id),
         }
     }
 
-    /// Its condition, or what it lacks: an interface no add-on that is on provides.
+    /// Its condition, or what it lacks in words.
     fn condition(&self, own: &Own) -> Condition {
-        let is_there = |interface: &String| self.provider(interface).is_some();
-        let lacks = own.package.setup.needs.iter().find(|interface| !is_there(interface));
-        match lacks {
-            Some(interface) if own.choice.is_on(&own.found) && own.found.problem.is_none() => {
-                Condition::Cannot(format!("It needs an add-on that provides `{interface}`"))
-            }
-            _ => own.condition.clone(),
-        }
+        let Some(rests) = &own.rests else { return own.condition.clone() };
+        let language = &self.parts.shared.language;
+        let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let name = |id: &str| Some(self.addons.get(id)?.package.name_in(&language).to_owned());
+        Condition::Cannot(needs::line(&own.package.id, rests, name))
     }
 }
 

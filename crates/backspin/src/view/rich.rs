@@ -29,8 +29,8 @@ impl Piece {
     }
 
     #[must_use]
-    pub fn ink(mut self, own: impl Into<Color>) -> Self {
-        self.run.ink = Some(own.into());
+    pub fn ink(mut self, color: impl Into<Color>) -> Self {
+        self.run.ink = Some(color.into());
         self
     }
 
@@ -42,15 +42,15 @@ impl Piece {
     }
 
     #[must_use]
-    pub fn letters(mut self, own: Letters) -> Self {
-        self.run.letters.lay(own);
+    pub fn letters(mut self, letters: Letters) -> Self {
+        self.run.letters.lay(letters);
         self
     }
 
     /// Marked, as a place that was found.
     #[must_use]
-    pub fn fill(mut self, own: impl Into<Color>) -> Self {
-        self.run.fill = Some(own.into());
+    pub fn fill(mut self, fill: impl Into<Color>) -> Self {
+        self.run.fill = Some(fill.into());
         self
     }
 
@@ -70,14 +70,14 @@ impl Piece {
 
     /// An icon before the words, as high as they are.
     #[must_use]
-    pub fn icon(mut self, own: Icon) -> Self {
-        self.run.icon = Some(own);
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.run.icon = Some(icon);
         self
     }
 
     #[must_use]
-    pub fn hint(mut self, own: impl Into<String>) -> Self {
-        self.run.hint = own.into();
+    pub fn hint(mut self, words: impl Into<String>) -> Self {
+        self.run.hint = words.into();
         self
     }
 
@@ -103,8 +103,8 @@ impl Piece {
 
     /// The one of these at the number's place, the first at 0: the names of a chart's points.
     #[must_use]
-    pub fn one_of(self, own: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.said_as(Form::OneOf(own.into_iter().map(Into::into).collect()))
+    pub fn one_of(self, words: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.said_as(Form::OneOf(words.into_iter().map(Into::into).collect()))
     }
 
     fn said_as(mut self, form: Form) -> Self {

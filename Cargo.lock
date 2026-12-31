@@ -120,6 +120,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "addon-release"
+version = "0.8.0"
+dependencies = [
+ "backspin-contract",
+ "bsp-signed",
+ "semver",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "addr2line"
 version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -515,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-cloud"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "kit-storage",
@@ -530,6 +542,7 @@ version = "0.8.0"
 dependencies = [
  "quote",
  "rmp-serde",
+ "semver",
  "serde",
  "serde_json",
  "syn 2.0.119",
@@ -591,6 +604,13 @@ name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
+name = "beside"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
 
 [[package]]
 name = "bit-set"
@@ -719,6 +739,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-cloud",
  "backspin-contract",
+ "beside",
  "bsp-addon-stage",
  "bsp-decode",
  "bsp-draw",
@@ -795,6 +816,7 @@ dependencies = [
  "crc-fast",
  "md-5",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "rusty-s3",
@@ -898,6 +920,7 @@ dependencies = [
  "bsp-ring",
  "bsp-store",
  "bsp-testkit",
+ "png",
  "rtrb",
  "serde",
  "thiserror 2.0.21",
@@ -986,18 +1009,21 @@ dependencies = [
  "bsp-media",
  "bsp-model",
  "bsp-process",
+ "bsp-signed",
  "bsp-storage",
  "bsp-store",
  "bsp-studio",
  "bsp-wasm",
  "oauth2",
  "ring",
+ "semver",
  "serde",
  "serde_json",
  "tracing",
  "ureq",
  "wat",
  "winresource",
+ "zip",
 ]
 
 [[package]]
@@ -1028,6 +1054,7 @@ dependencies = [
 name = "bsp-integration"
 version = "0.8.0"
 dependencies = [
+ "backspin-contract",
  "bsp-i18n",
  "bsp-model",
  "serde",
@@ -1135,6 +1162,7 @@ dependencies = [
  "backspin-contract",
  "bsp-i18n",
  "bsp-model",
+ "bsp-signed",
  "bsp-store",
  "eframe",
  "egui",
@@ -1145,6 +1173,18 @@ dependencies = [
  "ui-widgets",
  "windows",
  "winresource",
+]
+
+[[package]]
+name = "bsp-signed"
+version = "0.8.0"
+dependencies = [
+ "backspin-contract",
+ "ring",
+ "semver",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -1165,6 +1205,7 @@ dependencies = [
  "bsp-process",
  "bsp-storage",
  "bsp-store",
+ "bsp-testkit",
  "ring",
  "serde",
  "serde_json",
@@ -1183,8 +1224,10 @@ dependencies = [
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
+ "bsp-signed",
  "bsp-sqlite",
  "bsp-testkit",
+ "semver",
  "serde",
  "serde_json",
  "tracing",
@@ -1239,6 +1282,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "ring",
+ "rustc-demangle",
  "thiserror 2.0.21",
  "tracing",
  "wasmtime",
@@ -1455,6 +1499,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
+]
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -1865,6 +1918,7 @@ version = "0.8.0"
 dependencies = [
  "bsp-detect",
  "bsp-games",
+ "bsp-integration",
  "bsp-model",
  "image",
  "serde",
@@ -2497,7 +2551,6 @@ dependencies = [
  "bsp-model",
  "serde",
  "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -2635,8 +2688,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 6.0.0",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -3269,7 +3324,7 @@ dependencies = [
 
 [[package]]
 name = "keyboard-overlay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
 ]
@@ -3530,7 +3585,7 @@ dependencies = [
 
 [[package]]
 name = "mouse-overlay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
 ]
@@ -3615,11 +3670,23 @@ dependencies = [
 
 [[package]]
 name = "network-share"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "kit-storage",
  "serde",
+]
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
 ]
 
 [[package]]
@@ -4198,7 +4265,7 @@ dependencies = [
 
 [[package]]
 name = "organise"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
 ]
@@ -4932,10 +4999,14 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1af5b74b316ee483ae486bd3cb206c8caa5dbb3cf0eab7269a868ae43aeece03"
 dependencies = [
+ "base64 0.23.1",
  "hmac",
  "instant-xml",
  "jiff",
+ "md-5",
  "percent-encoding",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "url",
  "zeroize",
@@ -4943,7 +5014,7 @@ dependencies = [
 
 [[package]]
 name = "s3-storage"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "kit-storage",
@@ -5722,6 +5793,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5758,6 +5835,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
+ "beside",
  "bsp-addon-stage",
  "bsp-i18n",
  "bsp-input",
@@ -5786,6 +5864,7 @@ dependencies = [
 name = "ui-library"
 version = "0.8.0"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-addon-stage",
  "bsp-decode",
@@ -5819,9 +5898,12 @@ dependencies = [
  "bsp-model",
  "bsp-store",
  "egui",
+ "image",
  "keyboard-overlay",
  "mouse-overlay",
  "serde_json",
+ "tracing",
+ "ui-base",
  "ui-theme",
  "ui-view",
  "ui-widgets",
@@ -5852,6 +5934,7 @@ name = "ui-settings"
 version = "0.8.0"
 dependencies = [
  "backspin-contract",
+ "beside",
  "bsp-addon-stage",
  "bsp-games",
  "bsp-i18n",
@@ -5862,6 +5945,7 @@ dependencies = [
  "bsp-store",
  "egui",
  "egui_kittest",
+ "image",
  "keyboard-overlay",
  "mouse-overlay",
  "serde",
@@ -7360,6 +7444,20 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+dependencies = [
+ "zeroize_derive",
+]
+
+[[package]]
+name = "zeroize_derive"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "zerotrie"
@@ -7394,6 +7492,25 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "zip"
+version = "9.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
+dependencies = [
+ "constant_time_eq",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.3",
+ "indexmap",
+ "libc",
+ "memchr",
+ "nix",
+ "typed-path",
+ "windows-sys 0.101.0",
+ "zeroize",
 ]
 
 [[package]]

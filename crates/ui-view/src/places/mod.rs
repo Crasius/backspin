@@ -20,7 +20,7 @@
 //!   asked to repaint.
 //! - **Revisions.** An empty `Shown` says "as the revision before". It counts only on exactly that
 //!   one; after a gap, or after content that does not read, the whole of it is asked for again, and
-//!   until it comes the last content stands without answering.
+//!   until it comes the last content stands without answering. The view stays open meanwhile.
 //! - **One frame of a layer is one view**, whichever frame it is: while the pointer scrubs, the same
 //!   view is asked for the newest one, the host passes over the frames nobody waits for any more,
 //!   and what came last stands until the next is there; so it is while the user changes how the
@@ -46,6 +46,7 @@ mod choices;
 mod edge;
 mod open;
 mod shows;
+mod updates;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -54,8 +55,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost};
+use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost, Updates};
 use backspin_contract::message::ViewId;
+use backspin_contract::moving::{MovePage, MoveState};
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
 use backspin_contract::place::Place;
@@ -69,6 +71,7 @@ pub use areas::{Pick, Taken};
 pub use choices::Answer;
 pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
 use open::{Key, Open};
+pub use updates::Wants;
 
 use crate::areas::Composition;
 use crate::looks;
@@ -79,6 +82,9 @@ const KEEP_FRAMES: u64 = 90;
 /// The messages of the host one frame takes, and the bytes of views after which it takes no more.
 const MOST_MESSAGES: usize = 256;
 const MOST_BYTES: usize = 1 << 20;
+
+/// How the move of clips stands, as the host said it; none while there is no move.
+pub struct MoveSaid(pub Option<Box<MoveState>>);
 
 /// The places of the app. It belongs to the frame's thread.
 pub struct Places {
@@ -109,7 +115,13 @@ pub struct Places {
     wall: RefCell<Option<Box<ShownWall>>>,
     changed_pictures: RefCell<Vec<(String, String)>>,
     jobs: RefCell<Vec<JobState>>,
+    /// What the host said of the move of clips since the last look ([`Places::take_move`]).
+    moves: RefCell<Option<MoveSaid>>,
+    /// The clips of it that were asked for ([`Places::take_move_pages`]).
+    move_pages: RefCell<Vec<MovePage>>,
     failed: RefCell<Vec<(String, String)>>,
+    updates: RefCell<Rc<Updates>>,
+    wants: RefCell<Vec<Wants>>,
     /// How often each add-on failed at something.
     failures: RefCell<HashMap<String, u64>>,
     /// What the user hid, by `<add-on>/<piece>`, as the host said last.
@@ -170,7 +182,11 @@ impl Places {
             wall: RefCell::default(),
             changed_pictures: RefCell::default(),
             jobs: RefCell::default(),
+            moves: RefCell::default(),
+            move_pages: RefCell::default(),
             failed: RefCell::default(),
+            updates: RefCell::default(),
+            wants: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
             regions: RefCell::default(),
@@ -207,14 +223,7 @@ impl Places {
                 break;
             }
         }
-        let old: Vec<Key> = {
-            let open = self.open.borrow();
-            let old = open.iter().filter(|(_, open)| open.asked_in + KEEP_FRAMES < frame);
-            old.map(|(key, _)| key.clone()).collect()
-        };
-        for key in old {
-            self.close(&key);
-        }
+        self.close_all(|_, open| open.asked_in + KEEP_FRAMES < frame);
         self.begin_areas();
         changed
     }
@@ -277,6 +286,13 @@ impl Places {
                 self.cancelled.borrow_mut().push(ask);
             }
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
+            FromHost::Moves(state) => *self.moves.borrow_mut() = Some(MoveSaid(state)),
+            FromHost::MovePage(page) => self.move_pages.borrow_mut().push(page),
+            FromHost::Updates(updates) => *self.updates.borrow_mut() = Rc::new(updates),
+            FromHost::WantsMore { path, addon, name, version, sum, wishes, opens } => {
+                let wants = Wants { path, addon, name, version, sum, wishes, opens };
+                self.wants.borrow_mut().push(wants);
+            }
             FromHost::Failed { addon, text, .. } => {
                 if self.switched.borrow_mut().remove(&addon).is_some() {
                     self.gives_back_areas(&addon);
@@ -448,12 +464,8 @@ impl Places {
     fn set_addons(&self, addons: Vec<AddonState>) {
         let added = self.gathered(&addons);
         // A view of an add-on that is off is gone at once.
-        let is_off =
-            |key: &&Key| !addons.iter().any(|addon| addon.is_on && addon.package.id == key.0);
-        let gone: Vec<Key> = self.open.borrow().keys().filter(is_off).cloned().collect();
-        for key in gone {
-            self.close(&key);
-        }
+        let is_off = |id: &str| !addons.iter().any(|own| own.is_on && own.package.id == id);
+        self.close_all(|(addon, ..), _| is_off(addon));
         self.end_runs(&addons);
         *self.added.borrow_mut() = added;
         *self.hidden.borrow_mut() = hidden(&addons);
@@ -552,6 +564,8 @@ impl Places {
         self.waiting.borrow_mut().clear();
         self.cancelled.borrow_mut().clear();
         self.jobs.borrow_mut().clear();
+        self.updates.take();
+        self.wants.borrow_mut().clear();
         self.forgets_last(|_| true);
         self.is_host_gone.set(true);
     }
@@ -584,6 +598,16 @@ impl Places {
     /// What did not work since the last call: the add-on's name, and the line for the user.
     pub fn take_failed(&self) -> Vec<(String, String)> {
         self.failed.take()
+    }
+
+    /// The host's last word on the move of clips, if it said one since the last call.
+    pub fn take_move(&self) -> Option<MoveSaid> {
+        self.moves.take()
+    }
+
+    /// The clips of the move that were asked for and came since the last call.
+    pub fn take_move_pages(&self) -> Vec<MovePage> {
+        self.move_pages.take()
     }
 
     pub fn jobs(&self) -> Vec<JobState> {
@@ -645,7 +669,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use backspin_contract::clip::Span;
-    use backspin_contract::link::{About, Condition};
+    use backspin_contract::link::{About, Cause, Condition};
     use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
     use backspin_contract::place::{Content, Contribution, Does};
@@ -749,6 +773,34 @@ mod tests {
             assert_eq!(stands.as_deref().map(title), Some("one"), "and says what it said");
             assert_eq!(host.was_asked_to_show(), wanted);
         }
+    }
+
+    /// Regression: an add-on that keeps what the user wrote about the last clip got the clips in any
+    /// order when the player closed, and kept that of an older one.
+    #[test]
+    fn what_the_user_saw_last_closes_last() {
+        let (host, places, added, _) = open_at(&Place::PlayerPanel);
+        let see = |clip: u128| {
+            places.begin_frame();
+            places.show(&added, About::Clip(ClipId(clip)));
+        };
+        (1..=8).for_each(see);
+        see(3);
+        places.left(&[Place::PlayerPanel]);
+
+        let said = host.said.borrow();
+        let view_of = |clip: u128| {
+            said.iter().find_map(|said| match said {
+                ToHost::Show { view, about: About::Clip(own), .. } if own.0 == clip => Some(*view),
+                _ => None,
+            })
+        };
+        let closed = said.iter().filter_map(|said| match said {
+            ToHost::Hide(view) => Some(Some(*view)),
+            _ => None,
+        });
+        let wanted = [1, 2, 4, 5, 6, 7, 8, 3].map(view_of);
+        assert_eq!(closed.skip(1).collect::<Vec<_>>(), wanted);
     }
 
     #[test]
@@ -876,7 +928,7 @@ mod tests {
         assert_eq!(title(&places.show(&added, About::None).unwrap()), "Today");
         places.act(&added, &About::None, 7, Value::None);
         let act =
-            ToHost::Act { view, revision: 2, action: 7, value: Value::None, by_itself: false };
+            ToHost::Act { view, revision: 2, action: 7, value: Value::None, cause: Cause::User };
         assert_eq!(host.said.borrow().last(), Some(&act));
     }
 
@@ -981,7 +1033,7 @@ mod tests {
         assert_eq!(title(&places.show(&added, About::None).unwrap()), "Yesterday");
         places.act(&added, &About::None, 7, Value::None);
         let act =
-            ToHost::Act { view, revision: 6, action: 7, value: Value::None, by_itself: false };
+            ToHost::Act { view, revision: 6, action: 7, value: Value::None, cause: Cause::User };
         assert_eq!(host.said.borrow().last(), Some(&act));
     }
 

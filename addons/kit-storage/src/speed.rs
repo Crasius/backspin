@@ -14,21 +14,32 @@ use backspin::prelude::*;
 use backspin::storage::{self, Found, Speed, SpeedTest};
 use backspin::words::language;
 
+use crate::Words;
 use crate::rates::mbit;
-use crate::{Place, Words};
 
 /// The row and the line under it (module doc).
-pub(crate) fn rows<T: Place>(place: &T, speed: &Speed, words: &Words) -> Vec<View> {
-    let asks_when_clicked = place.page().form.read(|form| form.asks_when_clicked);
-    let is_just_clicked = asks_when_clicked == Some(speed.asks);
-    let clicked_test = is_just_clicked.then_some(SpeedTest::Starting);
-    let test = speed.test.clone().or(clicked_test);
-    let mut rows = vec![test_row::<T>(speed, test.is_some(), words)];
+pub(crate) fn rows(speed: &Speed, words: &Words) -> Vec<View> {
+    // The app's count of asks at the click. While it stands there the app has not taken the click.
+    let asks_when_clicked = local("asks_when_clicked", None);
+    let is_just_clicked = asks_when_clicked.get() == Some(speed.asks);
+    let test = speed.test.clone().or(is_just_clicked.then_some(SpeedTest::Starting));
+
+    let start_test = move || {
+        asks_when_clicked.set(Some(storage::state().speed.asks));
+        storage::measure();
+    };
+    let test_button = test_button(speed, test.is_some()).on_click(start_test);
+    let tested = if test.is_some() { "" } else { t!("speed.tested") };
+    let controls = row((flash(tested, speed.done), test_button));
+    let test_row =
+        setting(t!("speed.title"), controls).hint(last_result(speed.found, words)).one_line();
+
+    let mut rows = vec![test_row];
     rows.extend(line_below(speed, test.as_ref(), words));
     rows
 }
 
-fn test_row<T: Place>(speed: &Speed, is_testing: bool, words: &Words) -> View {
+fn test_button(speed: &Speed, is_testing: bool) -> View {
     let label = if is_testing {
         t!("speed.testing")
     } else if speed.failed.is_empty() {
@@ -36,14 +47,8 @@ fn test_row<T: Place>(speed: &Speed, is_testing: bool, words: &Words) -> View {
     } else {
         t!("speed.again")
     };
-    let mut test_button =
-        button(label).room_for([t!("speed.test"), t!("speed.testing")]).on_click(start_test::<T>);
-    if is_testing {
-        test_button = test_button.disabled("");
-    }
-    let tested = if is_testing { "" } else { t!("speed.tested") };
-    let controls = row((flash(tested, speed.done), test_button));
-    setting(t!("speed.title"), controls).hint(last_result(speed.found, words)).one_line()
+    let test_button = button(label).room_for([t!("speed.test"), t!("speed.testing")]);
+    if is_testing { test_button.disabled("") } else { test_button }
 }
 
 /// What the test does now, else why the last one failed.
@@ -58,12 +63,6 @@ fn line_below(speed: &Speed, test: Option<&SpeedTest>, words: &Words) -> Option<
     Some(message(t!("speed.failed", why = &speed.failed)).tone(Tone::Bad))
 }
 
-fn start_test<T: Place>(place: &T) {
-    let asks = storage::state().speed.asks;
-    place.page().form.update(|form| form.asks_when_clicked = Some(asks));
-    storage::measure();
-}
-
 /// What the test found, in one line: the upload rate to the place, over as many connections as the
 /// uploads use, and when, in local time.
 fn last_result(found: Option<Found>, words: &Words) -> String {
@@ -72,10 +71,10 @@ fn last_result(found: Option<Found>, words: &Words) -> String {
     let time = found.at.clock();
     let tested_on = found.at.day();
     if tested_on == app::now().day() {
-        return t!("speed.measured_today", rate, to = words.to, time);
+        return t!("speed.measured_today", rate, to = words.to_place, time);
     }
     let (_, month, day) = tested_on.date();
-    t!("speed.measured", rate, to = words.to, day, month = month_name(month), time)
+    t!("speed.measured", rate, to = words.to_place, day, month = month_name(month), time)
 }
 
 /// The short name of a month, from 1.
@@ -107,7 +106,7 @@ fn test_progress(test: &SpeedTest, words: &Words) -> String {
         SpeedTest::Held(why) => t!("speed.waits", why = inside_a_sentence(why)),
         SpeedTest::AfterClips(1) => t!("speed.after_clip").to_owned(),
         SpeedTest::AfterClips(_) => t!("speed.after_clips").to_owned(),
-        SpeedTest::AfterCleanup => t!("speed.after_sweep", at = words.at),
+        SpeedTest::AfterCleanup => t!("speed.after_sweep", at = words.at_place),
         SpeedTest::Starting | SpeedTest::Newer => t!("speed.starting").to_owned(),
         SpeedTest::Uploading { left, rate: Some(rate) } => {
             t!("speed.uploading_at", rate = mbit(*rate), left = *left)

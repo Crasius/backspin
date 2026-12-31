@@ -91,6 +91,7 @@ use bsp_input::LogReader;
 use bsp_integration::Said;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::{MicLevel, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus};
+use bsp_model::detect::Counts;
 use bsp_model::event::Event;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
 use bsp_model::ids::{ClipId, RecordingId};
@@ -99,6 +100,7 @@ use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 use crate::clips::budget::DailyBudget;
 use crate::clips::disk::HANGS_AFTER;
@@ -152,6 +154,9 @@ pub(crate) enum ControlMessage {
     /// An event of the HUD detector of a run of the game, stamped with its frame's time
     /// (`crate::detect`).
     Detected(GameId, Event),
+    /// The numbers the HUD detector of a run of the game read, with the name of the form they
+    /// stand in (`crate::detect`, Numbers).
+    Counted(GameId, Counts, Arc<str>),
     /// What a source heard, with its hold until it is taken (`crate::holds`).
     Late(Box<ControlMessage>, Hold),
     /// A clip or a recording was written; only a wake-up, [`Writes`] holds the result.
@@ -240,6 +245,8 @@ struct Control {
     /// The data folders without the settings' clips folder.
     base_paths: AppPaths,
     paths: AppPaths,
+    /// The recorder's hold of the library, for every thread that writes a clip.
+    library: Arc<Catalogue>,
     /// The settings as the recorder sent them ([`settings`], Effective settings).
     sent: Option<Settings>,
     /// The reader of the recorder's input log, once it handed one over (`crate::clips::input`).
@@ -331,6 +338,7 @@ impl Control {
             shared,
             sender,
             counters: Arc::new(StageCounters::default()),
+            library: Catalogue::of(&paths),
             paths: paths.clone(),
             base_paths: paths,
             sent: None,
@@ -483,6 +491,9 @@ impl Control {
                 report::arrived(self, *update, number, arrival);
             }
             ControlMessage::Detected(game, event) => clips::detected(self, &game, event),
+            ControlMessage::Counted(game, counts, form) => {
+                clips::counted(self, &game, (counts, &form));
+            }
             ControlMessage::PicturesEnded { run, at } => effects::pictures_ended(self, run, at),
             ControlMessage::MicLevel(level) => {
                 if self.mic_meter.is_running() {

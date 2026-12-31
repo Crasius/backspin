@@ -16,6 +16,10 @@ pub const SMALL: f32 = 8.0;
 pub const MEDIUM: f32 = 12.0;
 /// Around what stands in a card.
 pub const CARD: f32 = 16.0;
+/// Around what stands on a surface over the app, as in the clip viewer.
+pub const SURFACE: f32 = 12.0;
+/// How round the corners of one are.
+pub const SURFACE_CORNER: u8 = 14;
 /// Around a page.
 pub const LARGE: f32 = 20.0;
 /// Between the parts of a row.

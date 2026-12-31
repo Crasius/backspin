@@ -29,6 +29,7 @@
 
 use egui::{Rect, pos2, vec2};
 use ui_theme::theme::tokens::{self, full, viewer};
+use ui_widgets::layout::stage::Margins;
 
 /// The side panel's width: 1440 less the room, the gap and the picture panel's 1140.
 pub const ASIDE: f32 = 256.0;
@@ -206,7 +207,7 @@ pub struct Around {
     pub next: Rect,
     /// The key hint line under the card; [`Rect::NOTHING`] in a narrow window.
     pub hint: Rect,
-    pub is_wide: bool,
+    pub margins: Margins,
 }
 
 impl Around {
@@ -217,7 +218,7 @@ impl Around {
         previous: Rect::NOTHING,
         next: Rect::NOTHING,
         hint: Rect::NOTHING,
-        is_wide: false,
+        margins: Margins { is_wide: false, gutter: 0.0, inset: 0.0, edge: 0.0 },
     };
 }
 
@@ -269,12 +270,7 @@ impl Places {
 
     /// The Viewer over the library in `rect`, the whole window (module doc).
     pub fn overlay(rect: Rect, lanes: Lanes, more: More) -> Self {
-        let is_wide = rect.width() >= viewer::COMPACT_FROM;
-        let (gutter, inset) = if is_wide {
-            (viewer::LANE, viewer::INSET)
-        } else {
-            (viewer::COMPACT_LANE, viewer::COMPACT_INSET)
-        };
+        let margins = Margins::of(rect);
         let above = rect.height()
             - tokens::HEADER_HEIGHT
             - viewer::HINT
@@ -286,13 +282,9 @@ impl Places {
         let lanes = lanes.fitting(above - tokens::SPACE_S);
         let more = more.at_most(above - lanes.room() - viewer::MIN_PICTURE);
         let under = lanes.room().max(LANE) + (more.timeline + more.controls).max(0.0);
-        let inset = inset.min((above - under - viewer::MIN_PICTURE).max(0.0));
-        let edge = if is_wide { tokens::SPACE_L } else { tokens::SPACE_S };
-        let room = Rect::from_min_max(
-            pos2(rect.left() + gutter, rect.top() + tokens::HEADER_HEIGHT + inset),
-            pos2(rect.right() - edge, rect.bottom() - viewer::HINT - tokens::SPACE_S),
-        );
-        let own = Self::cards(room, lanes, more, is_wide);
+        let inset = margins.inset.min((above - under - viewer::MIN_PICTURE).max(0.0));
+        let room = Margins { inset, ..margins }.room(rect);
+        let own = Self::cards(room, lanes, more, margins);
         Self { around: Around { scrim: rect, ..own.around }, ..own }
     }
 
@@ -303,7 +295,7 @@ impl Places {
         let above = room.height() - 2.0 * viewer::CARD_PAD - GAP - BOTTOM;
         let lanes = lanes.fitting(above);
         let more = more.at_most(above - lanes.room() - viewer::MIN_PICTURE);
-        let own = Self::cards(room, lanes, more, self.around.is_wide);
+        let own = Self::cards(room, lanes, more, self.around.margins);
         let Around { card, next, .. } = own.around;
         let level = card.y_range().shrink(next.height() / 2.0).clamp(self.around.next.center().y);
         let next = Rect::from_center_size(pos2(next.center().x, level), next.size());
@@ -339,9 +331,9 @@ impl Places {
     }
 
     /// The two cards in the middle of `room`, as large as a 16:9 picture lets them be.
-    fn cards(room: Rect, lanes: Lanes, more: More, is_wide: bool) -> Self {
-        let (panel, gutter) =
-            if is_wide { (viewer::PANEL, viewer::LANE) } else { (ASIDE, viewer::COMPACT_LANE) };
+    fn cards(room: Rect, lanes: Lanes, more: More, margins: Margins) -> Self {
+        let Margins { is_wide, gutter, .. } = margins;
+        let panel = if is_wide { viewer::PANEL } else { viewer::COMPACT_PANEL };
         let pad = viewer::CARD_PAD;
         let widest = (room.width() - gutter - panel - 2.0 * pad).max(0.0);
         let bottom_height = BOTTOM + lanes.room() + more.timeline + more.controls;
@@ -362,14 +354,13 @@ impl Places {
         );
         let timeline = Rect::from_x_y_ranges(controls.x_range(), bottom.top()..=controls.top());
         let Timeline { strip, lane, added, .. } = Timeline::of(timeline, lanes);
-        let arrow = viewer::CHEVRON.min(gutter - tokens::SPACE_XS);
-        let at = |x| Rect::from_center_size(pos2(x, picture.center().y), vec2(arrow, arrow));
-        let previous = at(card.left() - gutter / 2.0);
-        let next = at(card.right() + gutter / 2.0);
+        let arrow = |x| margins.arrow(pos2(x, picture.center().y));
+        let previous = arrow(card.left() - gutter / 2.0);
+        let next = arrow(card.right() + gutter / 2.0);
         let right = if is_wide { card.right() } else { aside.right() };
         let hint =
             Rect::from_min_max(card.left_bottom(), pos2(right, card.bottom() + viewer::HINT));
-        let around = Around { scrim: room, card, previous, next, hint, is_wide };
+        let around = Around { scrim: room, card, previous, next, hint, margins };
         Self {
             head: Rect::NOTHING,
             picture,

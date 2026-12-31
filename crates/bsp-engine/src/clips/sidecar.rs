@@ -103,6 +103,7 @@ pub(crate) fn draft(draft: &Draft, tracks: &Tracks, first: Timestamp) -> Sidecar
         copies: Vec::new(),
         brought_back: false,
         moved_from: Vec::new(),
+        interrupted: None,
         input_removed: false,
         ext: draft.known.clone(),
         collections: Vec::new(),

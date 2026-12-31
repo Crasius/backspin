@@ -25,6 +25,7 @@
 
 #![expect(clippy::panic, reason = "a sentence that ends the test is how it says what is wrong")]
 
+mod alone;
 mod app_side;
 mod areas;
 mod bare;
@@ -45,7 +46,7 @@ use std::rc::Rc;
 use backspin_contract::Blob;
 use backspin_contract::clip::{Clip, Time};
 use backspin_contract::message::{Changed, Level, Ticket, ToAddon, ViewId};
-use backspin_contract::op::{Fault, FaultKind, HttpReply};
+use backspin_contract::op::{Fault, FaultKind, HttpReply, SheetKind};
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Content, Contribution};
 use backspin_contract::point::{Gift, Point};
@@ -56,6 +57,10 @@ use crate::Addon;
 use crate::event::Event;
 use crate::run::Runtime;
 use crate::run::{self, program};
+use alone::Around;
+#[doc(hidden)]
+pub use alone::Nobody;
+pub use alone::Received;
 pub use areas::AboutArea;
 pub use backspin_contract::op::Op;
 pub use backspin_contract::place::{Place, Subject};
@@ -160,6 +165,8 @@ pub const SHOTS: &str = "BACKSPIN_SHOTS";
 pub struct Shot {
     /// What it is in `setup`; a page without a name for a view that stands in no place.
     pub own: Contribution,
+    /// How it stands over the app, when it is a sheet.
+    pub sheet: Option<SheetKind>,
     pub content: Content,
     /// The room the test gave it, where it gave one.
     pub size: Option<[f32; 2]>,
@@ -241,6 +248,8 @@ impl<T: Addon> TestApp<T> {
     /// are quiet: events the other listens to, calls of what it provides, what it gives to a point
     /// this one reads, clips it changed.
     pub fn meet<U: Addon>(&mut self, other: &mut TestApp<U>) {
+        self.meets(&other.id);
+        other.meets(&self.id);
         while self.hand_to(other) | other.hand_to(self) {}
     }
 
@@ -333,6 +342,7 @@ impl<T: Addon> TestApp<T> {
         own.library.may.replace(wishes.collect());
         let problems = own.setup.problems();
         assert!(problems.is_empty(), "`setup` cannot be like this: {}", problems.join("; "));
+        own.library.takes_in(id, &own.setup);
         own.library.world.provided.borrow_mut().extend(own.setup.provides.iter().cloned());
         own.tell(ToAddon::Changed(Changed::Language));
         own

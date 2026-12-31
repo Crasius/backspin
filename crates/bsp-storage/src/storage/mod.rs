@@ -25,6 +25,7 @@
 //! | Module | What it is |
 //! |---|---|
 //! | `desk` | the place on the control thread: its gates, its test, what the add-on asks |
+//! | `end` | the place as an end of a move (`crate::carry`) |
 //! | `place` | the way to the place, and what the threads that serve the app know of it |
 //! | `missing` | the clips that lie there and are not in this library |
 //! | `memory` | what is kept about it: the last test, the line's speed, a pause |
@@ -32,6 +33,7 @@
 //! | `signed` | a place whose addresses the add-on signs ([`Signs`]) |
 
 mod desk;
+mod end;
 mod links;
 mod memory;
 mod missing;
@@ -58,14 +60,19 @@ use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 pub use self::links::{keep_link_files, plays};
 pub use self::memory::Before;
 pub use self::signed::Signs;
 
+#[cfg(test)]
+pub(crate) use self::end::TO_A_BUCKET;
+
 use self::desk::{Mail, PlaceDesk};
 use self::memory::{Memory, Standing};
 use self::place::Reached;
+use crate::carry::Board;
 use crate::copies::Shows;
 use crate::copies::hands::FilmStrip;
 use crate::copies::mailbox::Post;
@@ -75,6 +82,10 @@ use crate::pacing::Pacing;
 
 /// Reads a secret of the add-on by its name; `None` for one nobody gave.
 pub type Secrets = Arc<dyn Fn(&str) -> io::Result<Option<Secret>> + Send + Sync>;
+
+/// What the user calls the storage, in the language they read now (`bsp_store::packages::title_of`). What the
+/// add-on calls its place ([`said::Storage::name`]) may be the provider's name.
+pub type Title = Arc<dyn Fn() -> String + Send + Sync>;
 
 /// Has the app draw what add-ons show over a clip into a file, as its own exports have it; whether
 /// anything is drawn, and only then the file is there. It waits for the app, and ends with the stop.
@@ -109,7 +120,10 @@ pub struct Asked {
 pub struct Ground {
     /// The id clips know their copies by (`bsp_store::packages::name_in_sidecars`).
     pub id: AddonId,
+    pub title: Title,
     pub paths: AppPaths,
+    /// The host's hold of the clips.
+    pub library: Arc<Catalogue>,
     pub clock: Arc<dyn Clock>,
     pub pacing: Pacing,
     /// The recorder's pipe, for its word on games.
@@ -129,6 +143,8 @@ pub struct Ground {
     pub connection: AsksConnection,
     /// What add-ons draw over the clip of a link.
     pub layers: DrawsLayers,
+    /// Where a move of clips finds this storage while it is there.
+    pub board: Arc<Board>,
     /// Hears how it goes, at most once a second while clips are on their way, and `None` once no
     /// place is looked after any more. The app reaches the storage from the first state on. It is
     /// called on the storage's threads.
@@ -319,6 +335,7 @@ fn serve(
     let setup = Setup {
         id: ground.id.clone(),
         paths: ground.paths.clone(),
+        library: Arc::clone(&ground.library),
         clock: Arc::clone(&ground.clock),
         recorder_pipe: ground.recorder_pipe.clone(),
         app_pipe: ground.app_pipe.clone(),

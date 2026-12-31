@@ -9,7 +9,7 @@ use std::rc::Rc;
 use backspin_contract::clip::{Clip, ClipId};
 
 use super::clips::{find, get};
-use crate::run;
+use crate::run::{self, Source};
 
 /// So many changed clips are read one by one; more are all of them again.
 const MOST: usize = 64;
@@ -37,7 +37,7 @@ pub(super) fn now() -> Rc<Vec<Clip>> {
         run::keep_instance(Rc::clone(&own));
         own
     });
-    run::reads_clips();
+    run::reads(Source::Clips);
     let mut held = own.clips.borrow_mut();
     let clips = held.get_or_insert_with(|| Rc::new(find().all()));
     for id in own.changed.take() {

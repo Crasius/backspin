@@ -12,7 +12,8 @@ Exit 0 with the parts in dist-parts/, 3 when something is not proven or a part i
 is printed). An unexpected answer of GitLab is an error (exit 1), never "not proven".
 
 Runs with the job token (`CI_JOB_TOKEN`). Needs the commit and its parents (GIT_DEPTH 2 or more).
-Usage: python3 -I ci/release-proof.py
+Usage: python3 -I ci/release-proof.py [--checks]
+  --checks   ask only for the green checks: an add-on alone is built in its own tag's pipeline
 """
 
 import io
@@ -108,7 +109,10 @@ def fetch(job):
 def main():
     try:
         iid, head = merged_request()
-        parts = [job for job in green_jobs(iid, head) if job["name"].startswith("release-part")]
+        jobs = green_jobs(iid, head)
+        if sys.argv[1:] == ["--checks"]:
+            return
+        parts = [job for job in jobs if job["name"].startswith("release-part")]
         if not parts:
             raise NotProven(f"!{iid} built no release programs")
         with ThreadPoolExecutor(len(parts)) as pool:

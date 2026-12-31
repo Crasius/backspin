@@ -10,8 +10,8 @@
 //! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a
 //!   game's page, and the games add-ons bring.
 //! - [`pictures`]: the pictures add-ons show; [`parts`]: the app's own clips inside their views.
-//! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a dialog of
-//!   its own, a page to open.
+//! - [`asks`]: what an add-on asks the user or the app for: a question, a secret, a page to open.
+//!   `sheets`: what it opens over the app, a dialog of its own or a stage.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
 //! - [`commands`]: the command search (Ctrl+K). [`keys`]: the add-ons' keys.
 //! - [`first`]: what add-ons ask at the first start.
@@ -30,6 +30,7 @@ pub mod pages;
 pub mod parts;
 pub mod pictures;
 pub mod saved;
+pub mod sheets;
 mod storages;
 
 use std::path::{Path, PathBuf};
@@ -40,6 +41,7 @@ use backspin_contract::package::SettingValue;
 use backspin_contract::place::Place;
 use bsp_i18n::language;
 use bsp_model::ids::ClipId;
+use bsp_store::packages::arriving::is_unfinished;
 use bsp_store::{AppPaths, packages};
 use egui::Context;
 use ui_theme::theme::{icons, look};
@@ -48,8 +50,8 @@ use ui_view::{Added, Around, For, Kept, Looks, Places};
 use self::games::brought::{self, Brought};
 use self::line::{Line, State, kept, pipe};
 use self::manage::list::Asked;
-use self::manage::uninstall;
 use self::manage::values::{self, Changed, Whose};
+use self::manage::{others, uninstall, updates};
 use super::App;
 use super::nav::{Move, Page};
 use super::retention;
@@ -76,9 +78,11 @@ impl HostParts {
     }
 
     /// The host in the folder `programs`, over the user's pipe, needed at once when an add-on is
-    /// on. What the views showed last lies in the cache under `paths`.
+    /// on, or on its way since before the PC went down: only the host brings it back. What the views
+    /// showed last lies in the cache under `paths`.
     pub fn in_folder(paths: &AppPaths, programs: PathBuf) -> Self {
-        let starts = packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
+        let starts = is_unfinished(paths)
+            || packages::switched_on(paths, &programs).iter().any(|own| own.package.has_code);
         let views = paths.addon_views_dir();
         let folder = programs.clone();
         let line: Box<dyn FnOnce(Wake) -> Box<dyn Line>> = match bsp_ipc::host_pipe_name() {
@@ -124,7 +128,9 @@ pub struct Host {
     /// most as many as the installed add-ons have pages.
     names: Vec<(String, String)>,
     pub asks: asks::Asks,
+    pub switches: others::Switches,
     pub uninstalls: uninstall::Uninstalls,
+    pub arrivals: updates::Arrivals,
     pub commands: commands::Commands,
     pub first: first::First,
     pub drafts: ui_view::form::Drafts,
@@ -153,7 +159,9 @@ impl Host {
             line,
             names: Vec::new(),
             asks: asks::Asks::default(),
+            switches: others::Switches::default(),
             uninstalls: uninstall::Uninstalls::default(),
+            arrivals: updates::Arrivals::default(),
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
             drafts: ui_view::form::Drafts::default(),
@@ -164,6 +172,14 @@ impl Host {
             day: None,
             keys: keys::Keys::default(),
         }
+    }
+
+    /// Whether a question or a dialog of an add-on stands over the page.
+    pub fn is_asking(&self) -> bool {
+        self.asks.is_open()
+            || self.switches.is_asking()
+            || self.uninstalls.is_asking()
+            || self.arrivals.is_asking()
     }
 
     /// How the line to the host stands.
@@ -261,6 +277,8 @@ pub fn follow(app: &mut App, ctx: &Context) {
     if app.host.places.take_host_gone() {
         app.host.asks.forget();
         app.host.uninstalls.forget();
+        app.host.arrivals.forget();
+        app.host.switches.forget();
         app.exports.forget_host();
     }
     brought::tell_of_host(app, line);
@@ -283,7 +301,10 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     keys::follow(app, is_new);
     asks::follow(app, ctx);
-    uninstall::follow(app, ctx.input(|input| input.time));
+    let now = ctx.input(|input| input.time);
+    uninstall::follow(app, now);
+    updates::follow(app, now);
+    others::follow(app, ctx);
     jobs::follow(app);
     first::follow(app);
     // The page of an add-on that was switched off is gone.
@@ -327,7 +348,9 @@ pub fn dress(app: &mut App, ctx: &Context) {
 pub fn show_over(app: &mut App, ctx: &Context) {
     if !app.host.first.is_open() {
         asks::show(app, ctx);
+        others::show(app, ctx);
         uninstall::show(app, ctx);
+        updates::show(app, ctx);
         commands::show(app, ctx);
     }
 }
@@ -359,7 +382,7 @@ fn save(host: &Host, whose: Whose, value: Option<SettingValue>) {
 pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     match asked {
         Asked::Open(page) => super::actions::navigate(app, ctx, Move::Open(page)),
-        Asked::Switch(id, is_on) => app.host.places.switch(&id, is_on),
+        Asked::Switch(id, is_on) => others::switch(app, ctx, &id, is_on),
         Asked::Restart(addon) => {
             // A storage's engine is reached by a line of its own.
             if let Some(own) = app.addons.storages().iter().find(|own| own.addon == addon) {
@@ -369,6 +392,10 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
         }
         Asked::StartHost => app.host.start(),
         Asked::Uninstall(addon) => uninstall::ask(app, &addon),
+        Asked::LookForUpdates => updates::look(app),
+        Asked::Update(ids) => updates::update(app, ids),
+        Asked::InstallFile => updates::pick(app, ctx),
+        Asked::GoBack(addon) => app.host.places.send(ToHost::GoBack { addon }),
         Asked::Values(Changed::Value(whose, value)) => save(&app.host, whose, value),
         Asked::Values(Changed::Secret(addon, name, value)) => {
             app.host.places.keep_secrets(&addon, vec![(name, value)]);

@@ -55,7 +55,7 @@ struct Game {
 impl Addon for Game {
     fn setup(app: &mut Setup<Self>) {
         app.command("End", Self::end);
-        app.needs::<Count>();
+        app.needs_interface::<Count>();
     }
 }
 
@@ -237,7 +237,7 @@ struct Phone {
     is_offered: State<bool>,
 }
 
-impl Sheet for Phone {
+impl Component for Phone {
     fn view(&self) -> View {
         column((text(if self.is_offered.get() { "Scan it" } else { "A moment" }), "Close"))
     }
@@ -248,6 +248,8 @@ impl Sheet for Phone {
         app::sleep(mins(60)).await
     }
 }
+
+impl Sheet for Phone {}
 
 #[test]
 fn a_saved_value_is_there_tomorrow() {

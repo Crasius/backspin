@@ -7,6 +7,7 @@
 //! ([`MenuEntry::does`]), then the add-on hears of it. The app's menus know the view only by its
 //! painter's hand, so what was picked waits there until the view is drawn ([`picked`]).
 
+use backspin_contract::link::Cause;
 use backspin_contract::view::{Effect, Kind, MenuEntry, Node, On, Value};
 use bsp_view::Stage as _;
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Rect, Response, Ui};
@@ -45,7 +46,7 @@ pub(crate) fn picked(d: &mut Drawer<'_, '_>) {
                     places.picked_at(rect, Some(id));
                 }
             }
-            Then::Acts(action) => d.stage.send(action, Value::None, false),
+            Then::Acts(action) => d.stage.send(action, Value::None, Cause::User),
         }
     }
 }

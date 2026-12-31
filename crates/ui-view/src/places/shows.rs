@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use backspin_contract::decode;
-use backspin_contract::link::{About, AddonState, Condition, ShownWall, ToHost};
+use backspin_contract::link::{About, AddonState, Cause, Condition, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::place::{Content, Does, Place, Stands};
 use backspin_contract::view::Value;
@@ -14,7 +14,7 @@ use crate::limits::{self, Size};
 
 #[expect(clippy::multiple_inherent_impl, reason = "what is shown is a topic of its own")]
 impl Places {
-    pub(super) fn close(&self, key: &Key) {
+    fn close(&self, key: &Key) {
         if let Some(open) = self.open.borrow_mut().remove(key) {
             self.keys.borrow_mut().remove(&open.view);
             self.link.send(ToHost::Hide(open.view));
@@ -31,16 +31,26 @@ impl Places {
                     && (&own.addon, &own.contribution.id) == (addon, contribution)
             })
         };
-        let gone: Vec<Key> = self.open.borrow().keys().filter(is_there).cloned().collect();
-        for key in gone {
+        self.close_all(|key, _| is_there(&key));
+    }
+
+    /// Closes all views that `are_it`. The add-on keeps what was in the one it hears of last, so that is
+    /// the one the user saw last.
+    pub(super) fn close_all(&self, are_it: impl Fn(&Key, &Open) -> bool) {
+        let mut gone: Vec<(u64, ViewId, Key)> = {
+            let open = self.open.borrow();
+            let gone = open.iter().filter(|(key, open)| are_it(key, open));
+            gone.map(|(key, open)| (open.asked_in, open.view, key.clone())).collect()
+        };
+        gone.sort_unstable_by_key(|(asked_in, view, _)| (*asked_in, *view));
+        for (_, _, key) in gone {
             self.close(&key);
         }
     }
 
     pub(super) fn show_again(&self) {
         for (key, open) in self.open.borrow_mut().iter_mut() {
-            open.revision = 0;
-            open.is_asked_again = false;
+            open.begins_anew();
             self.ask_for(key, open);
         }
     }
@@ -51,11 +61,11 @@ impl Places {
         self.link.send(ToHost::Show { view, addon, contribution, about });
     }
 
-    /// Asks for the whole content of a view, once until it comes (module doc, Revisions).
+    /// Asks for the whole content of a view, once until it comes (module doc, Revisions). It is not
+    /// closed for that: with it would go what its parts remember, and what they do would end.
     fn ask_again(&self, key: &Key, open: &mut Open) {
         open.revision = 0;
         if !std::mem::replace(&mut open.is_asked_again, true) {
-            self.link.send(ToHost::Hide(open.view));
             self.ask_for(key, open);
         }
     }
@@ -122,8 +132,7 @@ impl Places {
         self.forgets_last(has_ended);
         let mut open = self.open.borrow_mut();
         for (_, open) in open.iter_mut().filter(|((id, ..), _)| has_ended(id)) {
-            open.revision = 0;
-            open.is_asked_again = false;
+            open.begins_anew();
         }
     }
 
@@ -136,7 +145,7 @@ impl Places {
         if open.root.as_deref() != at.root {
             open.root = at.root.map(str::to_owned);
         }
-        (open.size, open.revision > 0)
+        (open.size, open.has_answered())
     }
 
     /// Whether the view of `key` stands around or instead of something.
@@ -206,8 +215,8 @@ impl Places {
         }
         let whether = About::Whether(Box::new(about.clone()));
         let key = (added.addon.clone(), added.contribution.id.clone(), subject(&whether));
-        let has_said = |open: &Open| open.revision > 0;
-        added.contribution.does != Does::Asks || self.open.borrow().get(&key).is_some_and(has_said)
+        added.contribution.does != Does::Asks
+            || self.open.borrow().get(&key).is_some_and(Open::has_answered)
     }
 
     /// The place of a view stands while the view itself is not drawn: it stays open if it was.
@@ -270,21 +279,28 @@ impl Places {
 
     /// The user did something in a view that [`Places::show`] gave.
     pub fn act(&self, added: &Added, about: &About, action: u32, value: Value) {
-        let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        self.picked.set(None);
-        self.act_key(&key, action, value, false);
+        self.act_by(Cause::User, (added, about), action, value);
     }
 
-    /// [`Self::act`] for what the user decides nothing by: where their pointer is, the middle of a
-    /// drag. What was picked before still counts.
-    pub fn goes_on(&self, added: &Added, about: &About, action: u32, value: Value) {
+    /// [`Self::act`] for whoever caused it. What the page does by itself leaves what the user picked
+    /// before.
+    pub fn act_by(
+        &self,
+        cause: Cause,
+        (added, about): (&Added, &About),
+        action: u32,
+        value: Value,
+    ) {
         let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
-        self.act_key(&key, action, value, true);
+        if cause != Cause::Page {
+            self.picked.set(None);
+        }
+        self.act_key(&key, action, value, cause);
     }
 
     pub fn act_in_sheet(&self, addon: &str, id: &str, action: u32, value: Value) {
         self.picked.set(None);
-        self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value, false);
+        self.act_key(&(addon.to_owned(), id.to_owned(), About::None), action, value, Cause::User);
     }
 
     /// Whether the add-on hears what the user does in a view now: it has answered in this run.
@@ -293,14 +309,14 @@ impl Places {
         self.open.borrow().get(&key).is_some_and(|open| open.revision > 0)
     }
 
-    fn act_key(&self, key: &Key, action: u32, value: Value, by_itself: bool) {
+    fn act_key(&self, key: &Key, action: u32, value: Value, cause: Cause) {
         let mut open = self.open.borrow_mut();
         let Some(open) = open.get_mut(key) else { return };
         // What was kept from an earlier run has no actions until the add-on has answered.
         if open.revision > 0 {
             open.has_acted = true;
             let (view, revision) = (open.view, open.revision);
-            self.link.send(ToHost::Act { view, revision, action, value, by_itself });
+            self.link.send(ToHost::Act { view, revision, action, value, cause });
         }
     }
 

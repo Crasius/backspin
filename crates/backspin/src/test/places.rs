@@ -8,24 +8,45 @@ use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::message::{ToAddon, ViewId};
 use backspin_contract::op::Query;
-use backspin_contract::place::{Card, Content, Group, Mark};
+use backspin_contract::place::{Card, Content, Contribution, Group, Mark};
 use backspin_contract::view::Node;
 
-use super::{Op, Place, Shown, Subject, TestApp};
+use super::{Around, Op, Place, Shown, Subject, TestApp};
 use crate::Addon;
+use crate::run::is_about_the_same;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the app's part for its places")]
 impl<T: Addon> TestApp<T> {
     pub(super) fn show(&mut self, place: &Place, title: Option<&str>, subject: Subject) -> ViewId {
+        let contribution = self.name_of(place, title);
+        self.open_view(contribution, subject)
+    }
+
+    /// The name of what `setup` adds to a place, by its title or its id where there are several.
+    fn name_of(&self, place: &Place, title: Option<&str>) -> String {
         let own = self.setup.contributions.iter().find(|own| {
             own.place == *place && title.is_none_or(|title| own.title == title || own.id == title)
         });
         let own = own.unwrap_or_else(|| panic!("`setup` adds nothing to {place:?} {title:?}"));
-        let contribution = own.id.clone();
-        self.open_view(contribution, subject)
+        own.id.clone()
     }
 
+    /// The view of a contribution about something. What is open already is that one, as in the app;
+    /// only a clip's menu asks once more each time it opens.
     pub(super) fn open_view(&mut self, contribution: String, subject: Subject) -> ViewId {
+        let is_it = |(_, (name, about)): &(&ViewId, &(String, Subject))| {
+            *name == contribution && is_about_the_same(about, &subject)
+        };
+        let open = self.subjects.iter().find(is_it).map(|(view, _)| *view);
+        let Some(view) = open else { return self.new_view(contribution, subject) };
+        let is_menu = |own: &Contribution| own.id == contribution && own.place == Place::ClipMenu;
+        if self.setup.contributions.iter().any(is_menu) {
+            self.tell(ToAddon::Show { view, contribution, subject });
+        }
+        view
+    }
+
+    fn new_view(&mut self, contribution: String, subject: Subject) -> ViewId {
         self.views += 1;
         let view = ViewId(self.views);
         self.subjects.insert(view, (contribution.clone(), subject.clone()));
@@ -39,7 +60,7 @@ impl<T: Addon> TestApp<T> {
     }
 
     fn look_at(&mut self, place: &Place, title: Option<&str>, subject: Subject) -> Content {
-        let view = self.show(place, title, subject);
+        let view = self.new_view(self.name_of(place, title), subject);
         let content = self.shown.remove(&view).map(|(_, content)| content);
         self.subjects.remove(&view);
         self.tell(ToAddon::Hide(view));
@@ -75,13 +96,13 @@ impl<T: Addon> TestApp<T> {
     /// Opens a page by its id or its title.
     pub fn page(&mut self, id: &str) -> Shown<'_, T> {
         let view = self.show(&Place::Page, Some(id), Subject::None);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// Opens a page of the settings the add-on draws itself, by its title.
     pub fn settings_page(&mut self, title: &str) -> Shown<'_, T> {
         let view = self.show(&Place::Settings, Some(title), Subject::None);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// Opens a clip in the player and looks at the panel beside it.
@@ -132,7 +153,7 @@ impl<T: Addon> TestApp<T> {
     /// `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
         let view = self.show(place, None, subject);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// What this add-on puts into the places that `view` of another one opens; `None` where it
@@ -151,7 +172,7 @@ impl<T: Addon> TestApp<T> {
         let (place, about) = (Place::Region(name.to_owned()), Subject::Own(about.clone()));
         let view = self.show(&place, None, about);
         let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
-        draws.then_some(Shown { app: self, view })
+        draws.then_some(Shown { app: Around::Test(self), view })
     }
 
     /// The sheet that is open.
@@ -165,7 +186,7 @@ impl<T: Addon> TestApp<T> {
         });
         let contribution = open.unwrap_or_else(|| panic!("no sheet is open"));
         let view = self.open_view(contribution, Subject::None);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// The user closes the sheet.

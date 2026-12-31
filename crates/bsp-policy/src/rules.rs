@@ -14,11 +14,6 @@ use bsp_model::event::Event;
 use bsp_model::settings::{RuleTable, Streak, Target};
 use bsp_model::time::{TimeSpan, Timestamp};
 
-/// Whether `event` ends a run and makes a clip of its own (`super`, A run is its own clip).
-pub(super) fn is_run(event: &Event) -> bool {
-    event.lead > TimeSpan::ZERO
-}
-
 /// The moment targets `event` satisfies in `table`: its own kind's, then those of the kinds it
 /// counts as, the nearest first. None for an event of a streak's kind and for a kind the table
 /// does not hold (module doc).

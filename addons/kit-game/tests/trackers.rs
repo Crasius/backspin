@@ -17,6 +17,7 @@ use bsp_integration::{
     RoundError, Said,
 };
 use bsp_model::clip::FacetKind;
+use bsp_model::detect::{Count, Counts};
 use bsp_model::game::GameSource;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 
@@ -168,8 +169,33 @@ fn counter_strike_2_reads_its_posts_the_same() {
         "gameover_ct_win.json",
     ];
     posts(&mut both, "game-cs2", &names);
-    both.saw(&["kill", "death"]);
+    // A clutch needs the numbers the picture shows, a question of their own.
+    both.memory = Memory::default();
+    for (name, second) in [("live_freezetime.json", 100), ("live_kill.json", 110)] {
+        post(&mut both, fixture("game-cs2", name), second);
+    }
+    let count = |value, second| Count { value, since: at(second), before: Some(at(second)) };
+    let counts = Counts { left: count(1, 112), right: count(2, 105) };
+    let memory = both.memory.clone();
+    both.ask(GameAsk::Seen { counts, memory });
+    post(&mut both, fixture("game-cs2", "gameover_ct_win.json"), 120);
+    both.saw(&["kill", "death", "clutch"]);
     both.is_on_the_page();
+}
+
+/// The add-on updates by itself, so a later recorder may ask what its code does not know: that
+/// question is refused, and the next post says what happened as if nobody had asked it.
+#[test]
+fn a_question_of_a_later_recorder_is_refused_and_the_next_one_answered() {
+    let mut both = Both::<cs2::Cs2>::new(&game_cs2::GAME);
+    post(&mut both, fixture("game-cs2", "live_weapons_ready.json"), 1);
+    let later = serde_json::json!({ "Tomorrow": { "numbers": [1, 2], "memory": "" } });
+    let asked =
+        backspin::interface::call::<_, GameAnswer>(kit_game::NAME, kit_game::METHOD, 0, later);
+    let refused = both.addon.other(asked).expect_err("it knows no such question");
+    assert_eq!(refused.to_string(), "the question did not read");
+    post(&mut both, fixture("game-cs2", "live_kill.json"), 2);
+    both.saw(&["kill"]);
 }
 
 #[test]

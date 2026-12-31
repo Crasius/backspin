@@ -40,6 +40,11 @@
     "name": "Name",
     "name_hint": "Name"
   },
+  "sheet": {
+    "close": "Close",
+    "close_key": "Close (Esc)",
+    "others": "Previous and next"
+  },
   "split": {
     "name": "Width of the left part"
   },

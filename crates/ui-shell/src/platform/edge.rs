@@ -32,7 +32,8 @@
 //!
 //! # A window that lies under others
 //! The desktop takes its frames when it likes, up to half a second after they are due \[measured\], and
-//! Windows has no message for it. [`is_covered`] asks who has the points of the window.
+//! Windows has no message for it. [`is_covered`] asks who has the points of the window. A point beyond
+//! every display has a window too, for Windows, and counts for nothing.
 #![expect(unsafe_code, reason = "a window procedure of our own and the calls it makes")]
 
 use std::cell::Cell;
@@ -43,7 +44,9 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow};
+use windows::Win32::Graphics::Gdi::{
+    MONITOR_DEFAULTTONULL, MonitorFromPoint, RDW_INTERNALPAINT, RedrawWindow,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, GetClientRect, GetWindowRect, IsIconic, KillTimer, NCCALCSIZE_PARAMS,
@@ -141,10 +144,12 @@ pub(crate) fn is_covered(window: HWND) -> bool {
     }
     !points(area).any(|at| {
         // SAFETY: a plain question about a point, wherever it lies.
+        let display = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONULL) };
+        // SAFETY: a plain question about a point, wherever it lies.
         let there = unsafe { WindowFromPoint(at) };
         // SAFETY: a plain question about the window there, or about none.
         let whole = unsafe { GetAncestor(there, GA_ROOT) };
-        whole == window
+        !display.is_invalid() && whole == window
     })
 }
 

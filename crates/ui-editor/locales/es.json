@@ -142,6 +142,7 @@
     "no_encoder": "El encoder de NVIDIA no está disponible. Puede que otro programa lo esté usando o que el driver de la gráfica sea muy viejo.",
     "disk_full": "La unidad está llena. Libera espacio e inténtalo de nuevo.",
     "source": "No se pudo leer el clip. Puede estar dañado o ya no estar en su carpeta.",
+    "film": "La imagen “{title}” sobre el clip ya no está o no se puede leer. Quítala del clip o vuelve a agregarla.",
     "renamed": "Otro clip recibió el nombre de este clip durante la exportación. Inténtalo de nuevo.",
     "no_worker": "Backspin Recorder.exe hace la exportación y no se inició. Debe estar junto a Backspin.exe.",
     "no_name": "Todos los nombres para el clip nuevo están ocupados en su carpeta. Cambia el nombre de algunos clips o muévelos e inténtalo de nuevo.",
@@ -163,7 +164,7 @@
   },
   "remove_input": {
     "title": "¿Quitar los datos de inputs de “{title}”?",
-    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip, y con ellos su overlay. El video se queda. Esto no se puede deshacer.",
+    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip. El video se queda. Esto no se puede deshacer.",
     "yes": "Quitar datos"
   },
   "copy": {
@@ -234,6 +235,8 @@
     "trimmed": "{open, select, true {Se recortó “{title}”.} other {Se recortó el clip.}}",
     "input_removed": "{open, select, true {Se quitaron los datos de inputs de “{title}”.} other {Se quitaron los datos de inputs del clip.}}",
     "deleted": "{open, select, true {Se eliminó “{title}” de forma permanente.} other {Se eliminó el clip de forma permanente.}}",
+    "stayed": "{open, select, true {«{title}» cambió después de que decidieras eliminarlo, así que su archivo se queda.} other {El clip cambió después de que decidieras eliminarlo, así que su archivo se queda.}}",
+    "away": "{open, select, true {Ahora no se puede acceder a la carpeta de «{title}», así que no se eliminó nada.} other {Ahora no se puede acceder a la carpeta del clip, así que no se eliminó nada.}}",
     "kept": "{open, select, true {Windows conservó “{title}”. Puede que otro programa tenga abiertos sus archivos.} other {Windows conservó el clip. Puede que otro programa tenga abiertos sus archivos.}}"
   },
   "not_changed": {
@@ -297,7 +300,15 @@
     "switch_key": "Overlay de inputs (T)",
     "picture": "Imagen del clip con el overlay",
     "name": "Overlay",
-    "show": "Mostrar el overlay de inputs en este clip"
+    "stays": "Las subidas aún no incluyen imágenes.",
+    "use_for": "Usar para…",
+    "used_for": "Usado para {name}",
+    "undo": "Deshacer",
+    "undo_tip": "Recuperar los estilos de antes",
+    "not_used_for": "No se pudo usar este estilo en otros clips. {reason}",
+    "settings": "Ajustes",
+    "settings_for": "Ajustes de {name}",
+    "settings_of_all": "Ajustes de Todos los juegos"
   },
   "menu": {
     "rename": "Cambiar nombre",

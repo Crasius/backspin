@@ -4,7 +4,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, GOLD, MatchDay, page};
+use crate::{BLUE, GOLD, page};
 
 pub const MAP_SIZE: [f32; 2] = [540.0, 300.0];
 
@@ -106,9 +106,15 @@ impl Camera {
     }
 }
 
-impl MatchDay {
-    pub fn heat(&self) -> View {
-        let camera = self.heat_camera.get();
+/// The arena with the hits of a match. The user can zoom in and move it.
+#[component]
+pub struct HeatMap {
+    camera: State<Camera>,
+}
+
+impl Component for HeatMap {
+    fn view(&self) -> View {
+        let camera = self.camera.get();
         let mut map = drawing(camera.arena());
         for (column, letter) in (0..18).zip('A'..) {
             for row in 0..10 {
@@ -138,10 +144,12 @@ impl MatchDay {
         let content = (map, legend(camera.zoom));
         page("Heat map", "Harbour   ·   Scroll to zoom, drag to pan", content)
     }
+}
 
+impl HeatMap {
     fn zoom_map(&self, hand: HandAt) {
         let [_, notches_down] = hand.by;
-        self.heat_camera.update(|camera| {
+        self.camera.update(|camera| {
             let old_zoom = camera.zoom;
             camera.zoom = (old_zoom - notches_down * 0.25).clamp(1.0, 3.0);
             // What is under the pointer stays there.
@@ -153,7 +161,7 @@ impl MatchDay {
     }
 
     fn drag_map(&self, hand: HandAt) {
-        self.heat_camera.update(|camera| {
+        self.camera.update(|camera| {
             for (offset, dragged) in camera.offset.iter_mut().zip(hand.by) {
                 *offset += dragged;
             }

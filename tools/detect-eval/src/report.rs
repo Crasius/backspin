@@ -8,6 +8,7 @@ use bsp_detect::profile::format::KindScore;
 use serde::Serialize;
 
 use crate::labels::{Detection, Label, Matching};
+use crate::numbers::Tally;
 
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -19,6 +20,9 @@ pub struct Report {
     pub tolerance_s: f64,
     pub frames: u64,
     pub totals: Vec<Total>,
+    /// How the numbers were read over all clips, for a profile that reads some.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<Tally>,
     pub clips: Vec<ClipReport>,
     pub sheets: Vec<Sheet>,
 }
@@ -66,6 +70,9 @@ pub struct ClipReport {
     pub leaked: Vec<Detection>,
     /// Events the dead-state rule dropped.
     pub suppressed: Vec<Detection>,
+    /// How its numbers were read, for a profile that reads some.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<Tally>,
     #[serde(skip)]
     pub matching: Matching,
     /// The dropped events matched to the labels.

@@ -12,7 +12,7 @@ use backspin_contract::view::Guest;
 use backspin_contract::{Blob, answer, decode, encode};
 use serde::Serialize;
 
-use super::{Op, Place, Shown, Subject, TestApp};
+use super::{Around, Op, Place, Shown, Subject, TestApp};
 use crate::area::{AnyArea, AreaName};
 use crate::setup::OnWall;
 use crate::{Addon, point};
@@ -259,7 +259,7 @@ impl<T: Addon> TestApp<T> {
             panic!("`setup` says no `app.{call}(..)` about `{area}`")
         });
         let view = self.open_view(own, about);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 }
 

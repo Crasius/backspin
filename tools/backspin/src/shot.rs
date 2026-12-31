@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use backspin::test::{InHand, OnIt, Shot, carries, is_called, takes_there};
+use backspin_contract::op::SheetKind;
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Button, Gesture, Kind, LiveValue, Node, Spot, State};
 use backspin_contract::{area, decode};
@@ -191,10 +192,11 @@ fn pictures(
     }
     let light = if wanted.is_light { LIGHT } else { "" };
     let given = pose.size.map(|size| size + around(&own.place) + PANEL);
-    let usual = given.unwrap_or_else(|| usual(&own.place));
+    let usual = given.unwrap_or_else(|| usual(&own.place, pose.sheet));
     let stand = |node: &Node, forced| {
         let mut stand = Stand::new(author, (own, node), forced);
         stand.stands_with(guests);
+        stand.stands_over(pose.sheet);
         stand
     };
     if let Some(ms) = pose.film {
@@ -229,11 +231,13 @@ fn nameless(node: &Node) -> Option<&Node> {
     if is_it { Some(node) } else { node.children.iter().find_map(nameless) }
 }
 
-/// The room a view has in a window of common size: all of it for a page, and for an area of the app
-/// that others lie in, as they do in the player.
-fn usual(place: &Place) -> Vec2 {
+/// The room a view has in a window of common size: all of it for a page, for a dialog and a stage with
+/// what the app draws around them, and for an area of the app that others lie in, as they do in the
+/// player.
+fn usual(place: &Place, sheet: Option<SheetKind>) -> Vec2 {
     let is_whole = match place {
         Place::Page => true,
+        Place::Sheet => sheet != Some(SheetKind::Popup),
         Place::Region(name) => area::named(name).is_some_and(|own| own.inside().next().is_some()),
         _ => false,
     };
@@ -285,6 +289,8 @@ pub(crate) fn guests<'v>(all: impl Iterator<Item = (&'v Author, &'v [View])>) ->
 /// What a test did to a view, beside what the add-on made of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Pose {
+    /// How the view stands over the app, when it is a sheet.
+    pub sheet: Option<SheetKind>,
     /// The room it gave the view itself.
     pub size: Option<Vec2>,
     pub hovered: Option<OnIt>,
@@ -331,9 +337,9 @@ pub(crate) fn handed_over(folder: &Path) -> Result<Vec<View>> {
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         let bytes = fs::read(&file).map_err(|error| wrong(&error))?;
         let shot = decode::<Shot>(&bytes).map_err(|error| wrong(&error))?;
-        let Shot { own, content, size, hovered, focused, held, hand, film, is_still } = shot;
+        let Shot { own, sheet, content, size, hovered, focused, held, hand, film, is_still } = shot;
         let size = size.map(Vec2::from);
-        let pose = Pose { size, hovered, focused, held, hand, film, is_still };
+        let pose = Pose { sheet, size, hovered, focused, held, hand, film, is_still };
         let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         // An empty place is a view without anything in it.
         let node = if let Content::View(node) = content { node } else { Node::default() };

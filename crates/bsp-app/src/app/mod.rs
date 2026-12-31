@@ -44,7 +44,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::view::storage_by_game;
 use egui::{Ui, ViewportBuilder};
 use ui_base::frame_stats::FrameStats;
-use ui_base::platform::{self, title_bar};
+use ui_base::platform::{self, PickPackage, title_bar};
 use ui_base::runtime::Background;
 use ui_library::{Library, Sources};
 use ui_settings::{LibraryClip, SettingsPage};
@@ -96,6 +96,8 @@ pub struct App {
     /// The data folders without the settings' clips folder.
     paths: AppPaths,
     settings: SettingsPage,
+    /// Lets the user pick an add-on in a file.
+    pick_package: PickPackage,
     preview: PlayerPreview,
     /// Whether the user brought the pointer to where it stands: only then a rest on a tile loads
     /// its clip (`pointer`).
@@ -107,6 +109,8 @@ pub struct App {
     section: Section,
     /// What the settings sidebar's search holds.
     settings_query: String,
+    /// Where the overlay page's way back leads, once a clip's inspector opened it.
+    visit: Option<actions::Visit>,
     link: Link,
     recorder_exe: PathBuf,
     toasts: Toasts,
@@ -184,13 +188,16 @@ impl App {
     /// Closing the window).
     fn every_pass(&mut self, ctx: &egui::Context) {
         self.take_news(ctx);
-        if ctx.input(|input| input.viewport().minimized == Some(true)) {
+        // A frame that draws the wall says it itself. Behind a game there may be none for hours.
+        if Presence::of(ctx) == Presence::Hidden || retention::game_may_run(&self.link) {
             self.library.out_of_sight(&self.background);
         }
         split::follow(self, ctx);
         recodes::every_pass(self, ctx);
-        // The export question comes first: a close it took back is none for the stage.
-        if !exports::every_pass(self, ctx) {
+        // What would be lost on an add-on's stage comes first, then the exports: a close that one of
+        // them took back is none for the next.
+        let is_held = host::sheets::holds_close(self, ctx);
+        if !exports::every_pass(self, ctx) && !is_held {
             self.stage.hold_exit(ctx, &mut self.toasts);
         }
     }
@@ -270,12 +277,14 @@ impl App {
         // A clip the window's card refuses decodes on the one that records.
         bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
-        self.stage.set_overlay_defaults(&self.settings.settings().overlay);
+        self.stage.set_overlay_defaults(&self.settings);
+        ui_settings::tidy_pictures(&mut self.settings, self.stage.is_open());
         self.stage.set_presets(&self.settings.settings().export.presets);
         self.stage.set_recorded_keys(self.settings.settings());
         let storage = &self.settings.settings().storage;
         let paths = self.paths.clone().with_storage(storage);
         if paths.clips_dir() != self.sources.paths.clips_dir() {
+            self.sources.library.follow(storage);
             self.sources.paths = paths;
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
@@ -291,14 +300,18 @@ impl App {
         if self.library.is_loading() {
             return;
         }
+        for (said, folder) in self.library.take_left_out() {
+            self.settings.log_about(ui_settings::Level::Warning, said, folder);
+        }
         if self.retention.is_pending() {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable();
-            let entries = || self.moves.others(self.library.entries_here());
+            let entries = || self.library.entries_here();
             let storage = (&settings.storage, self.paths.clip_move_file());
-            let (link, background) = (&self.link, &self.background);
-            self.retention.start((entries, &addons), storage, now, link, ctx, background);
+            let library = &self.sources.library;
+            let on = (ctx, &self.background);
+            self.retention.start(library, (entries, &addons), storage, now, &self.link, on);
         }
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {
@@ -364,8 +377,8 @@ impl ui_shell::App for App {
         }
         self.zoom.handle_input(&ctx, &mut self.ui_state.ui_scale);
         zoom::apply(&ctx, self.ui_state.ui_scale, self.text_scale);
-        if self.host.first.is_open() {
-            // The first start has no page behind it.
+        if self.host.first.is_open() || self.host.asks.has_stage() {
+            // The first start has no page behind it, and a stage of an add-on covers the one it has.
         } else if let Some(choice) = nav::read_input(&ctx, self.section) {
             actions::navigate(self, &ctx, choice);
         }

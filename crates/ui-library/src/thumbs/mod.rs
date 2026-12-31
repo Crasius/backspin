@@ -12,6 +12,10 @@
 //! A card that shows nothing yet gets two pictures from one job and one read of the file: the
 //! blurred stand-in at once, the sharp one behind it.
 //!
+//! **A picture that failed** is asked for again after the next news of the library: the drive may be back,
+//! or whoever held the file has let go of it. Its card says why until the new answer is there. A failure
+//! that no card asked about between two news goes, so those kept are of the cards shown since.
+//!
 //! The clips off screen that have no picture get theirs from `fill`.
 
 mod fill;
@@ -32,7 +36,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
-use bsp_store::library::catalogue::Catalogue;
 use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions, Vec2, vec2};
 use ui_base::runtime::{Holder, Spawner, TextureMemory};
 
@@ -67,6 +70,12 @@ struct Shown {
     texture: TextureHandle,
 }
 
+/// Why a picture did not come, and how many news there had been then.
+struct Failure {
+    why: Unplayable,
+    news: u64,
+}
+
 struct Arrival {
     key: ThumbKey,
     picture: Result<TextureHandle, Unplayable>,
@@ -93,7 +102,9 @@ impl Drop for Slot {
 pub struct ThumbStore {
     memory: TextureMemory<ThumbKey>,
     shown: HashMap<ClipId, Shown>,
-    failed: HashMap<ThumbKey, Unplayable>,
+    failed: HashMap<ThumbKey, Failure>,
+    /// How many news of the library there were.
+    news: u64,
     queue: Arc<Mutex<Queue>>,
     jobs: Arc<AtomicUsize>,
     sender: Sender<Arrival>,
@@ -111,11 +122,12 @@ impl ThumbStore {
         let (sender, arrivals) = mpsc::channel();
         let tier = DiskTier::Closed { paths: sources.paths.clone(), clock: sources.clock.clone() };
         let (tier, maker) = (Arc::new(Mutex::new(tier)), Maker::of(sources));
-        let fill = Fill::new(Catalogue::of(&sources.paths), tier.clone(), maker.clone());
+        let fill = Fill::new(sources.library.clone(), tier.clone(), maker.clone());
         Self {
             memory: TextureMemory::new(&THUMBNAILS, MEMORY_BUDGET),
             shown: HashMap::new(),
             failed: HashMap::new(),
+            news: 0,
             queue: Arc::default(),
             jobs: Arc::default(),
             sender,
@@ -146,8 +158,8 @@ impl ThumbStore {
                     self.memory.add(key.clone(), texture.size(), pass, now);
                     self.shown.insert(key.id, Shown { key, texture });
                 }
-                Err(reason) => {
-                    self.failed.insert(arrival.key, reason);
+                Err(why) => {
+                    self.failed.insert(arrival.key, Failure { why, news: self.news });
                 }
             }
         }
@@ -159,6 +171,11 @@ impl ThumbStore {
         for (_, shown) in self.shown.drain() {
             self.memory.remove(&shown.key);
         }
+    }
+
+    /// Whether the picture `key` failed, with no news since.
+    fn has_failed(&self, key: &ThumbKey) -> bool {
+        self.failed.get(key).is_some_and(|own| own.news == self.news)
     }
 
     /// The picture of `entry`, whose video is on this PC when `here` (`Model::is_here`), for a
@@ -174,7 +191,7 @@ impl ThumbStore {
     ) -> Thumb {
         let key = ThumbKey::of(entry, here, pixels_wide);
         let has_key = self.shown.get(&entry.id).is_some_and(|shown| shown.key.covers(&key));
-        if !has_key && !self.failed.contains_key(&key) {
+        if !has_key && !self.has_failed(&key) {
             let wants_stand_in = !self.shown.contains_key(&entry.id);
             self.wanted.push(Request { wants_stand_in, ..Request::of(key.clone(), entry) });
         }
@@ -187,14 +204,14 @@ impl ThumbStore {
                 is_blurred: shown.key.is_tiny(),
             };
         }
-        self.failed.get(&key).map_or(Thumb::Loading, |reason| Thumb::Failed(*reason))
+        self.failed.get(&key).map_or(Thumb::Loading, |own| Thumb::Failed(own.why))
     }
 
     /// Asks for the picture of a card about to scroll in, after every card drawn.
     pub fn prefetch(&mut self, entry: &ClipEntry, here: bool, pixels_wide: f32) {
         let key = ThumbKey::of(entry, here, pixels_wide);
         let has_key = self.shown.get(&entry.id).is_some_and(|shown| shown.key.covers(&key));
-        if !has_key && !self.failed.contains_key(&key) {
+        if !has_key && !self.has_failed(&key) {
             self.wanted.push(Request::of(key, entry));
         }
     }
@@ -259,9 +276,12 @@ impl ThumbStore {
         });
     }
 
-    /// The library changed: clips off screen may have no picture (`fill`).
-    pub fn look_for_missing(&self) {
+    /// The library changed: clips off screen may have no picture (`fill`), and one that failed may come
+    /// now (module doc).
+    pub fn look_for_missing(&mut self) {
         self.fill.look();
+        self.failed.retain(|_, own| own.news == self.news);
+        self.news += 1;
     }
 
     /// Makes the missing pictures of clips off screen while `may_run` and no card waits for its

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use backspin_contract::CONTRACT;
 use backspin_contract::icons;
@@ -11,6 +12,7 @@ use serde_json::Value;
 
 use crate::Result;
 use crate::locales::{self, Home};
+use crate::others::Names;
 #[cfg(windows)]
 use crate::saves::Watched;
 #[cfg(windows)]
@@ -24,6 +26,8 @@ pub(crate) struct Project {
     pub(crate) folder: PathBuf,
     /// Its crate; `None` without code.
     pub(crate) code: Option<Code>,
+    /// The add-ons in reach, itself among them.
+    pub(crate) beside: Arc<Names>,
     /// The languages its workspace asks of it, besides English.
     pub(crate) languages: Vec<String>,
     /// What its author has to put right first. The others in reach are not held up by it.
@@ -141,6 +145,11 @@ pub(crate) fn in_reach(here: &Path) -> Result<Vec<Project>> {
         }
     }
     own.sort_by(|a, b| a.package.id.cmp(&b.package.id));
+    let names = own.iter().map(|own| (own.package.id.clone(), own.package.name.clone()));
+    let names = Arc::new(names.collect::<Names>());
+    for own in &mut own {
+        own.beside = Arc::clone(&names);
+    }
     Ok(own)
 }
 
@@ -205,7 +214,8 @@ fn with_code(package: &Value, about: &Value) -> Option<Project> {
     let target = PathBuf::from(text(about, "target_directory"));
     let homes = homes(&package.id, about);
     let code = Some(Code { manifest, root, target, homes });
-    Some(Project { package, folder, code, languages: languages(about), fault })
+    let (beside, languages) = (Arc::default(), languages(about));
+    Some(Project { package, folder, code, beside, languages, fault })
 }
 
 /// The crate `name` of the workspace and every crate it is built from that brings words.
@@ -271,7 +281,8 @@ fn without_code(folder: &Path, languages: Vec<String>) -> Project {
     };
     let fault = fault.map(|fault| format!("{}: {fault}", file.display()));
     let package = Package { id: name.into(), contract: CONTRACT, has_code: false, ..package };
-    Project { package, folder: folder.to_owned(), code: None, languages, fault }
+    let (folder, beside) = (folder.to_owned(), Arc::default());
+    Project { package, folder, code: None, beside, languages, fault }
 }
 
 fn by_hand(file: &Path) -> Result<Package> {

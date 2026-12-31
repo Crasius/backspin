@@ -75,6 +75,10 @@
     "system": "Andere Apps",
     "microphone": "Mikrofon"
   },
+  "version": {
+    "before": "Alte Fassung von „{title}“",
+    "after": "Neue Fassung von „{title}“"
+  },
   "place": {
     "here": "Auf diesem PC",
     "also": "Auf diesem PC und auf {label}",

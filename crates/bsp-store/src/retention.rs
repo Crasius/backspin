@@ -44,6 +44,7 @@ use bsp_model::settings::StorageSettings;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
+use crate::library::catalogue::Catalogue;
 use crate::library::clip_move::on_the_way;
 use crate::library::{ClipEntry, DeleteOutcome, Removes, Trigger, delete_clips_if};
 
@@ -143,9 +144,9 @@ pub struct Limits {
 
 impl Limits {
     /// Deletes for good what a plan removes of `entries`, the clips it chose (module doc).
-    pub fn enforce(&self, entries: &[ClipEntry]) -> DeleteOutcome {
+    pub fn enforce(&self, library: &Catalogue, entries: &[ClipEntry]) -> DeleteOutcome {
         let trigger = Trigger::Retention { rule: &self.rule };
-        delete_clips_if(entries, trigger, &|seen, now| self.still_takes(seen, now.entry()))
+        delete_clips_if(library, entries, trigger, &|seen, now| self.still_takes(seen, now.entry()))
     }
 
     fn still_takes(&self, seen: &ClipEntry, now: &ClipEntry) -> bool {
@@ -172,6 +173,7 @@ fn is_held(entry: &ClipEntry, usable: &UsableAddons) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::clip_move::order::{self, Goes, Order};
     use crate::library::{KeptReason, scan, update_sidecar};
     use crate::scratch::{Scratch, copy_of, entry, sidecar, write_clip};
 
@@ -319,18 +321,20 @@ mod tests {
             let scratch = Scratch::new("retention-again");
             let paths = scratch.paths();
             write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 0), b"video");
-            let entry = scan(&paths).entries.remove(0);
+            let library = Catalogue::of(&paths);
+            let entry = scan(&library).entries.remove(0);
             let copy = copy_of(&entry, true);
-            let seen = update_sidecar(&entry, |now| now.copies.push(copy)).unwrap();
-            update_sidecar(&seen, change).unwrap();
+            let seen = update_sidecar(&library, &entry, |now| now.copies.push(copy)).unwrap();
+            update_sidecar(&library, &seen, change).unwrap();
             let moving = paths.clip_move_file();
             if is_moving {
-                let text = format!(r#"{{"fetched":["{}"]}}"#, seen.id);
-                crate::atomic::write(&moving, text.as_bytes()).unwrap();
+                let from = bsp_model::addon::AddonId::cloud_s3();
+                let order = Order::new(from, Goes::THIS_PC, true, vec![(seen.id, 5)]);
+                order::save(&moving, Some(&order)).unwrap();
             }
             let usable = UsableAddons::from_ids([bsp_model::addon::CLOUD_S3]);
             let limits = Limits { usable, moving, rule: String::new() };
-            let done = limits.enforce(std::slice::from_ref(&seen));
+            let done = limits.enforce(&library, std::slice::from_ref(&seen));
             assert_eq!(seen.video_path.exists(), stays, "{name}");
             let why = stays.then_some(&KeptReason::Changed);
             assert_eq!(done.kept_reason(seen.id), why, "{name}");

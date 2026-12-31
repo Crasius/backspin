@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::layer::{Drawn, Layer, Placed};
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, Cause, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
@@ -34,6 +34,7 @@ use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode};
 use bsp_cloud::target::{Recorded, RemoteStat};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
+use bsp_host::RESTS_AFTER;
 use bsp_ipc::storage::message::action::UPLOAD_NOW;
 use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_ipc::{StorageClient, StorageEvent, host_pipe_name, storage_pipe_name};
@@ -41,6 +42,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{COMPILED_FILE, Choice, Choices, SHIPPED_FOLDER, name_in_sidecars};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::Engine;
@@ -211,6 +213,11 @@ fn start_and_memory() {
         println!("{count} copies of a small add-on awake: pipe after {pipe:.1?}");
         say("shown", &heard);
         println!("  {}", running.memory());
+        for view in (1..).take(views.len()) {
+            app.send(ToHost::Hide(ViewId(view)));
+        }
+        std::thread::sleep(RESTS_AFTER + Duration::from_secs(2));
+        println!("  asleep again: {}", running.memory());
     }
     let (running, all) = Running::shipped();
     let app = app();
@@ -243,7 +250,7 @@ fn round_trips(app: &App, name: &str) {
             revision,
             action: 0,
             value: Value::None,
-            by_itself: false,
+            cause: Cause::User,
         });
         revision = app.shown(1).0;
         took.push(began.elapsed());
@@ -321,7 +328,8 @@ fn a_clip_changes_in_a_large_library() {
     println!("  the first of the wall {:.1?} after the start", began.elapsed());
     listen(&app, began);
 
-    let entry = library::scan(&paths()).entries.into_iter();
+    let library = Catalogue::of(&paths());
+    let entry = library::scan(&library).entries.into_iter();
     let mut entry = entry.max_by_key(|own| (own.sidecar.game.as_str() == game, own.id)).unwrap();
     // What each add-on worked since its start, in milliseconds.
     let worked = || -> BTreeMap<String, u64> {
@@ -336,7 +344,8 @@ fn a_clip_changes_in_a_large_library() {
     let mut change = |what: &str| {
         let before = worked();
         for _ in 0..5 {
-            entry = library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
+            entry = library::update_sidecar(&library, &entry, |own| own.favourite = !own.favourite)
+                .unwrap();
             let began = Instant::now();
             let clip = backspin_contract::clip::ClipId(entry.id.as_u128());
             app.send(ToHost::ClipsChanged(vec![clip]));
@@ -482,6 +491,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
     let folder = paths.clips_dir().join("counter-strike-2");
     std::fs::create_dir_all(&folder).unwrap();
     let written: Sidecar = serde_json::from_str(include_str!("clip.json")).unwrap();
+    let library = Catalogue::of(paths);
     for id in 1..=count {
         let name = format!("Counter-Strike 2 2026-11-06 21-30-{id:05} Ace");
         let video = folder.join(format!("{name}.mp4"));
@@ -516,7 +526,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
                 target: TargetId::new("share").unwrap(),
                 beside: BTreeMap::new(),
                 sent: ["jpg", "json", "bspinput"].map(|ends| (ends.to_owned(), 7)).into(),
-                objects: Objects { version: None, beside: beside.into() },
+                objects: Objects { beside: beside.into(), ..Objects::default() },
                 object: object("mp4"),
                 size: ByteSize::from_bytes(5),
                 file_modified: modified,
@@ -529,7 +539,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
             let addon = AddonId::new(name_in_sidecars(addon)).unwrap();
             own.copies.push(copy.into_copy_of(addon, "NAS"));
         }
-        library::write_new(&own, &video).unwrap();
+        library::write_new(&library, &own, &video).unwrap();
     }
 }
 

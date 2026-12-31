@@ -22,12 +22,11 @@ type Steps = Vec<Step<Key>>;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for points")]
 impl Core {
-    /// Those that are on and `fits`, in the user's language and order, without what the user hid.
+    /// Those that work and `fits`, in the user's language and order, without what the user hid.
     pub(super) fn packages_on(&self, fits: impl Fn(&Own) -> bool) -> Vec<Package> {
         let shared = &self.parts.shared;
         let language = shared.language.read().unwrap_or_else(PoisonError::into_inner).clone();
-        let is_there = |own: &&Own| own.choice.is_on(&own.found) && own.found.problem.is_none();
-        let on = self.addons.values().filter(is_there).filter(|own| fits(own));
+        let on = self.addons.values().filter(|own| own.works()).filter(|own| fits(own));
         let mut on: Vec<Package> = on
             .map(|own| {
                 let mut package = own.package.in_language(&language);

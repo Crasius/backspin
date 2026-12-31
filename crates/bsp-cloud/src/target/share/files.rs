@@ -6,7 +6,9 @@ use std::io::{self, Read};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
-use bsp_store::library::{FileIdentity, HeldFile};
+use bsp_model::ids::ClipId;
+use bsp_store::library::{FileIdentity, HeldFile, wall_time};
+use serde::Deserialize;
 
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAG_WRITE_THROUGH,
@@ -16,6 +18,7 @@ use super::unfinished;
 use crate::limit::Limit;
 use crate::pages::{PAGE, Pages};
 use crate::target::Recorded;
+use crate::target::word::Word;
 use crate::verify::{Crc64Nvme, Md5, PartHasher};
 
 /// Bytes moved per call (our own): small enough that a hang-up ends a call within one such
@@ -24,11 +27,18 @@ pub(super) const STEP: usize = 1 << 20;
 /// The same when a file is read back (our own): Windows asks a share for the pieces of it side by
 /// side, so the round trip of a step counts for little.
 const FAR_STEP: usize = 4 << 20;
+
+/// Whose clip a sidecar is.
+#[derive(Deserialize)]
+pub(super) struct Named {
+    pub(super) id: ClipId,
+}
+
 /// How the bytes of a call go: in steps, each paid for (`crate::limit`), what
 /// is written before and what is read after it, until the target hangs up.
-pub(super) struct Going<'a> {
-    pub(super) limit: &'a Limit,
-    pub(super) is_hung_up: &'a dyn Fn() -> bool,
+pub(crate) struct Going<'a> {
+    pub(crate) limit: &'a Limit,
+    pub(crate) is_hung_up: &'a dyn Fn() -> bool,
 }
 
 impl Going<'_> {
@@ -75,6 +85,22 @@ pub(super) fn names_in(folder: &Path) -> io::Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+/// The files right in `folder` whose names begin with `start`, each with when it was written by the clock
+/// of the computer it lies on.
+pub(super) fn words_in(folder: &Path, start: &str) -> io::Result<Vec<Word>> {
+    let mut words = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(start) && unfinished::of(&name).is_none() {
+            // The folder's own list may be behind for a file that was just written.
+            let written = wall_time(std::fs::metadata(entry.path())?.modified()?);
+            words.push(Word { object: name.clone(), name, written });
+        }
+    }
+    Ok(words)
 }
 
 /// Opens a temp file for a piece's write: past this PC's cache when it `is_direct`, else written
@@ -141,16 +167,16 @@ pub(super) fn finish(path: &Path, len: u64) -> io::Result<Result<HeldFile, u64>>
 }
 
 /// What a file holds, read back.
-pub(super) struct ReadBack {
-    pub(super) size: u64,
+pub(crate) struct ReadBack {
+    pub(crate) size: u64,
     /// The MD5 of each part of the cut, in order, when they were asked for.
-    pub(super) parts: Vec<Md5>,
-    pub(super) crc64nvme: u64,
+    pub(crate) parts: Vec<Md5>,
+    pub(crate) crc64nvme: u64,
 }
 
 /// Reads `path` back from its disk, past Windows' cache (`FILE_FLAG_NO_BUFFERING`), and sums it up
 /// whole, and with a `cut` in parts of that length (the last one shorter).
-pub(super) fn read_back(path: &Path, cut: Option<u64>, going: &Going<'_>) -> io::Result<ReadBack> {
+pub(crate) fn read_back(path: &Path, cut: Option<u64>, going: &Going<'_>) -> io::Result<ReadBack> {
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_NO_BUFFERING.0 | FILE_FLAG_SEQUENTIAL_SCAN.0)

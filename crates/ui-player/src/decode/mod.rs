@@ -36,6 +36,7 @@
 
 mod clip;
 pub use clip::{ClipSource, FileBytes};
+pub(crate) mod reel;
 mod sound;
 mod track;
 mod video;

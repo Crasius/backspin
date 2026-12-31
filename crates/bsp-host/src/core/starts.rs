@@ -4,6 +4,10 @@
 //!   when nothing of it is left to look at or to wait for ([`Core::may_rest`]), and nothing came
 //!   for a while after that ([`Core::rest_later`]): who opens a menu and then the next, or goes
 //!   from clip to clip, starts it once.
+//! - **What the user did in it keeps it** while a window is open ([`Core::runs_on`]): half typed
+//!   words are in its `State`, which goes with it, and the user comes back an hour later. Only what
+//!   they did counts. What the add-on changed by itself does not, or a clock on a page would keep it
+//!   all day, and neither does coming to a page, or whoever loads a list then would never rest.
 //! - **It ends as a whole**: its open operations are cancelled, its jobs leave the list, its
 //!   questions to the user close. When a view of it is open it starts again at once, since the
 //!   view is a need; three ends by itself within [`FAULTS_IN`] pause it until the user switches it
@@ -19,7 +23,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use backspin_contract::link::{Condition, FromHost};
-use backspin_contract::message::GameRun;
 use backspin_contract::op::FaultKind;
 use bsp_model::time::TimeSpan;
 
@@ -42,7 +45,7 @@ const FAULTS_IN: TimeSpan = TimeSpan::from_secs(600);
 impl Core {
     pub(super) fn start_background(&mut self) {
         let works = |own: &Own| own.package.setup.works_in_background;
-        let all = self.addons.iter().filter(|(id, own)| works(own) && self.is_on(id));
+        let all = self.addons.iter().filter(|(id, own)| works(own) && self.works(id));
         let ids: Vec<String> = all.map(|(id, _)| id.clone()).collect();
         for id in ids {
             self.start(&id);
@@ -61,14 +64,14 @@ impl Core {
         }
     }
 
-    /// Its mail, once it runs; `None` for one that is off, paused, or has no code.
+    /// Its mail, once it runs; `None` for one that is off, paused, lacks something, or has no code.
     pub(super) fn start(&mut self, id: &str) -> Option<Arc<Mail>> {
-        let is_on = self.is_on(id);
+        let works = self.works(id);
         let own = self.addons.get(id)?;
         if let Some(up) = &own.up {
             return Some(Arc::clone(&up.mail));
         }
-        if !is_on || !own.package.has_code || matches!(own.condition, Condition::Paused(_)) {
+        if !works || !own.package.has_code || matches!(own.condition, Condition::Paused(_)) {
             return None;
         }
         // Before it runs: what it shows goes straight to the window, and once it is up nobody hears
@@ -76,15 +79,15 @@ impl Core {
         self.tell();
         self.number += 1;
         let run = self.number;
-        let own = self.addons.get_mut(id)?;
         let mail = Arc::new(Mail::default());
-        mail.stay(stays(own, self.games.iter().chain(&self.ending)));
+        mail.stay(self.runs_on(self.addons.get(id)?));
+        let own = self.addons.get_mut(id)?;
         let (life, has_clips) = (Arc::<Life>::default(), Arc::<AtomicBool>::default());
         let storage = Arc::clone(&own.package);
         let start = Run {
             package: Arc::clone(&own.package),
             folder: own.found.folder.clone(),
-            is_ours: own.found.is_ours,
+            is_shipped: own.found.is_shipped,
             code: Arc::clone(&own.code),
             keep: Arc::clone(&own.keep),
             refused: Arc::clone(&own.refused),
@@ -103,23 +106,40 @@ impl Core {
             tracing::error!("{id} did not start: {error}");
             return None;
         }
-        let openings = VecDeque::new();
-        own.up = Some(Up { run, mail: Arc::clone(&mail), life, has_clips, openings, rests: None });
+        own.up = Some(Up {
+            run,
+            mail: Arc::clone(&mail),
+            life,
+            has_clips,
+            openings: VecDeque::new(),
+            is_used: false,
+            rests: None,
+        });
         if let Some(letter) = self.storage_letter(&storage) {
             mail.send(letter);
         }
         Some(mail)
     }
 
-    /// Whether an add-on that is done with everything up to `until` may rest: no view of it is open
-    /// and no operation, nobody waits for its answer, no game it brings runs, and it does not work
-    /// in the background. Its `State` goes with it, what it saved stays.
+    /// Whether an add-on runs on whatever its mail says: it works in the background, a game it
+    /// brings runs, or the user did something in it and a window is still open.
+    fn runs_on(&self, own: &Own) -> bool {
+        let is_used = own.up.as_ref().is_some_and(|up| up.is_used);
+        let mut games = self.games.iter().chain(&self.ending);
+        own.package.setup.works_in_background
+            || games.any(|run| own.games.contains(&run.game))
+            || is_used && self.clients.values().any(|own| own.is_window())
+    }
+
+    /// Whether an add-on that is done with everything up to `until` may rest: nothing keeps it
+    /// ([`Self::runs_on`]), no view of it is open and no operation, and nobody waits for its answer.
+    /// Its `State` goes with it, what it saved stays.
     pub(super) fn may_rest(&self, id: &str, run: u64, until: u64) -> bool {
         let Some(own) = self.addons.get(id) else { return false };
         let is_done =
             own.up.as_ref().is_some_and(|up| up.run == run && up.mail.is_quiet_since(until));
         is_done
-            && !stays(own, self.games.iter().chain(&self.ending))
+            && !self.runs_on(own)
             && !self.views.values().any(|open| open.addon == id)
             && !self.open.keys().any(|key| key.addon == id)
             && !self.calls.values().any(|call| call.provider == id)
@@ -152,11 +172,12 @@ impl Core {
         }
     }
 
-    /// The games that run are others: those that ran on only for one hear that they may rest.
-    pub(super) fn games_let_rest(&self) {
+    /// Other games run, or a window came or went: those that ran on only for one that is gone hear
+    /// that they may rest.
+    pub(super) fn let_rest(&self) {
         for own in self.addons.values() {
             if let Some(up) = &own.up {
-                up.mail.stay(stays(own, self.games.iter().chain(&self.ending)));
+                up.mail.stay(self.runs_on(own));
             }
         }
     }
@@ -189,9 +210,8 @@ impl Core {
     /// all the same has it read again.
     fn needs_clips(&self) -> bool {
         let is_shown = |id: &String| self.views.values().any(|open| open.addon == *id);
-        let runs = || self.games.iter().chain(&self.ending);
         let mut awake = self.addons.iter().filter(|(_, own)| own.up.is_some());
-        !self.leaving.is_empty() || awake.any(|(id, own)| !stays(own, runs()) || is_shown(id))
+        !self.leaving.is_empty() || awake.any(|(id, own)| !self.runs_on(own) || is_shown(id))
     }
 
     /// Lets go of the list of all clips unless somebody needs it.
@@ -282,12 +302,6 @@ impl Core {
             self.wake(id, letter);
         }
     }
-}
-
-/// Whether an add-on runs on whatever its mail says: it works in the background, or one of `runs`
-/// is a game it brings.
-fn stays<'a>(own: &Own, mut runs: impl Iterator<Item = &'a GameRun>) -> bool {
-    own.package.setup.works_in_background || runs.any(|run| own.games.contains(&run.game))
 }
 
 #[cfg(test)]

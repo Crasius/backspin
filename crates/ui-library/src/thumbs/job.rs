@@ -185,7 +185,7 @@ fn make(
     picture::log_made(key.id, &request.video, key.stamp(), by, took);
     let jpeg = picture::encode(image.width, image.height, &image.pixels, request.key.stamp())
         .map_err(|_| Unplayable::Damaged)?;
-    let is_beside = maker.writes.write_picture(&request.video, &jpeg).is_ok();
+    let is_beside = maker.writes.write_picture(key.id, &request.video, &jpeg).is_ok();
     if !is_beside && let Some(cache) = lock(tier).cache() {
         // Not kept: the next start decodes it again.
         let _not_cached = cache.put(&request.key.cache_name(), &jpeg);

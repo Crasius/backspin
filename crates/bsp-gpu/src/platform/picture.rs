@@ -16,6 +16,8 @@
 //!   filter while another gets the exact code back by rounding.
 #![expect(unsafe_code, reason = "D3D11 texture and view creation and the copy between them")]
 
+pub(crate) mod sheet;
+
 use std::sync::{Arc, OnceLock};
 
 use bsp_model::units::FrameSize;

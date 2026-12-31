@@ -132,11 +132,21 @@
     "bad_title": "Der Titel enthält kein Zeichen, das in einem Dateinamen erlaubt ist.",
     "no_copy": "Vom Video gibt es keine Kopie, deshalb bleibt es hier.",
     "kept": "Windows hat die Dateien behalten; vielleicht hat ein anderes Programm sie geöffnet.",
+    "changed": "Das Video hat sich geändert, nachdem du es löschen wolltest, deshalb bleibt die Datei.",
+    "away": "Der Ordner ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.",
     "lost": "Das Speichern ist unerwartet abgebrochen.",
     "other": "Windows meldet: {detail}."
   },
   "scan": {
     "lost": "Der Clip-Ordner ließ sich nicht lesen. {why}"
+  },
+  "left_out": {
+    "unreadable": "„{name}“ ließ sich nicht lesen und fehlt deshalb in der Bibliothek.",
+    "damaged": "„{name}“ ist beschädigt oder beschreibt keinen Clip und fehlt deshalb in der Bibliothek.",
+    "no_video": "Das Video zu „{name}“ fehlt, deshalb steht der Clip nicht in der Bibliothek.",
+    "twice": "„{name}“ gehört zu einer zweiten Kopie eines Clips. Die Bibliothek zeigt die erste.",
+    "same_name": "„{name}“ heißt wie eine andere Datei, nur mit anderer Groß- und Kleinschreibung. Die Bibliothek zeigt die andere.",
+    "several": "{count} Dateien in „{folder}“ fehlen in der Bibliothek, die erste ist „{name}“."
   },
   "deleted": {
     "one": "{named, select, true {„{title}“} other {Der Clip}} wurde endgültig gelöscht.",
@@ -174,7 +184,8 @@
     "length": "Länge",
     "size": "Größe",
     "previous": "Voriger Clip",
-    "next": "Nächster Clip"
+    "next": "Nächster Clip",
+    "both_versions": "Backspin wurde beim Ändern des Clips unterbrochen, deshalb gibt es beide Fassungen. Lösche die, die du nicht willst."
   },
   "delete": {
     "one": {

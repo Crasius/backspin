@@ -97,6 +97,7 @@ pub(crate) fn makes_room(node: &Node) -> bool {
         | Kind::Grid { .. }
         | Kind::Table
         | Kind::Scroll
+        | Kind::Surface
         | Kind::Section { .. } => true,
         Kind::Card => !is_settings_card(node),
         _ => false,

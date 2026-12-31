@@ -1,6 +1,7 @@
 //! The actions on a clip's copy in a bucket in memory.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -15,6 +16,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::*;
 use crate::copies::front::Facts;
@@ -124,7 +126,8 @@ fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
     .unwrap();
     // An id of this process: the clip's lock is named by it and shared by the whole session.
     sidecar.id = ClipId::from_u128(u128::from(std::process::id()) << 64);
-    let entry = library::write_new(&sidecar, &video).unwrap();
+    let library = Catalogue::of(&paths);
+    let entry = library::write_new(&library, &sidecar, &video).unwrap();
     let place = Arc::new(Bucket {
         target: Arc::new(FakeTarget::new()),
         words: Words::new(Kind::Bucket, "Private Cloud"),
@@ -136,15 +139,21 @@ fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
     });
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(1), WALL));
     let own = Arc::clone(&place) as Arc<dyn Place>;
-    let site = Site::new(paths, (clock, Timing::real()), own, Arc::new(Facts::default()));
+    let site =
+        Site::new((paths, library), (clock, Timing::real()), own, Arc::new(Facts::default()));
     (site, place, entry, dir)
 }
 
 /// Records a copy of `entry` on the site's target with `etag`; the clip with it.
-fn with_copy_as(entry: &ClipEntry, (etag, objects): (&str, Objects), verified: bool) -> ClipEntry {
+fn with_copy_as(
+    site: &Site,
+    entry: &ClipEntry,
+    (etag, objects): (&str, Objects),
+    verified: bool,
+) -> ClipEntry {
     let copy = CloudCopy {
-        beside: std::collections::BTreeMap::new(),
-        sent: std::collections::BTreeMap::new(),
+        beside: BTreeMap::new(),
+        sent: BTreeMap::new(),
         objects,
         target: TargetId::new("main").unwrap(),
         object: OBJECT.to_owned(),
@@ -156,7 +165,8 @@ fn with_copy_as(entry: &ClipEntry, (etag, objects): (&str, Objects), verified: b
         verified,
         left: Vec::new(),
     };
-    library::update_sidecar(entry, |s| s.copies.push(copy.into_copy("Backblaze B2"))).unwrap()
+    library::update_sidecar(&site.library, entry, |s| s.copies.push(copy.into_copy("Backblaze B2")))
+        .unwrap()
 }
 
 /// What the menu of `clip` alone offers.
@@ -182,7 +192,7 @@ impl Away {
         });
         let etag = bucket.stat(&RemoteRef::named(OBJECT.to_owned())).unwrap().etag;
         let objects = Objects { beside: beside.into(), ..Objects::default() };
-        let entry = with_copy_as(&entry, (&etag, objects), verified);
+        let entry = with_copy_as(&site, &entry, (&etag, objects), verified);
         std::fs::remove_file(&entry.video_path).unwrap();
         let copy = place.copy_of(&entry).unwrap();
         Self { site, place, entry, copy, dir }
@@ -249,7 +259,7 @@ fn a_check_asks_the_bucket_of_the_settings_now() {
     let away = Away::new("check", true);
     let clip = away.entry.id.to_string();
     let ask = |bucket: &FakeTarget| {
-        check(bucket, &AddonId::cloud_s3(), (&away.entry, &away.copy))
+        check((&away.site.library, bucket), &AddonId::cloud_s3(), (&away.entry, &away.copy))
             .map(|ran| ran.0)
             .map_err(|why| why.source())
     };
@@ -334,6 +344,186 @@ fn a_copy_that_cannot_be_deleted_stays_with_its_entry_and_the_toast_says_why() {
     assert_eq!((unverified.state(), unverified.bucket().deleted()), ((true, 1, 4, true), 0));
 }
 
+/// Regression: a Bring back put the video in its place, and before it marked the clip the limits of this
+/// PC took that video, because the copy in the cloud stood for it. The mark was written all the same,
+/// into the sidecar that was left, and the copy was deleted: nothing of the clip remained. After the
+/// mark the video has to be here, and the one that was fetched.
+#[test]
+fn a_copy_stays_when_the_video_that_came_back_is_gone_again() {
+    let away = Away::new("back-gone", true);
+    let settled = || settle(&away.site, (&away.entry, &away.copy), away.bucket(), true);
+    let said = settled().expect_err("no video is here").source();
+    assert_eq!(said, "The clip was not brought back: its video did not stay on this PC.");
+    assert_eq!((away.state(), away.bucket().deleted()), ((false, 1, 4, false), 0));
+
+    std::fs::write(&away.entry.video_path, b"another video").unwrap();
+    settled().expect_err("another video is here");
+    assert_eq!((away.state(), away.bucket().deleted()), ((true, 1, 4, false), 0));
+}
+
+/// Whether the first copy that the sidecar of `entry` names stands for its video.
+fn stands(entry: &ClipEntry) -> Option<bool> {
+    let read = std::fs::read(&entry.sidecar_path).unwrap();
+    let sidecar: Sidecar = serde_json::from_slice(&read).unwrap();
+    sidecar.copies.first().map(|copy| copy.stands_for_video)
+}
+
+/// Regression: a copy was deleted at the place first and taken out of the sidecar after it. A program
+/// that ended in between left a video whose sidecar named a copy that was gone, and the limits of this
+/// PC took the video on its word. While the video is here the sidecar says first that the copy stands
+/// for nothing, after a Bring back too, and the user can delete it again. It stands again when nothing
+/// was deleted. Without the video here the copy is all there is, and the entry stays as it is until
+/// the copy is gone.
+#[test]
+fn a_copy_stands_for_nothing_before_it_is_deleted() {
+    let stop = StopSignal::new();
+    for (is_here, is_back) in [(true, false), (false, false), (true, true)] {
+        let away = Away::new("stands-first", true);
+        let seen = Arc::new(Mutex::new(None));
+        let (entry, saw) = (away.entry.clone(), Arc::clone(&seen));
+        away.bucket().meanwhile(Call::Delete, move |_| {
+            *saw.lock().unwrap() = Some(stands(&entry));
+        });
+        let clip = away.entry.id.to_string();
+        let ran = if is_back {
+            away.bring_back().0
+        } else {
+            if is_here {
+                restore(&away);
+            }
+            run(&away.site, OnCopy::DeleteRemote, &clip, (&stop, &|_, _| {}))
+        };
+        assert_eq!(ran.unwrap().0, Outcome::Changed);
+        assert_eq!(*seen.lock().unwrap(), Some(Some(!is_here)), "here: {is_here}, back: {is_back}");
+        assert_eq!((stands(&away.entry), away.bucket().objects().len()), (None, 0));
+    }
+
+    let away = Away::new("stands-again", true);
+    restore(&away);
+    let clip = away.entry.id.to_string();
+    let refused = TargetError::new(Problem::KeysRefused, "access denied");
+    away.bucket().fail_next(Call::Delete, 1, &refused);
+    run(&away.site, OnCopy::DeleteRemote, &clip, (&stop, &|_, _| {})).unwrap_err();
+    assert_eq!((stands(&away.entry), away.state()), (Some(true), (true, 1, 4, false)));
+}
+
+/// Regression: the place deleted the video and its answer was lost, and the entry stood for the video again:
+/// the automatic removal took the one on this PC on its word, and nothing was left. Without an answer the copy
+/// may be gone, so the entry stands for nothing until the place says so, and the user can delete it again. A
+/// place that does not answer at all was asked for nothing, and the copy stays the one it was.
+#[test]
+fn a_copy_stands_for_nothing_when_the_answer_to_its_delete_was_lost() {
+    let stop = StopSignal::new();
+    let delete = |away: &Away| {
+        let clip = away.entry.id.to_string();
+        run(&away.site, OnCopy::DeleteRemote, &clip, (&stop, &|_, _| {}))
+    };
+    let away = Away::new("stands-unknown", true);
+    restore(&away);
+    let offline = TargetError::new(Problem::Unreachable, "no answer");
+    away.bucket().fail_next(Call::Stat, 1, &offline);
+    delete(&away).unwrap_err();
+    assert_eq!((stands(&away.entry), away.bucket().deleted()), (Some(true), 0));
+
+    away.bucket().lose_answer(Call::Delete);
+    delete(&away).unwrap_err();
+    assert_eq!((stands(&away.entry), away.bucket().object(OBJECT)), (Some(false), None));
+    let now = away.site.entry(&away.entry.id.to_string()).unwrap();
+    let copy = away.place.copy_of(&now).unwrap();
+    let after = (AfterUpload::Remove, &(|_: &ClipEntry| true) as _);
+    release_copy((&away.site.library, away.bucket()), &copy, after, &now, "a test").unwrap_err();
+    assert_eq!(away.state(), (true, 1, 3, false), "the video stays on this PC");
+    assert_eq!(delete(&away).unwrap().0, Outcome::Changed);
+    assert_eq!(away.state(), (true, 0, 0, false));
+}
+
+/// Regression: a copy was deleted while a cut of its clip went up. The cut was recorded in its place before the
+/// answer to the delete came, and then the delete took that record out: nothing knew of the cut any more. The
+/// same for a check that found the copy gone. What an own job recorded of the same video meanwhile goes with it.
+#[test]
+fn a_copy_that_was_recorded_meanwhile_is_not_forgotten() {
+    let stop = StopSignal::new();
+    let cases = [
+        (OnCopy::DeleteRemote, Call::Delete, true),
+        (OnCopy::DeleteRemote, Call::Delete, false),
+        (OnCopy::Check, Call::Stat, true),
+        (OnCopy::Check, Call::Stat, false),
+    ];
+    for (asked, call, is_cut) in cases {
+        let away = Away::new("recorded-meanwhile", true);
+        restore(&away);
+        if asked == OnCopy::Check {
+            away.bucket().delete(&away.copy.video()).unwrap();
+        }
+        let (entry, target) = (away.entry.clone(), away.copy.target.clone());
+        let own = Arc::clone(&away.site.library);
+        away.bucket().meanwhile(call, move |_| {
+            let now = library::read_listed(&entry.video_path).unwrap();
+            let mut copy = CloudCopy::on(&now.sidecar, &target).unwrap();
+            copy.sent.insert("jpg".to_owned(), 5);
+            if is_cut {
+                copy = CloudCopy { object: "the cut.mp4".to_owned(), verified: true, ..copy };
+            }
+            let patch = CopyPatch::Record(copy.into_copy("Backblaze B2"));
+            library::patch_copy(&own, &entry.sidecar_path, entry.id, &patch).unwrap();
+        });
+        let clip = away.entry.id.to_string();
+        run(&away.site, asked, &clip, (&stop, &|_, _| {})).unwrap();
+        let now = away.place.copy_of(&away.site.entry(&clip).unwrap());
+        match (asked, is_cut) {
+            (_, true) => {
+                let now = now.unwrap();
+                assert_eq!((now.object.as_str(), now.verified), ("the cut.mp4", true));
+            }
+            (OnCopy::Check, false) => assert!(now.unwrap().objects.gone),
+            _ => assert_eq!(now, None),
+        }
+    }
+}
+
+/// The video of the clip is on this PC as its copy records it.
+fn restore(away: &Away) {
+    let video = std::fs::File::create(&away.entry.video_path).unwrap();
+    std::io::Write::write_all(&mut &video, b"video").unwrap();
+    let millis = u64::try_from(away.copy.file_modified.as_unix_millis()).unwrap();
+    let modified = std::time::UNIX_EPOCH + std::time::Duration::from_millis(millis);
+    video.set_modified(modified).unwrap();
+}
+
+/// A picture that was sent while the download ran is of the same copy and goes with it; a copy of
+/// another video that took its place since stays with its entry.
+#[test]
+fn a_copy_goes_as_the_sidecar_names_it_now() {
+    let renew = |away: &Away, change: &dyn Fn(&mut CloudCopy)| {
+        let mut now = away.copy.clone();
+        change(&mut now);
+        let now = now.into_copy("Backblaze B2");
+        let (path, now) = (&away.entry.sidecar_path, CopyPatch::Record(now));
+        library::patch_copy(&away.site.library, path, away.entry.id, &now).unwrap();
+    };
+    let delete = |away: &Away, copy: &CloudCopy| {
+        let came_to = delete_there(&away.site, (&away.entry, copy), away.bucket());
+        came_to.map_err(|why| why.source())
+    };
+    let away = Away::new("goes-renewed", true);
+    let picture = |bytes: &[u8]| {
+        let sent = away.bucket().put_object("backspin/test/clip.jpg", bytes);
+        BTreeMap::from([("jpg".to_owned(), sent)])
+    };
+    let mut at_first = away.copy.clone();
+    at_first.objects.beside.extend(picture(b"the first picture"));
+    let since = picture(b"the next one");
+    renew(&away, &|now| now.objects.beside.extend(since.clone()));
+    assert_eq!(delete(&away, &at_first), Ok(Deleted::Whole));
+    assert_eq!(away.bucket().objects(), [""; 0]);
+
+    let away = Away::new("goes-another", true);
+    renew(&away, &|now| now.etag = "\"another\"".to_owned());
+    let said = "the clip's copy there is another one by now".to_owned();
+    assert_eq!(delete(&away, &away.copy), Err(said));
+    assert_eq!((away.bucket().deleted(), stands(&away.entry)), (0, Some(true)));
+}
+
 /// What lies at the place and is not the copy's stays, and the user hears it: another PC's upload in
 /// the clip's place, and a file nobody can tell. What the place did not delete stays named by an entry
 /// that stands for nothing, so the user can delete it again.
@@ -372,6 +562,11 @@ fn what_stays_at_the_place_is_said() {
         if is_here {
             std::fs::write(&away.entry.video_path, b"video").unwrap();
         }
+        // A move takes it away: the storage is not to send it there again by itself.
+        library::update_sidecar(&away.site.library, &away.entry, |own| {
+            own.moved_from = vec![AddonId::cloud_s3()];
+        })
+        .unwrap();
         away.bucket().meanwhile(Call::Delete, |place| {
             place.meanwhile(Call::Delete, |place| {
                 let busy = TargetError::new(Problem::Busy, "too much to do");
@@ -384,6 +579,8 @@ fn what_stays_at_the_place_is_said() {
         assert_eq!(said.contains("once more"), is_here, "a clip that is nowhere has no menu");
         if is_here {
             assert_eq!(away.state(), (true, 1, 3, false));
+            let left = away.site.entry(&away.entry.id.to_string()).unwrap().sidecar.moved_from;
+            assert_eq!(left, [AddonId::cloud_s3()], "it still counts as moved away");
             assert_eq!(delete(&away).0, Outcome::Changed);
             assert_eq!(away.state(), (true, 0, 0, false));
         }
@@ -402,7 +599,7 @@ fn a_bring_back_of_a_clip_that_is_here_is_done_with_nothing_to_say() {
     let stop = StopSignal::new();
     let back = || run(&site, OnCopy::BringBack, &clip, (&stop, &|_, _| {}));
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "no copy at all");
-    with_copy_as(&entry, ("e", Objects::default()), true);
+    with_copy_as(&site, &entry, ("e", Objects::default()), true);
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "a copy, and the video here");
     assert!(!is_here(&site, &clip), "before the control thread's first read: not known");
     site.facts.set_clips([(entry.id, entry.video_path.clone())].into());

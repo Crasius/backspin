@@ -95,8 +95,8 @@ impl<W> More<'_, W> {
     /// A button too in the bar that shows while clips are selected, with the icon of
     /// [`More::icon`]. The key then also works on the selection. `name` is what a screen reader
     /// says, from the number of clips.
-    pub fn on_selection(self, label: &str, hint: &str, name: impl Fn(u32) -> String) -> Self {
-        self.0.on_selection = Some(SelectionButton {
+    pub fn in_selection_bar(self, label: &str, hint: &str, name: impl Fn(u32) -> String) -> Self {
+        self.0.in_selection_bar = Some(SelectionButton {
             label: label.to_owned(),
             hint: hint.to_owned(),
             name_of_one: name(1),
@@ -171,9 +171,11 @@ impl<W> More<'_, W> {
     }
 
     /// What the app's editor knows of a layer: where it stands until the user moves it, the values
-    /// of its look and its pieces ([`layer`](backspin_contract::layer)).
+    /// of its look and its pieces ([`layer`](backspin_contract::layer)). What the user adds themselves
+    /// ([`Setup::film`](super::Setup::film)) has only the place where a new one stands.
     pub fn layer(self, layer: Layer) -> Self {
-        self.0.layer = Some(Box::new(layer));
+        let film = self.0.layer.take().and_then(|own| own.film);
+        self.0.layer = Some(Box::new(Layer { film: layer.film.or(film), ..layer }));
         self
     }
 

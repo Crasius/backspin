@@ -285,7 +285,7 @@ impl Core {
                     (Arc::clone(&self.parts.shared), self.parts.librarian.clone());
                 self.work(key, move |work| {
                     shared.pictures.set(work.addon(), clip, &picture)?;
-                    librarian.touched(clip);
+                    librarian.touched(vec![clip]);
                     Ok(Blob::default())
                 });
             }

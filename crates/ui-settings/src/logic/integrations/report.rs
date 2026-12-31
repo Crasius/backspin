@@ -95,6 +95,7 @@ pub(crate) mod test_game {
     pub(crate) static ACME: ReportDef = ReportDef {
         provider: "Acme",
         hosts: &["data.acme.example"],
+        file: &[],
         loopback_root: None,
         on_by_default: true,
         holds: TimeSpan::from_secs(75 * 60),

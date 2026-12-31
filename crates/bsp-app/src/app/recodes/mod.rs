@@ -39,6 +39,7 @@ use bsp_model::settings::{Lowered, Recode, Template, clip_facts};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use egui::{Context, Id};
 use ui_widgets::feedback::job_card::Act;
 use ui_widgets::layout::dialog::{self, Answer, Focus};
@@ -137,23 +138,10 @@ struct Upload {
 
 impl Recodes {
     /// No batch.
-    pub fn new() -> Self {
+    pub fn new(library: Arc<Catalogue>) -> Self {
         let (tell, told) = mpsc::channel();
-        let runs = Box::new(Processes::default());
+        let runs = Box::new(Processes::new(library));
         Self { asking: None, batch: None, tell, told, runs, count: 0, quiet: Vec::new() }
-    }
-
-    /// Whether the batch works on `clip` now, its upload included.
-    pub fn works_on(&self, clip: ClipId) -> bool {
-        let Some(batch) = self.batch.as_ref().filter(|batch| batch.ended.is_none()) else {
-            return false;
-        };
-        let at = match &batch.step {
-            Step::Idle => None,
-            Step::Fetching { at, .. } | Step::Encoding { at, .. } => Some(*at),
-        };
-        at.and_then(|at| batch.clips.get(at)).is_some_and(|item| item.clip == clip)
-            || batch.uploads.iter().any(|upload| upload.clip == clip)
     }
 
     /// Whether a clip is being encoded now.

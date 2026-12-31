@@ -9,6 +9,8 @@
 )]
 
 mod arranged;
+mod awake;
 mod host;
 mod page;
 mod points;
+mod rows;

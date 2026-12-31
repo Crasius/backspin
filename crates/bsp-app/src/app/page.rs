@@ -59,6 +59,9 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             if !matches!(page, Page::Settings(_)) {
                 app.settings.left(&app.host.places);
             }
+            if page != Page::Addons {
+                app.host.arrivals.left();
+            }
             let has_page = !is_open || reveal < 1.0 || is_over;
             if !(has_page && page == Page::Library) {
                 app.library.left(&app.host.places);
@@ -109,6 +112,7 @@ fn show_stage(app: &mut App, ui: &mut Ui, (body, view): (Rect, frame::View), out
         addons::ui::copy_line(ui.ctx(), &app.addons, entry, is_here)
     });
     app.stage.set_copy_lines(line, job);
+    app.stage.set_covered(app.host.asks.is_open());
     app.stage.follow(&app.library);
     poll_library(app, ui.ctx(), out);
     let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));
@@ -234,8 +238,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
         Page::Addons => show_addons(app, &mut page, content, out),
         Page::OneAddon(slot) => show_form(app, &mut page, content, slot, out),
         Page::OwnSettings(slot) => {
-            let now = ui.input(|input| input.time);
-            let card = addons::ui::move_card::of(app, current, now);
+            let card = addons::ui::move_card::of(app, current);
             let tab = items.iter().find(|tab| tab.has(current));
             let (below, picked) = host::pages::own_head(&mut page, content, (&app.host, slot), tab);
             if let Some(page) = picked {
@@ -251,7 +254,9 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
 /// The Add-ons page.
 fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     app.host.start();
-    let body = host::pages::settings_head(page, content, host::manage::list::TITLE.get());
+    let updates = app.host.places.updates();
+    let known = (&*updates, &app.host.arrivals);
+    let (body, asked) = host::manage::updates::head(page, content, known);
     let mut below = page.new_child(UiBuilder::new().max_rect(body));
     let known = app.host.places.addons();
     let shown = known.iter().map(|addon| {
@@ -264,7 +269,12 @@ fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     });
     let shown = shown.collect();
     let state = (&app.host.state(), app.host.places.is_known());
-    out.host = host::manage::list::show(&mut below, shown, state);
+    // The way back leads there, and it goes on from what it shows.
+    let (host, history) = (&app.host, &app.history);
+    let opens = |id: &str| {
+        history.leads_back_to(|page| matches!(page, Page::Own(own) if host.name_of(*own).0 == id))
+    };
+    out.host = host::manage::list::show(&mut below, shown, state, (&updates, &opens)).or(asked);
 }
 
 /// The settings of an add-on that brings no page for them (`host::manage::values`).

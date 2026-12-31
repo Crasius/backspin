@@ -1,6 +1,6 @@
 # Release builds and CI
 
-The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`, scripts in `ci/`) checks every merge request, builds the release programs in the one that sets a new version, and checks a push to `main` only when no merge request pipeline passed its tree. A pipeline runs only what verifies something not yet verified. A release tag publishes the programs of its merge request to Creative Downloads, in one release with four downloads: the setup and the portable folder, each without and with the paid Backspin Cloud.
+The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`, scripts in `ci/`) checks every merge request, builds the release programs in the one that sets a new version, and checks a push to `main` only when no merge request pipeline passed its tree. A pipeline runs only what verifies something not yet verified. A release tag publishes the programs of its merge request to Creative Downloads, in one release with four downloads: the setup and the portable folder, each without and with the paid Backspin Cloud. A tag of an add-on publishes that add-on alone, for the update in the app.
 
 ## Cut a release
 
@@ -12,7 +12,7 @@ The tag must equal the version in `Cargo.toml`: the publish stops otherwise (`ci
 
 ### The publish
 
-`ci/publish-release.sh` builds and checks nothing. `ci/release-proof.py` takes the programs of the merge request only when all of this holds:
+`ci/publish-release.sh` builds and checks nothing. `ci/release-proof.sh` asks for the proof, and `ci/release-proof.py` takes the programs of the merge request only when all of this holds:
 
 - the tagged commit is the merge commit of a merge request and has the same files as that request's head;
 - every job of the head's last pipeline is green, the checks and the parts;
@@ -25,6 +25,50 @@ So a merge request that `main` overtook publishes nothing by itself: merge `main
 ### The release image
 
 Setting a version changes every crate of the workspace, but none of its dependencies. The parts therefore run in the image `ci/release`: the CI image and a layer with the dependencies compiled for the release profile (`ci/release-image.sh`). On `main`, job `release-image` builds it again when an external package, a manifest, the toolchain or the release flags (`ci/release-env.sh`) changed, and ends at once otherwise. An older image stays correct, since cargo compiles what it lacks. `ci/check-image-origin.sh` stops a part in an image that was not built from a commit on `main`. When the image is gone, start a pipeline on `main` by hand (Build, Pipelines, Run pipeline).
+
+## An add-on alone
+
+A shipped add-on comes out between two releases of Backspin too: the user gets it with "Look for updates" on the Add-ons page.
+
+1. In the change to the add-on, raise its version: `version` in its `Cargo.toml` (and `addons/Cargo.lock`), or in the `addon.json` of one without code. The numbers are semantic: a region or an interface that is gone or means something else is a new first number, because other add-ons say which one they were made for. In the same change write `addons/<id>/release.json`:
+
+   ```json
+   {
+     "backspin": "0.8.0",
+     "news": { "en": "Notices kills in the new HUD.", "de": "...", "es": "..." }
+   }
+   ```
+
+   `backspin` is the oldest Backspin that takes it: the one that has everything its screen rules and its code use. `news` is what the user reads beside the button, as player's words as in `CHANGELOG.md`.
+2. Merge through a green merge request, tag the merge commit `addon/<id>/vX.Y.Z` and push the tag.
+3. `addon-build` packs the add-on and `addon-publish` signs it and brings it out. When `addon-build` ends as a warning (exit code 76), the merge request did not check exactly the tagged files, and a second pipeline for the tag does all of it (The publish, above).
+
+The next release of Backspin ships the add-on in that version or a later one, and the update on the user's PC goes by itself.
+
+### What is published
+
+Two files in the project's generic package registry, package `addons`, version `1`. `https://backspin-clips.com/addons/<file>` leads there, and Backspin knows only that address, so the place can change without a new Backspin.
+
+- **`<id>-<version>.bspaddon`**: a zip with the package, its proof (every file with its length and SHA-256, the oldest Backspin) and the signature on that proof.
+- **`addons.list`**: the newest version of each add-on with its length, its hash, its news and what it needs, signed too. It only shows what there is; a package counts by its own signature.
+
+`tools/addon-release` writes both with the code by which the programs check them (`crates/bsp-signed`), and goes on only when the signature counts by the public keys of the tagged source. An add-on version comes out once. The job that signs compiles nothing, and the one that compiles has no key.
+
+### The keys
+
+Ed25519, two pairs. The public halves are the files `crates/bsp-signed/keys/daily.der` and `reserve.der`; while they are empty no signature counts. The maintainer makes both pairs once, with `sh scripts/addon-keys.sh` in a terminal of their own, and nobody else ever sees a private half. The script shows none and writes none into a file.
+
+- **Daily**: its private half is the CI variable `ADDON_KEY`, one line of base64 over its DER, hidden, protected and for the environment `addons` alone, so only `addon-publish` on a protected tag gets it.
+- **Reserve**: its private half, a line of the same kind, lies in the maintainer's key vault. Every Backspin takes its signature as it takes the daily one's.
+- **The daily key is lost**: make a new pair (`openssl genpkey -algorithm ed25519 -outform DER`, its public half with `openssl pkey -inform DER -pubout -outform DER`) and put its public half into the source. Until that Backspin is out, `ADDON_KEY` holds the reserve key.
+- **The daily key is stolen**: the same, and call the old one back at once. Fetch `addons.list`, write the next one with `addon-release call-back addons.list <old daily.der> .`, sign `addons.json` with the reserve key (its line from the vault through `openssl base64 -d -A` is `reserve.private.der`; `openssl pkeyutl -sign -rawin -keyform DER -inkey reserve.private.der -in addons.json -out addons.sig`; then delete that file), and publish what `addon-release list addons.json addons.sig .` writes. Each Backspin that loads it takes nothing more by the old key, for good.
+
+### Set up once
+
+1. `sh scripts/addon-keys.sh`, and the commit of the two public halves it leaves in `crates/bsp-signed/keys`.
+2. Protect the tags `addon/*` as `v*` are.
+3. Let everybody read the package registry: Settings, General, Visibility, "Allow anyone to pull from package registry". It holds nothing but the add-ons.
+4. For the first add-on that ever comes out, set the CI variable `ADDONS_FIRST` to `1` and delete it afterwards. Without it a missing list is a fault, because a new one would forget every other add-on.
 
 ## Platforms
 

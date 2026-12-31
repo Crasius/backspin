@@ -11,7 +11,7 @@ use bsp_i18n::t;
 use crate::cli::Args;
 use crate::host::Host;
 use crate::install::{self, Progress, Request};
-use crate::layout::{self, Places};
+use crate::layout::Places;
 use crate::payload::{Contents, Payload};
 use crate::plan;
 use crate::registry;
@@ -67,7 +67,7 @@ fn request_for(args: &Args, found: Option<&Existing>) -> io::Result<Request> {
     let dir = match (&args.dir, found) {
         (Some(dir), _) => dir.clone(),
         (None, Some(found)) => found.dir.clone(),
-        (None, None) => layout::default_install_dir()
+        (None, None) => bsp_store::default_install_dir()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no LOCALAPPDATA folder"))?,
     };
     let addons = match (&args.addons, found) {

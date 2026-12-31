@@ -12,11 +12,25 @@
     "no_picture": "el archivo no es JPEG ni PNG"
   },
   "package": {
-    "damaged": "Su descripción está dañada",
-    "folder": "Su carpeta no se llama como él (`{name}`)",
-    "newer": "Necesita un Backspin más nuevo",
-    "older": "Se hizo para un Backspin más antiguo",
-    "too_large": "Su código ocupa más de 16 MB",
-    "wrong": "Su descripción es incorrecta: {problem}"
+    "called_back": "La clave con la que está firmado ya no vale: actualiza Backspin y descarga después el add-on de nuevo",
+    "changed": "Uno de sus archivos está dañado: descárgalo de nuevo e instálalo",
+    "damaged": "Su descripción está dañada: descárgalo de nuevo e instálalo",
+    "folder": "Su carpeta no se llama `{name}`: cambia el nombre de la carpeta o instala el add-on de nuevo",
+    "needs": "Necesita Backspin {version}: actualiza Backspin",
+    "needs_version": "Necesita Backspin {version}",
+    "newer": "Necesita un Backspin más nuevo: actualiza Backspin",
+    "older": "Se hizo para un Backspin más antiguo: busca una versión más nueva",
+    "too_large": "Su código ocupa más de 16 MB: busca una versión más nueva",
+    "unknown": "Este Backspin no conoce su firma: actualiza Backspin e instálalo después de nuevo",
+    "wrong": "Su autor tiene que arreglar su descripción: {problem}"
+  },
+  "rests": {
+    "circle": "{is_itself, select, true {este complemento} other {{own}}} y {other} se necesitan mutuamente",
+    "line": "En reposo: {lack}",
+    "missing": "{is_itself, select, true {{other} no está instalado} other {{own} necesita {other}, que no está instalado}}",
+    "new": "{other} {has} es demasiado nuevo, {is_itself, select, true {se hizo} other {{own} se hizo}} para la {from}",
+    "nobody": "{is_itself, select, true {necesita} other {{own} necesita}} un complemento que ofrezca `{interface}`",
+    "off": "{is_itself, select, true {{other} está desactivado} other {{own} necesita {other}, que está desactivado}}",
+    "old": "{other} {has} es demasiado antiguo, {is_itself, select, true {necesita} other {{own} necesita}} la {from}"
   }
 }

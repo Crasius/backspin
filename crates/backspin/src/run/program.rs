@@ -1,6 +1,5 @@
 //! An add-on at work: its struct, what its `setup` said, and the way from a message to a method.
 
-use std::any::Any;
 use std::rc::Rc;
 
 use backspin_contract::Blob;
@@ -53,10 +52,6 @@ impl<T: Addon> Program for Runs<T> {
         said(&self.setup)
     }
 
-    fn owner(&self) -> Rc<dyn Any> {
-        Rc::clone(&self.this) as Rc<dyn Any>
-    }
-
     fn method(&self, contribution: &str) -> Option<String> {
         let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
         Some(added.method.clone())
@@ -81,6 +76,10 @@ impl<T: Addon> Program for Runs<T> {
 
     fn opens(&self, region: &str) -> bool {
         self.setup.says.regions.iter().any(|own| own == region)
+    }
+
+    fn names(&self, id: &str) -> bool {
+        self.setup.says.other(id).is_some()
     }
 
     fn draw(&self, contribution: &str) -> Option<Draw> {

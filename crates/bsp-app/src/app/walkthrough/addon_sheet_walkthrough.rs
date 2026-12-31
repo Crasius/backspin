@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use backspin_contract::Blob;
 use backspin_contract::link::{About, FromHost, ToHost, Whose};
-use backspin_contract::op::Op;
+use backspin_contract::op::{Op, SheetKind};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, On, Reaction, Tone, Value};
 use bsp_model::ids::ClipId;
@@ -102,7 +102,7 @@ fn open_sheet(stage: &mut Stage, host: &FakeHost, ask: u64) {
         id: "form".to_owned(),
         title: TITLE.to_owned(),
         subject: Blob::default(),
-        is_popup: false,
+        kind: SheetKind::Dialog,
     };
     host.say(FromHost::Ask { ask, addon: ID.to_owned(), op });
     stage.settle();

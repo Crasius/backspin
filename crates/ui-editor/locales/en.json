@@ -142,6 +142,7 @@
     "no_encoder": "The NVIDIA encoder is not available. Another program may be using it, or the graphics driver is too old.",
     "disk_full": "The drive is full. Free some space and try again.",
     "source": "The clip could not be read. It may be damaged or gone from its folder.",
+    "film": "The picture “{title}” over the clip is gone or can't be read. Remove it from the clip or add it again.",
     "renamed": "Another clip got this clip's name during the export. Try again.",
     "no_worker": "Backspin Recorder.exe does the export and did not start. It belongs beside Backspin.exe.",
     "no_name": "Every name for the new clip is taken in its folder. Rename or move some clips and try again.",
@@ -163,7 +164,7 @@
   },
   "remove_input": {
     "title": "Remove the input data of “{title}”?",
-    "body": "The mouse movement and key presses recorded with this clip are deleted, and its overlay with them. The video stays. This cannot be undone.",
+    "body": "The mouse movement and key presses recorded with this clip are deleted. The video stays. This cannot be undone.",
     "yes": "Remove data"
   },
   "copy": {
@@ -234,6 +235,8 @@
     "trimmed": "{open, select, true {Trimmed “{title}”.} other {Trimmed the clip.}}",
     "input_removed": "{open, select, true {Removed the input data of “{title}”.} other {Removed the input data of the clip.}}",
     "deleted": "{open, select, true {Deleted “{title}” permanently.} other {Deleted the clip permanently.}}",
+    "stayed": "{open, select, true {“{title}” changed after you chose to delete it, so its file stays.} other {The clip changed after you chose to delete it, so its file stays.}}",
+    "away": "{open, select, true {The folder of “{title}” cannot be reached right now, so nothing was deleted.} other {The clip's folder cannot be reached right now, so nothing was deleted.}}",
     "kept": "{open, select, true {Windows kept “{title}”. Another program may have its files open.} other {Windows kept the clip. Another program may have its files open.}}"
   },
   "not_changed": {
@@ -297,7 +300,15 @@
     "switch_key": "Input overlay (T)",
     "picture": "Clip picture with the overlay",
     "name": "Overlay",
-    "show": "Show the input overlay on this clip"
+    "stays": "Uploads don't include pictures yet.",
+    "use_for": "Use for…",
+    "used_for": "Used for {name}",
+    "undo": "Undo",
+    "undo_tip": "Bring back the looks from before",
+    "not_used_for": "Could not use this look for other clips. {reason}",
+    "settings": "Settings",
+    "settings_for": "Settings for {name}",
+    "settings_of_all": "Settings for All games"
   },
   "menu": {
     "rename": "Rename",

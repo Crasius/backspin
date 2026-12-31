@@ -32,7 +32,7 @@ use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{About, AddonState, Condition, FromHost, ShownWall, ToHost, Whose};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, ClipOp, Fault, FaultKind, Op, Question, Words};
-use backspin_contract::package::Package;
+use backspin_contract::package::{Fit, Package};
 use backspin_contract::place::{Content, Place, Subject};
 use backspin_contract::storage::{Plays, Storage, StorageOp, StorageState};
 use backspin_contract::view::Icon;
@@ -41,6 +41,7 @@ use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_host::testing::{Asked, Clips, Kept, Points, Step, guests, is_for_a_point};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use ui_view::{Link, Places};
 
 /// The host's side of the app's line; clones are the same one.
@@ -122,7 +123,7 @@ impl Stage {
     /// A host of the library in `paths` at the time `now`.
     pub fn new(paths: AppPaths, now: Time) -> Self {
         Self(Rc::new(Inner {
-            clips: RefCell::new(Clips::read(paths.clone())),
+            clips: RefCell::new(Clips::read(Catalogue::of(&paths))),
             paths,
             keys: KeyStore::in_memory(),
             now: Cell::new(now),
@@ -306,6 +307,14 @@ impl Stage {
             }
             Question::Now => Some(Answer::Now(self.0.now.get())),
             Question::Guests(region) => Some(Answer::Guests(guests(&self.packages(), region))),
+            Question::Has(other) => {
+                let package = self.addon(id)?.state.borrow().package.clone();
+                let on = self.packages();
+                let there = on.iter().find(|own| own.id == *other);
+                let named = package.setup.other(other).zip(there);
+                let fits = named.is_some_and(|(own, on)| own.fits(&on.version) == Fit::Yes);
+                Some(Answer::Has(fits))
+            }
             // The messages themselves are read from the add-on's folder.
             Question::Words => {
                 let language = self.0.language.borrow().clone();
@@ -343,6 +352,7 @@ impl Stage {
         self.say(FromHost::Addons(addons));
         drop(language);
         self.everybody_hears(&ToAddon::Changed(Changed::Guests));
+        self.everybody_hears(&ToAddon::Changed(Changed::Addons));
         let on = self.packages();
         let steps = self.0.points.borrow_mut().there_are(&on);
         self.go(steps);

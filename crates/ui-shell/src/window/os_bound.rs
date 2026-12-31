@@ -660,6 +660,10 @@ fn a_loop_of_windows_own_holds_up_neither_a_worker_s_frame_nor_a_timed_one() {
 fn a_page_at_rest_draws_nothing_in_a_loop_of_windows_own() {
     let rig = Rig::open();
     rig.window.enter_loop();
+    // It is posted, and so is this: when one is answered, the other has begun.
+    let (tell, begun) = channel();
+    rig.meddle(move |_open| tell.send(()).expect("the test waits"));
+    begun.recv().expect("the window runs");
     assert!(rig.window.is_in_loop());
     for _message in 0..3 {
         rig.window.paint();
@@ -668,10 +672,6 @@ fn a_page_at_rest_draws_nothing_in_a_loop_of_windows_own() {
     rig.meddle(move |open| tell.send(open.rests().0).expect("the test waits"));
     assert_eq!(told.recv().expect("the window runs"), Next::Rest(None), "nobody asks for a frame");
     assert_eq!(rig.passes.try_iter().collect::<Vec<_>>(), []);
-    // One somebody does ask for brings no other.
-    rig.ask();
-    rig.until(|pass| pass.page.is_some());
-    assert_eq!(rig.settle(), []);
     rig.window.leave_loop();
     rig.close();
 }

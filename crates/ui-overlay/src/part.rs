@@ -1,4 +1,4 @@
-//! How the user moves and sizes a part on the picture, the same for every layer:
+//! How the user moves and sizes a part on the picture, the same for every layer and every film:
 //!
 //! - **Pointer**: a click and a double-click on a part are the caller's (the canvas selects the
 //!   part and steps into its pieces, `crate::canvas`; the editor with its inspector closed plays and
@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 use bsp_i18n::t;
 use bsp_model::clip::overlay::Place;
+use bsp_model::clip::overlay::films::Film;
 use egui::accesskit::Role;
 use egui::{
     Color32, CursorIcon, EventFilter, Id, Key as Press, Rect, Response, Sense, Stroke, StrokeKind,
@@ -45,22 +46,67 @@ pub fn handle_id(part: Part) -> Id {
     part.id("handle")
 }
 
-/// The pointer and the keys on `layer`, whose box is `extent`, standing at `before` on `picture`
-/// (module doc): the place the user left it at in this frame, written into the overlay, and the part's response
-/// for the caller's clicks.
-pub fn interact<T: Target>(
+/// What is moved and sized.
+#[derive(Clone, Copy)]
+pub(crate) enum Hand<'a> {
+    Layer(&'a LayerOf),
+    Film(&'a Film),
+}
+
+impl Hand<'_> {
+    fn part(self) -> Part {
+        match self {
+            Self::Layer(layer) => layer.part,
+            Self::Film(film) => Part::of_film(film.id),
+        }
+    }
+
+    fn title(&self) -> &str {
+        match self {
+            Self::Layer(layer) => layer.title(),
+            Self::Film(film) => &film.title,
+        }
+    }
+
+    /// What a screen reader calls it on the picture.
+    fn on_picture(&self) -> &str {
+        match self {
+            Self::Layer(layer) => &layer.layer().words.on_picture,
+            Self::Film(film) => &film.title,
+        }
+    }
+
+    /// And its handle.
+    fn corner(&self) -> String {
+        match self {
+            Self::Layer(layer) => layer.layer().words.corner.clone(),
+            Self::Film(film) => t!("film.corner", title = film.title.as_str()),
+        }
+    }
+
+    fn put<T: Target>(self, target: &mut T, place: Place) {
+        match self {
+            Self::Layer(layer) => target.change(|overlay| layer.look_mut(overlay).place = place),
+            Self::Film(film) => crate::film::put(target, film.id, place),
+        }
+    }
+}
+
+/// The pointer and the keys on the part in `hand`, whose box is `extent`, standing at `before` on `picture`
+/// (module doc): the place the user left it at in this frame is written where it belongs, `paint` draws it there,
+/// and its outline and handles lie over that. The part's response for the caller's clicks.
+pub(crate) fn interact<'c, T: Target>(
     ui: &mut Ui,
-    ctx: &mut Ctx<'_, T>,
-    layer: &LayerOf,
-    extent: Extent,
+    ctx: &mut Ctx<'c, T>,
+    (hand, extent): (Hand<'_>, Extent),
     (before, picture): (Place, Rect),
-) -> (Place, Response) {
-    let part = layer.part;
+    paint: impl FnOnce(&mut Ui, &mut Ctx<'c, T>, Rect),
+) -> Response {
+    let part = hand.part();
     let rect = rules::part_rect(before, extent, picture);
     let id = id_of(part);
     let response = ui.interact(rect.intersect(picture), id, Sense::click_and_drag());
-    response
-        .widget_info(|| WidgetInfo::labeled(Role::Button, true, &layer.layer().words.on_picture));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, hand.on_picture()));
     ctx.sliders.push(response.id);
     let now = ctx.now;
     let inward = Corner::of(rect, picture);
@@ -69,7 +115,7 @@ pub fn interact<T: Target>(
     let rests = ctx.edit.rest.get(&part).is_some_and(|since| now - since >= DWELL);
     let shows_chrome = is_dragging || is_selected || rests || response.has_focus();
     let handles: Vec<(Corner, Response)> = if shows_chrome {
-        CORNERS.iter().map(|corner| (*corner, handle(ui, layer, *corner, (rect, inward)))).collect()
+        CORNERS.iter().map(|corner| (*corner, handle(ui, hand, *corner, (rect, inward)))).collect()
     } else {
         Vec::new()
     };
@@ -109,18 +155,23 @@ pub fn interact<T: Target>(
         ctx.edit.drag = None;
     } else if !is_down && let Some(drag) = ctx.edit.drag.take() {
         ctx.target.restore(drag.before);
-        return (before, response);
+        paint(ui, ctx, rect);
+        return response;
     }
     if response.has_focus() {
         place = keys(ui, &response, extent, place, picture);
     }
     cursor(ui, held, (response.hovered(), on_handle));
+    if place != before {
+        hand.put(&mut ctx.target, place);
+    }
+    paint(ui, ctx, rules::part_rect(place, extent, picture));
     if shows_chrome {
         let rect = rules::part_rect(place, extent, picture);
         chrome(ui, &response, rect, is_selected || is_dragging);
         if is_selected {
             let percent = extent.percent(place);
-            let name = layer.title();
+            let name = hand.title();
             let words =
                 ctx.edit.canvas.tags.entry(part).or_default().of(u32::from(percent), |percent| {
                     format!("{name}\u{a0}\u{a0}{percent}\u{a0}%")
@@ -129,10 +180,7 @@ pub fn interact<T: Target>(
         }
     }
     guides.paint(ui, picture);
-    if place != before {
-        ctx.target.change(|overlay| layer.look_mut(overlay).place = place);
-    }
-    (place, response)
+    response
 }
 
 /// The four corners, the handles' order.
@@ -145,19 +193,19 @@ const CORNERS: [Corner; 4] = [
 
 /// The handle of `corner` of `rect` and its room for the pointer; the one toward the picture's
 /// centre (`inward`) keeps the layer's name for it, the others add their corner.
-fn handle(ui: &Ui, layer: &LayerOf, corner: Corner, (rect, inward): (Rect, Corner)) -> Response {
+fn handle(ui: &Ui, hand: Hand<'_>, corner: Corner, (rect, inward): (Rect, Corner)) -> Response {
     let at = Rect::from_center_size(corner.on(rect), Vec2::splat(HANDLE_REACH));
     let is_inward = corner == inward;
     let id = if is_inward {
-        handle_id(layer.part)
+        handle_id(hand.part())
     } else {
-        handle_id(layer.part).with((corner.right, corner.bottom))
+        handle_id(hand.part()).with((corner.right, corner.bottom))
     };
     let response = ui.interact(at, id, Sense::drag());
     response.widget_info(|| {
-        let handle = &layer.layer().words.corner;
+        let handle = hand.corner();
         let name = if is_inward {
-            handle.clone()
+            handle
         } else {
             let corner = match (corner.bottom, corner.right) {
                 (false, false) => "top_left",
@@ -165,7 +213,7 @@ fn handle(ui: &Ui, layer: &LayerOf, corner: Corner, (rect, inward): (Rect, Corne
                 (true, false) => "bottom_left",
                 (true, true) => "bottom_right",
             };
-            t!("part.corner", handle, corner)
+            t!("part.corner", handle = handle.as_str(), corner)
         };
         WidgetInfo::labeled(Role::Button, true, name)
     });

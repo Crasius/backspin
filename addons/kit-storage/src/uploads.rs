@@ -1,4 +1,4 @@
-//! The Uploads card ([`card`]): what the clips on their way do, the same for every place. From top
+//! The Uploads card ([`UploadsCard`]): what the clips on their way do, the same for every place. From top
 //! to bottom, each part only while it has something to say:
 //!
 //! - the switch that pauses the uploads;
@@ -13,45 +13,77 @@
 use backspin::prelude::*;
 use backspin::storage::{self, Details, Doing, Failed, StorageState, Upload};
 
+use crate::Words;
 use crate::rates::mbit;
-use crate::{Place, Words};
 
 /// The room over the second bar, as the app's cards have it.
-const PART: f32 = 12.0;
+const ROOM_OVER_BAR: f32 = 12.0;
 
-/// The card under its title (module doc). `stopped` is the add-on's own word for why the uploads
-/// stopped, when the card beside it says more.
-pub fn card<T: Place>(place: &T, storage_state: &StorageState, stopped: Option<&str>) -> View {
-    let words = T::words();
-    let is_ready = storage_state.doing != Doing::NotReady;
-    // The app has a reason of its own only once it knows a place.
-    let (status, tone) = if !is_ready && storage_state.because.is_empty() {
-        (words.no_place.to_owned(), Tone::Warning)
-    } else {
-        status_line(storage_state, kind(words.is_copy), stopped)
-    };
-    let uploads_switch = switch(!storage_state.is_paused).on_change(switch_uploads::<T>);
-    let mut rows =
-        vec![setting(words.switch, uploads_switch).one_line(), message(status).tone(tone)];
-    if is_ready || storage_state.stored.is_some() {
-        rows.push(clip_figures(storage_state, &words));
+/// The card under its title (module doc).
+#[component]
+pub struct UploadsCard {
+    words: Words,
+    /// The add-on's word for why the uploads stopped, when the card beside this one says more.
+    stopped: Option<String>,
+    /// The app's count of tries when the user clicked "Try again". While it stands there the app has
+    /// not taken the click.
+    tries_when_clicked: State<Option<u32>>,
+}
+
+impl Component for UploadsCard {
+    fn view(&self) -> View {
+        let words = &self.words;
+        let storage_state = storage::state();
+        let is_ready = storage_state.doing != Doing::NotReady;
+        let (status, tone) = self.status(&storage_state);
+
+        let uploads_switch =
+            switch(!storage_state.is_paused).on_change(|is_on: bool| storage::pause(!is_on));
+        let mut rows = vec![
+            setting(words.uploads_switch, uploads_switch).one_line(),
+            message(status).tone(tone),
+        ];
+        if is_ready || storage_state.stored.is_some() {
+            rows.push(clip_figures(&storage_state, words));
+        }
+        if let Some(upload) = &storage_state.run {
+            rows.push(meter(upload.part, upload_progress(upload)));
+        }
+        if let Some(details) = &storage_state.details {
+            rows.extend([divider().height(ROOM_OVER_BAR), details_meter(details)]);
+        }
+        if !storage_state.trouble.is_empty() {
+            rows.push(message(t!("uploads.trouble", why = &storage_state.trouble)));
+        }
+        if let Some(failed) = &storage_state.failed {
+            let failure = message(failure_words(failed, words.is_copy)).tone(Tone::Bad);
+            rows.extend([divider(), failure.fix(self.try_again_button(storage_state.tries))]);
+        }
+        section(words.uploads_title, card(rows))
     }
-    if let Some(upload) = &storage_state.run {
-        rows.push(meter(upload.part, upload_progress(upload)));
+}
+
+impl UploadsCard {
+    fn status(&self, storage_state: &StorageState) -> (String, Tone) {
+        // The app has a reason of its own only once it knows a place.
+        if storage_state.doing == Doing::NotReady && storage_state.because.is_empty() {
+            return (self.words.no_place_yet.to_owned(), Tone::Warning);
+        }
+        status_line(storage_state, kind(self.words.is_copy), self.stopped.as_deref())
     }
-    if let Some(details) = &storage_state.details {
-        rows.extend([divider().height(PART), details_meter(details)]);
+
+    fn try_again_button(&self, tries: u32) -> View {
+        let try_again_button = button(t!("uploads.try_again"))
+            .named(t!("uploads.try_again_name"))
+            .on_click(Self::try_again);
+        let is_just_clicked = self.tries_when_clicked.get() == Some(tries);
+        if is_just_clicked { try_again_button.disabled("") } else { try_again_button }
     }
-    if !storage_state.trouble.is_empty() {
-        rows.push(message(t!("uploads.trouble", why = &storage_state.trouble)));
+
+    fn try_again(&self) {
+        self.tries_when_clicked.set(Some(storage::state().tries));
+        storage::try_again();
     }
-    if let Some(failed) = &storage_state.failed {
-        let tries_when_clicked = place.page().form.read(|form| form.tries_when_clicked);
-        let is_just_clicked = tries_when_clicked == Some(storage_state.tries);
-        let failure = message(failure_words(failed, words.is_copy)).tone(Tone::Bad);
-        rows.extend([divider(), failure.fix(try_again_button::<T>(is_just_clicked))]);
-    }
-    section(words.uploads, backspin::view::card(rows))
 }
 
 /// The clips on their way, in the queue and at the place.
@@ -60,30 +92,13 @@ fn clip_figures(storage_state: &StorageState, words: &Words) -> View {
     figures([
         figure(going, t!("uploads.figure_going", kind = kind(words.is_copy))),
         figure(storage_state.waiting, t!("uploads.figure_queued")),
-        figure(storage_state.stored, words.stored),
+        figure(storage_state.stored, words.stored_clips),
     ])
 }
 
 fn details_meter(details: &Details) -> View {
     let progress = t!("uploads.details_far", done = details.done, total = details.total);
     meter(details.part, t!("uploads.details")).detail(progress)
-}
-
-fn try_again_button<T: Place>(is_just_clicked: bool) -> View {
-    let try_again_button = button(t!("uploads.try_again"))
-        .named(t!("uploads.try_again_name"))
-        .on_click(try_again::<T>);
-    if is_just_clicked { try_again_button.disabled("") } else { try_again_button }
-}
-
-fn switch_uploads<T: Place>(_: &T, is_on: bool) {
-    storage::pause(!is_on);
-}
-
-fn try_again<T: Place>(place: &T) {
-    let tries = storage::state().tries;
-    place.page().form.update(|form| form.tries_when_clicked = Some(tries));
-    storage::try_again();
 }
 
 /// How the messages of the kit tell a copy from an upload.

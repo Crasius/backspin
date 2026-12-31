@@ -17,6 +17,7 @@ use std::sync::Arc;
 use bsp_model::time::Timestamp;
 
 use super::Live;
+use super::detector;
 #[cfg(test)]
 use super::threadless;
 use crate::audio::AudioCommand;
@@ -73,8 +74,10 @@ pub(crate) fn ask(live: &Live, end: Timestamp, wake: &Wake) -> Option<Arc<Answer
     Some(answers)
 }
 
-/// Hands on the commands a thread had no place for (`crate::frame::outbox`).
+/// Hands on the commands a thread had no place for (`crate::frame::outbox`), and takes back what the
+/// video thread let go.
 pub(crate) fn flush(live: &Live) {
+    detector::tidy(live);
     if let Some(video) = live.video.as_ref() {
         video.flush();
     }

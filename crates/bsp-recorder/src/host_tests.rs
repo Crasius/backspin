@@ -10,7 +10,7 @@ use backspin_contract::link::{Who, Whose};
 use backspin_contract::message::{GameRun, topic};
 use backspin_contract::op::{Fault, FaultKind, RecorderOp};
 use backspin_contract::package::{Package, Setup};
-use bsp_integration::{LogQuery, PollMemory, Reach, Reached, Said};
+use bsp_integration::{LogQuery, PollMemory, Reach, Reached, Said, SaidEvent};
 use bsp_ipc::{ClientId, HostServer};
 use bsp_model::game::GameId;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
@@ -302,6 +302,44 @@ fn a_question_that_ends_its_add_on_is_given_up_after_a_few_tries() {
     assert!(matches!(code.ask(question()), GameAnswer::Gone(_)), "from now on");
 }
 
+/// The add-on of a game updates by itself, so its answer may be of a later version than the recorder:
+/// what is new in it is passed over, what is missing is as if nobody said it, and an answer of
+/// another kind is none, after which the next question is asked.
+#[test]
+fn an_answer_of_another_version_counts_but_for_what_is_new() {
+    let (serves, up) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(parser());
+    let code = stage.link.code(kovaaks());
+    let ask = || {
+        let code = Arc::clone(&code);
+        thread::spawn(move || code.ask(question()))
+    };
+    let kill = serde_json::json!({ "kind": "kill", "time": 7, "weather": "rain" });
+    let said = serde_json::json!({ "events": [kill], "wants_tomorrow": true });
+    let answers = [
+        serde_json::json!({ "Tomorrow": [said] }),
+        serde_json::json!({ "Pushed": [[said, null], "{}"] }),
+    ];
+    let mut waits = ask();
+    let (host, heard) = up.recv().unwrap();
+    for (at, later) in answers.iter().enumerate() {
+        let (client, ask_number) = asked(&heard);
+        let answer = Some(Answered { ask: ask_number, result: Ok(Blob(encode(later))) });
+        let step = FromHost::Step { addon: String::new(), ops: Vec::new(), answer };
+        host.send(client, &step).unwrap();
+        if at == 0 {
+            let next = std::mem::replace(&mut waits, ask());
+            assert!(matches!(next.join().unwrap(), GameAnswer::Gone(_)));
+        }
+    }
+    let GameAnswer::Pushed(said, _) = waits.join().unwrap() else { panic!("another answer") };
+    let time = Timestamp::from_hns(7);
+    let (value, lead) = (0, TimeSpan::ZERO);
+    let events = vec![SaidEvent { kind: "kill".to_owned(), value, lead, time }];
+    assert_eq!(said, [Some(Said { events, step: Some(FIRST + 1), ..Said::default() }), None]);
+}
+
 /// An add-on that works in the background has its host without a game and without a word.
 #[test]
 fn an_add_on_that_works_in_the_background_has_a_host_before_any_game_runs() {
@@ -340,6 +378,8 @@ fn an_add_on_that_works_in_the_background_gets_its_host_back_after_the_pause() {
     drop(host);
     assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
     stage.link.needs(parser());
+    // The line has done with that end before the time goes on, or the pause is over at once.
+    stage.look();
     clock.advance(LIVES);
     stage.look();
     assert_eq!(stage.starts.try_iter().count(), 0, "nobody wants it any more");

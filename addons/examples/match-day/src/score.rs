@@ -4,7 +4,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, GOLD, MatchDay, page};
+use crate::{BLUE, GOLD, page};
 
 /// The rows of the grid, from the top.
 const KEYS: [&str; 8] = ["C5", "B4", "A4", "G4", "F4", "E4", "D4", "C4"];
@@ -60,8 +60,14 @@ impl Default for Music {
     }
 }
 
-impl MatchDay {
-    pub fn score(&self) -> View {
+/// Notes on a grid that the user drags, stretches and deletes.
+#[component]
+pub struct SoundScore {
+    music: State<Music>,
+}
+
+impl Component for SoundScore {
+    fn view(&self) -> View {
         let music = self.music.get();
         let mut roll = drawing(empty_roll());
         for (id, slot) in music.notes.iter().enumerate() {
@@ -83,7 +89,9 @@ impl MatchDay {
             (roll, score_status(&music)),
         )
     }
+}
 
+impl SoundScore {
     fn pick_note(&self, id: usize) {
         self.music.update(|music| music.picked = Some(id));
     }
@@ -172,8 +180,8 @@ fn note_bar(area: Area, id: usize, note: Note, color: Color) -> Area {
         .fill(color)
         .named(format!("{} at step {}", key_name(note), note.step + 1))
         .when(Hover, |look| look.edge(2.0, Color::Text))
-        .on_click(MatchDay::pick_note.with(id))
-        .on(Drag, MatchDay::move_note.with(id))
+        .on_click(SoundScore::pick_note.with(id))
+        .on(Drag, SoundScore::move_note.with(id))
 }
 
 /// The right edge of a note, with a mark on it, to stretch it by.
@@ -185,7 +193,7 @@ fn note_edge(area: Area, id: usize, note: Note) -> Area {
         .draws(Drawing::default().line(mark, 2.0, Color::Surface))
         .named(format!("Resize note {}", id + 1))
         .cursor(Cursor::SizeAcross)
-        .on(Drag, MatchDay::stretch_note.with(id))
+        .on(Drag, SoundScore::stretch_note.with(id))
 }
 
 fn score_status(music: &Music) -> View {

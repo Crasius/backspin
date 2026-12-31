@@ -3,15 +3,16 @@
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Barrier, Condvar, Mutex, OnceLock};
+use std::thread::ThreadId;
 
-use bsp_model::time::Clock as _;
+use bsp_model::time::{Clock as _, TimeSpan};
 
 use super::super::test_support::{Bench, bytes};
 use super::super::{FileUpload, TransferError, file_stamp};
 use super::*;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    Guard, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
+    ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
     TargetError, TargetTraits, Unfinished,
 };
 
@@ -45,7 +46,8 @@ fn a_download_is_the_file_that_was_uploaded_with_its_time() {
         let video = bench.file(VIDEO, len);
         let copy = bench.upload_to(&target, &video);
         let size = ByteSize::from_bytes(u64::try_from(len).unwrap());
-        assert_eq!(download(&bench, &target, &copy).unwrap(), Downloaded { size, proven: true });
+        let came = download(&bench, &target, &copy).unwrap();
+        assert_eq!((came.size, came.proven, came.modified), (size, true, copy.file_modified));
         let back = bench.path(BACK);
         assert!(fs::read(&back).unwrap() == bytes(len), "{len} bytes");
         let stamp = file_stamp(&back).unwrap();
@@ -74,7 +76,7 @@ fn a_copy_that_went_up_in_smaller_parts_comes_back_proven() {
             let (id, journal) = (Bench::target_id(), bench.journal());
             let (path, name, checksum) = (video.as_path(), VIDEO, false);
             let own = FileUpload {
-                clip: Bench::CLIP,
+                clip: Bench::clip(),
                 target: &id,
                 path,
                 name,
@@ -156,8 +158,11 @@ impl Target for Watched<'_> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -218,7 +223,168 @@ fn ranges_come_side_by_side_on_every_lane() {
     assert_eq!(bench.progress.bytes(), (8500, 8500));
 }
 
-/// A download that ended goes on with the ranges it lacks, and with those that are no longer what
+const MIB: u64 = 1 << 20;
+
+/// A clip of so many mebibytes at `target`, and its bytes.
+fn large(bench: &Bench, target: &FakeTarget, mib: u64) -> (CloudCopy, Vec<u8>) {
+    let video = bytes(usize::try_from(mib * MIB).unwrap());
+    let small = bench.upload_to(&FakeTarget::new(), &bench.file(VIDEO, 1));
+    let own = target.put_object(&small.object, &video);
+    (CloudCopy { etag: own.stat.etag, size: own.stat.size, ..small }, video)
+}
+
+/// Brings `copy` as the product cuts it.
+fn bring_large(bench: &Bench, target: &dyn Target, copy: &CloudCopy, told: &dyn Fn(u64, u64)) {
+    let dest = &bench.path(BACK);
+    bench.with(target, |transfer| {
+        let (part_size, lanes) = (ByteSize::from_bytes(16 * MIB), Arc::clone(&transfer.lanes));
+        let transfer = Transfer { part_size, lanes, ..*transfer };
+        let bringing = Bringing { copy, dest, map: None, held: None };
+        assert!(transfer.download(bringing, told).unwrap().proven);
+    });
+}
+
+/// A clip of eight pieces on its way back over two connections, four each. The one that has the first
+/// piece is held up with it.
+struct Shared<'a> {
+    bench: &'a Bench,
+    /// Which thread asked for which piece, and the bytes of the clip that were told.
+    seen: Mutex<(Vec<(u64, ThreadId)>, u64)>,
+    changed: Condvar,
+}
+
+impl<'a> Shared<'a> {
+    fn new(bench: &'a Bench) -> Self {
+        Self { bench, seen: Mutex::default(), changed: Condvar::new() }
+    }
+
+    fn awaits(&self, is_so: impl Fn(&[u64], u64) -> bool) {
+        let is_not = |seen: &mut (Vec<(u64, ThreadId)>, u64)| {
+            let pieces: Vec<u64> = seen.0.iter().map(|(piece, _)| *piece).collect();
+            !is_so(&pieces, seen.1)
+        };
+        drop(self.changed.wait_while(self.seen.lock().unwrap(), is_not).unwrap());
+    }
+
+    /// Brings the clip; the first piece `waits` when it is asked for the first time, the others take a
+    /// second each and are `asked` for. Which thread asked for which piece, in their order.
+    fn brings(
+        &self,
+        waits: impl Fn() + Send + Sync,
+        asked: impl Fn(u64) + Send + Sync,
+    ) -> Vec<(u64, ThreadId)> {
+        let target = FakeTarget::new();
+        let (copy, video) = large(self.bench, &target, 8);
+        let watched = Watched {
+            inner: &target,
+            on_read: Box::new(|range| {
+                let piece = range.start / MIB;
+                if piece > 0 {
+                    self.awaits(|pieces, _| pieces.contains(&0));
+                }
+                let mut seen = self.seen.lock().unwrap();
+                let is_first = !seen.0.iter().any(|(own, _)| *own == piece);
+                seen.0.push((piece, std::thread::current().id()));
+                drop(seen);
+                self.changed.notify_all();
+                if piece == 0 && is_first {
+                    waits();
+                } else {
+                    asked(piece);
+                    self.bench.clock.advance(TimeSpan::from_secs(1));
+                }
+                Ok(())
+            }),
+        };
+        let told = |done, _| {
+            self.seen.lock().unwrap().1 = done;
+            self.changed.notify_all();
+        };
+        bring_large(self.bench, &watched, &copy, &told);
+        assert!(fs::read(self.bench.path(BACK)).unwrap() == video, "all of it");
+        assert_eq!(self.bench.progress.bytes(), (8 * MIB, 8 * MIB));
+        assert!(self.bench.wait.waits().is_empty(), "nothing failed");
+        let mut asked = self.seen.lock().unwrap().0.clone();
+        asked.sort_by_key(|(piece, _)| *piece);
+        asked
+    }
+}
+
+fn pieces(asked: &[(u64, ThreadId)]) -> Vec<u64> {
+    asked.iter().map(|(piece, _)| *piece).collect()
+}
+
+/// The connection that is done takes the end of the other one's run, and each piece comes once.
+#[test]
+fn the_end_of_a_run_that_is_far_behind_comes_over_a_connection_that_is_done() {
+    let bench = Bench::new("behind").lanes(2);
+    let shared = Shared::new(&bench);
+    let asked = shared.brings(|| shared.awaits(|pieces, _| pieces.contains(&1)), |_| {});
+    assert_eq!(pieces(&asked), (0..8).collect::<Vec<_>>());
+    assert!(asked[1..].iter().all(|(_, thread)| *thread != asked[0].1));
+}
+
+/// The clip is here without the connection that stands still; only the piece that one had asked for is
+/// asked for twice. With the fault this test does not end.
+#[test]
+fn a_run_that_gets_no_further_comes_over_a_connection_that_is_done() {
+    let bench = Bench::new("still").lanes(2);
+    let shared = Shared::new(&bench);
+    let asked = shared.brings(|| shared.awaits(|_, told| told == 8 * MIB), |_| {});
+    assert_eq!(pieces(&asked), [0, 0, 1, 2, 3, 4, 5, 6, 7]);
+}
+
+/// Another clip waits for the connection that is done: it gets it.
+#[test]
+fn a_connection_somebody_waits_for_takes_nothing_of_another_run() {
+    let bench = Bench::new("behind-wanted").lanes(2);
+    let shared = Shared::new(&bench);
+    let (tell, asks) = std::sync::mpsc::channel();
+    let asked = std::thread::scope(|scope| {
+        let bench = &bench;
+        scope.spawn(move || {
+            asks.recv().unwrap();
+            drop(bench.lanes.take(&bench.wait, false).unwrap());
+        });
+        let waits = || {
+            shared.awaits(|pieces, _| pieces.contains(&7));
+            bench.lanes.await_free();
+        };
+        shared.brings(waits, |piece| {
+            if piece == 7 {
+                tell.send(()).unwrap();
+                bench.lanes.await_wanted();
+            }
+        })
+    });
+    assert_eq!(pieces(&asked), (0..8).collect::<Vec<_>>());
+    assert!(asked[..4].iter().all(|(_, thread)| *thread == asked[0].1));
+}
+
+/// A connection that breaks costs what was on its way and nothing that is here.
+#[test]
+fn a_run_goes_on_where_its_connection_broke() {
+    let bench = Bench::new("broke");
+    let target = FakeTarget::new();
+    let (copy, video) = large(&bench, &target, 4);
+    let reads = Mutex::new(Vec::new());
+    let watched = Watched {
+        inner: &target,
+        on_read: Box::new(|range| {
+            let mut reads = reads.lock().unwrap();
+            reads.push(range);
+            let breaks = reads.len() == 3;
+            if breaks { Err(TargetError::new(Problem::Unreachable, "test")) } else { Ok(()) }
+        }),
+    };
+    bring_large(&bench, &watched, &copy, &|_, _| {});
+    assert!(fs::read(bench.path(BACK)).unwrap() == video, "all of it");
+    let from = |start: u64| ByteRange { start: start * MIB, len: MIB };
+    assert_eq!(*reads.lock().unwrap(), [0, 1, 2, 2, 3].map(from));
+    assert_eq!(bench.wait.waits().len(), 1);
+}
+
+/// A download that ended goes on with the pieces it lacks, and with those that are no longer what
 /// came: a crash may leave what was never written.
 #[test]
 fn a_download_with_a_map_goes_on_and_fetches_again_what_the_disk_does_not_hold() {
@@ -312,7 +478,7 @@ fn what_came_goes_when_the_object_is_another_or_the_map_is_old() {
     let folder = map.parent().unwrap();
     forget_expired_downloads(folder, bench.clock.wall_now());
     assert_eq!(beside(&dest), second);
-    bench.clock.advance(crate::journal::MAX_AGE + bsp_model::time::TimeSpan::from_secs(1));
+    bench.clock.advance(crate::journal::MAX_AGE + TimeSpan::from_secs(1));
     forget_expired_downloads(folder, bench.clock.wall_now());
     assert_eq!((beside(&dest).len(), map.exists()), (0, false));
 
@@ -396,7 +562,7 @@ fn an_unverified_copy_comes_back_checked_by_size_only() {
     let copy = bench.upload_to(&target, &video);
     assert!(!copy.verified);
     let downloaded = download(&bench, &target, &copy).unwrap();
-    assert_eq!(downloaded, Downloaded { size: copy.size, proven: false });
+    assert_eq!((downloaded.size, downloaded.proven), (copy.size, false));
     assert!(fs::read(bench.path(BACK)).unwrap() == bytes(3500), "the bytes as they were");
 }
 

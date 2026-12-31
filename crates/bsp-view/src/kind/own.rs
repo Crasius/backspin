@@ -6,7 +6,7 @@ use backspin_contract::view::{Kind, Look, Node, Picture};
 
 use super::{Gives, Here, Nature, Stands, Widget, least_of_widest, widest};
 use crate::id::Id;
-use crate::look::{APP_PART, LEAST_BLOCK, LEAST_FIELD, LEAST_TABS};
+use crate::look::{APP_PART, LEAST_BLOCK, LEAST_FIELD, LEAST_TABS, SURFACE};
 use crate::plain::Parts;
 use crate::stage::Stage;
 use crate::view::View;
@@ -368,6 +368,53 @@ impl Widget for Player {
 
     fn plain(&self, _: &mut Look, _: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
         Some((Kind::Picture(Picture::Clip(self.0)), Vec::new()))
+    }
+}
+
+/// One of the cards that stand over the app. The painter knows what stands in it beside its children.
+pub(crate) struct Surface;
+
+impl Widget for Surface {
+    fn nature(&self, _: &Node) -> Nature {
+        let stands = Stands::Surface;
+        Nature { pad: SURFACE, gives: Gives::Way, stands, ..Nature::BLOCK }
+    }
+
+    fn wide<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+        _: bool,
+    ) -> f32 {
+        widest(view, on, at)
+    }
+
+    fn least<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        at: (&'d Node, Id),
+    ) -> f32 {
+        least_of_widest(view, on, at)
+    }
+
+    fn high<'d, S: Stage<'d>>(
+        &self,
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        (node, id): (&'d Node, Id),
+        width: f32,
+    ) -> f32 {
+        S::own_high(view, on, node, id, width)
+    }
+
+    fn draw<'d, S: Stage<'d>>(&self, view: &mut View<'d, S>, on: &mut S::Floor, here: Here<'d>) {
+        S::own(view, on, here.node, here.id, here.rect);
+    }
+
+    fn plain(&self, _: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
+        Some((Kind::Card, parts.read()))
     }
 }
 

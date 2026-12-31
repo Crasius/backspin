@@ -1,7 +1,5 @@
 //! The widgets, a function each.
 
-use std::rc::Rc;
-
 use backspin_contract::clip::{ClipId, Moment};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
@@ -9,15 +7,15 @@ use backspin_contract::view::{
 };
 
 use super::rich::styled;
-use super::{Children, Entry, IntoView, Picked, Placed, View, Words, scope};
-use crate::action::Handler;
-use crate::run;
+use super::{Children, Entry, IntoView, Picked, Placed, View, Words};
+use crate::action::{Action, Handler, erase};
+use crate::run::{self, Step};
 use crate::settings::Secret;
 use crate::state::Bind;
 
 #[track_caller]
 fn parent(kind: Kind, children: impl Children) -> View {
-    View { children: children.into_views(), ..View::of(kind) }
+    View::around(kind, children.into_views())
 }
 
 /// Side by side.
@@ -46,7 +44,7 @@ pub fn grid(columns: u16, children: impl Children) -> View {
 }
 
 /// Rows below each other whose parts line up in columns, each as wide as it needs to be:
-/// `table(players.iter().map(|own| row((label(&own.name), text(own.kda)))).collect::<Vec<_>>())`.
+/// `table(players.iter().map(|player| row((label(&player.name), text(player.kda)))).collect::<Vec<_>>())`.
 /// The rows of a [`list`] line up by themselves.
 #[track_caller]
 pub fn table(rows: impl Children) -> View {
@@ -85,6 +83,14 @@ pub fn card(children: impl Children) -> View {
     parent(Kind::Card, children)
 }
 
+/// One of the cards that stand over the app like those of the clip viewer, for a
+/// [`stage`](crate::sheet::stage). It fills its room: `row((surface(film).grow(),
+/// surface(notes).width(348.0)))`. The last one of a stage has the title, the X and the stage's foot.
+#[track_caller]
+pub fn surface(children: impl Children) -> View {
+    parent(Kind::Surface, children)
+}
+
 /// A headed part of a page.
 #[track_caller]
 pub fn section(title: impl Into<String>, children: impl Children) -> View {
@@ -108,8 +114,8 @@ pub fn message(text: impl Into<String>) -> View {
 /// In a card of settings, big numbers over what they count, in even columns:
 /// `figures([figure(3, "Waiting"), figure(None, "Uploaded")])`.
 #[track_caller]
-pub fn figures(own: impl IntoIterator<Item = Figure>) -> View {
-    View::of(Kind::Figures(own.into_iter().collect()))
+pub fn figures(figures: impl IntoIterator<Item = Figure>) -> View {
+    View::of(Kind::Figures(figures.into_iter().collect()))
 }
 
 /// A number of [`figures`]; `None` while it is not known.
@@ -279,7 +285,7 @@ pub fn button(label: impl Into<String>) -> View {
 #[track_caller]
 pub fn link(label: impl Into<String>, url: impl Into<String>) -> View {
     let url = url.into();
-    let open: Handler = Rc::new(move |_, _| {
+    let open = Handler::new(move |_| {
         crate::app::open_url(url.as_str());
         None
     });
@@ -373,8 +379,8 @@ pub fn slider(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> V
 }
 
 /// What a list of choices starts with.
-fn choices(own: impl IntoIterator<Item = impl Into<Choice>>) -> Vec<Choice> {
-    own.into_iter().map(Into::into).collect()
+fn all_of(choices: impl IntoIterator<Item = impl Into<Choice>>) -> Vec<Choice> {
+    choices.into_iter().map(Into::into).collect()
 }
 
 fn place(at: usize) -> u32 {
@@ -384,35 +390,35 @@ fn place(at: usize) -> u32 {
 /// One of several, from a list that opens; the value is the place in the choices.
 #[track_caller]
 pub fn select(
-    own: impl IntoIterator<Item = impl Into<Choice>>,
+    choices: impl IntoIterator<Item = impl Into<Choice>>,
     chosen: impl Into<Option<usize>>,
 ) -> View<usize> {
-    View::of(Kind::Select { choices: choices(own), chosen: chosen.into().map(place) })
+    View::of(Kind::Select { choices: all_of(choices), chosen: chosen.into().map(place) })
 }
 
 /// One of a few, side by side.
 #[track_caller]
 pub fn segments(
-    own: impl IntoIterator<Item = impl Into<Choice>>,
+    choices: impl IntoIterator<Item = impl Into<Choice>>,
     value: &impl Bind<usize>,
 ) -> View<usize> {
     let chosen = Some(place(value.bound()));
-    View::of(Kind::Segments { choices: choices(own), chosen }).follows(value)
+    View::of(Kind::Segments { choices: all_of(choices), chosen }).follows(value)
 }
 
 /// The heads of a page's parts; the value is the place of the open one.
 #[track_caller]
 pub fn tabs(
-    own: impl IntoIterator<Item = impl Into<Choice>>,
+    choices: impl IntoIterator<Item = impl Into<Choice>>,
     value: &impl Bind<usize>,
 ) -> View<usize> {
-    View::of(Kind::Tabs { choices: choices(own), chosen: place(value.bound()) }).follows(value)
+    View::of(Kind::Tabs { choices: all_of(choices), chosen: place(value.bound()) }).follows(value)
 }
 
 /// A button that opens entries.
 #[track_caller]
-pub fn menu(label: impl Into<String>, own: impl IntoIterator<Item = Entry>) -> View {
-    View::of(Kind::Menu { label: label.into(), icon: None, entries: Vec::new() }).menu(own)
+pub fn menu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry>) -> View {
+    View::of(Kind::Menu { label: label.into(), icon: None, entries: Vec::new() }).menu(entries)
 }
 
 /// Many rows of one height. Only those in view are made: `list(all.len(), 56.0, |at| row(..))`.
@@ -430,12 +436,25 @@ pub fn keyed_list<I: IntoView>(
     make: impl Fn(usize) -> I,
 ) -> View {
     // What a row remembers and what the app asked for are this list's own.
-    let asked = run::name_here(key);
-    let (first, wanted) = run::rows_of(&asked);
+    let this = run::List::here(key);
+    let (first, wanted) = this.rows();
     let first = (first as usize).min(count);
     let rows = first..count.min(first + wanted as usize);
-    let row = |at| scope(at, || make(at).into_view());
-    let rows: Vec<View> = scope(key, || rows.map(row).collect());
+    let step = Step::List(key).to_string();
+    let row = |at: usize| {
+        let number = Step::Numbered(at).to_string();
+        let mut row = run::in_step(&number, || make(at).into_view());
+        // Its number is another one when a row comes before it, so what is known by a key or an id goes
+        // by that.
+        let which = match &row.component {
+            _ if !row.key.is_empty() => Step::Keyed(&row.key).to_string(),
+            Some(component) if component.has_id() => String::new(),
+            _ => number,
+        };
+        row.rows = format!("{step}{which}{}", row.rows);
+        row
+    };
+    let rows: Vec<View> = run::in_step(&step, || rows.map(row).collect());
     let kind = Kind::List {
         count: place(count),
         row_height,
@@ -444,7 +463,10 @@ pub fn keyed_list<I: IntoView>(
         heads: Vec::new(),
         has_head: false,
     };
-    parent(kind, rows).key(key).grow().handled(On::Change, run::rows_handler(asked))
+    let handler = this.handler();
+    let mut list = parent(kind, rows).key(key).grow().handled(On::Change, handler);
+    list.list = Some(this);
+    list
 }
 
 impl View {
@@ -460,12 +482,18 @@ impl View {
         };
         let head = head.into_view();
         if !*has_head {
-            heights.push((1, head.look.height.unwrap_or(*row_height)));
+            heights.push((1, *row_height));
             heads.push(0);
             (*count, *first, *has_head) = (*count + 1, *first + 1, true);
             self.children.insert(0, head);
         }
         self
+    }
+
+    /// What the `×` does that stands on a [`chip`] then.
+    #[must_use]
+    pub fn on_remove<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Remove, erase(action))
     }
 }
 
@@ -518,7 +546,7 @@ pub fn sentence(
 ) -> View<Picked> {
     let kind =
         Kind::Sentence { icon: None, start: start.into(), phrases: phrases.into_iter().collect() };
-    View { children: end.into_views(), ..View::of(kind) }
+    View::around(kind, end.into_views())
 }
 
 /// A part of a [`sentence`]: `from Counter-Strike 2`, and what the value is called.
@@ -534,8 +562,8 @@ pub fn phrase(
 
 /// Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`.
 #[track_caller]
-pub fn tokens(own: impl IntoIterator<Item = impl Into<String>>) -> View<String> {
-    let tokens = own.into_iter().map(Into::into).collect();
+pub fn tokens(words: impl IntoIterator<Item = impl Into<String>>) -> View<String> {
+    let tokens = words.into_iter().map(Into::into).collect();
     View::of(Kind::Tokens { tokens, placeholder: String::new(), takes_focus: false })
 }
 
@@ -550,11 +578,11 @@ pub fn opener(label: impl Into<String>, key: impl Into<String>) -> View {
 #[track_caller]
 pub fn finder(value: &impl Bind<String>, lines: impl Children) -> View<String> {
     let kind = Kind::Finder { text: value.bound(), placeholder: String::new() };
-    View { children: lines.into_views(), ..View::of(kind) }.follows(value)
+    View::around(kind, lines.into_views()).follows(value)
 }
 
 /// Parts the user moves and sizes, on a board of `size` in units of your own. The app does the
-/// dragging and says where a part ends (`on_place`).
+/// dragging, and `.on_change(..)` gets where a part ends: keep the place and show the part there.
 #[track_caller]
 pub fn board(size: [f32; 2], parts: impl IntoIterator<Item = BoardPart>) -> View<Placed> {
     let parts = parts.into_iter().collect();

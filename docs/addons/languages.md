@@ -37,7 +37,7 @@ Backspin speaks English, German and Spanish, and an add-on brings its own words 
 
 It is the ICU format most translation tools know: `{place}` for a value, `{count, plural, one {# clip} other {# clips}}` for an amount, and a few more. Spanish has a third form for amounts, for a million and its like: `{count, plural, one {# clip} many {# de clips} other {# clips}}`. The rest: [localization.md](../localization.md#the-files) has the table. Write whole sentences; one put together from parts cannot be translated.
 
-Numbers in a message follow the language with `{size, number}`. Days and times come from `time`, which writes them as the user does.
+Numbers in a message follow the language with `{size, number}`. Days and times come from `time`, which writes them as the user does. How long something lasts, or where it is in a clip, is `text(time_text(clip.length))`; with `.decimals(2)` it is `0:14.25` in English and `0:14,25` in German.
 
 ## Titles, names and settings
 

@@ -37,15 +37,21 @@ impl Review {
         player(self.clip).into_view()
     }
 
+    fn with_its_place(&self, clip: &Clip) -> View {
+        let is_in_storage = !clip.is_here;
+        column((player(clip.id), is_in_storage.then(|| small("Plays from your storage"))))
+    }
+
     fn note_line(&self, note: &Note, player: &Player) -> View {
         let jump = (player.go_to(note.time), player.play());
         row((button(note.time.to_string()).quiet().on_click(jump), text(&note.text).grow()))
     }
 
     fn scene_line(&self, scene: &Scene, player: &Player) -> View {
-        pressable(&scene.name, card(text(&scene.name)))
-            .when(player.is_between(scene.start, scene.end), |look| look.edge(1.0, Tone::Accent))
-            .on_click(player.go_to(scene.start))
+        let line = row((text(&scene.name).grow(), text(time_text(scene.start)).number()));
+        pressable(&scene.name, card(line))
+            .when(player.is_between(scene.start, scene.end), |look| look.edge(2.0, Tone::Accent))
+            .on_click((player.go_to(scene.start), player.play()))
     }
 
     fn timeline(&self, player: &Player, length: Span) -> View {
@@ -59,6 +65,11 @@ impl Review {
 
     fn part_player(&self) -> Player {
         player(self.clip).repeats(self.start.get()..self.end.get())
+    }
+
+    fn part_length(&self) -> View {
+        let length = self.end.get() - self.start.get();
+        text(("You keep ", time_text(length).decimals(2)))
     }
 
     fn part_buttons(&self) -> View {

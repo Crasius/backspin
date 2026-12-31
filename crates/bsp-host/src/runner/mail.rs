@@ -22,6 +22,8 @@
 //!   second, and the core has nothing to decide after each.
 //! - **An event that waits when the add-on ends by itself goes to its next start**
 //!   ([`Mail::events_left`]), so one that stops while it sets itself up misses nothing.
+//! - **It can be held** ([`Mail::hold`]): the add-on takes nothing more after the turn it is in, and what
+//!   comes waits, until it goes on or closes. The core hears of that once ([`Taken::Held`]).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -82,11 +84,32 @@ pub(crate) enum Letter {
     },
 }
 
+impl Letter {
+    /// The same again where it is the word of a clip that somebody waits for.
+    pub(super) fn of_a_clip(&self) -> Option<Self> {
+        let Self::Event { topic, data, telling: Some(telling) } = self else { return None };
+        let (topic, data, telling) = (topic.clone(), data.clone(), Some(Arc::clone(telling)));
+        Some(Self::Event { topic, data, telling })
+    }
+}
+
 /// What the add-on's thread does next.
 pub(crate) enum Taken {
     Letter(Box<Letter>),
     /// Everything up to this letter is done.
     Quiet(u64),
+    /// Nothing, until it goes on ([`Mail::hold`]).
+    Held,
+}
+
+/// Whether the add-on takes letters ([`Mail::hold`]).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Hold {
+    #[default]
+    Off,
+    /// None any more, which its thread has not said yet.
+    Asked,
+    Known,
 }
 
 #[derive(Default)]
@@ -99,6 +122,7 @@ struct Queue {
     stays: bool,
     /// Turns whose words the core has not read.
     said: usize,
+    hold: Hold,
     is_closed: bool,
 }
 
@@ -156,6 +180,14 @@ impl Mail {
             if queue.is_closed {
                 return None;
             }
+            if queue.hold == Hold::Asked {
+                queue.hold = Hold::Known;
+                return Some(Taken::Held);
+            }
+            if queue.hold == Hold::Known {
+                queue = self.arrived.wait(queue).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            }
             let next = queue.feeds.pop_front().or_else(|| queue.others.pop_front());
             if let Some(letter) = next {
                 return Some(Taken::Letter(Box::new(letter)));
@@ -166,6 +198,22 @@ impl Mail {
             }
             queue = self.arrived.wait(queue).unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// The add-on takes nothing more after the turn it is in (module doc).
+    pub(crate) fn hold(&self) {
+        let mut queue = self.queue();
+        if queue.hold == Hold::Off {
+            queue.hold = Hold::Asked;
+            drop(queue);
+            self.arrived.notify_one();
+        }
+    }
+
+    /// It takes what waited meanwhile.
+    pub(crate) fn go_on(&self) {
+        self.queue().hold = Hold::Off;
+        self.arrived.notify_one();
     }
 
     /// Whether it stays whatever its mail says; after that it is told anew that all is done.
@@ -383,6 +431,26 @@ mod tests {
         assert!(mail.is_quiet_since(until));
         mail.send(act(1));
         assert!(!mail.is_quiet_since(until));
+    }
+
+    /// A new version is to take its place: nothing may be cut off, and nothing begin.
+    #[test]
+    fn while_it_is_held_nothing_is_taken_and_nothing_is_lost() {
+        let mail = Mail::default();
+        mail.send(act(1));
+        mail.hold();
+        mail.hold();
+        assert!(matches!(mail.take(), Some(Taken::Held)), "before what waits");
+        mail.send(act(2));
+        mail.go_on();
+        for view in [1, 2] {
+            let Some(Taken::Letter(own)) = mail.take() else { panic!("it waited") };
+            assert!(matches!(*own, Letter::Act { view: ViewId(own), .. } if own == view));
+        }
+        mail.hold();
+        assert!(matches!(mail.take(), Some(Taken::Held)), "said anew");
+        mail.close();
+        assert!(mail.take().is_none());
     }
 
     /// A game asks its add-on ten times a second, and each of them woke the core.

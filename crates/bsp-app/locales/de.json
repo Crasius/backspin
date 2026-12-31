@@ -68,9 +68,7 @@
       "needed_by": "Gebraucht von"
     },
     "reason": "{name}, {why}.",
-    "reason_missing": "{name}, {why}. Es ist nicht installiert.",
-    "is_not_there": "Das ist noch nicht auf diesem PC. Vielleicht hat Backspin es: such zuerst nach Updates.",
-    "is_loaded": "Backspin lädt zuerst {other} {version} ({size}) und fragt dann noch einmal."
+    "reason_missing": "{name}, {why}. Es ist nicht installiert."
   },
   "stream": {
     "no_answer": "{name} hat nicht geantwortet.",
@@ -567,30 +565,14 @@
     "failed": "{name} wurde nicht deinstalliert: {error}",
     "stays_without_setup": "Die Einstellungen bleiben auf diesem PC."
   },
-  "updates": {
-    "look": "Nach Updates suchen",
-    "looking": "Suche…",
+  "arrivals": {
     "from_file": "Aus einer Datei installieren",
-    "title": "Neue Versionen",
-    "all": "Alle aktualisieren",
-    "none": "Alle Add-ons sind aktuell",
-    "again": "Noch einmal",
-    "update": "Aktualisieren",
-    "install": "Installieren",
-    "named": "{action}: {name}",
-    "done": "Aktualisiert",
-    "loading": "{name} wird geladen",
-    "versions": "{before} → {version}",
-    "stops": "{count, plural, one {{names} passt nicht zu {version} und würde danach ruhen.} other {{count} Add-ons passen nicht zu {version} und würden danach ruhen: {names}.}}",
-    "left_out": "„Alle aktualisieren“ lässt dieses aus.",
-    "lacks": "Es würde ruhen: es braucht {name} {from}, und das gibt es noch nicht.",
-    "is_open": "Seine offene Seite fängt neu an.",
     "installed": "{name} {version} ist installiert.",
     "ask": "{name} {version} installieren?",
     "ask_update": "{name} auf {version} aktualisieren?",
+    "update": "Aktualisieren",
+    "install": "Installieren",
     "wants_more": "Es will mehr dürfen als Version {before}:",
-    "wants": "Es ist eingeschaltet und will das dürfen:",
-    "back": "Zurück zu {version}",
-    "back_tip": "Die Version, die bei Backspin dabei war"
+    "wants": "Es ist eingeschaltet und will das dürfen:"
   }
 }

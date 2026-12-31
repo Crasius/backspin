@@ -39,7 +39,7 @@ use ui_widgets::controls::field;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
 use super::manage::values::Whose;
-use super::manage::{uninstall, updates};
+use super::manage::{arrivals, uninstall};
 use super::sheets::{self, Sheets};
 use super::{library_id, pages, save};
 use crate::app::nav::{Move, Page};
@@ -125,7 +125,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         }
         let said = if addon.is_empty() {
             // The host's own word about a package that did not become an add-on.
-            updates::failed(app);
+            arrivals::failed(app);
             words
         } else if words.is_empty() {
             t!("ask.failed", name = name_of(app, &addon))

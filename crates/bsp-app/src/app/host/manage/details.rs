@@ -1,9 +1,8 @@
 //! What the Add-ons page shows under a row the user opened (`super::list`): a table of what the
 //! add-on may do, a kind and the add-on's exact rule to a line, the servers it connects to under
 //! the rule of the network, and below that a line for each other add-on it has to do with
-//! (`super::others`), then its version with "Open" and "Uninstall", and for an update the way back to
-//! the version that came with Backspin. Everything begins on the line the row's name begins on and
-//! ends where the row's controls end.
+//! (`super::others`), then its version with "Open" and "Uninstall". Everything begins on the line the
+//! row's name begins on and ends where the row's controls end.
 //!
 //! What the setup always installs has no "Uninstall": its switch is the way to be without it.
 
@@ -172,17 +171,10 @@ fn foot_row(ui: &mut Ui, shown: &Shown<'_>, rect: Rect) -> Option<Asked> {
     let mut buttons =
         ui.new_child(UiBuilder::new().id_salt("add-on buttons").max_rect(rect).layout(layout));
     buttons.spacing_mut().item_spacing.x = tokens::SPACE_S;
-    let goes = !shown.addon.is_ours || shown.addon.is_loaded || package.setup.is_storage();
+    let goes = !shown.addon.is_ours || package.setup.is_storage();
     let uninstall = Button::secondary(t!("addons.uninstall")).with_icon(icons::TRASH);
     if goes && uninstall.show(&mut buttons).clicked() {
         return Some(Asked::Uninstall(package.id.clone()));
-    }
-    if let Some(before) = &shown.addon.came_with {
-        let words = t!("updates.back", version = before.as_str());
-        let back = Button::secondary(&words).tooltip(t!("updates.back_tip"));
-        if back.show(&mut buttons).clicked() {
-            return Some(Asked::GoBack(package.id.clone()));
-        }
     }
     let page = shown.page?;
     let opens = Button::secondary(t!("addons.open")).show(&mut buttons).clicked();

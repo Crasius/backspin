@@ -97,7 +97,7 @@ pub(crate) struct Shared {
     pub(crate) lines: Lines,
     pub(crate) pictures: Pictures,
     pub(crate) world: World,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub(crate) native: Option<crate::testing::Natives>,
     /// The code of an add-on is a file, which its thread has open.
     pub(crate) alive: Alive,
@@ -151,8 +151,7 @@ pub(crate) fn plays(
 pub(crate) struct Run {
     pub(crate) package: Arc<Package>,
     pub(crate) folder: PathBuf,
-    /// Whether its package lies beside the programs (`bsp_store::packages`).
-    pub(crate) is_shipped: bool,
+    pub(crate) is_ours: bool,
     pub(crate) code: Arc<Kept>,
     pub(crate) keep: Arc<Keep>,
     pub(crate) refused: Arc<RwLock<Vec<Permission>>>,
@@ -346,31 +345,37 @@ impl Runner {
         self.give(&ToAddon::Setup, None)?;
         self.run.send(Event::Began { addon: self.run.package.id.clone(), run: self.run.run });
         while let Some(taken) = self.run.mail.take() {
+            let (addon, run) = (self.run.package.id.clone(), self.run.run);
             match taken {
                 Taken::Letter(letter) => {
-                    // Held until the add-on is done with it, also when that ends it.
-                    let _telling = match &*letter {
-                        Letter::Event { telling, .. } => telling.clone(),
-                        _ => None,
-                    };
-                    let by = self.behind(&letter);
-                    if let Some(mut message) = self.opened(*letter) {
-                        for ahead in ahead_of(&mut message) {
-                            self.give(&ahead, by)?;
-                        }
-                        self.give(&message, by)?;
-                        if let ToAddon::Act { view, .. } = message {
-                            self.run.shared.windows.done(view);
-                        }
+                    let of_a_clip = letter.of_a_clip();
+                    let done = self.turn(*letter);
+                    // Behind all it said, also when that ends it: the core knows whether it counted.
+                    if let Some(letter) = of_a_clip {
+                        self.run.send(Event::Heard { addon, run, letter });
                     }
+                    done?;
                 }
+                Taken::Held => self.run.send(Event::Held { addon, run }),
                 // With a view open it stays, so nobody has to think about it.
                 Taken::Quiet(until) if self.asked.keys().all(|view| *view == STORAGE) => {
-                    let (addon, run) = (self.run.package.id.clone(), self.run.run);
                     self.run.send(Event::Quiet { addon, run, until });
                 }
                 Taken::Quiet(_) => {}
             }
+        }
+        Ok(())
+    }
+
+    fn turn(&mut self, letter: Letter) -> Result<(), String> {
+        let by = self.behind(&letter);
+        let Some(mut message) = self.opened(letter) else { return Ok(()) };
+        for ahead in ahead_of(&mut message) {
+            self.give(&ahead, by)?;
+        }
+        self.give(&message, by)?;
+        if let ToAddon::Act { view, .. } = message {
+            self.run.shared.windows.done(view);
         }
         Ok(())
     }

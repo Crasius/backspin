@@ -111,11 +111,9 @@ static LISTED: &[&Game] = &[
 pub struct Package<'a> {
     /// The game as its add-on wrote it ([`Game::to_json`]).
     pub json: &'a str,
-    /// The add-on that brings it. An update of it lies in another folder.
-    pub addon: &'a str,
     /// The package's folder `game`, with the HUD files and the pictures.
     pub folder: &'a Path,
-    /// Whether the package is ours (crate doc, A game from elsewhere).
+    /// Whether it came with Backspin (crate doc, A game from elsewhere).
     pub is_ours: bool,
     /// Whether the user has the add-on on.
     pub is_on: bool,
@@ -159,8 +157,6 @@ struct Known {
     /// As it is while its add-on is off.
     named: &'static Game,
     is_on: bool,
-    /// [`Package::addon`]; empty for a game known by name only, which has no folder either.
-    addon: String,
     folder: Option<PathBuf>,
     /// [`Package::version`]; zero for a game known by name only.
     version: u64,
@@ -170,20 +166,7 @@ struct Known {
 
 impl Known {
     const fn listed(game: &'static Game) -> Self {
-        Self {
-            whole: game,
-            named: game,
-            is_on: true,
-            addon: String::new(),
-            folder: None,
-            version: 0,
-            refused: None,
-        }
-    }
-
-    /// Whether both are the same version from the same place.
-    fn is(&self, other: &Self) -> bool {
-        std::ptr::eq(self.whole, other.whole) && self.folder == other.folder
+        Self { whole: game, named: game, is_on: true, folder: None, version: 0, refused: None }
     }
 
     const fn now(&self) -> &'static Game {
@@ -254,9 +237,9 @@ pub fn load_installed(
     let folders: Vec<PathBuf> = found.iter().map(|own| own.folder.join(GAME_FOLDER)).collect();
     let mut brought = Vec::new();
     for (own, folder) in found.iter().zip(&folders) {
-        let (addon, is_ours, is_on) = (own.package.id.as_str(), own.is_ours, works(own));
+        let (is_ours, is_on) = (own.is_ours, works(own));
         let games = own.package.setup.games.iter();
-        brought.extend(games.map(|json| Package { json, addon, folder, is_ours, is_on }));
+        brought.extend(games.map(|json| Package { json, folder, is_ours, is_on }));
     }
     let problems = load(&brought, fits);
     let mut found: Vec<Found> = found.iter().filter(|own| works(own)).cloned().collect();
@@ -277,11 +260,7 @@ pub fn load(packages: &[Package<'_>], fits: Fits<'_>) -> Vec<Problem> {
     let mut shelf = KNOWN.write().unwrap_or_else(PoisonError::into_inner);
     let (now, problems) = taken(shelf.clone(), packages, fits);
     let is_same = now.games.len() == shelf.games.len()
-        && now
-            .games
-            .iter()
-            .zip(&shelf.games)
-            .all(|(new, old)| new.is(old) && new.is_on == old.is_on);
+        && now.games.iter().zip(&shelf.games).all(|(new, old)| std::ptr::eq(new.now(), old.now()));
     *shelf = now;
     drop(shelf);
     if !is_same {
@@ -314,7 +293,7 @@ fn taken(shelf: Shelf, packages: &[Package<'_>], fits: Fits<'_>) -> (Shelf, Vec<
         let id = id_of(package.json);
         let is_before = |own: &&Known| {
             let is_its = id.as_ref().is_none_or(|id| own.whole.id == id.as_str());
-            is_its && own.addon == package.addon && own.refused.is_none()
+            is_its && own.folder.as_deref() == Some(package.folder) && own.refused.is_none()
         };
         let before = read.iter().find(is_before).filter(|own| !has(&games, own.whole.id));
         let goes_on = before.map(|own| own.whole.name);
@@ -330,7 +309,7 @@ fn taken(shelf: Shelf, packages: &[Package<'_>], fits: Fits<'_>) -> (Shelf, Vec<
         if !has(&games, own.whole.id) && own.refused.is_none() {
             // Its package is gone.
             games.push(Known { is_on: false, ..own });
-        } else if !games.iter().any(|game| game.is(&own)) {
+        } else if !games.iter().any(|game| std::ptr::eq(game.whole, own.whole)) {
             aside.push(own);
         }
     }
@@ -362,25 +341,17 @@ fn placed(
         return Err(io::Error::other(format!("`{id}` is a game Backspin knows by itself")));
     }
     let version = package.version();
-    let is_its = |own: &Known| own.whole.id == id && own.addon == package.addon;
+    let is_its = |own: &Known| own.whole.id == id && own.folder.as_deref() == Some(package.folder);
     let judged = |at: usize, refused: &Option<String>| match refused {
         Some(why) => Err(io::Error::other(why.clone())),
         None => Ok(at),
     };
-    let is_it = |own: &&Known| is_its(own) && own.version == version;
-    let is_here = |own: &Known| own.folder.as_deref() == Some(package.folder);
-    if let Some(at) = read.iter().position(|own| is_it(&own) && is_here(own)) {
+    if let Some(at) = read.iter().position(|own| is_its(own) && own.version == version) {
         return judged(at, &read[at].refused);
     }
     if read.len() + others >= MOST_GAMES {
         let why = "too many games and versions of them came since Backspin started: start it anew";
         return Err(io::Error::new(io::ErrorKind::QuotaExceeded, why));
-    }
-    if let Some(same) = read.iter().find(is_it).cloned() {
-        // An update that says the same of its game, with other pictures.
-        let folder = Some(package.folder.to_owned());
-        read.push(Known { folder, ..same });
-        return judged(read.len() - 1, &read[read.len() - 1].refused);
     }
     let is_new_version = read.iter().any(is_its);
     let mut left = MOST_BYTES;
@@ -402,7 +373,6 @@ fn placed(
         whole,
         named: Box::leak(Box::new(whole.by_name_only())),
         is_on: true,
-        addon: package.addon.to_owned(),
         folder: Some(package.folder.to_owned()),
         version,
         refused,
@@ -721,8 +691,8 @@ mod tests {
         }
     }
 
-    fn package<'a>(json: &'a str, folder: &'a Path, is_on: bool) -> Package<'a> {
-        Package { json, addon: folder.to_str().unwrap(), folder, is_ours: true, is_on }
+    const fn package<'a>(json: &'a str, folder: &'a Path, is_on: bool) -> Package<'a> {
+        Package { json, folder, is_ours: true, is_on }
     }
 
     /// [`super::taken`] without a check of the rules.
@@ -913,36 +883,6 @@ mod tests {
         let (shelf, _) = taken(shelf, &[]);
         assert_eq!((shelf.games.len(), shelf.aside.len()), (1, 2), "gone, and known by its name");
         assert!(std::ptr::eq(shelf.games[0].whole, ruled));
-    }
-
-    /// An update of an add-on lies in a folder of its own: its rules count, or those that came with
-    /// Backspin go on, and its pictures count also when it says the same of its game.
-    #[test]
-    fn an_update_in_another_folder_is_another_version_of_the_same_game() {
-        let whole = crates::whole(&GameId::new("the-finals")).unwrap();
-        let [shipped, update] = ["shipped", "update"].map(|own| Copied::new(own, "the-finals"));
-        let json = whole.to_json().unwrap();
-        let of = |own: &'static str, folder| Package { addon: own, ..package(&json, folder, true) };
-        let (first, second) = (of("the-finals", &*shipped.0), of("the-finals", &*update.0));
-        let (shelf, _) = taken(Shelf::default(), &[first]);
-        let old = shelf.games[0].now();
-        let folder = |shelf: &Shelf| shelf.games[0].folder.clone().unwrap();
-
-        let (shelf, _) = taken(shelf, &[second]);
-        assert_eq!((folder(&shelf), shelf.games.len()), (update.0.clone(), 1));
-        assert!(std::ptr::eq(shelf.games[0].now(), old), "it is not read twice");
-        let (shelf, _) = taken(shelf, &[first]);
-        assert_eq!((folder(&shelf), shelf.aside.len()), (shipped.0.clone(), 1));
-
-        update.change(1);
-        let refuses = |_: &'static Game| Err("no such mask".to_owned());
-        let (shelf, problems) = super::taken(shelf, &[second], Some(&refuses));
-        assert_eq!(problems[0].goes_on, Some("THE FINALS"));
-        assert!(std::ptr::eq(shelf.games[0].now(), old));
-        update.change(2);
-        let (shelf, problems) = taken(shelf, &[second]);
-        assert!(problems.is_empty() && !std::ptr::eq(shelf.games[0].now(), old));
-        assert_eq!(folder(&shelf), update.0);
     }
 
     /// Rules that do not load, a package that does not read and one version too many leave the game

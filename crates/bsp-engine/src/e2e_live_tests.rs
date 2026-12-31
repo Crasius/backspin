@@ -141,9 +141,7 @@ fn bring_new_rules() {
     let game = bsp_games::crates::whole(&GameId::new(HUD_GAME)).expect("a shipped game");
     let json = game.to_json().unwrap().replace(game.name, "Its newer version");
     let folder = bsp_games::crates::folder(HUD_GAME);
-    let addon = HUD_GAME;
-    let newer =
-        bsp_games::Package { json: &json, addon, folder: &folder, is_ours: true, is_on: true };
+    let newer = bsp_games::Package { json: &json, folder: &folder, is_ours: true, is_on: true };
     let problems = bsp_games::load(&[newer], Some(&crate::reads_its_screen));
     assert!(problems.is_empty(), "{problems:?}");
 }

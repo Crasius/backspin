@@ -41,11 +41,11 @@ pub fn folder(id: &str) -> PathBuf {
 pub(crate) fn with_shipped(shelf: Shelf) -> Shelf {
     let written: Vec<_> = GAMES
         .iter()
-        .map(|game| (game.id, game.to_json().expect("a game writes itself"), folder(game.id)))
+        .map(|game| (game.to_json().expect("a game writes itself"), folder(game.id)))
         .collect();
     let packages: Vec<_> = written
         .iter()
-        .map(|(addon, json, folder)| Package { json, addon, folder, is_ours: true, is_on: true })
+        .map(|(json, folder)| Package { json, folder, is_ours: true, is_on: true })
         .collect();
     let (shelf, problems) = taken(shelf, &packages, None);
     assert!(problems.is_empty(), "{problems:?}");

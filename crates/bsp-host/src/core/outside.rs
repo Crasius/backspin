@@ -35,8 +35,9 @@ pub(super) struct Saved {
 
 /// The word of a clip on its way to the add-ons that listen. Everybody who still has it to hear
 /// holds it; the last one lets go of it once it ran, or failed, or is not there, and only then the
-/// core hears that all of them were told. A host that dies before that never says so, and the
-/// recorder tells the next one: each hears of a clip at least once.
+/// core hears that all of them were told. A turn that was cut off counts for nothing, so its word is
+/// given back ([`Core::heard_of`]). A host that dies before that never says so, and the recorder tells
+/// the next one: each hears of a clip at least once.
 #[derive(Debug)]
 pub(crate) struct Telling {
     pub(crate) clip: ClipId,
@@ -171,6 +172,20 @@ impl Core {
         }
         let events = self.parts.events.clone();
         self.parts.librarian.saved(Telling { clip, events }, video);
+    }
+
+    /// A turn of the add-on `id` with `letter`, the word of a clip, is over, and the core has read all it
+    /// said in it. When that start is not the one that counts any more, nothing of it did: the next one
+    /// hears of the clip, or, where nobody listens now, it was told.
+    pub(super) fn heard_of(&mut self, id: &str, run: u64, letter: Letter) {
+        if self.current(id, run).is_some() {
+            return;
+        }
+        let Some(own) = self.addons.get(id) else { return };
+        let listens = &own.package.setup.listens;
+        if matches!(&letter, Letter::Event { topic, .. } if listens.contains(topic)) {
+            self.wake(id, letter);
+        }
     }
 
     /// Everybody who listens has heard of `clip`.

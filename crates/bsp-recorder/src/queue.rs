@@ -6,18 +6,20 @@
 //! thread (its keyboards, on a change only), the `bsp-programs` thread (one list per listing), the
 //! `bsp-codecs` thread (at most seven steps per test), the IPC dispatch thread (app commands,
 //! stamped by [`ControlQueue::ipc_forwarder`], but for which app has a line to an add-on host: a
-//! queue that may drop is no place for who comes and goes) and the pipeline's threads (events,
+//! queue that may drop is no place for who comes and goes), the thread of the line to that host (what
+//! add-ons say to the user, and once that it put packages back) and the pipeline's threads (events,
 //! through [`ControlQueue::pipeline_sink`]). None of them ever waits: [`ControlQueue::push`] takes
 //! the lock for one push into storage reserved up front, so a pipeline thread pays a copy, never an
 //! allocation or a wait on the control thread (PL-01).
 //!
 //! Bound and overflow policy (our own limits, RS-ENG-03):
 //! - At most [`CAPACITY`] messages; pipeline results (`ClipSaved`, `CommandFailed`,
-//!   `GameRemembered`, `IntegrationsChanged`) and the user's presence changes (sleep, resume,
-//!   lock, unlock) may also use [`RESERVE`] more slots, so a saved clip, a newly found game, an
-//!   integration list or a lock is not lost to a burst of input. The engine sends a list only when it
-//!   changed, so a lost one would stay stale until the next change; Windows sends a lock once, so a
-//!   lost one would leave the pipeline running behind the lock screen.
+//!   `GameRemembered`, `IntegrationsChanged`), the user's presence changes (sleep, resume,
+//!   lock, unlock) and the word of add-ons that were put back may also use [`RESERVE`] more slots,
+//!   so a saved clip, a newly found game, an integration list or a lock is not lost to a burst of
+//!   input. The engine sends a list only when it changed, so a lost one would stay stale until the
+//!   next change; Windows sends a lock once, so a lost one would leave the pipeline running behind
+//!   the lock screen.
 //! - What a thread of the control loop's own answers always has a place, beside all others: the loop
 //!   starts none of its kind before it has the answer, so a lost one would leave the listing or the
 //!   codec test running for ever. `ANSWERS` is the most of them at once.
@@ -94,6 +96,9 @@ pub enum ControlMsg {
     Added(Box<Whose>),
     /// Something an add-on says about that entry, for the user.
     Said(Balloon),
+    /// The add-on host put packages back that an installation had taken out when the PC went down: they
+    /// are read again.
+    AddonsBack,
     /// Quit from the tray menu, a `WM_CLOSE` to the recorder's window (the shell) or the end of
     /// the Windows session.
     Quit,
@@ -133,6 +138,7 @@ impl ControlMsg {
                     | PipelineEvent::GameRemembered(_)
                     | PipelineEvent::IntegrationsChanged(_)
             ) | Self::Presence(_)
+                | Self::AddonsBack
         )
     }
 

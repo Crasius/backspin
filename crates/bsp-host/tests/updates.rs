@@ -29,10 +29,7 @@ fn version(folder: &Path, version: &str, size: usize, wishes: &[Permission]) {
     setup.permissions =
         wishes.iter().map(|own| Wish { permission: own.clone(), reason: reason() }).collect();
     support::write_package(folder, "own", &showing(size, ""), setup);
-    let file = folder.join(PACKAGE_FILE);
-    let package: Package = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let package = Package { version: version.to_owned(), ..package };
-    fs::write(file, serde_json::to_vec(&package).unwrap()).unwrap();
+    support::set_version(folder, version);
 }
 
 /// The shipped version 1.0.0 and, in a folder of the user, the signed update 1.1.0, which may change

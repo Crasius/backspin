@@ -13,7 +13,7 @@ use std::sync::Arc;
 use bsp_setup::cli::{self, Args};
 use bsp_setup::host::Host;
 use bsp_setup::install::{Progress, Request};
-use bsp_setup::layout::{self, Places};
+use bsp_setup::layout::Places;
 use bsp_setup::platform::System;
 use bsp_setup::ui::{Loaded, Runner};
 use bsp_setup::{handover, install, language, session, uninstall};
@@ -84,7 +84,7 @@ impl Runner for Live {
         let (_, contents) = session::read_payload(&self.exe)?;
         let existing = session::existing(&self.host, &self.places)?;
         let fallback =
-            layout::default_install_dir().unwrap_or_else(|| PathBuf::from(r"C:\Backspin"));
+            bsp_store::default_install_dir().unwrap_or_else(|| PathBuf::from(r"C:\Backspin"));
         Ok(Loaded { contents, existing, default_dir: self.args.dir.clone().unwrap_or(fallback) })
     }
 

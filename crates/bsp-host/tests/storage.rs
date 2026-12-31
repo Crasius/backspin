@@ -20,7 +20,7 @@ use backspin_contract::link::{About, FromHost, ToHost, Who, Whose};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
 use backspin_contract::moving::{MoveAsk, MoveStand, MoveTo, MoveWay};
 use backspin_contract::op::{Fault, HttpRequest, Op, Question, SignIn, Target};
-use backspin_contract::package::{Permission, Setup, Wish};
+use backspin_contract::package::{Other, Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::storage::{Folder, STORAGE, Signed, Storage, StorageOp};
 use backspin_contract::view::{Kind, Node, On, Tone, Value};
@@ -37,10 +37,10 @@ use bsp_model::addon::AddonId;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_storage::export::Program;
 use bsp_storage::pacing::Pacing;
-use bsp_store::packages::file_name;
+use bsp_store::packages::{SHIPPED_FOLDER, file_name};
 use bsp_wasm::Limits;
 use support::module::{ASKED, Module};
-use support::{App, Place, write_package};
+use support::{App, Place, set_version, write_package};
 
 /// Months after the clip in `clip.json`.
 const NOW: WallTime = WallTime::from_unix_millis(1_800_000_000_000);
@@ -332,6 +332,34 @@ fn a_storage_of_ours_goes_without_a_question() {
     });
     moves_clip(&pipe, CLIP);
     assert_eq!(videos_in(&nas).len(), 1);
+}
+
+/// It rests because an add-on it needs is off. The clips there still play, so its engine goes on.
+#[test]
+fn a_storage_that_rests_keeps_its_clips_within_reach() {
+    let place = Place::new("storage-rests");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let mut setup = one_storage();
+    let [addon, from, why] = ["helper", "1", "to find the folder"].map(str::to_owned);
+    setup.needs_addons = vec![Other { addon, from, why, ..Other::default() }];
+    let module = Module::new(setup.clone()).on("Show", "", vec![to_folder(&nas)]).made();
+    place.package("network-share", &module, Some(setup));
+    place.package("helper", &Module::new(Setup::default()).made(), None);
+    set_version(&place.programs.join(SHIPPED_FOLDER).join("helper"), "1.0.0");
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("storage-rests");
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.start("helper");
+    app.start("network-share");
+    app.state("network-share", |own| own.storage.is_some());
+    moves_clip(&pipe, CLIP);
+
+    app.switch("helper", false);
+    let own = app.stands("network-share", |own| own.rests.is_some());
+    assert!(own.is_on && own.storage.is_some(), "{own:?}");
+    assert_eq!(done(&pipe, CHECK_COPY, CLIP), Outcome::Nothing);
 }
 
 /// The folder was set up with the program that did this before the host: its clips go on without a

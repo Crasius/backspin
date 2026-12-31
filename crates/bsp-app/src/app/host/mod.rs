@@ -49,8 +49,8 @@ use ui_view::{Added, Around, For, Kept, Looks, Places};
 use self::games::brought::{self, Brought};
 use self::line::{Line, State, kept, pipe};
 use self::manage::list::Asked;
-use self::manage::uninstall;
 use self::manage::values::{self, Changed, Whose};
+use self::manage::{others, uninstall};
 use super::App;
 use super::nav::{Move, Page};
 use super::retention;
@@ -127,6 +127,7 @@ pub struct Host {
     /// most as many as the installed add-ons have pages.
     names: Vec<(String, String)>,
     pub asks: asks::Asks,
+    pub switches: others::Switches,
     pub uninstalls: uninstall::Uninstalls,
     pub commands: commands::Commands,
     pub first: first::First,
@@ -156,6 +157,7 @@ impl Host {
             line,
             names: Vec::new(),
             asks: asks::Asks::default(),
+            switches: others::Switches::default(),
             uninstalls: uninstall::Uninstalls::default(),
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
@@ -167,6 +169,11 @@ impl Host {
             day: None,
             keys: keys::Keys::default(),
         }
+    }
+
+    /// Whether a question or a dialog of an add-on stands over the page.
+    pub fn is_asking(&self) -> bool {
+        self.asks.is_open() || self.switches.is_asking() || self.uninstalls.is_asking()
     }
 
     /// How the line to the host stands.
@@ -330,6 +337,7 @@ pub fn dress(app: &mut App, ctx: &Context) {
 pub fn show_over(app: &mut App, ctx: &Context) {
     if !app.host.first.is_open() {
         asks::show(app, ctx);
+        others::show(app, ctx);
         uninstall::show(app, ctx);
         commands::show(app, ctx);
     }
@@ -362,7 +370,7 @@ fn save(host: &Host, whose: Whose, value: Option<SettingValue>) {
 pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     match asked {
         Asked::Open(page) => super::actions::navigate(app, ctx, Move::Open(page)),
-        Asked::Switch(id, is_on) => app.host.places.switch(&id, is_on),
+        Asked::Switch(id, is_on) => others::switch(app, ctx, &id, is_on),
         Asked::Restart(addon) => {
             // A storage's engine is reached by a line of its own.
             if let Some(own) = app.addons.storages().iter().find(|own| own.addon == addon) {

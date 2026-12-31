@@ -22,5 +22,14 @@
     "too_large": "Su código ocupa más de 16 MB: busca una versión más nueva",
     "unknown": "Este Backspin no conoce su firma: actualiza Backspin e instálalo después de nuevo",
     "wrong": "Su autor tiene que arreglar su descripción: {problem}"
+  },
+  "rests": {
+    "circle": "{is_itself, select, true {este complemento} other {{own}}} y {other} se necesitan mutuamente",
+    "line": "En reposo: {lack}",
+    "missing": "{is_itself, select, true {{other} no está instalado} other {{own} necesita {other}, que no está instalado}}",
+    "new": "{other} {has} es demasiado nuevo, {is_itself, select, true {se hizo} other {{own} se hizo}} para la {from}",
+    "nobody": "{is_itself, select, true {necesita} other {{own} necesita}} un complemento que ofrezca `{interface}`",
+    "off": "{is_itself, select, true {{other} está desactivado} other {{own} necesita {other}, que está desactivado}}",
+    "old": "{other} {has} es demasiado antiguo, {is_itself, select, true {necesita} other {{own} necesita}} la {from}"
   }
 }

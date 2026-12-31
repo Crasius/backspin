@@ -146,6 +146,7 @@ mod tips {
 
     impl Addon for Tips {
         fn setup(app: &mut Setup<Self>) {
+            app.needs("league-of-legends", "1.2", "to show tips beside each match");
             app.beside("league-of-legends/match", Self::tips);
         }
     }

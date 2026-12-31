@@ -17,6 +17,7 @@ use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
 use crate::locales;
+use crate::others;
 use crate::project::Project;
 use crate::{Result, complain, say};
 
@@ -25,7 +26,7 @@ const FOLDERS: &[&str] = &["pictures", "game"];
 
 /// Builds `projects` and writes a package for each: into `to`, or beside what cargo builds.
 pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
-    let left = each(projects, |engine, own, made| write(engine, own, &made, to))?;
+    let left = each(projects, |engine, own, made| write(engine, own, made, to))?;
     if left.is_empty() { Ok(()) } else { Err(format!("no package of {}", left.join(", "))) }
 }
 
@@ -41,13 +42,17 @@ pub(crate) fn check(projects: &[Project]) -> Result {
 
 /// Builds each, asks it what it adds and does `then` with that; the ids of those that did not get
 /// so far, whose reasons the author has read.
-fn each(
-    projects: &[Project],
-    then: impl Fn(&Engine, &Project, Made) -> Result,
-) -> Result<Vec<&str>> {
+fn each<'p>(
+    projects: &'p [Project],
+    then: impl Fn(&Engine, &Project, &Made) -> Result,
+) -> Result<Vec<&'p str>> {
     let all: Vec<_> = projects.iter().filter(|own| own.fault.is_none()).collect();
     let engine = Engine::new().map_err(|error| error.to_string())?;
-    let mut left = Vec::new();
+    let (mut left, mut whole) = (Vec::new(), Vec::new());
+    let mut refuse = |own: &'p Project, error: String| {
+        complain(format!("{}: {error}", own.package.id));
+        left.push(own.package.id.as_str());
+    };
     // Together, what they share is built once. When one does not build, the others still can.
     let together = build::modules(&all, Speed::Small);
     if projects.len() == 1 {
@@ -56,10 +61,16 @@ fn each(
     for own in projects {
         let is_built = together.is_ok() || own.fault.is_some();
         let alone = if is_built { Ok(()) } else { build::modules(&[own], Speed::Small) };
-        let made = alone.and_then(|()| made_of(&engine, own));
-        if let Err(error) = made.and_then(|made| then(&engine, own, made)) {
-            complain(format!("{}: {error}", own.package.id));
-            left.push(own.package.id.as_str());
+        match alone.and_then(|()| made_of(&engine, own)) {
+            Ok(made) => whole.push((own, made)),
+            Err(error) => refuse(own, error),
+        }
+    }
+    let together: Vec<_> = whole.iter().map(|(_, made)| &made.package).collect();
+    for (own, made) in &whole {
+        let is_fine = others::no_circle(&made.package, &together, &own.beside);
+        if let Err(error) = is_fine.and_then(|()| then(&engine, own, made)) {
+            refuse(own, error);
         }
     }
     Ok(left)
@@ -151,6 +162,7 @@ pub(crate) fn make(engine: &Engine, own: &Project, module: Option<&Path>) -> Res
             return Err(problems.join("\n       "));
         }
     }
+    others::name(&mut package.setup, &own.beside);
     // What holds for every game. That some of it is for the games of Backspin alone says the
     // running Backspin, which knows whose the package is.
     for game in &package.setup.games {
@@ -241,7 +253,7 @@ impl Made {
         print
     }
 
-    /// What the author reads: the size, what it adds and what it may.
+    /// What the author reads: the size, whom it needs, what it adds and what it may.
     fn told(&self, to: Option<&Path>) -> String {
         let own = &self.package;
         let size = self
@@ -253,7 +265,8 @@ impl Made {
         let may = wishes.map(|wish| format!("  may   {}, {}", may(&wish.permission), wish.reason));
         let head = format!("\n{} {}  ({size})", own.name, own.version);
         let to = to.map(|to| format!("  in    {}", to.display()));
-        let lines = std::iter::once(head).chain(adds).chain(may).chain(hints(&own.setup));
+        let lines = std::iter::once(head).chain(others::told(&own.setup)).chain(adds).chain(may);
+        let lines = lines.chain(hints(&own.setup)).chain(others::hints(own));
         lines.chain(to).collect::<Vec<_>>().join("\n")
     }
 }

@@ -46,6 +46,30 @@
     "page_off": "This add-on is switched off.",
     "page_starting": "Starting the add-on…"
   },
+  "others": {
+    "switch_on": "Switch on",
+    "switch_it_on": "Switch it on",
+    "switch_on_named": "Switch on {name}",
+    "on": "Switch on {name}?",
+    "off": "Switch off {name}?",
+    "needs": "{is_itself, select, true {It needs} other {{own} needs}} {other} {why}.",
+    "needs_any": "{is_itself, select, true {It needs} other {{own} needs}} {other}, or another add-on that does the same.",
+    "lacks": "{name} needs {other}",
+    "cannot": "{name} cannot work yet",
+    "both": "Switch on both",
+    "all": "Switch on all {count}",
+    "switch_off": "Switch off",
+    "rest_until": "{count, plural, one {{names} needs it and rests until it is on again.} other {{count} add-ons need it and rest until it is on again: {names}.}}",
+    "rest_without": "{count, plural, one {{names} needs it and rests without it.} other {{count} add-ons need it and rest without it: {names}.}}",
+    "may": "What it may do",
+    "kind": {
+      "needs": "Needs",
+      "goes_with": "Goes well with",
+      "needed_by": "Needed by"
+    },
+    "reason": "{name}, {why}.",
+    "reason_missing": "{name}, {why}. It is not installed."
+  },
   "stream": {
     "no_answer": "{name} did not answer.",
     "too_slow": "{name} did not open the clip in time.",

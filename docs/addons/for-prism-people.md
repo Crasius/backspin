@@ -29,6 +29,8 @@ You know most of this already. The names differ, and several steps are gone beca
 | `IEventAggregator`, `PubSubEvent<T>` | `app.on(Self::clip_saved)`, `publish(..)` | A struct with `#[event("my-add-on/won")]`; it reaches other add-ons too |
 | `IContainerProvider`, constructor injection | `inject::<Riot>()` | One instance for each add-on, made at its first use |
 | An interface shared by modules | `#[interface("name/1")]` trait | `app.provide::<Tags>()` on one side, `Tags.add(..).await?` on the other |
+| `[ModuleDependency("Riot")]` | `app.needs("riot", "1.2", "to show your notes there")` | It says what has to be there, not what loads first. Without it yours rests and the user reads why ([cookbook.md](cookbook.md#work-with-another-add-on)) |
+| `<depends optional="true">` in a JetBrains plugin | `app.goes_with("riot", "1.2", "to ..")` | `app::has("riot")` asks whether it is there |
 | `IDialogService.ShowDialog` | `sheet::open("Title", Phone::new(..))` | The content of a dialog is a component; closing it ends what it was doing |
 | `UserControl` | A function that returns a `View`, or a `#[component]` | The struct has its values and handlers, so there is no view model to find ([components.md](components.md)) |
 | `DependencyProperty` | A field of the component | `NoteRow::new(note)`. A two-way one is a `Binding`: `Team::new(&self.names)` |

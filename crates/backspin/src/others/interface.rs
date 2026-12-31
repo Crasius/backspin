@@ -17,7 +17,7 @@
 //! ```
 //!
 //! `Tags` is then a name for whoever provides it. When nobody does, a call fails with
-//! [`FaultKind::Missing`], and an add-on that cannot do without says `app.needs::<Tags>()`.
+//! [`FaultKind::Missing`], and an add-on that cannot do without says `app.needs_interface::<Tags>()`.
 
 use std::rc::Rc;
 

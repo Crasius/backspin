@@ -305,9 +305,10 @@ app.opens("match");
 region("match").about(&this_match.id)
 ```
 
-Yours fills it, and neither of you knows the other:
+Yours fills it. The other one does not know you, and you say that you build on it, so the user reads why your part is missing without it ([more](cookbook.md#work-with-another-add-on)):
 
 ```rust
+app.needs("league-of-legends", "1.2", "to show tips beside each match");
 app.beside("league-of-legends/match", Self::tips);
 ```
 
@@ -320,7 +321,7 @@ It can be wrapped and replaced as well, as every part of Backspin can: [regions.
 ## Without a place
 
 - `app.on(Self::saved)` hears an event: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
-- `app.provide::<Tags>()` does something for other add-ons, `app.needs::<Tags>()` cannot do without it.
+- `app.provide::<Tags>()` does something for other add-ons, `app.needs_interface::<Tags>()` cannot do without it.
 - `app.gives::<MatchMarks>(Self::marks)` gives values to the view of another add-on, which draws them: [regions.md](regions.md#values-instead-of-views).
 - `app.theme(Theme::dark([..]))` brings colours for your own pages.
 - `app.works_in_background()` keeps it awake while no window is open, as long as the recorder runs.

@@ -23,6 +23,8 @@ fn refused(here: &Path, args: &[&str]) -> String {
 fn ends(here: &Path, args: &[&str]) -> (bool, String) {
     let mut tool = Command::new(env!("CARGO_BIN_EXE_cargo-backspin"));
     tool.args(args).current_dir(here).env_remove("BACKSPIN_CALLED");
+    // The add-ons of whoever runs this are not looked at.
+    tool.env("BACKSPIN_PROFILE", "first-minutes");
     // All of them share what they build.
     tool.env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("built"));
     let done = tool.output().expect("the tool starts");
@@ -65,13 +67,16 @@ fn every_kind_of_add_on_is_made_tested_and_packed() {
     std::fs::write(own.join("src/lib.rs"), code.replace("fn look_back", "fn go_back")).unwrap();
     let said = refused(&own, &["test"]);
     assert!(said.contains("it does not build") && !said.contains("a test failed"), "{said}");
-    std::fs::write(
-        own.join("src/lib.rs"),
-        code.replace("look_back(", "go_back(").replace("::look_back", "::go_back"),
-    )
-    .unwrap();
+    let setup = "fn setup(app: &mut Setup<Self>) {";
+    let with =
+        format!("{setup} app.goes_with(\"my-wall\", \"1.0\", \"to show the day around it\");");
+    let code = code.replace("look_back(", "go_back(").replace("::look_back", "::go_back");
+    std::fs::write(own.join("src/lib.rs"), code.replace(setup, &with)).unwrap();
     let said = backspin(&own, &["pack", "--to", "packed"]);
     assert!(said.contains(r#"with `.id("command-look-back")`"#), "{said}");
+    // The other one is in no project of its author and not on this PC.
+    assert!(said.contains("  with  my-wall 1.0, to show the day around it"), "{said}");
+    assert!(said.contains("nobody here knows what `my-wall` is called"), "{said}");
     backspin(&here, &["new", "my-colors", "theme"]);
     backspin(&here.join("my-colors"), &["pack", "--to", "packed"]);
     assert!(here.join("my-colors/packed/my-colors/addon.json").is_file());

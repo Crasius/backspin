@@ -22,7 +22,7 @@ use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
 use crate::moving::{MoveAsk, MovePage, MoveState};
 use crate::op::{Fault, Op, RecorderOp};
-use crate::package::{Opening, Package, Permission, Wish};
+use crate::package::{Opening, Package, Permission, Rests, Wish};
 use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
@@ -416,6 +416,10 @@ pub struct AddonState {
     pub folder: String,
     pub is_on: bool,
     pub condition: Condition,
+    /// What it lacks of other add-ons, while it is on and rests for that. Its condition is
+    /// [`Condition::Cannot`] then and says the same in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rests: Option<Rests>,
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Permission>,

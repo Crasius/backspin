@@ -81,6 +81,8 @@ pub(crate) trait Program {
     fn gives_to(&self, contribution: &str) -> Option<String>;
     /// Whether `setup` opens the region of this full name.
     fn opens(&self, region: &str) -> bool;
+    /// Whether `setup` says it needs the add-on `id` or goes well with it.
+    fn names(&self, id: &str) -> bool;
     fn draw(&self, contribution: &str) -> Option<Draw>;
     /// Whether these are entries of a clip's menu that depend on the clip.
     fn is_menu(&self, contribution: &str) -> bool;
@@ -366,6 +368,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Storage => Source::Storage,
         Changed::Day => Source::Day,
         Changed::Guests => Source::Guests,
+        Changed::Addons => Source::Addons,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
         Changed::Newer => return passed_over("a change"),
@@ -441,6 +444,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Storage => Some(Source::Storage),
         Question::Now => Some(Source::Day),
         Question::Guests(_) => Some(Source::Guests),
+        Question::Has(_) => Some(Source::Addons),
         // What was recorded changes only with its clip, and the view is about that.
         Question::Offset(_)
         | Question::Saved(_)
@@ -485,6 +489,11 @@ fn area() -> Option<(String, Stands)> {
 /// Whether the add-on opens the region of this full name to others.
 pub(crate) fn opens(region: &str) -> bool {
     with(|own| own.program.borrow().as_ref().is_some_and(|own| own.opens(region)))
+}
+
+/// Whether the add-on says it needs the add-on `id` or goes well with it.
+pub(crate) fn names(id: &str) -> bool {
+    with(|own| own.program.borrow().as_ref().is_some_and(|own| own.names(id)))
 }
 
 /// A number no other ticket, task or sheet of this add-on has.

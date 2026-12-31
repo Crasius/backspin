@@ -530,6 +530,7 @@ version = "0.8.0"
 dependencies = [
  "quote",
  "rmp-serde",
+ "semver",
  "serde",
  "serde_json",
  "syn 2.0.119",

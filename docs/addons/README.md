@@ -111,7 +111,7 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 | `backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
 | `backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
 | `backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
-| `backspin check [name..]` | Says what is wrong with it, what it adds, and what of that this Backspin does not show yet. Makes nothing |
+| `backspin check [name..]` | Says what is wrong with it, whom it needs, what it adds, and what of that this Backspin does not show yet. Makes nothing |
 | `backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do |
 
 Without a name it is the add-on whose folder you are in.

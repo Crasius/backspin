@@ -13,8 +13,6 @@ pub const SETUP_EXE: &str = "Backspin Setup.exe";
 pub const ADDONS_DIR: &str = bsp_store::packages::SHIPPED_FOLDER;
 /// Where the add-ons lay before Backspin 2 (`crate::plan`).
 pub const OLD_ADDONS_DIR: &str = "addons";
-/// The install folder's name under `%LOCALAPPDATA%\Programs`.
-pub const FOLDER_NAME: &str = "Backspin";
 /// The name of the Uninstall key and of nothing else of ours.
 pub const UNINSTALL_NAME: &str = "Backspin";
 /// The recorder's autostart value (`bsp_recorder::autostart::RUN_VALUE`, which the setup does not
@@ -85,10 +83,4 @@ impl Places {
     pub fn shortcut(&self) -> Option<PathBuf> {
         self.start_menu.as_ref().map(|folder| folder.join(SHORTCUT))
     }
-}
-
-/// The default install folder: `%LOCALAPPDATA%\Programs\Backspin`, where per-user programs go.
-pub fn default_install_dir() -> Option<PathBuf> {
-    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    Some(local.join("Programs").join(FOLDER_NAME))
 }

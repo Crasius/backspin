@@ -191,6 +191,29 @@ pub trait Tags {
     async fn add(&self, clips: Vec<ClipId>, tags: Vec<String>) -> Result;
 }
 
+#[derive(Default)]
+struct MatchNotes;
+
+impl Addon for MatchNotes {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("notes", "Notes", Self::page);
+        app.needs("league-of-legends", "1.2", "to show your notes beside each match");
+        app.goes_with("organise", "1.0", "to put a match's clips into a collection");
+    }
+}
+
+impl MatchNotes {
+    fn page(&self) -> View {
+        row((text("Too greedy"), self.collect_button()))
+    }
+
+    fn collect_button(&self) -> Option<View> {
+        app::has("organise").then(|| button("Collect").on_click(Self::collect))
+    }
+
+    fn collect(&self) {}
+}
+
 async fn add_or_say(clips: Vec<ClipId>, tags: Vec<String>) -> Result {
     match Tags.add(clips, tags).await {
         Err(error) if error.is(FaultKind::Missing) => app::tell("Switch on an add-on with tags"),
@@ -203,7 +226,20 @@ mod tests {
     use backspin::prelude::*;
     use backspin::test::{TestApp, clip};
 
-    use super::Discord;
+    use super::{Discord, MatchNotes};
+
+    #[test]
+    fn another_add_on_brings_its_button_and_takes_it_along() {
+        let mut app = TestApp::<MatchNotes>::new();
+        assert!(!app.page("notes").sees("Collect"));
+        app.has_addon("organise", "1.0");
+        assert!(app.page("notes").sees("Collect"));
+        app.loses_addon("organise");
+        assert!(!app.page("notes").sees("Collect"));
+        // One that has dropped what this one uses is as good as none.
+        app.has_addon("organise", "2.0");
+        assert!(!app.page("notes").sees("Collect"));
+    }
 
     #[test]
     fn a_clip_goes_to_the_channel_and_says_so() {

@@ -301,6 +301,25 @@ fn an_answer_from_before_a_link_ended_does_not_bring_it_back() {
     assert_eq!(copied(&app).len(), before, "nobody gets an address that plays nothing");
 }
 
+/// Regression: a read of the account that was on its way brought back what the sign-out took, the
+/// user's address among it.
+#[test]
+fn an_answer_from_before_the_sign_out_brings_nothing_back() {
+    let mut app = signed_in();
+    holds_up(&mut app, "GET", "/storage");
+    app.answer_http(200, ACCOUNT);
+    app.answer_http(200, NO_LINKS);
+    app.passes(mins(15));
+    // The service hears of the sign-out after it.
+    app.holds_up(|op| matches!(op, Op::SignOut { .. }));
+    app.place(&Place::Settings, Subject::None).click("Sign out");
+
+    app.answer_http(200, ROOM);
+    app.goes_on();
+    let known = app.saved::<Known>("Known").expect("it is kept");
+    assert_eq!((known.account, known.seen), (name_of("ada@example.com"), None));
+}
+
 /// A link the service refuses leaves nothing behind, and the app hears that its files can go.
 #[test]
 fn a_link_that_does_not_come_to_be_gives_its_files_up() {

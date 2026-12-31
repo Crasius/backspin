@@ -1,45 +1,60 @@
-//! The files of a package that comes from elsewhere: which of them count ([`listed`]), and what the
-//! user's yes to one is about ([`sum`]).
+//! The files of a package that comes from elsewhere: which of them count ([`listed`]), what they may be
+//! called ([`is_name`]), and what the user's yes to one is about ([`sum`]).
 //!
-//! **A package has bounds** ([`MOST_FILES`], [`MOST_IN_ALL`]), so a folder that was picked by mistake
-//! is not copied whole. A link in it leads elsewhere, and nobody follows it.
+//! **A package has bounds** ([`Room`]), so a folder that was picked by mistake is not copied whole, and
+//! nobody's file fills the drive. A link in a folder leads elsewhere, and nobody follows it.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use backspin_contract::package::{MOST_FILES, MOST_IN_ALL};
 use ring::digest::{Context, SHA256};
 
-/// The most files a package has, and the most folders (ours).
-pub const MOST_FILES: usize = 500;
-/// The most bytes all of them hold (ours).
-pub const MOST_IN_ALL: u64 = 64 << 20;
+use crate::paths::is_device_name;
 
 /// What a package may still hold.
 #[derive(Debug)]
-struct Room {
+pub struct Room {
     files: usize,
     folders: usize,
     bytes: u64,
 }
 
 impl Room {
-    const ALL: Self = Self { files: MOST_FILES, folders: MOST_FILES, bytes: MOST_IN_ALL };
+    pub const ALL: Self = Self { files: MOST_FILES, folders: MOST_FILES, bytes: MOST_IN_ALL };
+
+    /// How many bytes it may still have.
+    pub const fn left(&self) -> u64 {
+        self.bytes
+    }
 
     /// Takes a file of so many bytes.
-    fn takes(&mut self, bytes: u64) -> io::Result<()> {
+    pub fn takes(&mut self, bytes: u64) -> io::Result<()> {
         let full = || io::Error::from(io::ErrorKind::FileTooLarge);
         self.files = self.files.checked_sub(1).ok_or_else(full)?;
         self.bytes = self.bytes.checked_sub(bytes).ok_or_else(full)?;
         Ok(())
     }
 
-    fn takes_folder(&mut self) -> io::Result<()> {
+    pub fn takes_folder(&mut self) -> io::Result<()> {
         let left = self.folders.checked_sub(1);
         self.folders = left.ok_or_else(|| io::Error::from(io::ErrorKind::FileTooLarge))?;
         Ok(())
     }
+}
+
+/// Whether `path`, with `/`, names one file inside a folder and nothing else on Windows, which drops
+/// dots and spaces at the end of a name and opens a device for some.
+pub fn is_name(path: &str) -> bool {
+    path.split('/').all(|part| {
+        let stem = part.split('.').next().unwrap_or_default();
+        !part.is_empty()
+            && !part.ends_with(['.', ' '])
+            && !part.contains(|c: char| c.is_control() || r#"\:*?"<>|"#.contains(c))
+            && !is_device_name(stem.trim_end())
+    })
 }
 
 /// The files of the package in `folder` by their paths in it, with `/` and in their order; an error

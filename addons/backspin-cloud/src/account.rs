@@ -16,8 +16,8 @@
 //! - **No room.** A clip that did not fit says so on the page until a read shows room for it.
 //! - **Clips the service deleted** when a plan ended: once their time is over, their copies leave the
 //!   clips. Until the list was read, each read of the account asks for it again.
-//! - **A sign-out** shows at once, whatever the service still answers. A sign-in asked for
-//!   meanwhile begins after it.
+//! - **A sign-out** shows at once, and nothing is kept of what the service still answers. A sign-in
+//!   asked for meanwhile begins after it.
 
 use std::convert::Infallible;
 
@@ -233,8 +233,11 @@ impl Cloud {
         Ok(())
     }
 
-    /// Keeps what the service said.
+    /// Keeps what the service said, unless the user signed out since it was asked.
     fn keep(&self, account: Account, storage: Room) {
+        if !self.is_signed_in() {
+            return;
+        }
         let is_other_plan = self.known.read(|known| {
             known.seen.as_ref().is_some_and(|seen| seen.account.plan != account.plan)
         });

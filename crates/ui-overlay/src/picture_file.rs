@@ -77,10 +77,10 @@ fn turned(from: impl BufRead + Seek) -> Result<DynamicImage, ImageError> {
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::scratch::Folder;
     use image::{GrayImage, ImageFormat, Rgb, RgbImage, Rgba};
 
     use super::*;
-    use crate::support::Folder;
 
     /// `jpeg` as a camera held upright writes it: turned a quarter to the right to be looked at, with a word
     /// of where it was.
@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn a_picture_is_kept_as_it_looks_and_with_nothing_else_of_its_file() {
-        let dir = Folder::new("picture-file");
+        let dir = Folder::new("bsp-ui-overlay-picture-file");
         let logo =
             RgbaImage::from_fn(5, 3, |x, y| Rgba([10, 200, 30, u8::try_from(x * 40 + y).unwrap()]));
         logo.save(dir.join("logo.png")).unwrap();
@@ -117,7 +117,7 @@ mod tests {
 
     #[test]
     fn what_is_no_picture_or_too_much_of_one_is_refused_with_its_reason() {
-        let dir = Folder::new("picture-file-refused");
+        let dir = Folder::new("bsp-ui-overlay-picture-file-refused");
         let said = |name: &str| read(&dir.join(name)).unwrap_err().said();
         GrayImage::new(LARGEST, 2).save(dir.join("wide.png")).unwrap();
         assert_eq!(read(&dir.join("wide.png")).unwrap().size, [LARGEST, 2]);

@@ -23,6 +23,7 @@ use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_i18n::Kept;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{Clock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
@@ -51,7 +52,7 @@ fn serves() {
 
 /// Two buckets, and a library whose clips are in the first of them.
 pub(super) struct Rig {
-    pub(super) dir: PathBuf,
+    pub(super) dir: Folder,
     pub(super) x: Apart,
     pub(super) y: Apart,
     pub(super) clips: Vec<(ClipId, CloudCopy)>,
@@ -61,13 +62,12 @@ impl Rig {
     /// Clips of the lengths `lens`, which went to X in parts of `part` bytes.
     pub(super) fn new(name: &str, (x, y): (&Setup, &Setup), (lens, part): (&[u64], u64)) -> Self {
         let (x, y) = [x, y].map(|own| Apart::start("carry::rig::serves", own)).into();
-        let dir = std::env::temp_dir().join(format!("bsp-carry-{name}-{}", std::process::id()));
-        let _left_behind = fs::remove_dir_all(&dir);
+        let dir = Folder::new(&format!("bsp-carry-{name}"));
         fs::create_dir_all(dir.join("clips/cs2")).unwrap();
         let library = library_of(&dir);
         // A bucket behind a long line answers to one call at a time slowly.
         let clips = std::thread::scope(|scope| {
-            let (x, library, dir) = (&x, &*library, dir.as_path());
+            let (x, library, dir) = (&x, &*library, &*dir);
             let some = |first: usize| {
                 let own = lens.iter().enumerate().skip(first).step_by(LAYERS);
                 own.map(|(at, len)| (at, lay(x, (library, dir), (at, *len, part))))
@@ -151,12 +151,6 @@ fn lay(
     let own = copy.clone().into_copy_of(addon("x"), "x");
     patch_copy(library, &video.with_extension("json"), id, &CopyPatch::Record(own)).unwrap();
     (id, copy)
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        let _left_behind = fs::remove_dir_all(&self.dir);
-    }
 }
 
 /// A clock, and how waits follow it.

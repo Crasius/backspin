@@ -12,7 +12,7 @@ paths:
 
 # Detection: game events without machine learning
 
-Automatic clips come from two kinds of source. Games with an official local API (CS2 through Game State Integration) report events directly. Games without one (such as THE FINALS) get hand-written detectors that read the HUD and the sound in the frames and audio the recorder already holds: colour classes, layout rules and text masks on fixed HUD regions, and matched filters on the game's audio. A third kind states the events after the match: a match report of the game's publisher. No learned model runs, ships or is trained. The design is in `docs/architecture.md` (Detection). Rule ids are `DT-<nn>`.
+Automatic clips come from two kinds of source. Games with an official local API (CS2 through Game State Integration) report events directly. Games without one (such as THE FINALS) get hand-written detectors that read the HUD in the frames the recorder already holds: colour classes, layout rules, shapes and text masks on fixed HUD regions. A third kind states the events after the match: a match report of the game's publisher. No learned model runs, ships or is trained. The design is in `docs/architecture.md` (Detection). Rule ids are `DT-<nn>`.
 
 ## Sources and policy
 
@@ -24,17 +24,17 @@ Automatic clips come from two kinds of source. Games with an official local API 
 - Why: one policy keeps clip behaviour identical across CS2, THE FINALS and every later game, and lets the policy be tested as a pure function.
 - Enforced by: RL005 (`bsp-detect` cannot reach `bsp-media` or `bsp-ring`), must-tests of the policy (rule `testing`).
 
-**DT-03 A game profile is data.** A profile is a versioned file in its game's package, one folder per HUD language: `addons/<id>/game/hud/<code>/`: the HUD regions in normalised coordinates per aspect ratio, the colour ranges per class, the text masks, the layout parameters, the audio cues and the thresholds, made for one game and one language. A game declares its event kinds in its crate (`crates/game-<id>/src/events.rs`, `Game::events`), and its profiles name them by id (a banner action's `event`, the kill marker's `event`, the manifest's evaluation kinds); the loader refuses an id the game does not declare. How a game and a language are added: `docs/architecture.md`, Game integrations. Neither adds a code path keyed on a game's name, a language or a kind.
+**DT-03 A game profile is data.** A profile is a versioned file in its game's package, one folder per HUD language: `addons/<id>/game/hud/<code>/`: the HUD regions in normalised coordinates per aspect ratio, the colour ranges per class, the text masks, the layout parameters and the thresholds, made for one game and one language. A game declares its event kinds in its crate (`crates/game-<id>/src/events.rs`, `Game::events`), and its profiles name them by id (a banner action's `event`, the kill marker's `event`, the manifest's evaluation kinds); the loader refuses an id the game does not declare. How a game and a language are added: `docs/architecture.md`, Game integrations. Neither adds a code path keyed on a game's name, a language or a kind.
 - Why: no `if game == "THE FINALS"` branches and no list of kinds outside the games; the next game reuses the machinery.
 - Enforced by: the profile loader (an undeclared id fails the load), the `bsp-games` tests (every shipped profile's ids are its game's declared kinds), review.
 
 ## Live budget
 
-**DT-04 Detectors ride on the conversion pass.** The per-pixel work (a colour class per pixel, per-row counts per class, a 1-bit mask of the text band) runs inside the GPU conversion pass on the frame that is converted anyway, at most 10 times per second. Its result, a few KB, goes through a staging ring that the CPU maps two frames later, so neither side ever waits. The CPU rules (layout, text-mask correlation) run on the second CCD and only when the counts show a candidate. Our own budgets: added GPU time at most 0.1 ms per detector tick, CPU time at most 0.2 ms per tick, no allocation per tick (RS-ENG-02). A detector that needs more is redesigned, not given more budget.
-- Why: the game's performance comes first; a kill banner stays readable for about 2.5 s, so 10 Hz loses nothing, and a reduction inside a pass that already reads every pixel costs almost nothing more.
+**DT-04 Detectors read a small region pass.** The per-pixel work (class bits per cell of the profile's HUD regions) runs in a GPU pass of its own on the video thread, on the captured frame, at most 10 times per second. Its result, a few KB, goes through a staging ring that the CPU maps once the GPU finished it, so neither side ever waits. The CPU rules (layout, text-mask correlation) run on the same thread, on the second CCD. Our own budgets: added GPU time at most 0.1 ms per detector tick, CPU time at most 0.2 ms per tick, no allocation per tick (RS-ENG-02). A detector that needs more is redesigned, not given more budget.
+- Why: the game's performance comes first; a kill banner stays readable for about 2.5 s, so 10 Hz loses nothing, and a pass over a few small regions costs almost nothing.
 - Enforced by: the detector's GPU timestamp queries and tick timers in the engine statistics, the allocation-free test, the game-impact check (rule `pipeline`).
 
-**DT-05 Hysteresis and confirmation.** A live event fires only after its rule holds for a minimum number of ticks and re-arms only after the region clears or the coloured word changes; an event a second source confirms (banner plus kill feed or kill sound) gets the higher confidence.
+**DT-05 Hysteresis and confirmation.** A live event fires only after its rule holds for a minimum number of ticks and re-arms only after the region clears or the coloured word changes; an event a second source confirms (banner plus kill marker) gets the higher confidence.
 - Why: a banner fades in over several frames; without hysteresis one kill becomes three events, and without the word-change check two kills in a row become one.
 - Enforced by: must-tests of the fusion state machine with recorded tick sequences.
 
@@ -54,7 +54,7 @@ Automatic clips come from two kinds of source. Games with an official local API 
 
 ## Data
 
-**DT-09 Recorded footage stays out of the repository.** Clips, extracted frames, labels and evaluation output live in the dataset folder named in `docs/architecture.md` (Detection; outside the repository), never in git. The repository holds only the text masks of DT-08 and small synthetic fixtures (rule `testing`). Agents may extract and view frames of recorded clips in `tmp/` to define regions, cut masks and check labels; those frames are data, not UI screenshots.
+**DT-09 Recorded footage stays out of the repository.** Clips, extracted frames, labels and evaluation output live in the dataset folder named in `docs/architecture.md` (Detection), never in git. The repository holds only the text masks of DT-08 and small synthetic fixtures (rule `testing`). Agents may extract and view frames of recorded clips in `tmp/` to define regions, cut masks and check labels; those frames are data, not UI screenshots.
 - Why: the footage is private and large; the repo stays small and shareable.
 - Enforced by: `.gitignore`, `repo-check.sh` (tracked video and files over 20 MB).
 

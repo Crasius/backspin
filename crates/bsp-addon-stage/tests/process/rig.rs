@@ -36,6 +36,7 @@ use bsp_media::test_support::{write_clip, write_full_chroma_clip};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{AudioTrackKind, Sidecar};
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::settings::Settings;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
@@ -123,7 +124,7 @@ pub struct Rules {
 /// One test's folders, names, keys and service (module doc).
 pub struct Rig {
     unique: String,
-    dir: PathBuf,
+    dir: Folder,
     pub paths: AppPaths,
     clock: RefCell<Arc<Steps>>,
     /// In memory: the Credential Manager is not what these tests are about.
@@ -145,8 +146,7 @@ impl Rig {
         let logs = tracing_subscriber::fmt().with_ansi(false).with_writer(std::io::stderr);
         let _is_there = logs.try_init();
         let unique = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let dir = std::env::temp_dir().join(format!("bsp-addon-stage-cloud-{unique}"));
-        let _absent = fs::remove_dir_all(&dir);
+        let dir = Folder::new("bsp-addon-stage-cloud");
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         for folder in [paths.config_dir(), paths.local_dir(), paths.clips_dir()] {
             fs::create_dir_all(folder).expect(OWN);
@@ -366,12 +366,6 @@ impl Rig {
     }
 }
 
-impl Drop for Rig {
-    fn drop(&mut self) {
-        let _in_use = fs::remove_dir_all(&self.dir);
-    }
-}
-
 /// Runs the add-on in the host's own thread and tells `board` after each message how things stand.
 fn watched(board: Board) -> Natives {
     Arc::new(move |id, answers| {
@@ -428,7 +422,8 @@ const PAGE: u64 = 1;
 
 /// The app at its two pipes.
 struct App {
-    host: Arc<HostClient>,
+    /// What hears the host answers it too, so both hold the client, and the app's end takes it.
+    host: Arc<Mutex<Option<HostClient>>>,
     storage: Mutex<Option<StorageClient>>,
     storage_pipe: String,
     board: Board,
@@ -439,37 +434,39 @@ struct App {
 impl App {
     fn connect(pipe: &str, storage: &str, board: &Board, paths: AppPaths) -> Self {
         let (opened, browser) = mpsc::channel();
-        // The client that answers is made with what it calls.
-        let line: Arc<std::sync::OnceLock<Arc<HostClient>>> = Arc::default();
-        let (answers, own) = (Arc::clone(&line), board.clone());
-        let host = HostClient::connect(pipe, move |event| {
+        let host = Arc::<Mutex<Option<HostClient>>>::default();
+        let (answers, own) = (Arc::clone(&host), board.clone());
+        let client = HostClient::connect(pipe, move |event| {
             if let PipeEvent::Notice(notice) = event {
-                let line = answers.wait();
                 heard(notice, (&own, &opened), &paths, |message| {
-                    // The host may just end.
-                    let _over = line.send(&message);
+                    let line = answers.lock().unwrap_or_else(PoisonError::into_inner);
+                    // The host may just end, and the app too.
+                    let _over = line.as_ref().map(|line| line.send(&message));
                 });
             }
         });
-        let host = Arc::new(host.expect("the host serves its pipe"));
-        assert!(line.set(Arc::clone(&host)).is_ok());
-        host.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: 0 }).expect(OWN);
-        board.until("the add-on", |now| {
-            let condition = &now.addon.condition;
-            assert!(!matches!(condition, Condition::Cannot(_)), "{condition:?}");
-            (!now.addon.package.id.is_empty()).then_some(())
-        });
-        Self {
+        let client = client.expect("the host serves its pipe");
+        *host.lock().expect(OWN) = Some(client);
+        let app = Self {
             host,
             storage: Mutex::default(),
             storage_pipe: storage_pipe_name(storage).expect(OWN),
             board: board.clone(),
             browser,
-        }
+        };
+        // Whatever the host says follows this.
+        app.sends(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: 0 });
+        board.until("the add-on", |now| {
+            let condition = &now.addon.condition;
+            assert!(!matches!(condition, Condition::Cannot(_)), "{condition:?}");
+            (!now.addon.package.id.is_empty()).then_some(())
+        });
+        app
     }
 
     fn sends(&self, message: &ToHost) {
-        self.host.send(message).expect("the host is there");
+        let host = self.host.lock().unwrap_or_else(PoisonError::into_inner);
+        host.as_ref().expect(OWN).send(message).expect("the host is there");
     }
 
     fn shows(&self, view: u64, contribution: &str, about: About) {
@@ -512,6 +509,14 @@ impl App {
                 Err(_ended) => self.board.set(|now| now.addon.storage = None),
             }
         }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let host = self.host.lock().unwrap_or_else(PoisonError::into_inner).take();
+        // Waits for what hears the host, which may read the clips.
+        drop(host);
     }
 }
 

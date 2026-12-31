@@ -34,6 +34,8 @@
     "none": "No add-ons are installed. An add-on is a folder of its own in the addons folder beside Backspin.",
     "version": "Version {version}",
     "version_by": "Version {version} by {author}",
+    "by": "By {author}.",
+    "not_ours": "Not by Backspin.",
     "open": "Open",
     "idle": "Not running.",
     "stopped_why": "It stopped: {why}",
@@ -573,6 +575,9 @@
     "update": "Update",
     "install": "Install",
     "wants_more": "It wants to do more than version {before}:",
-    "wants": "It is switched on and wants to do this:"
+    "by": "By {author}. Not made or checked by Backspin.",
+    "not_ours": "Not made or checked by Backspin.",
+    "may": "It is on once it is installed, and may then do this:",
+    "is_on": "It is on once it is installed. It asks for no permission."
   }
 }

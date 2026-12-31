@@ -25,11 +25,9 @@ mod widths;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 use backspin_contract::clip::Time;
@@ -42,6 +40,7 @@ use bsp_model::game::{
     DetectedGame, Discovery, GameId, GameIntegration, GameSource, GameStore, SourceState,
     SourceStatus,
 };
+use bsp_model::scratch::Folder;
 use bsp_model::settings::{HotkeyAction, Settings};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
@@ -60,22 +59,15 @@ use ui_view::{Painter, Places};
 use crate::drive::DriveCheck;
 use crate::{Action, Level, Page, RecorderLink, Section, SettingsPage, Setup};
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
 /// What every test's drive has free (612 GB).
 pub(crate) const FREE: ByteSize = ByteSize::from_gib(612);
 
-/// The data folders of one test in the temp folder, removed after it.
-pub(crate) struct Scratch(PathBuf);
+/// A folder of a test's own with the data folders, which goes with it.
+pub(crate) struct Scratch(Folder);
 
 impl Scratch {
     pub(crate) fn new(test: &str) -> Self {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("ui-settings-{test}-{}-{n}", std::process::id()));
-        let _absent = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        Self(root)
+        Self(Folder::new(&format!("ui-settings-{test}")))
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -84,13 +76,6 @@ impl Scratch {
 
     pub(crate) fn paths(&self) -> AppPaths {
         AppPaths::new(self.0.join("config"), self.0.join("local"), self.0.join("clips"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A file a failed test left open keeps the folder; the next run picks a new name.
-        let _kept = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -221,7 +206,8 @@ pub(crate) fn filed(overlay: &InputOverlay) -> overlay_model::File {
 
 /// The app shell's part: the workers and the page on the first frame, then `show` every frame.
 pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
-    let background = state.background.get_or_insert_with(|| Background::new(ui.ctx().clone()));
+    let background =
+        state.background.get_or_insert_with(|| Background::with_exit_wait(ui.ctx().clone(), None));
     if state.page.is_none() {
         let settings = state.start.take().unwrap_or_default();
         // 2026-11-07 13:00:00 UTC.

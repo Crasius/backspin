@@ -1,7 +1,6 @@
 //! The cloud module (`docs/architecture.md`, Cloud): clips go to a storage target the user
-//! configured and come back from it. Only the add-ons link it (the direction table, repo-lint
-//! RL005). Since add-ons it is the add-on `cloud-s3`'s: its settings, its reading of a sidecar's
-//! copy and its files are its own.
+//! configured and come back from it. The host runs it, through `bsp-storage`, for every add-on
+//! that keeps clips elsewhere; neither the app nor the recorder links it (repo-lint RL005).
 //!
 //! - [`http`]: the one client setup every target and add-on shares: no redirect, no proxy,
 //!   `https` unless loopback, our own timeouts and failure words.
@@ -50,8 +49,9 @@
 //! English for the log. A service's own text and Windows' stay as they came.
 //!
 //! # Nothing deletes in a bucket by itself
-//! [`Target::delete`] exists for the user's own delete in the app. No transfer calls it; the
-//! connection test removes only its own probe object.
+//! [`Target::delete`] exists for the user's own delete in the app and for a move the user told to
+//! clear the old place, behind a proven copy at the new one (`bsp-storage`, `carry`). No transfer
+//! calls it; the connection test removes only its own probe object.
 
 pub mod beside;
 pub mod copy;

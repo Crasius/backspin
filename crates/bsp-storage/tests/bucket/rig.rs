@@ -33,6 +33,7 @@ use bsp_ipc::{StorageClient, StorageEvent};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::Bitrate;
@@ -151,7 +152,7 @@ pub(crate) fn clip_id(number: u128) -> ClipId {
 
 /// One test's folders, names and keys (module doc).
 pub(crate) struct Rig {
-    dir: PathBuf,
+    _dir: Folder,
     pub(crate) paths: AppPaths,
     pub(crate) recorder_pipe: String,
     pub(crate) app_pipe: String,
@@ -168,12 +169,12 @@ impl Rig {
         bsp_model::scratch::declare();
         let unique =
             format!("{tag}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let dir = std::env::temp_dir().join(format!("bsp-storage-bucket-{unique}"));
+        let dir = Folder::new("bsp-storage-bucket");
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         fs::create_dir_all(paths.config_dir()).expect(OWN);
         fs::create_dir_all(paths.local_dir()).expect(OWN);
         Self {
-            dir,
+            _dir: dir,
             paths,
             recorder_pipe: format!(r"\\.\pipe\Backspin.test.bucket.recorder.{unique}"),
             app_pipe: format!(r"\\.\pipe\Backspin.test.bucket.{unique}"),
@@ -318,13 +319,6 @@ impl Rig {
     pub(crate) fn sidecar(video: &Path) -> Sidecar {
         let json = fs::read(video.with_extension("json")).expect(OWN);
         serde_json::from_slice(&json).expect(OWN)
-    }
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        // It may be gone already; a leftover in the temp folder is no failure.
-        let _in_use = fs::remove_dir_all(&self.dir);
     }
 }
 

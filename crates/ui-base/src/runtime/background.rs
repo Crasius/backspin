@@ -36,7 +36,7 @@ pub struct Background {
     ctx: egui::Context,
     running: Arc<Count>,
     kept: Arc<Count>,
-    /// The most the drop waits for the kept jobs; `None` waits until they ended (tests).
+    /// The most the drop waits for the kept jobs; `None` waits until every job ended (tests).
     exit_wait: Option<Duration>,
 }
 
@@ -46,7 +46,8 @@ impl Background {
         Self::with_exit_wait(ctx, Some(EXIT_WAIT))
     }
 
-    /// A pool whose drop waits up to `exit_wait` for the kept jobs; `None` for as long as they run.
+    /// A pool whose drop waits up to `exit_wait` for the kept jobs. With `None` it waits until every job
+    /// ended, as a test does whose files the jobs have.
     pub fn with_exit_wait(ctx: egui::Context, exit_wait: Option<Duration>) -> Self {
         let (jobs, queue) = mpsc::channel::<Job>();
         let queue = Arc::new(Mutex::new(queue));
@@ -114,7 +115,12 @@ impl Background {
 impl Drop for Background {
     /// The app exits: the kept jobs end first, up to the pool's exit wait in all.
     fn drop(&mut self) {
-        self.kept.wait_zero(self.exit_wait);
+        match self.exit_wait {
+            Some(limit) => self.kept.wait_zero(Some(limit)),
+            // A test that fails may never let go of a job.
+            None if std::thread::panicking() => {}
+            None => self.running.wait_zero(None),
+        }
     }
 }
 
@@ -340,23 +346,34 @@ mod tests {
         assert!(matches!(after.poll(), TaskPoll::Done("still working")));
     }
 
+    /// The app's pool waits for a kept job. Regression: a test's pool did not wait for the others, whose
+    /// files then kept the test's folder.
     #[test]
-    fn dropping_the_pool_waits_for_a_kept_job() {
-        let background = Background::with_exit_wait(egui::Context::default(), None);
-        let (release, released) = mpsc::channel::<()>();
-        let ended = Arc::new(AtomicBool::new(false));
-        let done = ended.clone();
-        background.spawner().spawn_kept(move || {
-            // The test's thread releases the job; whether before or after the drop started is
-            // the scheduler's, and the drop must wait either way.
-            let _released = released.recv();
-            done.store(true, Ordering::SeqCst);
-        });
-        let unblock = std::thread::spawn(move || {
-            let _job_gone = release.send(());
-        });
-        drop(background);
-        assert!(ended.load(Ordering::SeqCst), "the kept job ended before the drop returned");
-        unblock.join().expect("the releasing thread ends");
+    fn dropping_the_pool_waits_for_a_kept_job_and_in_a_test_for_every_job() {
+        let long = Some(super::Duration::MAX);
+        for (exit_wait, is_kept) in [(long, true), (None, true), (None, false)] {
+            let background = Background::with_exit_wait(egui::Context::default(), exit_wait);
+            let (release, released) = mpsc::channel::<()>();
+            let ended = Arc::new(AtomicBool::new(false));
+            let done = ended.clone();
+            let job = move || {
+                // The test's thread releases the job; whether before or after the drop started is
+                // the scheduler's, and the drop must wait either way.
+                let _released = released.recv();
+                done.store(true, Ordering::SeqCst);
+            };
+            let spawner = background.spawner();
+            if is_kept {
+                spawner.spawn_kept(job);
+            } else {
+                spawner.spawn(job);
+            }
+            let unblock = std::thread::spawn(move || {
+                let _job_gone = release.send(());
+            });
+            drop(background);
+            assert!(ended.load(Ordering::SeqCst), "the job ended before the drop returned");
+            unblock.join().expect("the releasing thread ends");
+        }
     }
 }

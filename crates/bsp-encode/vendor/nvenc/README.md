@@ -2,7 +2,7 @@
 
 `nvEncodeAPI.h` is NVIDIA's Video Codec SDK header for the NVENC C API 13.1, unmodified, as
 FFmpeg's `nv-codec-headers` ship it. bsp-encode does not compile it: the Rust
-declarations in `src/platform/nvenc_sys*.rs` are transcribed from it, and the layout test checks
+declarations in `src/platform/nvenc/nvenc_sys*.rs` are transcribed from it, and the layout test checks
 them against what a C compiler makes of it.
 
 | | |
@@ -18,11 +18,11 @@ them against what a C compiler makes of it.
 `layout_probe.c` prints the size, field offsets, bit-field positions, constants and GUIDs of
 every header item bsp-encode declares. Its output is the fixture
 `tests/fixtures/nvenc_layout.txt`, which the (not ignored) test
-`platform::layout_tests::ffi_declarations_match_the_vendored_header` compares with
+`platform::nvenc::layout_tests::ffi_declarations_match_the_vendored_header` compares with
 `size_of`, `offset_of!` and the constants of the Rust side, both ways.
 
 Regenerate the fixture whenever the header or the Rust declarations change: add the new items to
-`layout_probe.c` and to `src/platform/layout_tests.rs`, then, from the repository root in a
+`layout_probe.c` and to `src/platform/nvenc/layout_tests.rs`, then, from the repository root in a
 `cmd` shell:
 
 ```

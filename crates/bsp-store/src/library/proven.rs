@@ -41,6 +41,7 @@ use super::lock::ClipLock;
 use super::scan::{self, of_video};
 use crate::{at_path, platform};
 
+pub use under_way::end_nameless;
 pub(super) use under_way::{
     UnderWay, Version, end_all, end_of, end_rename_of, is_note, is_one_file,
 };

@@ -103,6 +103,9 @@ impl State {
 pub struct Cache {
     root: PathBuf,
     state: Mutex<State>,
+    /// A test's folder goes after the threads that fetch, whose last one clears the cache.
+    #[cfg(test)]
+    _folder: Option<bsp_model::scratch::Folder>,
 }
 
 /// What a view of a clip starts with: the number of each stretch's file, and which blocks are there.
@@ -124,7 +127,12 @@ impl Cache {
         clear(&root);
         let budget = budget.as_bytes();
         let state = State { budget, clips: BTreeMap::new(), views: 0, numbered: 0 };
-        Arc::new(Self { root, state: Mutex::new(state) })
+        Arc::new(Self {
+            #[cfg(test)]
+            _folder: bsp_model::scratch::Folder::around(&root),
+            root,
+            state: Mutex::new(state),
+        })
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

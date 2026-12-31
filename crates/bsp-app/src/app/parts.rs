@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bsp_i18n::Language;
 use bsp_model::profile::named;
@@ -16,7 +17,7 @@ use bsp_store::library::picture::Moment;
 use bsp_store::packages::{self, Missing};
 use bsp_store::settings_file::{self, SettingsLoad};
 use ui_base::platform::{PickExe, PickFolder, PickPackage, PickPicture};
-use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier};
+use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier, EXIT_WAIT};
 use ui_editor::{ClipFiles, DiskFiles};
 use ui_library::{PictureSource, Sources, Unplayable, Writes};
 use ui_player::Sound;
@@ -123,6 +124,9 @@ pub struct Parts {
     /// Tells a second start that the window is up ([`crate::second_start`]); only the user's
     /// app has one.
     pub window_up: Option<WindowUp>,
+    /// How long the app's end waits for the last writes; the walkthroughs wait until every job ended,
+    /// whose files are in their folder.
+    pub exit_wait: Option<Duration>,
 }
 
 impl Parts {
@@ -221,6 +225,7 @@ impl Parts {
             buffer_drive: AppPaths::check_replay_buffer_drive,
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
+            exit_wait: Some(EXIT_WAIT),
         }
     }
 }

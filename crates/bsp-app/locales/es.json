@@ -34,6 +34,8 @@
     "none": "No hay add-ons instalados. Cada add-on es una carpeta propia dentro de la carpeta addons, junto a Backspin.",
     "version": "Versión {version}",
     "version_by": "Versión {version} de {author}",
+    "by": "De {author}.",
+    "not_ours": "No es de Backspin.",
     "open": "Abrir",
     "idle": "No está corriendo.",
     "stopped_why": "Se detuvo: {why}",
@@ -573,6 +575,9 @@
     "update": "Actualizar",
     "install": "Instalar",
     "wants_more": "Quiere hacer más que la versión {before}:",
-    "wants": "Está activado y quiere hacer esto:"
+    "by": "De {author}. Backspin no lo ha hecho ni revisado.",
+    "not_ours": "Backspin no lo ha hecho ni revisado.",
+    "may": "Una vez instalado estará activado y podrá hacer esto:",
+    "is_on": "Una vez instalado estará activado. No pide ningún permiso."
   }
 }

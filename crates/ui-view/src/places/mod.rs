@@ -292,8 +292,8 @@ impl Places {
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
             FromHost::Moves(state) => *self.moves.borrow_mut() = Some(MoveSaid(state)),
             FromHost::MovePage(page) => self.move_pages.borrow_mut().push(page),
-            FromHost::WantsMore { path, addon, name, version, sum, wishes } => {
-                self.wants.borrow_mut().push(Wants { path, addon, name, version, sum, wishes });
+            FromHost::WantsMore { path, package, sum, wishes } => {
+                self.wants.borrow_mut().push(Wants { path, package: *package, sum, wishes });
             }
             FromHost::Failed { addon, text, .. } => {
                 if self.switched.borrow_mut().remove(&addon).is_some() {

@@ -64,7 +64,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
     let (is_caption, placed) = dress_window((ctx, window), &parts, &host.looks);
     let sources = sources_of(&parts);
     let Parts { paths, settings, ui_state, clock, utc_offset_minutes, recorder, .. } = parts;
-    let background = Background::new(ctx.clone());
+    let background = Background::with_exit_wait(ctx.clone(), parts.exit_wait);
     let labels = settings.settings.auto_clips.verdict_labels;
     let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
     let files = Arc::clone(&parts.editor_files);

@@ -42,6 +42,15 @@ pub const CODE_FILE: &str = "addon.wasm";
 
 pub const COMPILED_FILE: &str = "addon.cwasm";
 
+/// What a package in one file ends in.
+pub const PACKED: &str = "bspaddon";
+
+/// The most files a package from elsewhere has, and the most folders (ours).
+pub const MOST_FILES: usize = 500;
+
+/// The most bytes all of them hold (ours).
+pub const MOST_IN_ALL: u64 = 64 << 20;
+
 /// The most things a package adds (our own bound): every place goes through those of all add-ons.
 pub const CONTRIBUTIONS: usize = 256;
 

@@ -14,7 +14,8 @@
 //!   does not take fails with the refusal's sentence, [`FailReason::Video`]), decodes the audio
 //!   tracks' AAC into one lock-free ring per track, and opens the output device.
 //! - **One decoder for all.** Players that share one ([`OneDecoder`]) hand it on: a clip that has it plays or
-//!   stands, the others stand at their last picture without one (`share`).
+//!   stands, the others stand at their last picture without one. One that is stuck in a read holds up nobody
+//!   (`share`).
 //! - **A film's thread** (`player::beside`, one per video the user laid over the clip) follows the clip and
 //!   hands its pictures to the interface, which draws them ([`Player::lay`], `ui_shell::over`).
 //! - **A picture** the user laid over the clip follows nothing: a worker of the caller's puts it on the card

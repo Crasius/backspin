@@ -657,6 +657,22 @@ fn a_clip_that_fails_gives_the_place_back() {
     assert!(another.takes_if_free());
 }
 
+/// Whoever tries a clip again has to know whether it played.
+#[test]
+fn a_clip_that_fails_while_it_plays_says_so() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    for plays in [true, false] {
+        let mut player = player(&clock, &Arc::new(Shared::new(OUTPUT_RATE)));
+        if plays {
+            player.set_rate(Rate::Forward1);
+        }
+        rest::fail(&mut player, FailReason::Unreadable);
+        assert_eq!(player.broke_off, plays);
+        player.close();
+        assert!(!player.broke_off);
+    }
+}
+
 /// Regression: without a playhead on the page the player slept until the next picture, whatever the page had to
 /// show before that.
 #[test]

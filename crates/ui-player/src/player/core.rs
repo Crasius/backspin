@@ -95,6 +95,8 @@ pub(super) struct Core {
     pub(super) tries_at: Option<Timestamp>,
     /// Nobody sees the player.
     pub(super) is_unseen: bool,
+    /// Its clip failed while it played ([`rest::fail`]).
+    pub(super) broke_off: bool,
     /// How often the position jumped.
     pub(super) jumps: u64,
     pub(super) followers: Followers,
@@ -130,6 +132,7 @@ impl Core {
             losses: 0,
             tries_at: None,
             is_unseen: false,
+            broke_off: false,
             jumps: 0,
             followers: Followers::default(),
             news: News::default(),
@@ -184,6 +187,7 @@ impl Core {
         self.stop_at = None;
         self.rest = Rest::No;
         (self.losses, self.tries_at) = (0, None);
+        self.broke_off = false;
         self.state = PlayerState::Empty;
         beside::part(self);
     }

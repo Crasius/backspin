@@ -10,12 +10,22 @@
 //! - **One decoder after the other.** Every clip that is opened is a seat of its own. Its decode thread makes a
 //!   decoder only while the place is this seat's, and before that it waits until the last one is gone
 //!   ([`Share::waits`]): that of another player, or of the clip this player had before.
+//! - **It waits [`PATIENCE`] and no longer.** One decoder at a time saves memory; it is no law. A thread that
+//!   reads from a disk that sleeps, or from a share that does not answer, lets go of its decoder only once that
+//!   read is back, and nobody can call it off. The clip the user wants does not wait for that: it has a second
+//!   decoder then, and the stuck one goes when its read is back. No later clip waits for that one again.
 //! - **The interface never waits**: it only says whose place it is.
 //! - **A player alone** has one of its own and gives it to nobody.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use crate::decode::Wake;
+
+/// How long a clip waits for the decoder before it. One that ends as it should is gone after the picture its
+/// thread works on, far sooner. Behind one that hangs the user's clip comes this much later, once, which they
+/// hardly see. Our own number.
+const PATIENCE: Duration = Duration::from_millis(200);
 
 /// The decoder that several players share (module doc).
 #[derive(Clone, Default)]
@@ -25,11 +35,18 @@ pub struct OneDecoder(Arc<Shared>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Turn(u64);
 
-#[derive(Default)]
 struct Shared {
     state: Mutex<State>,
     /// Another one has the place, or a decoder is gone.
     changed: Condvar,
+    /// [`PATIENCE`], but for a test of who waits.
+    patience: Duration,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self { state: Mutex::default(), changed: Condvar::new(), patience: PATIENCE }
+    }
 }
 
 #[derive(Default)]
@@ -37,22 +54,27 @@ struct State {
     seats: u64,
     number: u64,
     on: Option<On>,
-    /// How many decoders there are: at most one.
-    decoders: usize,
+    /// The decoders there are: at most one that is not stuck.
+    decoders: Vec<Made>,
     #[cfg(any(test, feature = "test-support"))]
     seen: Seen,
+}
+
+/// A decoder, by the seat of its clip.
+struct Made {
+    seat: u64,
+    /// Somebody waited for it in vain.
+    is_stuck: bool,
 }
 
 /// What tests ask of it.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 struct Seen {
-    /// The most decoders there were at the same time.
+    /// The most decoders there were at the same time, without the stuck ones.
     most: usize,
     /// A thread waited for the last one to go.
     has_waited: bool,
-    /// Whose there is.
-    holder: Option<u64>,
 }
 
 /// Who has the place.
@@ -73,6 +95,11 @@ impl State {
         self.on.as_ref().is_some_and(|on| on.seat == seat)
     }
 
+    /// The decoders whose end is worth waiting for.
+    fn ending(&self) -> usize {
+        self.decoders.iter().filter(|own| !own.is_stuck).count()
+    }
+
     /// The place is that of `share`, under the next number. Who had it before.
     fn goes_to(&mut self, share: &Share) -> Option<On> {
         self.number += 1;
@@ -91,7 +118,7 @@ impl OneDecoder {
         }
     }
 
-    /// How many decoders there were at the same time, at most.
+    /// How many decoders there were at the same time, at most, without those that were stuck.
     #[cfg(any(test, feature = "test-support"))]
     pub fn most_at_once(&self) -> usize {
         self.0.lock().seen.most
@@ -100,7 +127,7 @@ impl OneDecoder {
     /// Blocks until a decode thread has waited for the decoder of another clip, or there are two of them.
     #[cfg(any(test, feature = "test-support"))]
     pub fn until_one_waits(&self) {
-        let is_early = |state: &mut State| !state.seen.has_waited && state.decoders < 2;
+        let is_early = |state: &mut State| !state.seen.has_waited && state.decoders.len() < 2;
         drop(self.0.changed.wait_while(self.0.lock(), is_early));
     }
 }
@@ -133,9 +160,9 @@ impl Share {
         Self { of: self.of.clone(), seat, bell }
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn has_decoder(&self) -> bool {
-        self.of.0.lock().seen.holder == Some(self.seat)
+        self.of.0.lock().decoders.iter().any(|own| own.seat == self.seat)
     }
 
     pub(crate) fn is_on(&self) -> bool {
@@ -179,44 +206,50 @@ impl Share {
         self.of.0.changed.notify_all();
     }
 
-    /// Waits, on a decode thread, until the last decoder is gone. `None` when the place is not this clip's
-    /// (any more): then it makes none.
+    /// Waits, on a decode thread, until the last decoder is gone, but not for one that is stuck. `None` when
+    /// the place is not this clip's (any more): then it makes none.
     pub(crate) fn waits(&self) -> Option<Held> {
         let shared = &self.of.0;
         let is_early = |state: &mut State| {
-            let is_early = state.is_on(self.seat) && state.decoders > 0;
+            let is_early = state.is_on(self.seat) && state.ending() > 0;
             #[cfg(any(test, feature = "test-support"))]
             if is_early && !std::mem::replace(&mut state.seen.has_waited, true) {
                 shared.changed.notify_all();
             }
             is_early
         };
-        let state = shared.changed.wait_while(shared.lock(), is_early);
-        let mut state = state.unwrap_or_else(PoisonError::into_inner);
+        let state = shared.changed.wait_timeout_while(shared.lock(), shared.patience, is_early);
+        let (mut state, wait) = state.unwrap_or_else(PoisonError::into_inner);
         if !state.is_on(self.seat) {
             return None;
         }
-        state.decoders += 1;
+        if wait.timed_out() {
+            tracing::info!(
+                "player: a clip before this one still reads, so there is a second decoder"
+            );
+            state.decoders.iter_mut().for_each(|own| own.is_stuck = true);
+        }
+        state.decoders.push(Made { seat: self.seat, is_stuck: false });
         #[cfg(any(test, feature = "test-support"))]
         {
-            state.seen.most = state.seen.most.max(state.decoders);
-            state.seen.holder = Some(self.seat);
+            state.seen.most = state.seen.most.max(state.ending());
             shared.changed.notify_all();
         }
-        Some(Held(self.of.clone()))
+        Some(Held { of: self.of.clone(), seat: self.seat })
     }
 }
 
 /// A decoder is there. Whoever has one drops it before this.
-pub(crate) struct Held(OneDecoder);
+pub(crate) struct Held {
+    of: OneDecoder,
+    seat: u64,
+}
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let shared = &self.0.0;
+        let shared = &self.of.0;
         let mut state = shared.lock();
-        state.decoders -= 1;
-        #[cfg(any(test, feature = "test-support"))]
-        state.seen.holder.take();
+        state.decoders.retain(|own| own.seat != self.seat);
         drop(state);
         shared.changed.notify_all();
     }
@@ -235,8 +268,13 @@ mod tests {
         (Arc::new(move || _ = rings.fetch_add(1, Ordering::SeqCst)), count)
     }
 
+    /// Two seats at a decoder that a thread waits for as long as it takes.
     fn two() -> (OneDecoder, [(Share, Arc<AtomicUsize>); 2]) {
-        let one = OneDecoder::default();
+        two_with(Duration::MAX)
+    }
+
+    fn two_with(patience: Duration) -> (OneDecoder, [(Share, Arc<AtomicUsize>); 2]) {
+        let one = OneDecoder(Arc::new(Shared { patience, ..Shared::default() }));
         let seats = [(); 2].map(|()| {
             let (bell, count) = bell();
             (one.share().for_clip(bell), count)
@@ -296,6 +334,24 @@ mod tests {
         drop(held);
         assert!(waiting.join().expect("it ends"));
         assert_eq!(one.most_at_once(), 1);
+    }
+
+    /// Regression: a clip waited without an end for the decoder of the one before, whose thread hung in a read
+    /// from a disk that did not answer.
+    #[test]
+    fn nobody_waits_for_good_for_a_decoder_that_is_stuck_nor_waits_for_it_twice() {
+        let (one, [(left, _), (right, _)]) = two_with(Duration::ZERO);
+        left.takes();
+        let stuck = left.waits().expect("its place");
+        right.takes();
+        let held = right.waits().expect("a decoder beside the stuck one");
+        assert_eq!(one.most_at_once(), 1, "the stuck one does not count");
+        assert_eq!(one.0.lock().ending(), 1, "the one that works is waited for");
+        drop(held);
+        assert!(left.has_decoder());
+        assert_eq!(one.0.lock().ending(), 0, "nobody waits for it now");
+        drop(stuck);
+        assert!(one.0.lock().decoders.is_empty());
     }
 
     /// One that waits for a decoder it needs no more goes home.

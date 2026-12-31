@@ -129,6 +129,7 @@ pub(super) fn come_back(core: &mut Core) {
 pub(super) fn fail(core: &mut Core, reason: FailReason) {
     if core.state == PlayerState::Playing {
         transport::halt(core, PlayerState::Ready);
+        core.broke_off = true;
     }
     core.frames.unchoose();
     core.scrub = None;

@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
+use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
+use ui_player::PlayerState;
 
 use super::remote::{self, RemoteClip};
 use super::session::{Course, Session};
@@ -34,6 +36,28 @@ pub(super) fn open(editor: &mut Editor, clip: OpenClip, copy: Option<RemoteClip>
     overlay::attach(editor);
     editor.full.switched();
     ahead::strip(editor);
+}
+
+/// "Try again" on a clip that does not play, from its file or its copy: it opens anew at the moment it stood
+/// at. One that played when it failed, or was to play once it was there, plays on; a paused one stays paused.
+pub(super) fn try_again(editor: &mut Editor) {
+    let Some(session) = editor.session.as_mut() else { return };
+    let player = &mut editor.player;
+    let is_waiting = matches!(session.course, Course::PlayWhenReady(_));
+    let plays = is_waiting || player.broke_off() || player.state() == PlayerState::Playing;
+    if let Some(remote) = &mut editor.remote {
+        remote.try_again(player);
+    } else {
+        let at = player.position();
+        player.open(&session.entry.video_path);
+        if at > TimeSpan::ZERO {
+            player.bring(at);
+        }
+        editor.opens += 1;
+    }
+    let turn = player.take_over();
+    session.course = if plays { Course::PlayWhenReady(turn) } else { Course::Plays };
+    session.has_levels = false;
 }
 
 /// Leaves the open clip: the points the user set and did not save stay with the stage (module

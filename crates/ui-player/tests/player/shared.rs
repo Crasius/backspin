@@ -152,6 +152,34 @@ fn the_next_clip_of_a_player_has_its_decoder_after_the_one_before() {
     assert_eq!(pair.decoder.most_at_once(), 1);
 }
 
+/// Regression: while a read of one clip did not come back, from a disk that sleeps or a share that does not
+/// answer, no other clip opened: not in the same player and in no other.
+#[test]
+fn a_clip_whose_read_hangs_holds_up_no_other_clip() {
+    let dir = TempDir::new("shared-hangs");
+    let clip = dir.join("clip.mp4");
+    write_clip(&clip, &[], None);
+    let bytes = std::fs::read(&clip).unwrap();
+    for next in [0, 1] {
+        let (mut pair, gate) = (Pair::new(), Gate::default());
+        let source = Box::new(Gated(CountingSource::new(bytes.clone(), "one"), gate.clone()));
+        pair.players()[0].open_source(ClipSource::Bytes { source, layout: None });
+        pair.settle("the first clip", |[left, _]| left.is_at_rest());
+        gate.shuts(true);
+        pair.players()[0].seek(frames(75));
+        gate.until_a_read_waits();
+
+        let player = &mut pair.players()[next];
+        player.open(&clip);
+        player.seek(frames(9));
+        pair.settle("the clip the user wants", |players| {
+            players[next].shown().is_some_and(|shown| shown.index == 9)
+        });
+        assert_eq!(pair.decoder.most_at_once(), 1, "the stuck one aside");
+        gate.shuts(false);
+    }
+}
+
 /// Regression: what the user began in one player went on after they had turned to the other one.
 #[test]
 fn what_was_begun_is_over_once_the_user_turns_to_another_player() {

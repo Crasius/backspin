@@ -218,8 +218,9 @@
     }
   },
   "rate": {
+    "small": "Kleine Dateien",
     "balanced": "Ausgewogen",
-    "near_lossless": "Fast verlustfrei"
+    "high": "Hoch"
   },
   "region": {
     "low": "Niedrig",

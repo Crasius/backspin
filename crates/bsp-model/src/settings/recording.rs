@@ -5,11 +5,22 @@
 //!
 //! - **Presets** ([`RatePreset`]): a preset is stored as itself ([`RateControl::Preset`]) and
 //!   becomes a constant bitrate where the picture is known: the encoder resolves it for the size it
-//!   opens and its frame rate (`bsp-encode`, `EncoderConfig::rate_plan`). The bitrate at the
-//!   reference picture (2560 x 1440 at 120 fps) is the knee of quality over
-//!   size per codec; another picture scales it by its pixels and its frame rate, each to the power
-//!   0.7 that kept the same VMAF on 1080p and on 60 fps (measured; 2160p and above 120 fps
-//!   extrapolate). H.264 needs about a third more than AV1 and HEVC for the same picture.
+//!   opens and its frame rate (`bsp-encode`, `EncoderConfig::rate_plan`). They are meant for
+//!   clips people share and keep, not for mastering: Balanced lies where `YouTube` asks for uploads
+//!   (12 Mbit/s of H.264 at 1080p60, 24 at 1440p60) and Medal for clips (10 to 15 of HEVC at 1080p,
+//!   15 to 25 at 1440p), Small under it for many clips on little space, High where fast games no
+//!   longer show the encoder. Who wants more sets a bitrate of their own.
+//!   The bitrate at 2560 x 1440 and 60 fps scales with the pixels and the frame rate, each to the
+//!   power 0.7 that kept the same VMAF on 1080p and on 60 fps (measured; 2160p and above 120 fps
+//!   extrapolate). H.264 needs about a third more than AV1 and HEVC for the same picture. In
+//!   Mbit/s of AV1 or HEVC, Small / Balanced / High:
+//!
+//!   | | 30 fps | 60 fps | 120 fps |
+//!   |---|---|---|---|
+//!   | 720p | 5 / 5 / 8 | 5 / 8 / 13 | 7 / 12 / 22 |
+//!   | 1080p | 5 / 8 / 14 | 8 / 13 / 23 | 13 / 22 / 38 |
+//!   | 1440p | 7 / 12 / 22 | 12 / 20 / 35 | 19 / 32 / 57 |
+//!   | 2160p | 13 / 22 / 38 | 21 / 35 / 62 | 34 / 57 / 100 |
 //! - **Budgets** plan the most a setting may take before the picture is known
 //!   ([`RecordingSettings::planned_bitrate`]): a preset at [`RecordingSettings::PLANNED_NATIVE`]
 //!   for "Same as the game", constant quality at its maximum. The ring takes blocks as packets
@@ -27,9 +38,11 @@ use crate::clip::VideoCodec;
 use crate::time::TimeSpan;
 use crate::units::{Bitrate, ByteSize, FrameSize};
 
-/// The picture the presets and constant quality's rates were measured on (module doc).
+/// The picture the presets are named for and constant quality's rates were measured on (module doc),
+/// each at its own frame rate.
 const REFERENCE_PIXELS: f64 = 2560.0 * 1440.0;
-const REFERENCE_FPS: f64 = 120.0;
+const PRESET_FPS: f64 = 60.0;
+const QUALITY_FPS: f64 = 120.0;
 /// How a preset's rate follows the pixels and the frame rate: the powers that kept VMAF's 5th
 /// percentile on both clips (module doc).
 const SIZE_POWER: f64 = 0.7;
@@ -40,48 +53,57 @@ const QUALITY_FPS_POWER: f64 = 0.8;
 /// The bitrate range a preset resolves into, as the bitrate slider's.
 const PRESET_MBPS: (f64, f64) = (5.0, 400.0);
 
-/// The rate factor of `size` at `fps` against the reference picture with the powers `size_power`
-/// and `fps_power` (module doc, Presets).
-fn picture_factor(size: FrameSize, fps: u32, (size_power, fps_power): (f64, f64)) -> f64 {
+/// The rate factor of `size` at `fps` against the reference picture at `reference_fps`, with the
+/// powers `size_power` and `fps_power` (module doc, Presets).
+fn picture_factor(
+    size: FrameSize,
+    (fps, reference_fps): (u32, f64),
+    (size_power, fps_power): (f64, f64),
+) -> f64 {
     let pixels = f64::from(size.width) * f64::from(size.height);
     (pixels / REFERENCE_PIXELS).powf(size_power)
-        * (f64::from(fps.max(1)) / REFERENCE_FPS).powf(fps_power)
+        * (f64::from(fps.max(1)) / reference_fps).powf(fps_power)
 }
 
 /// A named quality: a bitrate per codec at the reference picture (module doc, Presets).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RatePreset {
-    /// The default: VMAF about 93 in the 5th percentile on the hardest clip measured.
+    /// Many clips on little space, and for sending.
+    Small,
+    /// The default: what a shared clip needs.
     Balanced,
-    /// VMAF 98 and more in the 5th percentile on the hardest clip measured.
-    NearLossless,
+    /// For fast games and for cutting later.
+    High,
 }
 
 impl RatePreset {
-    pub const ALL: [Self; 2] = [Self::Balanced, Self::NearLossless];
+    pub const ALL: [Self; 3] = [Self::Small, Self::Balanced, Self::High];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Small => t!("rate.small"),
             Self::Balanced => t!("rate.balanced"),
-            Self::NearLossless => t!("rate.near_lossless"),
+            Self::High => t!("rate.high"),
         }
     }
 
     /// The bitrate at the reference picture for `codec`, in Mbit/s.
     const fn reference_mbps(self, codec: VideoCodec) -> u32 {
         match (self, codec) {
-            (Self::Balanced, VideoCodec::Av1 | VideoCodec::Hevc) => 60,
-            (Self::Balanced, VideoCodec::H264) => 80,
-            (Self::NearLossless, VideoCodec::Av1 | VideoCodec::Hevc) => 100,
-            (Self::NearLossless, VideoCodec::H264) => 150,
+            (Self::Small, VideoCodec::Av1 | VideoCodec::Hevc) => 12,
+            (Self::Small, VideoCodec::H264) => 16,
+            (Self::Balanced, VideoCodec::Av1 | VideoCodec::Hevc) => 20,
+            (Self::Balanced, VideoCodec::H264) => 27,
+            (Self::High, VideoCodec::Av1 | VideoCodec::Hevc) => 35,
+            (Self::High, VideoCodec::H264) => 47,
         }
     }
 
     /// The constant bitrate of this preset for `codec` on a picture of `size` at `fps`, in whole
     /// Mbit/s.
     pub fn bitrate(self, codec: VideoCodec, size: FrameSize, fps: u32) -> Bitrate {
-        let factor = picture_factor(size, fps, (SIZE_POWER, FPS_POWER));
+        let factor = picture_factor(size, (fps, PRESET_FPS), (SIZE_POWER, FPS_POWER));
         let mbps = f64::from(self.reference_mbps(codec)) * factor;
         mbps_of(mbps.round().clamp(PRESET_MBPS.0, PRESET_MBPS.1))
     }
@@ -101,6 +123,16 @@ impl RateControl {
     /// like a bitrate (level 1, NVENC's best, is [`Self::TOP_SCORE`]; level 51 is 1).
     pub const fn score(level: u8) -> u8 {
         (Self::TOP_SCORE + 1).saturating_sub(level)
+    }
+
+    /// The level constant quality starts at in `codec`: about Balanced's size on the reference
+    /// picture ([`quality_curve`]).
+    pub const fn usual_level(codec: VideoCodec) -> u8 {
+        match codec {
+            VideoCodec::Av1 => 38,
+            VideoCodec::Hevc => 31,
+            VideoCodec::H264 => 29,
+        }
     }
 
     /// The level of the number `score` the user picked ([`Self::score`]).
@@ -190,7 +222,7 @@ impl RecordingSettings {
                     * 2f64.powf((at - f64::from(level)) / halving)
                     * picture_factor(
                         size,
-                        self.frame_rate,
+                        (self.frame_rate, QUALITY_FPS),
                         (QUALITY_SIZE_POWER, QUALITY_FPS_POWER),
                     );
                 mbps_of(rate.round().clamp(1.0, 400.0)).min(Self::QUALITY_CEILING)
@@ -254,6 +286,13 @@ mod tests {
     /// recorded as many bytes as 1440p at 120.
     #[test]
     fn a_preset_follows_the_pictures_size_and_frame_rate() {
+        let hevc = |size, fps| {
+            RatePreset::ALL.map(|p| p.bitrate(VideoCodec::Hevc, size, fps).as_bps() / 1_000_000)
+        };
+        assert_eq!(hevc(FHD, 60), [8, 13, 23], "the module doc's table");
+        assert_eq!(hevc(QHD, 60), [12, 20, 35]);
+        assert_eq!(hevc(QHD, 120), [19, 32, 57]);
+        assert_eq!(hevc(UHD, 60), [21, 35, 62]);
         for codec in [VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264] {
             for preset in RatePreset::ALL {
                 let mut last = Bitrate::from_bps(0);
@@ -270,8 +309,8 @@ mod tests {
                     last = at_60;
                 }
                 for (size, fps) in [(FHD, 60), (QHD, 144), (UHD, 120)] {
-                    let [balanced, lossless] = RatePreset::ALL.map(|p| p.bitrate(codec, size, fps));
-                    assert!(balanced < lossless, "{codec:?} {size} {fps}");
+                    let rates = RatePreset::ALL.map(|p| p.bitrate(codec, size, fps));
+                    assert!(rates.is_sorted_by(|a, b| a < b), "{codec:?} {size} {fps}");
                 }
             }
         }
@@ -312,6 +351,18 @@ mod tests {
         recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(45));
         assert_eq!(recording.expected_bitrate(FHD), Bitrate::from_mbps(45));
         assert_eq!(recording.expected_bitrate(UHD), Bitrate::from_mbps(45));
+    }
+
+    #[test]
+    fn constant_quality_starts_at_about_balanced() {
+        for codec in [VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264] {
+            let rate_control = RateControl::Quality(RateControl::usual_level(codec));
+            let recording =
+                RecordingSettings { codec, frame_rate: 60, rate_control, ..Default::default() };
+            let wanted = RatePreset::Balanced.bitrate(codec, QHD, 60).as_bps();
+            let rate = recording.expected_bitrate(QHD).as_bps();
+            assert!(rate.abs_diff(wanted) <= 2_000_000, "{codec:?}: {rate} for {wanted}");
+        }
     }
 
     #[test]

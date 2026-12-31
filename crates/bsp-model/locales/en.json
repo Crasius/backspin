@@ -218,8 +218,9 @@
     }
   },
   "rate": {
+    "small": "Small files",
     "balanced": "Balanced",
-    "near_lossless": "Near lossless"
+    "high": "High"
   },
   "region": {
     "low": "Low",

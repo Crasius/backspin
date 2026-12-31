@@ -42,7 +42,7 @@ fn each_field_has_the_class_of_what_the_pipeline_built_from_it() {
             Live,
         ),
         (GameField::Codec, |s| s.recording.codec = VideoCodec::Hevc, Restart),
-        (GameField::FrameRate, |s| s.recording.frame_rate = 60, Restart),
+        (GameField::FrameRate, |s| s.recording.frame_rate = 144, Restart),
         (
             GameField::Resolution,
             |s| s.recording.resolution = OutputResolution::Height(1080),
@@ -97,7 +97,7 @@ fn several_changes_have_the_class_of_the_largest_and_another_gpu_restarts() {
     new.recording.clip_length = TimeSpan::from_secs(30);
     new.recording.cursor = true;
     assert_eq!(change_class(&old, &new), Some(ChangeClass::Live));
-    new.recording.frame_rate = 60;
+    new.recording.frame_rate = 144;
     assert_eq!(change_class(&old, &new), Some(ChangeClass::Restart));
 
     let mut gpu = old.clone();

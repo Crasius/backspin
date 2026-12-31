@@ -30,7 +30,7 @@ fn every_recording_and_audio_field_is_a_game_field() {
     let mut other = all_games.clone();
     other.recording = RecordingSettings {
         codec: VideoCodec::Hevc,
-        frame_rate: 60,
+        frame_rate: 144,
         resolution: OutputResolution::Height(1080),
         rate_control: mbps(40),
         replay_buffer: TimeSpan::from_secs(300),
@@ -75,16 +75,16 @@ fn a_game_runs_on_its_own_values_and_follows_the_rest_also_when_that_changes_lat
 
     let own = settings.for_game(&cs2());
     assert_eq!(own.recording.rate_control, mbps(60));
-    assert_eq!(own.recording.frame_rate, 144, "follows");
+    assert_eq!(own.recording.frame_rate, 60, "follows");
     assert_eq!(settings.for_game(&finals()), settings, "a game without an entry: all games");
     assert_eq!(settings.recording_for(&cs2()), own.recording);
 
     // The all-games values change later: the game follows them, but for its own bitrate.
-    settings.recording.frame_rate = 60;
+    settings.recording.frame_rate = 144;
     settings.recording.rate_control = mbps(20);
     settings.audio.system = true;
     let own = settings.for_game(&cs2());
-    assert_eq!((own.recording.frame_rate, own.audio.system), (60, true));
+    assert_eq!((own.recording.frame_rate, own.audio.system), (144, true));
     assert_eq!(own.recording.rate_control, mbps(60), "its own value stays");
 
     // An own value equal to the all-games one is still the game's own.

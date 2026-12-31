@@ -351,7 +351,7 @@ mod tests {
             let mut params = Params::of(&config(codec, format));
             let mfx = params.video.mfx;
             assert_eq!((mfx.codec_id, mfx.codec_profile, mfx.idr_interval), (id, profile, idr));
-            assert_eq!((mfx.gop_pic_size, mfx.gop_ref_dist, mfx.gop_opt_flag), (144, 1, 3));
+            assert_eq!((mfx.gop_pic_size, mfx.gop_ref_dist, mfx.gop_opt_flag), (60, 1, 3));
             assert_eq!((params.video.async_depth, params.video.io_pattern), (1, 1));
             let first = match codec {
                 VideoCodec::Av1 => MFX_EXTBUFF_AV1_BITSTREAM_PARAM,

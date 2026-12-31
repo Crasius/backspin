@@ -249,9 +249,9 @@ fn the_gallery_lists_the_games_with_auto_clips_the_running_one_and_the_owners() 
 fn a_games_row_follows_the_default_until_it_has_a_value_of_its_own() {
     let scratch = Scratch::new("own-rows");
     let mut harness = harness(&scratch, settings(), AREA);
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
-    assert!(is_chosen(&harness, "60"), "the default's value");
+    assert!(is_chosen(&harness, "144"), "the default's value");
     assert_eq!(second(&harness, "Frame rate").as_deref(), None);
     assert!(!has_button(&harness, "Reset Frame rate"));
     for absent in ["Keep it in", "Graphics card"] {
@@ -260,7 +260,7 @@ fn a_games_row_follows_the_default_until_it_has_a_value_of_its_own() {
     set(&mut harness, Role::RadioButton, "120");
     let now = harness.state().page().settings();
     assert!(now.per_game.is_overridden(&cs2(), GameField::FrameRate));
-    assert_eq!(now.recording.frame_rate, 60, "the default stays");
+    assert_eq!(now.recording.frame_rate, 144, "the default stays");
     assert_eq!(now.for_game(&cs2()).recording.frame_rate, 120);
     assert_eq!(second(&harness, "Frame rate").as_deref(), Some(note::OWN.get()));
     assert_eq!(second(&harness, "Resolution").as_deref(), None, "that row alone");
@@ -280,7 +280,7 @@ fn a_games_row_follows_the_default_until_it_has_a_value_of_its_own() {
     set(&mut harness, Role::Switch, "Other apps");
     settle(&mut harness);
     let file = saved(&scratch);
-    assert_eq!((file.recording.frame_rate, file.audio.system), (60, false), "the defaults");
+    assert_eq!((file.recording.frame_rate, file.audio.system), (144, false), "the defaults");
     let own = file.for_game(&cs2());
     assert_eq!((own.recording.frame_rate, own.audio.system), (120, true), "the game's own");
     show_page(&mut harness, Page::Games);
@@ -313,12 +313,12 @@ fn use_the_defaults_again_takes_every_own_value_and_the_game_stays() {
         !button.accesskit_node().is_disabled()
     };
     assert!(!again(&harness), "nothing of its own yet");
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     set(&mut harness, Role::Switch, "Mouse cursor");
     assert!(again(&harness));
     set(&mut harness, Role::Button, head::USE_DEFAULTS.get());
     assert!(!harness.state().page().settings().per_game.contains(&cs2()), "the entry went");
-    assert!(is_chosen(&harness, "144"), "the default shows again");
+    assert!(is_chosen(&harness, "60"), "the default shows again");
     assert!(!again(&harness));
     assert!(harness.query_by_role_and_label(Role::Heading, "Counter-Strike 2").is_some());
     settle(&mut harness);
@@ -333,7 +333,7 @@ fn a_change_says_what_it_does_only_to_the_game_that_runs() {
     // Another game's page: a change there does nothing to the game that runs.
     open_tab(&mut harness, "THE FINALS", "Recording");
     set(&mut harness, Role::Switch, "Mouse cursor");
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     assert_eq!(second(&harness, "Mouse cursor").as_deref(), Some(note::OWN.get()));
     assert_eq!(second(&harness, "Frame rate").as_deref(), Some(note::OWN.get()));
     assert!(!has_button(&harness, hold::APPLY.get()), "nothing waits");
@@ -355,7 +355,7 @@ fn a_change_says_what_it_does_only_to_the_game_that_runs() {
     assert!(file.per_game.is_overridden(&cs2(), GameField::BufferWithGame), "saved at once");
     // A restart waits for the user.
     let reloads = harness.state().link.reloads();
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     assert_eq!(second(&harness, "Frame rate").as_deref(), Some("Restarts the replay buffer"));
     let bar = "Applying restarts the replay buffer of Counter-Strike 2. What it holds is lost.";
     assert!(shows(&harness, bar), "the bar says what Apply does");
@@ -371,15 +371,15 @@ fn a_change_says_what_it_does_only_to_the_game_that_runs() {
     // Undo shows the saved values again.
     set(&mut harness, Role::Button, hold::UNDO.get());
     let quality = harness.get_by_role_and_label(Role::ComboBox, "Quality").accesskit_node().value();
-    assert!(is_chosen(&harness, "144") && quality.as_deref() == Some("Balanced"), "as saved");
+    assert!(is_chosen(&harness, "60") && quality.as_deref() == Some("Balanced"), "as saved");
     assert_eq!(second(&harness, "Frame rate").as_deref(), None);
     assert_eq!(second(&harness, "Mouse cursor").as_deref(), Some("Applies now"), "that one stays");
     assert!(!has_button(&harness, hold::APPLY.get()) && !shows(&harness, bar), "the bar went");
     // Apply saves the restart.
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     set(&mut harness, Role::Button, hold::APPLY.get());
     settle(&mut harness);
-    assert_eq!(saved(&scratch).for_game(&cs2()).recording.frame_rate, 60, "saved");
+    assert_eq!(saved(&scratch).for_game(&cs2()).recording.frame_rate, 144, "saved");
     assert_eq!(harness.state().link.reloads(), reloads + 1, "the recorder restarts it");
     assert_eq!(
         second(&harness, "Frame rate").as_deref(),
@@ -468,17 +468,17 @@ fn a_restart_of_a_parked_games_buffer_waits_like_the_holders() {
     runs(&mut harness, &[cs2(), finals()]);
     // A default both follow restarts both buffers: it waits.
     show_page(&mut harness, Page::Recording);
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     assert_eq!(second(&harness, "Frame rate").as_deref(), Some("Restarts the replay buffer"));
     let both = "Applying restarts the replay buffers of Counter-Strike 2 and THE FINALS. What they \
                 hold is lost.";
     assert!(shows(&harness, both), "the bar names both games");
     settle(&mut harness);
-    assert_ne!(saved(&scratch).recording.frame_rate, 60, "it waits");
+    assert_ne!(saved(&scratch).recording.frame_rate, 144, "it waits");
     let reloads = harness.state().link.reloads();
     set(&mut harness, Role::Button, hold::APPLY.get());
     settle(&mut harness);
-    assert_eq!(saved(&scratch).recording.frame_rate, 60, "Apply saves it");
+    assert_eq!(saved(&scratch).recording.frame_rate, 144, "Apply saves it");
     assert_eq!(harness.state().link.reloads(), reloads + 1);
     // The parked game's own value restarts its buffer alone: it waits, with its note.
     open_tab(&mut harness, "THE FINALS", "Audio");
@@ -508,7 +508,7 @@ fn the_bar_says_what_apply_does_to_each_held_game() {
     let mut harness = games(&scratch, settings());
     runs(&mut harness, &[cs2(), finals()]);
     show_page(&mut harness, Page::Recording);
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     let both = "Applying restarts the replay buffers of Counter-Strike 2 and THE FINALS. What they \
                 hold is lost.";
     assert!(shows(&harness, both), "both restart");
@@ -550,11 +550,11 @@ fn a_default_says_what_it_does_to_the_running_game_that_follows_it() {
     assert!(start_hint.starts_with("Otherwise turn it on"), "{start_hint}");
     assert!(start_hint.ends_with(" Applies from the next use."), "{start_hint}");
     // The game has its own frame rate: the default's is no change for it.
-    set(&mut harness, Role::RadioButton, "60");
+    set(&mut harness, Role::RadioButton, "144");
     assert_eq!(second(&harness, "Frame rate"), None);
     assert!(!has_button(&harness, hold::APPLY.get()));
     settle(&mut harness);
-    assert_eq!(saved(&scratch).recording.frame_rate, 60, "saved at once");
+    assert_eq!(saved(&scratch).recording.frame_rate, 144, "saved at once");
     // A default it follows restarts it: the note takes the hint's place and the change waits.
     choose(&mut harness, "Codec", "HEVC");
     assert_eq!(second(&harness, "Codec").as_deref(), Some("Restarts the replay buffer"));
@@ -786,7 +786,7 @@ fn the_own_pages_the_bar_and_the_dialog_fit_and_take_the_keyboard() {
         harness.state_mut().page_mut().view.open_game(&long.id, tab);
         harness.run_settled();
         if tab == Tab::Recording {
-            set(&mut harness, Role::RadioButton, "60");
+            set(&mut harness, Role::RadioButton, "144");
             assert!(has_button(&harness, hold::APPLY.get()), "the bar stands under the tabs' rows");
         }
         let (missed, ringless) = tab_through(&mut harness);

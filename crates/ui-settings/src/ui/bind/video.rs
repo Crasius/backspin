@@ -4,7 +4,7 @@
 
 use bsp_i18n::t;
 use bsp_model::clip::VideoCodec;
-use bsp_model::settings::RateControl;
+use bsp_model::settings::{RateControl, RatePreset};
 use egui::{Id, Ui};
 use ui_theme::theme::{icons, tokens};
 use ui_widgets::controls::menu::{self, Entry, State};
@@ -31,13 +31,19 @@ pub(super) fn video(
         let current = Quality::of(recording);
         match recording.rate_control {
             // An own bitrate or level is what "Custom bitrate" and "Constant quality" go back to.
-            RateControl::Bitrate(rate) => page.view.bitrate = rate,
-            RateControl::Quality(level) => page.view.quality = level,
+            RateControl::Bitrate(rate) => page.view.bitrate = Some(rate),
+            RateControl::Quality(level) => page.view.quality = Some(level),
             RateControl::Preset(_) => {}
         }
         let choices = Choices::of(&QUALITIES, &current, |quality| quality.words().to_owned());
         let picked = controls::dropdown(ui, &choices, (name, label), tokens::PANEL_DROPDOWN_WIDTH)?;
-        let rate = QUALITIES.get(picked)?.rate(page.view.bitrate, page.view.quality);
+        // Before there was one they start at about Balanced's size.
+        let recording = page.recording();
+        let (codec, size) = (recording.codec, recording.output_size(page.screen()));
+        let balanced = || RatePreset::Balanced.bitrate(codec, size, recording.frame_rate);
+        let bitrate = page.view.bitrate.unwrap_or_else(balanced);
+        let level = page.view.quality.unwrap_or_else(|| RateControl::usual_level(codec));
+        let rate = QUALITIES.get(picked)?.rate(bitrate, level);
         page.recording_mut().rate_control = rate;
         return now;
     }

@@ -49,7 +49,7 @@
     "resolution": "Resolución",
     "resolution_hint": "O escala a 720p, 1080p, 1440p o 2160p.",
     "quality": "Calidad",
-    "quality_also": "equilibrada casi sin pérdida preset bitrate calidad constante nivel",
+    "quality_also": "archivos pequeños equilibrada alta preset bitrate calidad constante nivel",
     "bitrate_also": "mbps nivel de calidad tamaño por hora gb",
     "full_chroma": "Color 4:4:4",
     "full_chroma_hint": "Texto de color más nítido. Se reproduce en Backspin y en pocos reproductores más.",

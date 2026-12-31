@@ -81,7 +81,7 @@ fn every_page_shows_its_groups_in_the_boards_lines_and_columns() {
 fn recording_rows_change_and_save_their_settings() {
     let scratch = Scratch::new("pages-recording");
     let mut harness = display_harness(&scratch, Settings::default(), AREA);
-    press(&mut harness, Role::RadioButton, "60");
+    press(&mut harness, Role::RadioButton, "120");
     choose(&mut harness, "Keep the last", "5 minutes");
     press(&mut harness, Role::RadioButton, "Whole monitor");
     choose(&mut harness, "Codec", "HEVC");
@@ -89,22 +89,22 @@ fn recording_rows_change_and_save_their_settings() {
     harness.run_settled();
     assert!(harness.query_by_role_and_label(Role::Slider, "Quality level").is_some());
     let recording = &harness.state().page().settings().recording;
-    assert_eq!(recording.frame_rate, 60);
+    assert_eq!(recording.frame_rate, 120);
     assert_eq!(secs(recording.replay_buffer), 300);
     assert_eq!(secs(recording.clip_length), 300, "a clip length equal to it follows");
     assert_eq!(recording.capture, CaptureSource::Monitor);
     assert_eq!(recording.codec, VideoCodec::Hevc);
-    assert_eq!(recording.rate_control, RateControl::Quality(20));
+    assert_eq!(recording.rate_control, RateControl::Quality(31), "about Balanced's size");
     let hour = |harness: &Harness<'_, State>| {
         let settings = harness.state().page().settings();
         Hour::of(settings, None, crate::SCREEN).sentence()
     };
     assert!(shows(&harness, &hour(&harness)));
-    // An own bitrate starts at Balanced's on the reference picture (`ui::View`).
+    // An own bitrate starts at Balanced's for this picture (`ui::View`).
     choose(&mut harness, "Quality", "Custom bitrate");
     let bitrate = harness.state().page().settings().recording.rate_control;
-    assert_eq!(bitrate, RateControl::Bitrate(Bitrate::from_mbps(60)), "an own bitrate");
-    assert!(shows(&harness, "About 27 GB per hour."));
+    assert_eq!(bitrate, RateControl::Bitrate(Bitrate::from_mbps(32)), "an own bitrate");
+    assert!(shows(&harness, &hour(&harness)));
     choose(&mut harness, "Quality", "Balanced");
     let preset = harness.state().page().settings().recording.rate_control;
     assert_eq!(preset, RateControl::Preset(RatePreset::Balanced), "the preset came back");
@@ -113,7 +113,7 @@ fn recording_rows_change_and_save_their_settings() {
     let file = saved(&scratch).recording;
     assert_eq!(
         (file.frame_rate, secs(file.replay_buffer), file.codec),
-        (60, 300, VideoCodec::Hevc)
+        (120, 300, VideoCodec::Hevc)
     );
     assert_eq!(file.capture, CaptureSource::Monitor);
     // Each change commits at once; the changes that land while a write runs share the next one,

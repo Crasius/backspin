@@ -16,7 +16,7 @@ pub(crate) mod explain;
 mod pc;
 
 use bsp_i18n::{LANGUAGES, Language, t, text};
-use bsp_model::settings::{BufferStorage, HotkeyAction, LanguageChoice};
+use bsp_model::settings::{BufferStorage, HotkeyAction, LanguageChoice, RatePreset};
 use egui::{Rect, Ui, UiBuilder, pos2, vec2};
 use ui_theme::theme::{
     self,
@@ -86,9 +86,8 @@ const VIDEO_ROWS: &[RowDef] = &[
         RowId::QualityBy,
         text!("row.quality"),
         Some(|page| {
-            let wanted = recommended::of(page);
-            let is_it = page.settings().recording.rate_control == wanted.rate_control();
-            recommended::hint(is_it, &wanted.bitrate().to_string())
+            let is_it = page.settings().recording.rate_control == recommended::QUALITY;
+            recommended::hint(is_it, RatePreset::Balanced.label())
         }),
     ),
     RowDef {

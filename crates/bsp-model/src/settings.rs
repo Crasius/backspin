@@ -266,7 +266,7 @@ impl Default for RecordingSettings {
     fn default() -> Self {
         Self {
             codec: VideoCodec::Av1,
-            frame_rate: 144,
+            frame_rate: 60,
             resolution: OutputResolution::Native,
             rate_control: RateControl::Preset(RatePreset::Balanced),
             replay_buffer: TimeSpan::from_secs(120),

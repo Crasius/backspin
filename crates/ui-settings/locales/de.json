@@ -49,7 +49,7 @@
     "resolution": "Auflösung",
     "resolution_hint": "Oder auf 720p, 1080p, 1440p oder 2160p skalieren.",
     "quality": "Qualität",
-    "quality_also": "ausgewogen fast verlustfrei vorgabe bitrate konstante qualität qualitätsstufe",
+    "quality_also": "kleine dateien ausgewogen hoch vorgabe bitrate konstante qualität qualitätsstufe",
     "bitrate_also": "mbps bitrate qualitätsstufe größe pro stunde gb",
     "full_chroma": "4:4:4-Farbe",
     "full_chroma_hint": "Schärferer farbiger Text. Läuft in Backspin und wenigen anderen Playern.",

@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(live.note(None, GameField::RateControl), Some(Note::MayRestart));
         // Back under the rate in force: saved at once.
         draft = start.clone();
-        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(50));
+        draft.recording.rate_control = RateControl::Bitrate(Bitrate::from_mbps(15));
         assert!(live.changed(&draft));
         assert_eq!(live.hold(), None);
         let live_note = Some(Note::Class(ChangeClass::Live));

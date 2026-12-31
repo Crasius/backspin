@@ -76,7 +76,14 @@ fn started_with(name: &str, games: Option<&[&str]>, settings: &Settings) -> Stag
 }
 
 fn started(name: &str, games: Option<&[&str]>) -> Stage {
-    started_with(name, games, &Settings::default())
+    started_with(name, games, &fast())
+}
+
+/// The defaults at 144 FPS, which no entry a test picks is.
+fn fast() -> Settings {
+    let mut settings = Settings::default();
+    settings.recording.frame_rate = 144;
+    settings
 }
 
 /// A primary click at `at` by the pointer, as the user's hand does.
@@ -173,11 +180,7 @@ fn the_state_opens_the_running_games_and_their_settings() {
     assert!(is_chosen(&stage, "144"));
     assert_eq!(value(&stage, Role::ComboBox, "Quality").as_deref(), Some("Balanced"));
     // Balanced on the page's picture (`ui_settings::SCREEN`) at 144 fps.
-    let balanced = ui_settings::logic::lists::quality::Hour::of(
-        &bsp_model::settings::Settings::default(),
-        None,
-        ui_settings::SCREEN,
-    );
+    let balanced = ui_settings::logic::lists::quality::Hour::of(&fast(), None, ui_settings::SCREEN);
     let words = balanced.short();
     let per_hour = stage.harness.query_by_role_and_label(Role::Label, &words);
     assert!(per_hour.is_some(), "an hour of play's size stands under the bitrate");
@@ -491,7 +494,7 @@ fn the_scope_writes_the_games_own_value_unless_all_games_is_chosen() {
 #[test]
 fn the_rows_follow_the_picked_tile() {
     let finals = GameId::new("the-finals");
-    let mut settings = Settings::default();
+    let mut settings = fast();
     let mut sheet = settings.for_game(&finals);
     sheet.recording.frame_rate = 60;
     settings.per_game.set(&finals, GameField::FrameRate, &sheet);

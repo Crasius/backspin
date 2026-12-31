@@ -120,7 +120,7 @@ A handler may be `async`, may return `Result`, and may leave out what it does no
 
 ## Long lists
 
-`list(count, height, |at| ..)` asks only for the rows that are on the screen, so a thousand matches cost what twenty do. Make it in a `view`: one from a `Memo` or a handler never gets more than its first 40 rows, and the log says so. Keep a component there that makes the list.
+`list(count, height, |at| ..)` asks only for the rows that are on the screen, so a thousand matches cost what twenty do. Make it in the `view` that shows it: one from a `Memo`, from a handler or from the page behind a dialog never gets more than its first 40 rows, and the log says so. Hand over a component that makes the list instead.
 
 ## Look things up once
 

@@ -9,7 +9,7 @@ use crate::id::Id;
 use crate::look;
 use crate::plain::Parts;
 use crate::stage::{Paint, Stage};
-use crate::view::View;
+use crate::view::{View, tool_id};
 
 /// The title and the gap below it.
 const HEAD: f32 = 26.0;
@@ -78,7 +78,7 @@ fn head<'d, S: Stage<'d>>(
     let mut right = rect.max.x;
     let middle = rect.min.y + (rect.height() - look::SMALL) / 2.0;
     for (at, tool) in node.tools.iter().enumerate().rev() {
-        let id = id.with(("tool", at));
+        let id = tool_id(id, tool, at);
         let width = view.wide(on, tool, id);
         let height = view.high(on, tool, id, width);
         let place = Pos::new(right - width, middle - height / 2.0);

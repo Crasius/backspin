@@ -62,7 +62,7 @@ pub use composed::{Held, SeenIn};
 pub use walk::Walk;
 pub(crate) use walk::{Keys, Seen};
 
-use crate::painter::{Drawer, Hand, OneView, Painter, Paints, Room, root_id, seen};
+use crate::painter::{Drawer, Hand, OneView, Painter, Paints, Room, seen, whole_id};
 use crate::places::{Added, Here};
 use crate::stage::{eid, scrolling};
 use nest::Nest;
@@ -324,7 +324,7 @@ impl<'a> At<'a> {
 
     fn id_of(&self, level: &Level) -> Id {
         let own = (&level.added.addon, &level.added.contribution.id, level.about());
-        root_id(self.id.with(own), level.node())
+        whole_id(self.id.with(own), level.node())
     }
 }
 

@@ -504,11 +504,14 @@ fn this_of<T: 'static>() -> Option<Rc<T>> {
     run::nearest::<T>().or_else(run::injected::<T>)
 }
 
-/// Both handlers, one after the other.
+/// Both handlers, one after the other. What went wrong in the first one is told, and the second one runs
+/// all the same.
 pub(crate) fn both(first: Handler, second: Handler) -> Handler {
     Handler::new(move |value| match (first.start(value.clone()), second.start(value)) {
         (Some(first), Some(second)) => Some(Box::pin(async move {
-            first.await?;
+            if let Err(error) = first.await {
+                run::failed(run::at_work(), &error);
+            }
             second.await
         })),
         (first, second) => first.or(second),

@@ -9,7 +9,7 @@ use backspin_contract::view::{
 use super::rich::styled;
 use super::{Children, Entry, IntoView, Picked, Placed, View, Words};
 use crate::action::{Action, Handler, erase};
-use crate::run;
+use crate::run::{self, Step};
 use crate::settings::Secret;
 use crate::state::Bind;
 
@@ -428,23 +428,25 @@ pub fn keyed_list<I: IntoView>(
     make: impl Fn(usize) -> I,
 ) -> View {
     // What a row remembers and what the app asked for are this list's own.
-    let asked = run::name_here(key);
-    let (first, wanted) = run::rows_of(&asked);
+    let this = run::List::here(key);
+    let (first, wanted) = this.rows();
     let first = (first as usize).min(count);
     let rows = first..count.min(first + wanted as usize);
+    let step = Step::List(key).to_string();
     let row = |at: usize| {
-        let mut row = run::in_row(&at.to_string(), || make(at).into_view());
+        let number = Step::Numbered(at).to_string();
+        let mut row = run::in_step(&number, || make(at).into_view());
         // Its number is another one when a row comes before it, so what is known by a key or an id goes
         // by that.
         let which = match &row.component {
-            _ if !row.key.is_empty() => format!("={}/", row.key),
+            _ if !row.key.is_empty() => Step::Keyed(&row.key).to_string(),
             Some(component) if component.has_id() => String::new(),
-            _ => format!("{at}/"),
+            _ => number,
         };
-        row.rows = format!("{key}/{which}{}", row.rows);
+        row.rows = format!("{step}{which}{}", row.rows);
         row
     };
-    let rows: Vec<View> = run::in_row(key, || rows.map(row).collect());
+    let rows: Vec<View> = run::in_step(&step, || rows.map(row).collect());
     let kind = Kind::List {
         count: place(count),
         row_height,
@@ -453,7 +455,10 @@ pub fn keyed_list<I: IntoView>(
         heads: Vec::new(),
         has_head: false,
     };
-    parent(kind, rows).key(key).grow().handled(On::Change, run::rows_handler(asked))
+    let handler = this.handler();
+    let mut list = parent(kind, rows).key(key).grow().handled(On::Change, handler);
+    list.list = Some(this);
+    list
 }
 
 impl View {

@@ -117,6 +117,8 @@
     "no_picture": "no se pudo traer de vuelta su imagen de vista previa ({error})",
     "no_delete": "ahí no se puede eliminar nada",
     "not_marked": "no se pudo marcar el clip como traído de vuelta ({error})",
+    "both": "{why}, y {also}",
+    "too_large": "más de {most} MB",
     "refused": "{place} no la eliminó ({error})"
   },
   "stream": {

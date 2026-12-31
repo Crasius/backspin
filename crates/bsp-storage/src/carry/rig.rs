@@ -2,7 +2,7 @@
 //! carrier's measurements and its crashes (`bsp_cloud::target::s3::hollow`). The clips have a length
 //! and no bytes on the disk.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -264,8 +264,8 @@ pub(super) struct Bucket {
     claims: Arc<Claims>,
     /// How often a copy stays because somebody watches it.
     pub(super) watched: AtomicU32,
-    /// The names of the threads that asked where they may run.
-    pub(super) placed: Arc<Mutex<BTreeSet<String>>>,
+    /// The names of the threads that asked where they may run, and how often.
+    pub(super) placed: Arc<Mutex<BTreeMap<String, u32>>>,
     /// Which account it is, or which bucket.
     place: &'static str,
     /// Where the PCs tell each other of their moves.
@@ -376,7 +376,7 @@ impl End for Bucket {
 
     fn place_current(&self) {
         let own = std::thread::current().name().unwrap_or_default().to_owned();
-        self.placed.lock().unwrap().insert(own);
+        *self.placed.lock().unwrap().entry(own).or_default() += 1;
     }
 
     fn claim(&self, clip: ClipId, stop: &StopSignal) -> Option<Claim> {

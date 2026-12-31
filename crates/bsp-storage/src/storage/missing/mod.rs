@@ -10,9 +10,9 @@
 //!   ([`Known`]).
 //! - **What does not come** is a clip whose video the place cannot prove ([`Reach::looks_at`]): a clip
 //!   that is only at a place is as good as its copy there. It is counted and told
-//!   ([`Looked::unproven`]), and stays where it is. Nor does one whose video went while its sidecar was
-//!   read: the place is asked for each video once more right before its clip joins the library, and the
-//!   checksum it has of the video goes into the copy.
+//!   ([`Looked::unproven`]), and stays where it is; an older upload of the same clip takes its turn. Nor
+//!   does one whose video went while its sidecar was read: the place is asked for each video once more right
+//!   before its clip joins the library, and the checksum it has of the video goes into the copy.
 //! - **An entry that is only at the place and whose video is gone there**, because another PC sent the
 //!   clip again, gives way to the newer copy of the same clip ([`Batch::makes_way`]).
 //! - **What came so is nobody's to delete by himself** (`bsp_cloud::Objects::stays`): the PC that sent it
@@ -364,6 +364,7 @@ enum Put {
 }
 
 /// What came of the clips of a batch.
+#[derive(Default)]
 struct Came {
     /// How many are in the library already or never will be (a sidecar that does not read).
     settled: usize,
@@ -375,7 +376,38 @@ struct Came {
     failed: Option<Kept>,
 }
 
-impl Batch<'_> {
+/// A clip with its sidecar and what that was read from.
+type Read<'a> = (&'a Lying, Sidecar, Vec<u8>);
+
+impl<'a> Batch<'a> {
+    /// The clips whose sidecar reads, the newest first; the others are settled, or why one did not come.
+    fn reads(&self, files: &Files<'_>, came: &mut Came) -> Vec<Read<'a>> {
+        let sidecars = in_lanes(self.clips, |clip| files.read(clip.beside.get(SIDECAR)));
+        let mut read = Vec::new();
+        for (clip, json) in self.clips.iter().zip(sidecars) {
+            let json = match json {
+                Ok(Some(json)) => json,
+                Err(why) => {
+                    came.failed.get_or_insert(why);
+                    continue;
+                }
+                Ok(None) => {
+                    tracing::warn!("The sidecar of {} is not given out.", clip.video.object);
+                    came.settled += 1;
+                    continue;
+                }
+            };
+            match serde_json::from_slice::<Sidecar>(&json) {
+                Ok(sidecar) => read.push((*clip, sidecar, json)),
+                Err(error) => {
+                    tracing::warn!("The sidecar of {} does not read: {error}", clip.video.object);
+                    came.settled += 1;
+                }
+            }
+        }
+        read
+    }
+
     /// Reads the sidecars and, when it `adds`, puts the clips into the library.
     fn run(&mut self, adds: bool) -> Result<Came, Kept> {
         let look = self.look;
@@ -385,72 +417,56 @@ impl Batch<'_> {
             .iter()
             .flat_map(|clip| wanted.iter().filter_map(|extension| clip.beside.get(*extension)));
         let files = Files::of(&look.reach, stored)?;
-        let sidecars = in_lanes(self.clips, |clip| files.read(clip.beside.get(SIDECAR)));
-        let (mut settled, mut unproven, mut failed) = (0, 0, None);
-        let mut wanted = Vec::new();
-        let mut read = Vec::new();
-        for (clip, json) in self.clips.iter().zip(sidecars) {
-            let json = match json {
-                Ok(Some(json)) => json,
-                Err(why) => {
-                    failed.get_or_insert(why);
-                    continue;
+        let mut came = Came::default();
+        let mut left = self.reads(&files, &mut came);
+        let named = |(clip, sidecar, _): &Read<'_>| (clip.video.object.clone(), sidecar.id);
+        let mut read: Vec<(String, ClipId)> = left.iter().map(named).collect();
+        let mut open = Vec::new();
+        loop {
+            // The newest of two uploads of one clip is the clip. The older one is settled with it, unless
+            // the place cannot prove the newest.
+            let (mut wanted, mut older) = (Vec::new(), Vec::new());
+            for own in left {
+                if self.here.contains(&own.1.id) {
+                    older.push(own);
+                } else if !look.reach.proves(&own.0.video.etag) {
+                    came.unproven += 1;
+                } else if adds {
+                    self.here.insert(own.1.id);
+                    wanted.push(own);
                 }
-                Ok(None) => {
-                    tracing::warn!("The sidecar of {} is not given out.", clip.video.object);
-                    settled += 1;
-                    continue;
+            }
+            left = older;
+            if wanted.is_empty() {
+                break;
+            }
+            let puts = in_lanes(&wanted, |(clip, sidecar, json)| {
+                (self.told)();
+                self.put(&files, clip, (sidecar, json))
+            });
+            for ((clip, sidecar, _), put) in wanted.iter().zip(puts) {
+                match put {
+                    Ok(Put::Added(id)) => came.added.push(id),
+                    Ok(Put::Settled) => came.settled += 1,
+                    Ok(Put::Unproven) => {
+                        came.unproven += 1;
+                        self.here.remove(&sidecar.id);
+                    }
+                    Ok(Put::Stays) => open.push((&clip.video.object, sidecar.id)),
+                    Err(why) => {
+                        came.failed.get_or_insert(why);
+                        open.push((&clip.video.object, sidecar.id));
+                    }
                 }
-            };
-            let sidecar = match serde_json::from_slice::<Sidecar>(&json) {
-                Ok(sidecar) => sidecar,
-                Err(error) => {
-                    tracing::warn!("The sidecar of {} does not read: {error}", clip.video.object);
-                    settled += 1;
-                    continue;
-                }
-            };
-            read.push((clip.video.object.clone(), sidecar.id));
-            // The newest of two uploads of one clip is the clip; the older one is settled with it.
-            if self.here.contains(&sidecar.id) {
-                settled += 1;
-            } else if !look.reach.proves(&clip.video.etag) {
-                unproven += 1;
-            } else if adds {
-                self.here.insert(sidecar.id);
-                wanted.push((*clip, sidecar, json));
             }
         }
-        let puts = in_lanes(&wanted, |(clip, sidecar, json)| {
-            (self.told)();
-            self.put(&files, clip, (sidecar, json))
-        });
-        let mut added = Vec::new();
-        for ((clip, sidecar, _), put) in wanted.iter().zip(puts) {
-            match put {
-                Ok(Put::Added(id)) => {
-                    added.push(id);
-                    continue;
-                }
-                Ok(Put::Settled) => {
-                    settled += 1;
-                    continue;
-                }
-                Ok(Put::Unproven) => {
-                    unproven += 1;
-                    self.here.remove(&sidecar.id);
-                    continue;
-                }
-                Ok(Put::Stays) => {}
-                Err(why) => {
-                    failed.get_or_insert(why);
-                }
-            }
-            self.here.remove(&sidecar.id);
-            read.retain(|(object, _)| *object != clip.video.object);
+        came.settled += left.len();
+        for (object, id) in open {
+            self.here.remove(&id);
+            read.retain(|(own, _)| own != object);
         }
         look.known.read(&look.place, read);
-        Ok(Came { settled, unproven, added, failed })
+        Ok(came)
     }
 
     /// Puts `clip` into the library, when its video is there at this moment as it was listed.

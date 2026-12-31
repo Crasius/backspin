@@ -117,6 +117,8 @@
     "no_picture": "sein Vorschaubild ließ sich nicht zurückholen ({error})",
     "no_delete": "dort lässt sich nichts löschen",
     "not_marked": "der Clip ließ sich nicht als zurückgeholt markieren ({error})",
+    "both": "{why}, und {also}",
+    "too_large": "größer als {most} MB",
     "refused": "bei {place} ließ sie sich nicht löschen ({error})"
   },
   "stream": {

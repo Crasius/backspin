@@ -2,6 +2,8 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::settings::CloudPlayback;
@@ -21,7 +23,10 @@ use bsp_store::library::catalogue::Catalogue;
 use super::*;
 use crate::copies::front::Facts;
 use crate::copies::{Kind, Words};
+use crate::threads::NetworkThreads;
 
+/// Others may read the file, and nobody may replace it.
+const FILE_SHARE_READ: u32 = 1;
 const WALL: WallTime = WallTime::from_unix_millis(1_794_500_000_000);
 /// The video's object of the tests' copies.
 const OBJECT: &str = "backspin/test/clip.mp4";
@@ -259,6 +264,36 @@ fn a_clip_after_a_fast_one_comes_over_more_connections() {
     assert_eq!(next(), 48, "all of it came at once");
 }
 
+/// Regression: a clip that goes on where a try before it ended brought its last piece in no time, and the next
+/// one began with as many connections as if the whole of it had come so.
+#[test]
+fn a_clip_that_goes_on_teaches_the_next_one_nothing() {
+    let away = Away::new("back-goes-on", true);
+    let video = vec![7; 8 << 20];
+    let RemoteStat { size, etag, .. } = away.bucket().put_object(OBJECT, &video).stat;
+    let copy = CloudCopy { size, etag, ..away.copy.clone() };
+    let folder = away.site.paths.clips_dir().join("on its way");
+    std::fs::create_dir(&folder).unwrap();
+    let (dest, map) = (folder.join("clip.mp4"), folder.join("map.json"));
+    let bringing = Bringing { copy: &copy, dest: &dest, map: Some(&map), held: None };
+    let stop = StopSignal::new();
+    let stops = |done, all| {
+        if done == all {
+            stop.stop();
+        }
+    };
+    away.site.downloads(away.bucket(), bringing, (&stop, &stops)).unwrap_err();
+    let files = std::fs::read_dir(&folder).unwrap().map(|own| own.unwrap().path());
+    let partial = files.into_iter().find(|own| *own != map).unwrap();
+    let mut held = std::fs::read(&partial).unwrap();
+    held[0] ^= 1;
+    std::fs::write(&partial, held).unwrap();
+
+    away.site.downloads(away.bucket(), bringing, (&StopSignal::new(), &|_, _| {})).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), video);
+    assert_eq!(away.site.brings.count().now(), 16);
+}
+
 /// The check before another copy goes: the bucket the target names now is asked. The settings of a
 /// target may name another bucket than the one the copy went to, under the same id: the clip is not
 /// there, and the entry stands for nothing any more, so the plan sends the clip again. Without an
@@ -446,6 +481,66 @@ fn a_copy_stays_while_a_file_beside_its_video_did_not_come_back() {
             assert_eq!((away.state(), away.bucket().deleted()), ((is_back, 1, 4, is_back), 0));
         }
     }
+}
+
+/// Regression: the clip could not be marked as brought back, and the user heard of the input track alone that
+/// did not come. Without the mark this PC may take the video again, or send it away. It is said beside
+/// whatever else keeps the copy.
+#[test]
+fn a_clip_that_was_not_marked_is_said_whatever_keeps_the_copy() {
+    for is_checked in [true, false] {
+        let away = Away::new("back-unmarked", is_checked);
+        let reads = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).to_owned();
+        let _held = reads.open(&away.entry.sidecar_path).unwrap();
+        if is_checked {
+            std::fs::write(away.entry.video_path.with_extension("jpg"), b"own").unwrap();
+            let refused = TargetError::new(Problem::Rejected, "it does not read");
+            away.bucket().fail_next(Call::Read, 1, &refused);
+        }
+        let (outcome, sentence, _) = away.bring_back().0.expect("the video came back");
+        let said = sentence.unwrap().source();
+        let other = if is_checked { "input data" } else { "could not be checked" };
+        assert!(said.contains(other) && said.contains("could not be marked"), "{said}");
+        assert_eq!((outcome, away.state()), (Outcome::ChangedInPart, (true, 1, 4, false)));
+    }
+}
+
+/// Regression: while the video came, a look at the place found an input track of another PC beside it and wrote
+/// it into the copy. It went with the copy, and nobody had brought it here.
+#[test]
+fn a_copy_stays_when_it_has_a_file_more_by_now() {
+    let away = Away::new("back-more", true);
+    let records = |copy: CloudCopy| {
+        let (own, entry) = (Arc::clone(&away.site.library), away.entry.clone());
+        move || {
+            let patch = CopyPatch::Record(copy.into_copy("Backblaze B2"));
+            library::patch_copy(&own, &entry.sidecar_path, entry.id, &patch).unwrap();
+        }
+    };
+    let mut before = away.copy.clone();
+    before.drops("bspinput");
+    records(before.clone())();
+    let finds = records(away.copy.clone());
+    away.bucket().meanwhile(Call::Read, move |_| finds());
+    let away = Away { copy: before, ..away };
+    let (outcome, sentence, _) = away.bring_back().0.expect("the video came back");
+    let said = sentence.unwrap().source();
+    assert!(said.contains("the clip's copy there is another one by now"), "{said}");
+    assert_eq!((outcome, away.state()), (Outcome::ChangedInPart, (true, 1, 4, true)));
+    assert_eq!(away.bucket().deleted(), 0);
+}
+
+/// Regression: beside a game the picture and the input track came on any processor, also the game's: the thread
+/// asked where it may run only once the video came.
+#[test]
+fn a_bring_back_beside_a_game_keeps_to_the_recorders_processors() {
+    let (away, stop) = (Away::new("back-placed", true), StopSignal::new());
+    away.site.facts.set_no_game(false);
+    away.bucket().meanwhile(Call::Read, |_| {
+        assert_eq!(NetworkThreads::placed_for(), Some(true));
+    });
+    run(&away.site, OnCopy::BringBack, &away.entry.id.to_string(), (&stop, &|_, _| {})).unwrap();
+    assert_eq!(away.state(), (true, 0, 0, true));
 }
 
 /// Whether the first copy that the sidecar of `entry` names stands for its video.

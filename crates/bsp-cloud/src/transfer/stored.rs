@@ -42,7 +42,6 @@ use crate::verify::{
     Crc64Nvme, FileStamp, Md5, Mismatch, PartHasher, bare_etag, count_of_parts, crc64_of_parts,
     etag_of_parts, is_of_parts, md5_kind,
 };
-use crate::wait::Wait;
 
 /// How often a part's read begins again where it broke (our own).
 const AGAIN: u32 = 2;
@@ -169,8 +168,12 @@ fn is_of(copy: &CloudCopy, parts: &[(u64, Sum)]) -> Result<(), Mismatch> {
 
 /// Whether the file at `video` is the one `copy` is of: all of it read from its disk, past Windows'
 /// cache, and held against what the copy records; not when the copy does not record enough to tell.
-/// [`TransferError::Stopped`] when `wait` says stop meanwhile.
-pub fn holds_video(copy: &CloudCopy, video: &Path, wait: &dyn Wait) -> Result<bool, TransferError> {
+/// [`TransferError::Stopped`] once `is_over`, which is asked with every block.
+pub fn holds_video(
+    copy: &CloudCopy,
+    video: &Path,
+    is_over: &dyn Fn() -> bool,
+) -> Result<bool, TransferError> {
     let failed = |error: io::Error| match error.kind() {
         io::ErrorKind::Interrupted => TransferError::Stopped,
         _ => TransferError::file(text!("file.read"))(error),
@@ -180,7 +183,7 @@ pub fn holds_video(copy: &CloudCopy, video: &Path, wait: &dyn Wait) -> Result<bo
     }
     let Some(plan) = cut_of(copy, PART_SIZE) else { return Ok(false) };
     let cut = copy.crc64nvme.is_none().then(|| plan.part_size().as_bytes());
-    let going = Going { limit: &Limits::default().down, is_hung_up: &|| wait.stopped() };
+    let going = Going { limit: &Limits::default().down, is_hung_up: is_over };
     let back = read_back(video, cut, &going).map_err(failed)?;
     if copy.crc64nvme.is_some() {
         return Ok(back.size == copy.size.as_bytes() && copy.crc64nvme == Some(back.crc64nvme));

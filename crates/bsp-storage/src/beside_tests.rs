@@ -358,6 +358,34 @@ fn missing_files_come_back() {
     assert_eq!(fs::read(video.with_extension("jpg")).unwrap(), b"own");
 }
 
+/// Regression: a track that is too long to be read counted as one the place does not have, and an empty file
+/// or a folder in its place here as the clip's own. Then the copy went, and with it the only track.
+#[test]
+fn a_track_that_does_not_come_is_not_taken_for_one_that_is_here() {
+    let shelf = Shelf::new("no-track", &[]);
+    let (copy, track) = (shelf.copy(), input::input_path(&shelf.entry.video_path));
+    let lacks =
+        |place: &dyn Target| bring(place, &copy, &shelf.entry).unwrap().map(|why| why.source());
+    shelf.place.put_object("old folder/Test/clip.bspinput", b"track");
+    fs::write(&track, b"").unwrap();
+    assert!(lacks(&shelf.place).is_some_and(|why| why.contains("input data")));
+    assert_eq!(fs::read(&track).unwrap(), b"", "what is here stays");
+    fs::remove_file(&track).unwrap();
+    fs::create_dir(&track).unwrap();
+    assert!(lacks(&shelf.place).is_some_and(|why| why.contains("input data")));
+    fs::remove_dir(&track).unwrap();
+
+    let folder = shelf.dir.join("share");
+    let there = input::input_path(&folder.join(VIDEO));
+    fs::create_dir_all(there.parent().unwrap()).unwrap();
+    let share = ShareTarget::new(&folder.to_string_lossy(), None).unwrap();
+    assert_eq!(lacks(&share), None, "it has none");
+    fs::File::create(&there).unwrap().set_len(LARGEST + 1).unwrap();
+    assert!(lacks(&share).is_some_and(|why| why.contains("larger than 256 MB")));
+    assert_eq!(lacks(&shelf.place), None);
+    assert_eq!(fs::read(&track).unwrap(), b"track");
+}
+
 /// A copy that came in the place of another one, whose objects could not go right after the upload:
 /// they go with a job of their own, which sends nothing, and the copy names the old one no more. One
 /// that was not verified keeps the old one, and nothing is behind by it.

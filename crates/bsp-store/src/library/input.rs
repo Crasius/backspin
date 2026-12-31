@@ -286,7 +286,8 @@ pub fn write_new_with(
 
 /// Puts the track `bytes` a copy had back beside the video of `entry`; whether it went there. The
 /// sidecar is read again under the clip's lock: a clip whose track was removed meanwhile gets none
-/// (module doc, Removed for good), and one that has its track keeps it.
+/// (module doc, Removed for good), and one that has its track keeps it. An empty file or a folder in its place
+/// is none, and an error.
 pub fn put_back(entry: &ClipEntry, bytes: &[u8]) -> io::Result<bool> {
     let _lock = ClipLock::take(entry.id)?;
     // The track may wait under a hidden name.
@@ -294,8 +295,9 @@ pub fn put_back(entry: &ClipEntry, bytes: &[u8]) -> io::Result<bool> {
     if read_own(entry.id, &entry.video_path)?.input_removed {
         return Ok(false);
     }
-    match atomic::write_new(&input_path(&entry.video_path), bytes) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+    let path = input_path(&entry.video_path);
+    match atomic::write_new(&path, bytes) {
+        Err(_) if path.metadata().is_ok_and(|own| own.is_file() && own.len() > 0) => Ok(false),
         written => written.map(|()| true),
     }
 }

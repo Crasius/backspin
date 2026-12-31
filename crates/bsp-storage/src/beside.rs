@@ -21,11 +21,11 @@
 //!   job deletes it again; one that is gone already counts as deleted. A place that refuses the
 //!   delete holds up this clip alone, never the uploads, and everything else is still sent.
 //! - **Bringing them back** ([`bring`]) fills in what is missing here and leaves every file that is
-//!   here. A file the storage does not have is no failure, and a removed input track stays out, also
-//!   while it still lies there. A key that may not list a bucket is refused what is not there: that is one
-//!   the storage does not have, unless the copy records that it was sent. One that lies there and does not
-//!   come, because it does not read or this PC cannot write it, is told: the copy has the only one, so it
-//!   must not go.
+//!   here; an empty one or a folder is none. A file the storage does not have is no failure, and a removed
+//!   input track stays out, also while it still lies there. A key that may not list a bucket is refused what
+//!   is not there: that is one the storage does not have, unless the copy records that it was sent. One that
+//!   lies there and does not come, because it is too long, does not read or this PC cannot write it, is told:
+//!   the copy has the only one, so it must not go.
 //! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
 //! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
 //!   not go right after the upload and goes by itself at all (`crate::deletes`). When the place lacks the new
@@ -393,11 +393,17 @@ pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<O
     let was_sent = |extension: &str| copy.stored(extension).is_some();
     let mut lacks = None;
     for extension in [Some(PICTURE), input].into_iter().flatten() {
-        let path = entry.video_path.with_extension(extension);
-        let object =
-            copy.sibling(extension).filter(|_| !path.exists() && !copy.has_none(extension));
-        let Some(object) = object else { continue };
-        let read = match read_whole(line, &object, LARGEST) {
+        let is_missing = mark(entry, extension).is_none() && !copy.has_none(extension);
+        let Some(object) = copy.sibling(extension).filter(|_| is_missing) else { continue };
+        let read = read_whole(line, &object, LARGEST).and_then(|read| {
+            // Not there, or longer than that.
+            if read.is_none() && there(line, &object)?.is_some() {
+                let most = (LARGEST >> 20).to_string();
+                return Err(TargetError::new(Problem::Rejected, kept!("stays.too_large", most)));
+            }
+            Ok(read)
+        });
+        let read = match read {
             Ok(Some(bytes)) => Ok(bytes),
             Ok(None) => continue,
             Err(error)

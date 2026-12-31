@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use bsp_cloud::CloudCopy;
 use bsp_cloud::target::fake::Call;
 use bsp_cloud::target::{Recorded, RemoteRef, Target as _, TargetError};
 use bsp_i18n::{Kept, kept, text};
@@ -15,8 +16,8 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::StorageSettings;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
-use bsp_store::library::ClipEntry;
 use bsp_store::library::clip_move::order::{self, Goes, Order, Out, Stand};
+use bsp_store::library::{ClipEntry, read_entry};
 use bsp_store::retention::{Limits, UsableAddons, plan};
 
 use super::Carrier;
@@ -56,9 +57,39 @@ fn the_threads_of_a_move_ask_where_they_may_run() {
     assert_eq!(carrier.shown().unwrap().done, 3);
     let placed = placed.lock().unwrap();
     assert!(
-        ["bsp-carry-clip", "bsp-upload-part"].iter().all(|own| placed.contains(*own)),
+        ["bsp-carry-clip", "bsp-upload-part"].iter().all(|own| placed.contains_key(*own)),
         "{placed:?}"
     );
+}
+
+/// Regression: a video that is copied on this PC takes long, and its thread went on wherever it ran when the
+/// copy began. It asks again with every block, also of what is read back.
+#[test]
+fn a_long_copy_of_a_move_asks_again_where_it_may_run() {
+    let asked = [700, 9 << 20].map(|len| {
+        let town = Town::new("carry-long", 1);
+        let own = &town.clips[0].1;
+        fs::write(own, vec![7; len]).unwrap();
+        let entry = read_entry(own).unwrap();
+        let stat = town.x.put_object("cs2/clip 0.mp4", &vec![7; len]).stat;
+        let (size, etag, crc64nvme) = (stat.size, stat.etag, stat.crc64nvme);
+        let copy = town.copy(0, "x").unwrap();
+        let file_modified = entry.modified;
+        town.records(0, "x", CloudCopy { size, etag, crc64nvme, file_modified, ..copy });
+        let folder = town.dir.join("disk");
+        fs::create_dir_all(&folder).unwrap();
+        let x = town.end("x", &town.x);
+        let placed = Arc::clone(&x.placed);
+        town.board.comes(Arc::new(x));
+        let (carrier, _hears) = town.carrier();
+        carrier.start(town.order(Goes::Out(Out::Folder(folder.clone())))).unwrap();
+        carrier.rest();
+        let shown = carrier.shown().unwrap();
+        assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+        assert_eq!(fs::metadata(folder.join("cs2/clip 0.mp4")).unwrap().len(), len as u64);
+        placed.lock().unwrap()["bsp-carry-clip"]
+    });
+    assert_eq!(asked[1] - asked[0], 4, "two blocks more, there and back: {asked:?}");
 }
 
 /// The user switches a storage off in the middle: nothing fails, and the move goes on once it is back.

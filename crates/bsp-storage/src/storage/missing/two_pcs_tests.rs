@@ -623,3 +623,36 @@ fn a_clip_under_a_key_comes_back_by_its_checksum() {
     let told = Looked { added: 1, missing: 1, unproven: 1, why: None };
     assert!(matches!(steps.last(), Some(Step::Ended(looked)) if *looked == told), "{steps:?}");
 }
+
+/// Regression: two uploads of one clip lay in the bucket, and the place could not prove the newer one. The
+/// older one counted as settled by it when both were read in one batch, so the clip never joined the library,
+/// though it can be brought back. The next one takes its turn, and another clip is not held up by it.
+#[test]
+fn the_older_upload_of_a_clip_comes_when_the_newer_one_is_not_proven() {
+    let store = Store::start(Ways::Keys);
+    let mut pc = Pc::new("older", &store);
+    pc.target = target_that(&store.endpoint(), "my", true);
+    // The newest first, as the bucket lists them.
+    for (number, name) in [(62, "A"), (62, "B"), (62, "C"), (62, "D"), (63, "E"), (63, "F")] {
+        store.put(&format!("my/test/{name}.mp4"), WHOLE.to_vec());
+        store.put(&format!("my/test/{name}.json"), sidecar(own_id(number), name));
+    }
+    store.meets(|asked| {
+        if ["A.mp4", "B.mp4"].iter().any(|own| asked.object.ends_with(own)) {
+            // They went there without a checksum.
+            asked.headers.remove("x-amz-checksum-mode");
+        }
+        Act::Serve
+    });
+    let steps = restored(&pc.paths, &pc.target);
+    let mut came: Vec<String> = library::scan(&pc.library)
+        .remote_only
+        .iter()
+        .map(|entry| CloudCopy::on(&entry.sidecar, &main_target()).unwrap().object)
+        .collect();
+    came.sort();
+    assert_eq!(came, ["my/test/C.mp4", "my/test/E.mp4"]);
+    let told = Looked { added: 2, missing: 2, unproven: 2, why: None };
+    assert!(matches!(steps.last(), Some(Step::Ended(looked)) if *looked == told), "{steps:?}");
+    assert_eq!(pc.restores(), Some(0));
+}

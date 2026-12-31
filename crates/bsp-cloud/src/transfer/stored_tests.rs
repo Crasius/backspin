@@ -135,7 +135,7 @@ fn a_copy_that_was_cut_otherwise_goes_as_it_was_cut() {
         });
         assert!(is_same, "{len}");
         let here = away.has_here(&away.bytes);
-        assert!(holds_video(&away.copy, &here, &away.bench.wait).unwrap(), "{len}");
+        assert!(holds_video(&away.copy, &here, &|| false).unwrap(), "{len}");
     }
 }
 
@@ -256,7 +256,7 @@ fn a_file_is_held_against_what_the_copy_records() {
             away.copy.etag = Md5::of(&away.bytes).to_string();
         }
         let video = away.bench.file("cs2/there.mp4", 4500);
-        let holds = |video: &Path| holds_video(&away.copy, video, &away.bench.wait).unwrap();
+        let holds = |video: &Path| holds_video(&away.copy, video, &|| false).unwrap();
         assert!(holds(&video), "checksum: {is_checked}");
         let mut other = away.bytes.clone();
         other[4000] ^= 1;

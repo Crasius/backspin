@@ -168,8 +168,10 @@ impl Way {
         HELD.wake();
     }
 
-    /// Whether nobody stopped the move.
+    /// Whether nobody stopped the move. The work on a long video asks with every block, and its thread looks
+    /// where it may run now.
     fn is_on(&self) -> bool {
+        self.lanes.entered();
         !self.stop.stopped()
     }
 

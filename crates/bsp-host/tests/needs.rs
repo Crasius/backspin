@@ -86,9 +86,8 @@ fn an_add_on_rests_with_what_it_needs_and_goes_on_with_it() {
     let from = place.paths.local_dir().join("from");
     support::write_package(&from, "league", &showing(1, ""), page());
     set_version(&from, "1.3.0");
-    app.send(ToHost::Install { path: from.display().to_string(), agreed: None });
-    app.state("league", |own| own.package.version == "1.3.0");
-    app.switch("league", true);
+    app.install_new(&from);
+    app.state("league", |own| own.package.version == "1.3.0" && own.is_on);
     app.shown(1);
     assert_eq!(app.stands("notes", |own| own.rests.is_none()).settings, kept);
 }

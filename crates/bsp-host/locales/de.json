@@ -65,11 +65,12 @@
     "not_saved": "Die Einstellung wurde nicht gespeichert"
   },
   "install": {
-    "none": "Das ist kein Add-on: wähle die addon.json im Ordner eines Add-ons",
+    "none": "Das ist kein Add-on: wähle seine Datei oder die addon.json in seinem Ordner",
     "no_id": "Das muss sein Autor beheben: `{id}` kann nicht die ID eines Add-ons sein",
     "shipped": "{name} ist bei Backspin dabei: schalte es unter Einstellungen, Add-ons ein und lass dieses hier weg",
     "in_setup": "{name} gibt es von Backspin: füge es mit dem Setup von Backspin hinzu und lass dieses hier weg",
-    "wants_more": "{name} will mehr dürfen als bisher: installiere es in Backspin",
+    "asks_first": "{name} braucht erst dein Ja: installiere es in Backspin",
+    "damaged": "{name} ist kein ganzes Add-on: hol dir seine Datei noch einmal",
     "gone": "{name} ist nicht mehr da: wähle es neu aus",
     "no_room": "Für {name} ist kein Platz: schaffe Platz auf dem Laufwerk und versuche es noch einmal",
     "not_copied": "{name} ließ sich nicht kopieren: starte Backspin neu und versuche es noch einmal",

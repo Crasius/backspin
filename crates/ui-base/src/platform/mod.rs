@@ -105,7 +105,7 @@ pub type PickPicture = Rc<dyn Fn(&egui::Context) -> std::sync::mpsc::Receiver<Pi
 /// What the add-on picker answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickedPackage {
-    /// The full path of the file: the description in a package's folder.
+    /// The full path of the file: a package in one file, or the description in a package's folder.
     Chosen(std::path::PathBuf),
     Cancelled,
     /// The picker did not open, with the system's reason.

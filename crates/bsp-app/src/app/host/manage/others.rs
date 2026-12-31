@@ -278,7 +278,8 @@ pub fn show(app: &mut App, ctx: &Context) {
 
 /// A card with a row for each of `addons` that may do something, which opens what that is.
 fn rights(ui: &mut Ui, addons: &[AddonState], open: &mut Option<String>) {
-    let addons: Vec<_> = addons.iter().filter(|own| !super::rules::of(own).is_empty()).collect();
+    let addons: Vec<_> =
+        addons.iter().filter(|own| !super::rules::of(&own.package).is_empty()).collect();
     if addons.is_empty() {
         return;
     }

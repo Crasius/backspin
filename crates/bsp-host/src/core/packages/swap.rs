@@ -6,6 +6,7 @@
 //!   (`Mail::hold`) and says so behind everything it said in that turn. If that began something new, it
 //!   goes on. The turn has an end (`bsp_wasm::Limits`), and the user can stop a job.
 //! - **What still waits in its mail** the new one hears (`Core::put`).
+//! - **An add-on nobody had yet is on once it is there**: the user said yes to it for that.
 //! - **The last word is asked again then** (`crate::install::place`). When that is no, the one that
 //!   works goes on as it was, with its `State`.
 //! - **What the user wants gone at once** is no matter of this: a switch and an uninstallation end the
@@ -13,7 +14,6 @@
 //!   (`Core::heard_of`).
 
 use backspin_contract::link::Agreed;
-use backspin_contract::package::Package;
 use bsp_ipc::ClientId;
 
 use crate::core::Core;
@@ -57,11 +57,16 @@ impl Core {
                 continue;
             }
             let ready = self.ready.remove(at);
-            let choice = self.choice_of(&id);
             let there = (&self.parts.paths, &*self.parts.programs);
-            let before = Before { choice: &choice, package: self.works_there(&id) };
+            let before = self.before(&id);
+            let is_new = matches!(before, Before::Nobody);
             match place(&ready.arrived, before, ready.agreed.as_ref(), there) {
-                Ok(found) => self.takes(found, choice),
+                Ok(found) => {
+                    self.takes(found, self.choice_of(&id));
+                    if is_new {
+                        self.switch(&id, true);
+                    }
+                }
                 Err(refused) => {
                     if let Some(up) = self.addons.get_mut(&id).and_then(|own| own.up.as_mut()) {
                         up.is_held = false;
@@ -102,22 +107,24 @@ impl Core {
     }
 
     fn may_take_its_place(&self, ready: &Ready) -> Result<(), Refused> {
-        let choice = self.choice_of(ready.arrived.id());
-        let before = Before { choice: &choice, package: self.works_there(ready.arrived.id()) };
+        let before = self.before(ready.arrived.id());
         judge(&ready.arrived, before, ready.agreed.as_ref(), &self.parts.programs)
     }
 
-    /// The package of the add-on `id`, where it can be used.
-    fn works_there(&self, id: &str) -> Option<&Package> {
-        let own = self.addons.get(id).filter(|own| own.found.problem.is_none());
-        own.map(|own| &*own.package)
+    /// The add-on `id` as it is there now.
+    fn before(&self, id: &str) -> Before<'_> {
+        match self.addons.get(id) {
+            None => Before::Nobody,
+            Some(own) if own.found.problem.is_some() => Before::Damaged,
+            Some(own) => Before::Works(&own.package),
+        }
     }
 
     fn refused(&self, ready: &Ready, refused: Refused) {
         match refused {
             Refused::Because(why) => self.says_not_installed(ready.client, why),
             Refused::WantsMore { package, sum, more } => {
-                self.asks_for_more((ready.client, ready.path.clone()), &package, sum, &more);
+                self.asks_first((ready.client, ready.path.clone()), &package, sum, &more);
             }
         }
     }

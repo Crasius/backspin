@@ -126,8 +126,8 @@ pub struct Whose {
     pub job: Option<u64>,
 }
 
-/// What the user let an add-on do beyond the version before, and to which package they said yes: to
-/// the one [`FromHost::WantsMore`] named, and to no other that lies there by then.
+/// What the user let an add-on do, and to which package they said yes: to the one
+/// [`FromHost::WantsMore`] named, and to no other that lies there by then.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agreed {
     pub addon: String,
@@ -223,7 +223,7 @@ pub enum ToHost {
     CancelJob(u64),
     /// What the user asks of the move of clips between storages.
     Move(MoveAsk),
-    /// Puts a package into the user's add-ons, from the folder it lies in.
+    /// Puts a package into the user's add-ons, from its file or the folder it lies in.
     Install {
         path: String,
         /// The user's yes to a [`FromHost::WantsMore`].
@@ -350,14 +350,13 @@ pub enum FromHost {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         detail: String,
     },
-    /// A package that was to be installed ([`ToHost::Install`]) would be on and wants to do this too,
-    /// beyond what the one before may. Nothing was changed; it is installed when the same comes again
-    /// with a yes to these ([`Agreed`]).
+    /// A package that was to be installed ([`ToHost::Install`]) is of an add-on nobody has yet, or wants
+    /// to do this beyond what the one before may. Nothing was changed; it is installed when the same
+    /// comes again with a yes to these ([`Agreed`]), and a new add-on is on then.
     WantsMore {
         path: String,
-        addon: String,
-        name: String,
-        version: String,
+        /// In the user's language.
+        package: Box<Package>,
         /// What tells this package from every other one of its version.
         sum: String,
         wishes: Vec<Wish>,

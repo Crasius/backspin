@@ -2,6 +2,15 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.9.0
+
+- **A first start that explains itself.** Backspin shows how a clip is made, tests what your graphics card can record and suggests settings for your PC. You pick your hotkeys, sound and clips folder on the way, or skip it all. If you already use Backspin, everything stays as it is.
+- **Everybody can get Backspin Cloud.** You no longer need an invitation: sign in with your email and pick a plan.
+- **New quality levels: Small files, Balanced and High.** New clips take far less space than before. "Near lossless" is gone: if you used it, your recording settings go back to the defaults, so have a look at them. For more, set your own bitrate.
+- **New installs record at 60 FPS.** Your own setting stays.
+- **Drag the side panels to the width you want,** in the library, beside the player and in the settings. A double-click brings the usual width back.
+- **Your storages connect even with a dead network cable beside working Wi-Fi.** Backspin Cloud and your own storage could look offline then.
+
 ## v0.8.2
 
 - **Long dialogs use the whole window.** They scroll only when the window is full.

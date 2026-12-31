@@ -1,5 +1,5 @@
 //! Puts a package into the user's add-ons, from the folder it lies in or from the one file others get it
-//! in ([`unpack`]).
+//! in ([`unpack()`]).
 //!
 //! - **It is judged before it takes its place.** [`bring`] puts it beside the others, on a thread of
 //!   its own, and reads it there as everybody will read it. Only then [`place`] swaps it in, so the

@@ -1,6 +1,7 @@
-# Captures the top-level window of a process to a PNG without activating it (rule ui,
+# Captures the titled top-level window of a process to a PNG without activating it (rule ui,
 # Acceptance). PrintWindow with PW_RENDERFULLCONTENT draws the window from its own surface, so the
-# window may sit behind others; nothing here brings it forward, focuses it or sends it input.
+# window may sit behind others; nothing here brings it forward, focuses it or sends it input. Behind
+# others a window of winit's own comes first, visible, empty and without a title: it is never the one.
 # Screenshots are for looking at next to the current screens; kittest stays the proof of behaviour, and the
 # PNGs go to tmp/, never into the repository.
 #
@@ -55,6 +56,7 @@ public static class BspCapture {
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowTextLengthW(IntPtr h);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, int c);
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -71,7 +73,7 @@ public static class BspCapture {
   public static IntPtr Find(int pid) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => { int p; GetWindowThreadProcessId(h, out p);
-      if (p == pid && GetWindow(h, 4) == IntPtr.Zero && IsWindowVisible(h)) { found = h; return false; } return true; }, IntPtr.Zero);
+      if (p == pid && GetWindow(h, 4) == IntPtr.Zero && IsWindowVisible(h) && GetWindowTextLengthW(h) > 0) { found = h; return false; } return true; }, IntPtr.Zero);
     return found;
   }
   public static string Run(int pid, string path, int cw, int ch, bool resize, string crop) {

@@ -160,7 +160,7 @@ An automatic upload runs only while every gate is open; they are checked before 
 - **Side by side.** At most 16 connections for the whole add-on (`transfer::lanes`) and 8 automatic clips at once, with parts of 16 MiB. One connection carried 121 Mbit/s on a 1.25 Gbit/s line in a measurement, so 9 fill 1 Gbit/s; with one packet in 10,000 lost at 20 ms a connection carries about 71 Mbit/s by Mathis' formula, so 14 would. A part is read only by a thread that holds a lane, so the uploads hold at most 16 x 16 MiB of file bytes. Larger files get larger parts, because S3 takes at most 10,000 parts; all but the last have the same size, because R2 requires it.
 - **The journal** is one file per running upload (`journal`), written after every part and deleted once the copy is in the sidecar.
 - **Resume.** When the file is unchanged and the target still lists the journal's parts, only the missing parts are sent. Otherwise, and when the journal is older than 6 days, the upload is aborted at the target and starts over.
-- **Leftovers.** At its start and once a day the add-on aborts the unfinished uploads under its prefix that no journal names, because they cost storage until then.
+- **Leftovers.** At its start and once a day the add-on aborts the unfinished uploads under its prefix that no journal names, because they cost storage until then. The list does not say who began an upload, so two PCs on one bucket need a prefix each.
 
 ### Verify, then keep or remove
 1. After the last part the target is asked what it holds. The copy is **verified** when the size and the ETag we compute from what was sent agree, and the CRC64NVME too where the target stores one.

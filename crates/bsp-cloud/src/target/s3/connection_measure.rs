@@ -4,6 +4,8 @@
 //! The store is a process of its own (this program again, [`serves`]), so its CPU is not counted. It
 //! can stand for a line ([`Line`]): so much on one connection, so much on all, a round trip before
 //! each answer and two before a new connection. A connection does not have its rate at once ([`Grows`]).
+//! What is on its way over a connection is what its share of the line carries in a round trip, so one that
+//! ends in the middle of an answer costs the line that much.
 //! What this store needs itself for an answer is part of that round trip. What goes beyond it is said, added
 //! up over all answers. It stays in the time: the answers go side by side, so nobody can tell how much of it
 //! the clip waited for, and a time without it was shorter than the line allows.
@@ -223,6 +225,19 @@ impl Shape for Busy {
 
     fn goes(&self, connection: usize, bytes: usize) {
         self.crosses(connection, bytes);
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "a measurement reads the clock")]
+    fn at_once(&self, connection: usize) -> usize {
+        let since = Instant::now().checked_sub(self.line.round_trip);
+        let until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_used = |own: &&(Instant, u64)| since.is_none_or(|since| own.0 > since);
+        let used = until.each.values().filter(is_used).count().max(1);
+        let share = self.line.all / u64::try_from(used).unwrap_or(1);
+        let rate = share.min(self.line.most(connection));
+        let round_trip = u64::try_from(self.line.round_trip.as_micros()).unwrap_or(0);
+        let bytes = rate / 8 * round_trip / 1_000_000;
+        usize::try_from(bytes).unwrap_or(usize::MAX).clamp(16 << 10, 256 << 10)
     }
 
     #[expect(clippy::disallowed_methods, reason = "the round trip of a measurement's line")]

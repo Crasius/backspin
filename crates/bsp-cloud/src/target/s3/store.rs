@@ -127,6 +127,10 @@ pub trait Shape: Send + Sync {
     fn came(&self, connection: usize, bytes: usize);
     /// `bytes` are about to go.
     fn goes(&self, connection: usize, bytes: usize);
+    /// Bytes of an answer that are on their way at once over `connection`: lost when it ends in the middle.
+    fn at_once(&self, _connection: usize) -> usize {
+        PIECE
+    }
     /// A request was read, and its answer is about to go.
     fn answers(&self, connection: usize);
 }
@@ -509,11 +513,16 @@ impl Store {
         }
         head.extend_from_slice(b"\r\n");
         stream.write_all(&head)?;
-        for piece in reply.body.chunks(PIECE).filter(|_| !is_head) {
-            if let Some(shape) = &self.0.shape {
+        let mut rest = if is_head { &[][..] } else { &reply.body[..] };
+        while !rest.is_empty() {
+            let shape = self.0.shape.as_ref();
+            let at_once = shape.map_or(PIECE, |shape| shape.at_once(connection)).max(1);
+            let (piece, more) = rest.split_at(at_once.min(rest.len()));
+            if let Some(shape) = shape {
                 shape.goes(connection, piece.len());
             }
             stream.write_all(piece)?;
+            rest = more;
         }
         stream.flush()
     }

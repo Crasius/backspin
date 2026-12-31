@@ -3,7 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Amount, Arranged, Icon, Letters, MenuEntry, Picture, SheetParts, TextStyle, Tone, Weight,
+    Amount, Arranged, Effect, Icon, Letters, MenuEntry, Picture, SheetParts, TextStyle, Tone,
+    Weight,
 };
 use crate::clip::ClipId;
 use crate::drawing::{Color, Drawing};
@@ -486,9 +487,18 @@ pub struct Run {
     pub hint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub says: Option<Says>,
-    /// It is a link, and this is what a click on it does.
+    /// It is a link, and this is what the add-on hears of a click on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<u32>,
+    /// What a click on it does in the app before that; with either of them it is a link.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub does: Vec<Effect>,
+}
+
+impl Run {
+    pub const fn is_link(&self) -> bool {
+        self.action.is_some() || !self.does.is_empty()
+    }
 }
 
 /// A line at words.

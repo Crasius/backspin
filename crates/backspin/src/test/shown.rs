@@ -423,10 +423,12 @@ fn rows(node: &Node) -> Vec<&PickRow> {
     own.iter().chain(node.children.iter().flat_map(rows)).collect()
 }
 
+/// What the add-on hears of the entry that is called so, where nothing happens in the app before: that
+/// is a hand's ([`Shown::by_hand`]).
 pub(super) fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {
     let of = |own: &MenuEntry| {
         let is_it = own.label == name || own.alone == name;
-        if is_it { own.action } else { entry(&own.entries, name) }
+        if is_it { own.action.filter(|_| own.does.is_empty()) } else { entry(&own.entries, name) }
     };
     entries.iter().find_map(of)
 }

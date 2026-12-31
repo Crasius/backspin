@@ -100,7 +100,7 @@ impl<T, A, M, F: Action<T, A, M>> Hears<T, A, way::Itself<M>> for F {
 #[doc(hidden)]
 pub struct Reaction<T, A> {
     pub(crate) work: Option<Work<T, A>>,
-    pub(crate) in_app: Option<Effect>,
+    pub(crate) in_app: Vec<Effect>,
 }
 
 /// Runs a handler on its struct; what an `async` one has left to do comes back.
@@ -108,7 +108,13 @@ pub(crate) type Work<T, A> = Box<dyn Fn(Rc<T>, A) -> Option<Task>>;
 
 impl<T, A> Reaction<T, A> {
     pub(crate) fn of(work: impl Fn(Rc<T>, A) -> Option<Task> + 'static) -> Self {
-        Self { work: Some(Box::new(work)), in_app: None }
+        Self { work: Some(Box::new(work)), in_app: Vec::new() }
+    }
+
+    /// The same after something else in the app.
+    pub(crate) fn after(mut self, first: Effect) -> Self {
+        self.in_app.insert(0, first);
+        self
     }
 }
 
@@ -116,7 +122,7 @@ impl<T, A> Reaction<T, A> {
 #[track_caller]
 pub(crate) fn work<T, A, M>(action: impl Hears<T, A, M>) -> Work<T, A> {
     let Reaction { work, in_app } = action.heard();
-    if in_app.is_some() {
+    if !in_app.is_empty() {
         run::out_of_place(Location::caller());
     }
     work.unwrap_or_else(|| Box::new(|_, _| None))
@@ -443,13 +449,13 @@ fn erased<T: 'static, A: FromValue>(work: Work<T, A>) -> Handler {
 }
 
 /// The handler of `action`, if the add-on is told, and what it does in the app.
-pub(crate) fn parts<T, A, M>(action: impl Hears<T, A, M>) -> (Option<Handler>, Option<Effect>)
+pub(crate) fn parts<T, A, M>(action: impl Hears<T, A, M>) -> (Option<Handler>, Vec<Effect>)
 where
     T: 'static,
     A: FromValue,
 {
     let Reaction { mut work, in_app } = action.heard();
-    if work.is_none() && in_app.is_none() {
+    if work.is_none() && in_app.is_empty() {
         // An output nobody listens to: what has it can be clicked all the same.
         work = Some(Box::new(|_, _| None));
     }

@@ -355,8 +355,8 @@ fn meets(node: &Node, name: &str, hand: (&Gesture, Keys)) -> Found {
     let drawn = match &node.kind {
         Kind::Drawing(drawn) => part(&drawn.shapes, name, hand),
         Kind::Text { runs, .. } => {
-            let link = runs.iter().find(|own| own.text == name && own.action.is_some());
-            link.map_or(Found::Nothing, |own| Found::Answers((own.action, Vec::new())))
+            let link = runs.iter().find(|own| own.text == name && own.is_link());
+            link.map_or(Found::Nothing, |own| Found::Answers((own.action, own.does.clone())))
         }
         _ => Found::Nothing,
     };

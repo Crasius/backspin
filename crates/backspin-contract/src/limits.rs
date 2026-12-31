@@ -420,7 +420,7 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
 }
 
 fn run(own: &Run, size: &mut Size) -> bool {
-    size.nodes += 1 + own.text.len() / WORDS;
+    size.nodes += 1 + own.text.len() / WORDS + own.does.len();
     own.says.as_ref().is_none_or(|own| amount(&own.number, size))
 }
 

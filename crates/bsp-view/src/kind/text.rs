@@ -176,7 +176,7 @@ impl Widget for Text<'_> {
         let is_centred = view.is_centred;
         view.stage.paint(on, Paint::Words { words, rect: here.rect, is_centred, said });
         let Kind::Text { runs, .. } = &here.node.kind else { return };
-        if runs.iter().any(|own| own.action.is_some() || !own.hint.is_empty()) {
+        if runs.iter().any(|own| own.is_link() || !own.hint.is_empty()) {
             let places = view.stage.pieces(on, &words, here.rect, is_centred);
             links(view, on, (here.id, runs), &places);
         }
@@ -199,7 +199,7 @@ fn links<'d, S: Stage<'d>>(
     let mut before = None;
     for (line, (at, rect)) in places.iter().enumerate() {
         let Some(run) = runs.get(*at) else { continue };
-        if run.action.is_none() && run.hint.is_empty() {
+        if !run.is_link() && run.hint.is_empty() {
             continue;
         }
         let reach = Reach {
@@ -208,23 +208,26 @@ fn links<'d, S: Stage<'d>>(
             hint: &run.hint,
             id: id.with(("link", line)),
             rect: view.seen_at(*rect),
-            is_clickable: run.action.is_some(),
+            is_clickable: run.is_link(),
             is_selected: false,
             is_under: true,
             // One that goes on in the next line is one link for the keyboard.
-            is_stop: run.action.is_some() && before != Some(*at),
+            is_stop: run.is_link() && before != Some(*at),
             takes_wheel: false,
             takes_arrows: false,
             is: Is::Link,
             name: Cow::Borrowed(&run.text),
         };
         before = Some(*at);
-        if run.action.is_some() {
+        if run.is_link() {
             view.linked(on, *rect);
         }
         let touch = view.stage.touch(on, &reach);
-        if let Some(action) = run.action.filter(|_| touch.is_clicked) {
-            view.stage.send(action, Value::None, Cause::User);
+        if touch.is_clicked {
+            view.does(&run.does);
+            if let Some(action) = run.action {
+                view.stage.send(action, Value::None, Cause::User);
+            }
         }
     }
 }
@@ -284,7 +287,7 @@ impl Widget for ShownCount {
 
 /// A piece in a picture, which nobody clicks.
 fn still(run: &Run) -> Run {
-    Run { action: None, ..run.clone() }
+    Run { action: None, does: Vec::new(), ..run.clone() }
 }
 
 /// The size of a text's letters and how far below its top its line is written, when it is one line:

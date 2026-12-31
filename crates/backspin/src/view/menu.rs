@@ -21,7 +21,6 @@ pub fn entry<T: 'static, M: 'static>(
     action: impl Action<T, (), M>,
 ) -> Entry {
     let (handler, does) = parts(action);
-    let does = does.into_iter().collect();
     let own = MenuEntry { label: label.into(), does, ..MenuEntry::default() };
     Entry { own, handler, ..Entry::default() }
 }

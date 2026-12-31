@@ -84,7 +84,7 @@ impl Piece {
     /// A link in the words.
     #[must_use]
     pub fn on_click<T: 'static, M: 'static>(mut self, reaction: impl Action<T, (), M>) -> Self {
-        self.handler = parts(reaction).0;
+        (self.handler, self.run.does) = parts(reaction);
         self
     }
 

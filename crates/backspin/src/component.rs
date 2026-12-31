@@ -196,7 +196,7 @@ pub struct Output<A = ()>(Option<Rc<Heard<A>>>);
 struct Heard<A> {
     owners: Option<run::Owners>,
     act: Option<Box<dyn Fn(A) -> Option<Task>>>,
-    in_app: Option<Effect>,
+    in_app: Vec<Effect>,
 }
 
 impl<A: 'static> Output<A> {
@@ -210,7 +210,7 @@ impl<A: 'static> Output<A> {
     #[doc(hidden)]
     pub fn heard_by<T: 'static, M>(listener: impl Hears<T, A, M>) -> Self {
         let Reaction { work, in_app } = listener.heard();
-        if work.is_none() && in_app.is_none() {
+        if work.is_none() && in_app.is_empty() {
             return Self::default();
         }
         let act = work.map(|work| -> Box<dyn Fn(A) -> Option<Task>> {
@@ -230,7 +230,7 @@ impl<A: 'static> Output<A> {
         if run::only_reads("sent an `Output`") {
             return;
         }
-        if heard.in_app.is_some() {
+        if !heard.in_app.is_empty() {
             crate::warn(
                 "An `Output` leads to something in the app, which only a click can do: \
                  `.on_click(&self.on_close)`",
@@ -278,14 +278,14 @@ impl<A: 'static> Hears<(), A, way::Both<way::LeavesOut>> for (Does, &Output) {
 
 impl<A: 'static> Hears<(), A, way::Both<way::LeavesOut>> for (Does, Output) {
     fn heard(self) -> Reaction<(), A> {
-        Reaction { in_app: Some(self.0.0), ..self.1.heard() }
+        self.1.heard().after(self.0.0)
     }
 }
 
 /// `.on_click(on_delete)` in a function that was given it.
 impl<A: 'static> Action<(), A, way::Sends> for Output<A> {
     fn reaction(self) -> Reaction<(), A> {
-        let Some(heard) = self.0 else { return Reaction { work: None, in_app: None } };
+        let Some(heard) = self.0 else { return Reaction { work: None, in_app: Vec::new() } };
         let in_app = heard.in_app.clone();
         if heard.act.is_none() {
             return Reaction { work: None, in_app };

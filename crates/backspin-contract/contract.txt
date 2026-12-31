@@ -1613,6 +1613,7 @@ Run
   hint?: String
   says?: Option<Says>
   action?: Option<u32>
+  does?: Vec<Effect>
 WordLine
   | Under
   | Through

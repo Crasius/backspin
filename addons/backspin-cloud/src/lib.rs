@@ -19,7 +19,7 @@ use backspin::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ProvideSigns, Quality, ReadAddress, Signed,
     Signs, Space, Storage, Stored, WhichParts,
 };
-use kit_storage::Page;
+use kit_storage::Chosen;
 use serde::{Deserialize, Serialize};
 
 use account::{Known, Visit, name_of};
@@ -31,7 +31,8 @@ pub struct Cloud {
     known: Saved<Known>,
     sharing: Saved<Sharing>,
     links: Saved<Links>,
-    page: Page,
+    /// Which clips go, when and how fast.
+    chosen: Saved<Chosen>,
     visit: State<Visit>,
     /// The links that are being made.
     making: State<Vec<links::Sharing>>,
@@ -95,7 +96,7 @@ impl Cloud {
             Some(_) => None,
         };
         let (closed, waits) = closed.unzip();
-        let chosen = self.page.chosen.get();
+        let chosen = self.chosen.get();
         let space = seen.filter(|seen| seen.account.running().is_some()).and_then(|seen| {
             let shortage = self.visit.read(|visit| visit.shortage);
             Some(Space {

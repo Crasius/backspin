@@ -12,7 +12,9 @@
 
 use backspin::prelude::*;
 use backspin::storage::{self, Line, Quality, StorageState};
-use kit_storage::{COLUMN_MIN, Page, Place, Words, network, rules, uploads};
+use kit_storage::{
+    AfterUploadCard, COLUMN_MIN, HoursCard, NetworkCard, RulesCard, UploadsCard, Words,
+};
 
 use crate::Cloud;
 use crate::account::{Shortage, Stand, Visit};
@@ -23,34 +25,6 @@ const GB: u64 = 1_000_000_000;
 pub const QUALITIES: [Quality; 4] =
     [Quality::Original, Quality::High, Quality::Balanced, Quality::Small];
 
-impl Place for Cloud {
-    fn page(&self) -> &Page {
-        &self.page
-    }
-
-    fn words() -> Words {
-        Words {
-            uploads: t!("uploads.title"),
-            switch: t!("uploads.switch"),
-            stored: t!("uploads.stored"),
-            // Signed out, the page has no such card.
-            no_place: "",
-            is_copy: false,
-            what: t!("rules.what"),
-            age: t!("rules.age"),
-            after: t!("rules.after"),
-            kept: t!("rules.kept"),
-            remove_explained: t!("rules.remove_explained"),
-            question: t!("rules.question"),
-            confirm: t!("rules.confirm"),
-            tested: t!("speed.line").to_owned(),
-            typed: t!("speed.typed", free = Line::FREE),
-            to: t!("speed.to"),
-            at: t!("speed.at"),
-        }
-    }
-}
-
 impl Cloud {
     pub(crate) fn settings_page(&self) -> View {
         let own = storage::state();
@@ -58,20 +32,21 @@ impl Cloud {
         let stand = Stand::of(&known, &visit);
         let is_running = matches!(stand, Stand::Running { .. });
         let stopped = visit.shortage.map(|_| t!("uploads.no_space"));
-        let left = [
-            is_running.then(|| uploads::card(self, &own, stopped)),
-            Some(section(t!("account.title"), card(self.account(&stand, &visit, &own)))),
-        ];
+        let left = column((
+            is_running.then(|| UploadsCard::new(words()).stopped(stopped)),
+            section(t!("account.title"), card(self.account(&stand, &visit, &own))),
+        ));
         let can_share = known.of_user().is_some_and(|seen| seen.account.can_share());
         let right = is_running.then(|| {
-            let mut cards = rules::cards(self, true);
-            cards.extend(can_share.then(|| self.what_links_play()));
-            cards.extend(network::cards(self, &own));
-            column(cards)
+            column((
+                RulesCard::new(&self.chosen, words()),
+                AfterUploadCard::new(&self.chosen, words()),
+                can_share.then(|| self.what_links_play()),
+                NetworkCard::new(&self.chosen, words()),
+                HoursCard::new(&self.chosen),
+            ))
         });
-        columns(COLUMN_MIN, column(left), right)
-            .on_arrive(Self::page_opened)
-            .on_return(Self::came_back)
+        columns(COLUMN_MIN, left, right).on_arrive(Self::page_opened).on_return(Self::came_back)
     }
 
     /// The card of where the user stands.
@@ -146,6 +121,28 @@ impl Cloud {
         );
         let row = setting(t!("link.quality"), list).one_line();
         section(t!("link.title"), card((row, message(plays(picked)))))
+    }
+}
+
+fn words() -> Words {
+    Words {
+        uploads_title: t!("uploads.title"),
+        uploads_switch: t!("uploads.switch"),
+        stored_clips: t!("uploads.stored"),
+        // Signed out, the page has no such card.
+        no_place_yet: "",
+        is_copy: false,
+        rules_title: t!("rules.what"),
+        age_label: t!("rules.age"),
+        after_upload_title: t!("rules.after"),
+        keep_explained: t!("rules.kept"),
+        remove_explained: t!("rules.remove_explained"),
+        remove_question: t!("rules.question"),
+        remove_confirm: t!("rules.confirm"),
+        tested_speed_hint: t!("speed.line").to_owned(),
+        typed_speed_hint: t!("speed.typed", free = Line::FREE),
+        to_place: t!("speed.to"),
+        at_place: t!("speed.at"),
     }
 }
 

@@ -404,7 +404,7 @@ impl Cloud {
     }
 
     pub(crate) fn page_opened(&self) {
-        self.page.opened();
+        storage::show();
         self.visit.update(|visit| visit.has_added = false);
         self.look();
     }

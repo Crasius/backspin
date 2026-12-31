@@ -127,9 +127,13 @@ impl Live {
 
     /// Counts what lies outside [`ROOT`] and says it (module doc, What lies outside).
     pub fn counts_outside(&self) {
-        let (count, is_all) = self.hold("counting what lies outside", self.raw().outside(ROOT));
+        let (there, is_all) = self.hold("counting what lies outside", self.raw().outside(ROOT));
         let more = if is_all { "" } else { " or more" };
-        self.say(format!("outside {ROOT}/ lie {count}{more} versions; nothing of them is touched"));
+        let raw::Outside { versions, bytes, markers } = there;
+        self.say(format!(
+            "outside {ROOT}/ lie {versions}{more} versions ({bytes} B) and {markers}{more} delete markers; \
+             nothing of them is touched"
+        ));
     }
 
     /// The bucket's folder `prefix` with `addressing`, signed for `region`.

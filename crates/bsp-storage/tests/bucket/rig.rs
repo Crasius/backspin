@@ -484,7 +484,13 @@ pub(crate) fn place(endpoint: &str, bucket: &str, folder: &str) -> S3 {
 
 /// A connection test that passed as the test's clock started.
 pub(crate) fn checked(stores_crc64nvme: bool) -> TargetCheck {
-    TargetCheck { at: WALL, can_delete: true, stores_crc64nvme, proof: Proof::Ahead }
+    TargetCheck {
+        at: WALL,
+        can_delete: true,
+        stores_crc64nvme,
+        proof: Proof::Ahead,
+        knows_proof: true,
+    }
 }
 
 /// The interface that routes to this PC's own loopback.

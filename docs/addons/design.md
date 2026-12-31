@@ -31,7 +31,7 @@ Nothing here runs per frame in your add-on. You say what a thing looks like and 
 | People and events | `avatar`, `presence`, `feed`, `counted`, `banner` |
 | Room | `foldout`, `carousel`, `compare`, `breadcrumb`, `keycaps` |
 
-`backspin preview` shows them all, with every state side by side.
+`cargo backspin preview` shows them all, with every state side by side.
 
 ## Looks
 
@@ -459,7 +459,7 @@ fn a_note_that_is_not_saved_is_asked_about() {
 
 ## Look at it, and test it
 
-`backspin preview` shows your views while you write them, in every state and width. `backspin shot` writes them as pictures.
+`cargo backspin preview` shows your views while you write them, in every state and width. `cargo backspin shot` writes them as pictures.
 
 A test has the hands of a user:
 

@@ -75,6 +75,7 @@ impl Gallery {
         )
     }
 
+    /// How wide each column of a grid or a table is: in points, a share of the rest, or as it needs.
     fn columns(&self) -> View {
         grid(3, (card("80"), card("What is left"), card("As it needs"))).columns([
             Column::Points(80.0),

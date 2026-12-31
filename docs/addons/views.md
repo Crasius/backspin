@@ -73,11 +73,29 @@ While a handler waits at an `await`, others run. So never read a value, wait and
 
 When no view of it is open, nothing it started goes on and no game of its own runs, an add-on rests about 12 seconds later: it takes no memory until it is needed again, and begins with a fresh `State`. Once the user did something in it, it stays for as long as a window of Backspin is open, so what they typed an hour ago is still there. What an add-on changes by itself does not keep it, and neither does opening its page. Try a new start with `app.started_again()` in a test. Whatever should be there tomorrow is a `Saved`.
 
-A view only reads. What it finds missing it does not fetch itself: a handler, an event or the `run` of a component does. `backspin pack` and `backspin dev` show every place once and name the view that breaks this.
+A view only reads. What it finds missing it does not fetch itself: a handler, an event or the `run` of a component does. `cargo backspin pack` and `cargo backspin dev` show every place once and name the view that breaks this.
 
 `app::now()` is a snapshot: time alone draws nothing again. A view that says "three minutes ago" says it until something else it read changes.
 
 Three changes in one handler are one drawing. A view that comes out as before costs a few bytes.
+
+### A saved struct gets a new field
+
+What was saved before lacks the field, so say `#[serde(default)]` above it:
+
+```rust
+#[data]
+struct Goal {
+    clips: u16,
+    /// New. In what was saved without it, it is empty.
+    #[serde(default)]
+    note: String,
+}
+```
+
+Without that line the old value cannot be read. The add-on then begins with a fresh one, the old one is kept beside it as `Goal.unreadable`, and the log says so. A `#[fact]` that cannot be read is not there: `clip.fact()` gives `None`.
+
+A value is saved under the name of its struct. When you rename the struct, `Saved::named("Goal")` in the add-on's `Default` finds the old one.
 
 ## Parts the user arranges
 

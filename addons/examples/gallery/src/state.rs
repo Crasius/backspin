@@ -106,6 +106,7 @@ impl Gallery {
 
 /// What your data and the neighbours say.
 impl Gallery {
+    /// Any `bool` is a condition: a value of yours, a field of what the row is about.
     fn of_your_data(&self) -> View {
         let result = |score: &str, is_won: bool| {
             card(score)
@@ -115,6 +116,7 @@ impl Gallery {
         row((result("13 : 11", true), result("7 : 13", false), result("13 : 4", true)))
     }
 
+    /// `&` is both, `|` one of them, `!` the opposite.
     fn joined(&self) -> View {
         let map = |name: &str, is_selected: bool| {
             card(name).selected(is_selected).when(Hover & !Selected, |look| look.fill(Color::HOVER))

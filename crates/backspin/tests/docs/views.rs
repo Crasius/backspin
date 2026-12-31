@@ -145,3 +145,15 @@ impl Keys {
         });
     }
 }
+
+mod a_new_field {
+    use backspin::prelude::*;
+
+    #[data]
+    struct Goal {
+        clips: u16,
+        /// New. In what was saved without it, it is empty.
+        #[serde(default)]
+        note: String,
+    }
+}

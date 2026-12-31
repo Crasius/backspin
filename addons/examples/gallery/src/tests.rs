@@ -4,7 +4,7 @@ use backspin::contract::op::Op;
 use backspin::contract::place::Place;
 use backspin::contract::view::{Behaviour, Kind, On};
 use backspin::prelude::*;
-use backspin::test::{Shown, TestApp};
+use backspin::test::{Shown, TestApp, clip};
 
 use super::{Alone, CHAPTERS, Gallery};
 
@@ -56,6 +56,9 @@ const POSED: &[(&str, &str, Pose)] = &[
     ("widget-skeleton", "film", |page| _ = page.films(secs(2))),
     ("widget-flash", "film", |page| _ = page.films(millis(2600))),
     ("kit-foldout", "film", |page| _ = page.in_picture("Details", Click).films(millis(900))),
+    ("player-own-player", "film", |page| _ = page.in_picture("Play", Click).films(secs(2))),
+    ("player-timeline", "film", |page| _ = page.in_picture("Play", Click).films(secs(2))),
+    ("player-scenes", "film", |page| _ = page.in_picture("Push", Click).films(secs(4))),
     ("motion-eases", "film", |page| _ = page.in_picture("Harbor", PointerOver).films(millis(800))),
     ("motion-spring", "film", |page| _ = page.in_picture("Harbor", PointerOver).films(secs(1))),
     ("motion-appears", "film", |page| _ = page.films(millis(900))),
@@ -72,6 +75,8 @@ const POSED: &[(&str, &str, Pose)] = &[
 #[test]
 fn every_specimen_is_handed_over() {
     let mut app = TestApp::<Alone>::new();
+    // The one the players show.
+    app.clip(clip("cs2"));
     let mut posed = 0;
     for chapter in CHAPTERS {
         for specimen in chapter.all {

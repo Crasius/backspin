@@ -1,13 +1,15 @@
 //! One view on its own, without Backspin: the app's painter, and a stand-in for all it asks of the
 //! app. [`crate::shot`] draws one into a file, [`crate::preview`] into its window.
 //!
-//! The add-on's pictures are its own, read from its folder; a clip's is a painted one, and the big
-//! parts of the app are plain surfaces ([`Surfaces`]). What stands around or instead of an area has
-//! the areas in it as such surfaces too, each with its name.
+//! The add-on's pictures are its own, read from its folder; a clip shows a landscape and plays
+//! without a film ([`clips`]), and the big parts of the app are plain surfaces ([`Surfaces`]). What
+//! stands around or instead of an area has the areas in it as such surfaces too, each with its name.
 //!
 //! What other add-ons have in its regions stands there as in the app ([`Guest`]), from what their
 //! own tests show. A region is about one match, and their test about another: they show the same
 //! for each.
+
+mod clips;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -15,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use backspin_contract::area::{self, is_inside};
-use backspin_contract::clip::ClipId;
+use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::SheetKind;
@@ -29,12 +31,15 @@ use egui::{
     Color32, ColorImage, Context, Id, Rect, Response, Sense, TextureHandle, TextureOptions, Ui,
     Vec2, WidgetInfo, vec2,
 };
+use image::RgbaImage;
 use ui_theme::text;
 use ui_theme::theme::{self, tokens, tokens::TypeRole};
 use ui_view::areas::{self, Spot, Surface};
 use ui_view::sheet::{self, Open};
 use ui_view::{Added, Kept, Link, Own, Painter, Parts, Pick, Pictures, Places, Shown};
 use ui_widgets::layout::{dialog, page};
+
+use self::clips::Clips;
 
 /// Around a view that is no page of its own.
 const PAD: f32 = tokens::SPACE_L;
@@ -76,6 +81,7 @@ pub(crate) struct Stand {
     sheet: Option<SheetKind>,
     art: Art,
     surfaces: Surfaces,
+    clips: Clips,
 }
 
 impl Stand {
@@ -89,8 +95,8 @@ impl Stand {
         let added = Added { addon, addon_name, stamp: 0, contribution: always(own) };
         let folders = HashMap::from([(added.addon.clone(), author.folder.clone())]);
         let art = Art { folders, made: HashMap::new() };
-        let (sheet, surfaces) = (None, Surfaces);
-        let mut own = Self { places, host, probe, forced, added, sheet, art, surfaces };
+        let (sheet, surfaces, clips) = (None, Surfaces, Clips::default());
+        let mut own = Self { places, host, probe, forced, added, sheet, art, surfaces, clips };
         own.stands_with(&[]);
         own.answers(node);
         own
@@ -160,10 +166,11 @@ impl Stand {
         self.probe.take()
     }
 
-    fn painter(&mut self) -> (Painter<'_>, &Added) {
+    fn painter(&mut self, ctx: &Context) -> (Painter<'_>, &Added) {
         self.places.begin_frame();
-        let Self { places, added, art, surfaces, .. } = self;
-        (Painter::new(places, art, surfaces), added)
+        self.clips.begin_frame(ctx);
+        let Self { places, added, art, surfaces, clips, .. } = self;
+        (Painter::new(places, art, surfaces).with_players(clips), added)
     }
 
     /// Draws it in the room of `ui` as it stands in the app: a page with the pages' own margins,
@@ -172,11 +179,11 @@ impl Stand {
         match self.sheet {
             Some(SheetKind::Dialog) => self.dialog(ui),
             Some(SheetKind::Stage) => {
-                let (mut painter, added) = self.painter();
+                let (mut painter, added) = self.painter(ui.ctx());
                 painter.stage(ui, open(added));
             }
             None if self.added.contribution.place == Place::Page => {
-                let (mut painter, added) = self.painter();
+                let (mut painter, added) = self.painter(ui.ctx());
                 painter.page(ui, added, &About::None);
             }
             _ => self.whole(ui),
@@ -185,7 +192,7 @@ impl Stand {
 
     /// Draws it as a dialog in the middle of the window.
     fn dialog(&mut self, ui: &Ui) {
-        let (mut painter, added) = self.painter();
+        let (mut painter, added) = self.painter(ui.ctx());
         let (id, width) = (Id::unique("dialog"), sheet::width(painter.places, added));
         let around = 2.0 * tokens::SPACE_3XL + dialog::padding().sum().y;
         let tallest = ui.ctx().content_rect().height() - around;
@@ -195,7 +202,7 @@ impl Stand {
     /// Draws all of it in the room of `ui`, which [`Self::high`] gave.
     pub fn whole(&mut self, ui: &mut Ui) {
         let inner = ui.max_rect().shrink(PAD);
-        let (mut painter, added) = self.painter();
+        let (mut painter, added) = self.painter(ui.ctx());
         if let Some(spot) = spot(added) {
             areas::show(ui, &mut painter, &mut Surfaces, spot, inner);
         } else {
@@ -205,7 +212,7 @@ impl Stand {
 
     /// How high all of it is, `width` wide.
     pub fn high(&mut self, ui: &Ui, width: f32) -> f32 {
-        let (mut painter, added) = self.painter();
+        let (mut painter, added) = self.painter(ui.ctx());
         if let Some(spot) = spot(added) {
             let width = width - 2.0 * PAD;
             return areas::high(ui, &mut painter, &mut Surfaces, spot, width) + 2.0 * PAD;
@@ -359,7 +366,7 @@ impl Kept for NothingKept {
     fn keep(&self, _: &str, _: &[u8]) {}
 }
 
-/// The add-ons' own pictures from their folders; every other one is painted.
+/// The add-ons' own pictures from their folders, and those of clips; every other one is painted.
 struct Art {
     /// By the id of the add-on.
     folders: HashMap<String, PathBuf>,
@@ -372,6 +379,8 @@ impl Pictures for Art {
         let made = self.made.entry((addon.to_owned(), picture.clone())).or_insert_with(|| {
             let image = match picture {
                 Picture::Asset(path) => read(&folder?.join(path))?,
+                Picture::Clip(clip) => clips::landscape(*clip, Span(0))?,
+                Picture::ClipAt { clip, at } => clips::landscape(*clip, *at)?,
                 other => painted(&format!("{other:?}")),
             };
             Some(ctx.load_texture("shot", image, TextureOptions::LINEAR))
@@ -381,7 +390,10 @@ impl Pictures for Art {
 }
 
 fn read(file: &Path) -> Option<ColorImage> {
-    let image = image::open(file).ok()?.to_rgba8();
+    colors(&image::open(file).ok()?.to_rgba8())
+}
+
+fn colors(image: &RgbaImage) -> Option<ColorImage> {
     let size = [usize::try_from(image.width()).ok()?, usize::try_from(image.height()).ok()?];
     Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
 }

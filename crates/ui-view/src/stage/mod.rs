@@ -607,7 +607,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
 
     fn player(&mut self, key: &str, own: &Played) -> Option<PlayerNow> {
         let whose = self.whose(key, own);
-        Some(self.painter.players.as_mut()?.now(whose))
+        self.painter.players.as_mut()?.now(whose)
     }
 
     fn steers(&mut self, key: &str, own: &Played, to: Steer) {

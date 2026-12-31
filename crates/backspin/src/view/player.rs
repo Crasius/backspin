@@ -55,8 +55,7 @@ use crate::action::{Action, Hears, Reaction, Work, erase_where, way};
 use crate::state::{Bind, Changeable};
 use crate::{clips, run};
 
-/// The player of a clip: the picture with the app's controls, or its parts wherever you put them (see
-/// the module).
+/// The player of a clip: the picture with the app's controls, or its parts wherever you put them.
 #[track_caller]
 pub fn player(clip: ClipId) -> Player {
     let length = clips::get(clip).map_or(Span(0), |clip| clip.length);

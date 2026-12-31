@@ -1,5 +1,5 @@
-//! Workbench: ten pages, each an example for some words of the kit, a module each.
-//! Each page is a component that keeps what the user did there.
+//! Workbench: nine pages and a stage, each an example for some words of the kit, a module each.
+//! Each is a component that keeps what the user did there.
 
 mod board;
 mod chat;
@@ -38,9 +38,17 @@ impl Addon for Workbench {
         app.page("palette", "Commands", CommandPalette::new).icon(Icon::MAGNIFYING_GLASS);
         app.page("folders", "Folders", ClipFolders::new).icon(Icon::FOLDER_OPEN);
         app.page("board", "Export board", ExportBoard::new).icon(Icon::EXPORT);
-        app.page("trim", "Trim plan", TrimPlan::new).icon(Icon::SCISSORS);
         app.page("controller", "Controller", ControllerMapper::new).icon(Icon::GAME_CONTROLLER);
         app.page("montage", "Montage", MontageBuilder::new).icon(Icon::FILM_STRIP);
+        app.clip_menu("Trim plan", Self::cut_clip).needs_video();
+        app.may(Permission::MakeClips, "Saves the part you keep as a new clip");
+    }
+}
+
+impl Workbench {
+    /// Opens the clip over the app, to cut it.
+    fn cut_clip(&self, clip: Clip) {
+        sheet::stage(clip.title.clone(), TrimPlan::new(clip));
     }
 }
 

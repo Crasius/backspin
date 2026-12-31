@@ -329,7 +329,10 @@ fn find(node: &Node, name: &str, on: On) -> Option<u32> {
             _ => None,
         })
     });
-    let in_menu = in_menu.flatten();
+    // As in the app the control of a setting is called by the setting's label.
+    let is_label = matches!(&node.kind, Kind::Setting { label } if label == name);
+    let labelled = (is_label && on != On::Click).then(|| first(node, on)).flatten();
+    let in_menu = in_menu.flatten().or(labelled);
     let above = node.look.above.as_deref().map(|own| &own.node);
     let mut inside = node.children.iter().chain(&node.tools).chain(above);
     in_menu.or_else(|| inside.find_map(|child| find(child, name, on)))

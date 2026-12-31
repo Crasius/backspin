@@ -86,9 +86,10 @@ bsp-games = { path = "crates/bsp-games" }
 bsp-host = { path = "crates/bsp-host" }
 # The add-on with every building block of the SDK: `backspin preview` shows it, and tests draw it.
 gallery = { path = "addons/examples/gallery" }
-# Two examples whose pictures the documentation shows.
+# Three examples whose pictures the documentation shows.
 coach = { path = "addons/examples/coach" }
 discord = { path = "addons/examples/discord" }
+workbench = { path = "addons/examples/workbench" }
 bsp-testkit = { path = "crates/bsp-testkit" }
 bsp-ring = { path = "crates/bsp-ring" }
 bsp-sqlite = { path = "crates/bsp-sqlite" }

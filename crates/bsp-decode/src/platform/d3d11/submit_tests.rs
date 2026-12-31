@@ -84,6 +84,12 @@ impl Driver for Played {
         self.begins.borrow_mut().pop_front().map_or(Ok(()), |code| Err(code.into()))
     }
 
+    fn follow(&self, patience: TimeSpan) -> Result<(), DecodeError> {
+        self.say("follow");
+        assert_eq!(patience, PATIENCE);
+        Ok(())
+    }
+
     fn catch_up(&self, patience: TimeSpan) -> Result<(), DecodeError> {
         self.say("wait");
         assert!(patience > TimeSpan::ZERO && patience <= PATIENCE);
@@ -148,7 +154,7 @@ fn the_context_is_held_from_the_begin_to_the_copy_and_never_while_a_busy_driver_
     assert_eq!(
         driver.said(),
         format!(
-            "{once} wait {once} rest hold begin parameters stream slices {submitted} end copy leave"
+            "follow {once} wait {once} rest hold begin parameters stream slices {submitted} end copy leave"
         )
     );
 }
@@ -165,7 +171,7 @@ fn a_driver_that_stays_busy_fails_after_a_time_and_another_error_at_once() {
     let driver = Played::new();
     driver.begins.borrow_mut().push_back(E_INVALIDARG);
     assert!(driver.decode(&picture, &sample).is_err());
-    assert_eq!(driver.said(), "hold begin leave");
+    assert_eq!(driver.said(), "follow hold begin leave");
 }
 
 #[test]
@@ -179,14 +185,14 @@ fn a_buffer_that_was_not_given_back_fails_the_picture_before_it_is_submitted() {
         driver.kept = Some(kept);
         let (picture, sample) = picture();
         assert!(driver.decode(&picture, &sample).is_err());
-        assert_eq!(driver.said(), format!("hold begin {before} end leave"));
+        assert_eq!(driver.said(), format!("follow hold begin {before} end leave"));
     }
     // A sample larger than the buffer: it goes back all the same.
     let driver = Played::new();
     driver.buffers.borrow_mut()[2].1.truncate(100);
     let (picture, sample) = picture();
     assert!(driver.decode(&picture, &sample).is_err());
-    assert_eq!(driver.said(), "hold begin parameters stream end leave");
+    assert_eq!(driver.said(), "follow hold begin parameters stream end leave");
 }
 
 #[test]
@@ -215,4 +221,13 @@ fn tiles_lie_one_after_the_other_and_slices_behind_start_codes_padded_with_zeros
     // The padding belongs to the last one.
     assert_eq!([word(0), word(4), word(second), word(second + 4)], [0, 6, 6, 122]);
     assert!(short_slices(&mut buffer[..15], [&sample[1..14]].into_iter()).is_none());
+}
+
+#[test]
+fn large_pictures_wait_for_the_card_sooner_than_small_ones() {
+    let most = |width, height| under_way(FrameSize::new(width, height));
+    assert_eq!(
+        [most(3840, 2160), most(2560, 1440), most(1920, 1088), most(640, 368)],
+        [4, 4, 7, 67]
+    );
 }

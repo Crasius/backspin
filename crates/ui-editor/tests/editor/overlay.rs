@@ -15,6 +15,7 @@ use bsp_model::time::TimeSpan;
 use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, read_entry};
 use egui::accesskit::{Role, Toggled};
+use egui::epaint::ClippedShape;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Labels, Mode, OverlayShown};
@@ -22,11 +23,11 @@ use ui_overlay::rules::{Extent, moved, part_rect};
 use ui_overlay::snap::Snap;
 use ui_player::PlayerState;
 use ui_theme::test_support::clip_audit::{self, WINDOWS, Window};
-use ui_theme::test_support::{repaint_sources, shots};
+use ui_theme::test_support::{repaint_sources, shapes_now, shots};
 
 use crate::fixture;
 use crate::overlays::{MOUSE, filed, keys_of};
-use crate::rig::{BOARD, Rig, Setup};
+use crate::rig::{BOARD, Rig, Setup, Shell};
 use crate::shots::{self as boards, CAPTION, EVENTS};
 
 /// The pad's name, as screen readers hear it.
@@ -261,7 +262,22 @@ fn the_page_is_drawn_with_every_picture_only_while_the_user_arranges_a_layer() {
     rig.settle("the drawings ahead", |shell| {
         shell.editor().player().watched().is_some_and(|marks| !marks.over.is_empty())
     });
-    assert!(has_pad(&rig), "it goes on without the page");
+    rig.started();
+    let page = rig.harness.output().shapes.clone();
+    // With the soft edge of what the pad draws.
+    let within = pad(&rig).expand(8.0);
+    let on_pad = |page: &[ClippedShape]| {
+        let mut shapes = shapes_now(page);
+        shapes.retain(|own| within.contains_rect(own.shape.visual_bounding_rect()));
+        shapes
+    };
+    let index = |shell: &Shell| shell.editor().player().shown().map(|shown| shown.index);
+    let (first, before) = (index(rig.shell()), on_pad(&page));
+    rig.clock.advance(TimeSpan::from_millis(400));
+    rig.settle("a later picture", |shell| index(shell) > first);
+    let after = on_pad(&page);
+    assert!(!after.is_empty() && after != before, "a page drawn before goes on with the pictures");
+    assert_eq!(after, on_pad(&rig.harness.output().shapes), "as one that is drawn now");
     rig.press(Key::Space);
     rig.harness.run_steps(2);
     click(&mut rig, Role::Button, CUSTOMIZE);

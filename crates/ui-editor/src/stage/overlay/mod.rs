@@ -558,7 +558,7 @@ pub(super) fn escape(session: &mut Session, defaults: &mut OverlaySettings) -> b
 pub(super) struct Over {
     /// Another drawing shows, for which the window needs no page.
     pub changes: Vec<TimeSpan>,
-    /// A layer comes or goes, which the page has to see.
+    /// Those with which a layer comes or goes, which the page has to see.
     pub turns: Vec<TimeSpan>,
 }
 
@@ -582,6 +582,7 @@ pub(super) fn over(editor: &Editor) -> Option<Over> {
         over.turns.extend_from_slice(turns);
     }
     over.changes.sort_unstable();
+    over.turns.sort_unstable();
     Some(over)
 }
 

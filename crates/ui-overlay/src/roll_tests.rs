@@ -39,8 +39,22 @@ fn pass(ctx: &Context, mut page: impl FnMut(&Painter)) -> Vec<ClippedShape> {
     output.shapes
 }
 
-/// `layer` of `desk` over the sample at `moment`: what the page paints, and what it hands to `plays`.
+/// `layer` of `desk` over the sample at `moment`, once all that is asked for has come: what the page paints, and
+/// what it hands to `plays`.
 fn painted(
+    on: (&Desk, &LayerOf, &Context),
+    drawn: &mut drawn::Drawn,
+    moment: Moment,
+    plays: Option<&Plays>,
+) -> Vec<(Rect, Shape)> {
+    // The answers to a pass's questions are there with the next one, a megabyte of them with each.
+    let passes = [(); 5].map(|()| painted_at_once(on, drawn, moment, plays));
+    let [.., last] = passes;
+    last
+}
+
+/// [`painted`] by a single pass.
+fn painted_at_once(
     (desk, layer, ctx): (&Desk, &LayerOf, &Context),
     drawn: &mut drawn::Drawn,
     moment: Moment,
@@ -59,17 +73,12 @@ fn painted(
         surface: PICTURE,
         scale: 1.0,
     };
-    let mut shapes = Vec::new();
-    // The answers to a frame's questions are there with the next frame, a megabyte of them with each.
-    for _ in 0..5 {
-        desk.places.begin_frame();
-        let mut output = ctx.run_ui(RawInput::default(), |ui| {
-            drawn.paint(ui, scene, (AT, Rect::EVERYTHING), &mut NoPictures);
-        });
-        output.textures_delta.clear();
-        shapes = output.shapes.into_iter().map(|own| (own.clip_rect, own.shape)).collect();
-    }
-    shapes
+    desk.places.begin_frame();
+    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+        drawn.paint(ui, scene, (AT, Rect::EVERYTHING), &mut NoPictures);
+    });
+    output.textures_delta.clear();
+    output.shapes.into_iter().map(|own| (own.clip_rect, own.shape)).collect()
 }
 
 #[test]
@@ -102,6 +111,29 @@ fn a_layer_that_goes_on_without_the_page_looks_as_a_pass_of_it_paints_each_pictu
         // A cap that fills has its word in two colours, each cut where the other begins.
         let is_cut = looks.iter().flatten().any(|(at, _)| *at != within);
         assert_eq!(is_cut, layer.part == support::keys(), "{}", layer.name);
+    }
+}
+
+/// Regression: until the answer for the picture it stopped at came, a clip that the user paused showed the layer
+/// of the page's last pass, up to a second old.
+#[test]
+fn a_clip_that_stops_keeps_the_drawing_that_showed_last() {
+    let (desk, ctx) = (Desk::new(), Context::default());
+    for layer in &desk.layers_in("en") {
+        let gone_on: Rc<RefCell<Option<(Rect, Shapes)>>> = Rc::default();
+        let keeps = Rc::clone(&gone_on);
+        let plays: Plays = Box::new(move |_, at, shapes| *keeps.borrow_mut() = Some((at, shapes)));
+        let (on, mut drawn) = ((&desk, layer, &ctx), drawn::Drawn::default());
+        painted(on, &mut drawn, moment(700, Runs::Forward), Some(&plays));
+        let (within, shapes) = gone_on.borrow_mut().take().expect("it goes on");
+        let showed = |at: i64| {
+            let shapes = shapes(TimeSpan::from_millis(at)).into_iter();
+            shapes.map(|(cut, own)| (cut.intersect(within), own)).collect::<Vec<_>>()
+        };
+        let (of_page, last) = (showed(700), showed(1_500));
+        assert_ne!(of_page, last, "{}: it moved", layer.name);
+        let stopped = painted_at_once(on, &mut drawn, moment(1_500, Runs::Stands), None);
+        assert_eq!(stopped, last, "{}", layer.name);
     }
 }
 
@@ -140,12 +172,12 @@ fn it_changes_only_where_another_drawing_begins_and_the_page_hears_where_it_come
     let all = vec![come(4, &[two, two, none, none]), come(0, &[one, one, one, two])];
     roll.take(all, &moment(0, Runs::Forward));
     assert_eq!(roll.changes, begins(&[0, 3, 6]), "the second stretch goes on as the first ends");
-    assert_eq!(roll.turns, begins(&[6]));
+    assert_eq!(roll.turns, begins(&[0, 6]), "nobody knows what was before the first");
     roll.take(vec![come(0, &[none, one]), come(8, &[one, one])], &moment(0, Runs::Forward));
     assert_eq!(
         (roll.changes, roll.turns),
-        (begins(&[0, 1, 8]), begins(&[1])),
-        "a gap between them"
+        (begins(&[0, 1, 8]), begins(&[0, 1, 8])),
+        "a gap between them, in which it may have gone"
     );
 }
 
@@ -177,6 +209,22 @@ fn what_has_not_come_leaves_the_last_drawing_and_has_the_page_drawn_once() {
     assert_eq!(asked.load(Ordering::Relaxed), 1, "it is asked for once");
     let shapes = fill(vec![come(2, &[one, one])]);
     assert_eq!(shapes(frame(2)), first, "it came");
+}
+
+#[test]
+fn a_page_drawn_again_finds_the_drawing_of_its_moment_or_the_one_on_the_screen() {
+    let (ctx, mut roll, none) = (Context::default(), Roll::default(), &Drawing::new(10.0, 10.0));
+    let frame = |number: i64| moment(number * 1_000 / 60 + 1, Runs::Forward);
+    roll.take(vec![come(0, &[&dot(2.0), &dot(8.0), none])], &frame(0));
+    pass(&ctx, |painter| {
+        assert!(roll.stand(painter, (AT, frame(0)), None));
+    });
+    let index = |own: Option<Shown>| own.map(|(_, index)| index);
+    assert_eq!(index(roll.now(&frame(2))), Some(2), "the layer is gone, for the pointer too");
+    let _drawn = roll.part(&ctx)(frame(1).at);
+    assert_eq!(index(roll.now(&frame(5))), Some(1), "nobody has drawn that one yet");
+    roll.rest();
+    assert_eq!(index(roll.now(&frame(0))), None);
 }
 
 /// A percent on a cap that nobody has read yet.

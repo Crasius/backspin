@@ -11,7 +11,9 @@
 //! - **A drawing that has not come** leaves the last one standing, as on a page that is drawn, and has the
 //!   page drawn once, which asks for it: after a jump, or when the add-on is slow.
 //! - **An empty drawing** is a layer that is not there, for the pointer too. So the page is drawn where that
-//!   changes ([`Roll::turns`]).
+//!   changes ([`Roll::turns`]), and where it may: at the first drawing after some that have not come.
+//! - **The page goes on where it stopped** ([`Roll::now`]): it was drawn up to a second ago, and what shows by
+//!   now is another drawing.
 //! - **Not every layer can** ([`Roll::needs_page`]): what only a pass of the page paints, an icon or a picture,
 //!   needs one with every picture of the clip.
 //! - **Bound**: the stretches the page asked for last, and one drawing laid out. Nothing while the clip stands.
@@ -136,6 +138,12 @@ impl Roll {
         (self.changes, self.turns) = changes(&held.stretches, moment);
     }
 
+    /// What shows at `moment`: its drawing, else the one on the screen.
+    pub(crate) fn now(&self, moment: &Moment) -> Option<Shown> {
+        let (held, number) = (lock(&self.held), moment.frame_at(moment.at));
+        held.at(number).or_else(|| held.shown.clone())
+    }
+
     /// Has the layer stand at `rect` of the page of `painter`, over a clip at `moment`; `last` is the drawing
     /// the page would paint. Whether it can go on without the page.
     pub(crate) fn stand(
@@ -145,10 +153,10 @@ impl Roll {
         last: Option<Shown>,
     ) -> bool {
         let mut held = lock(&self.held);
+        held.shown = last;
         if self.needs_page || held.stretches.is_empty() {
             return false;
         }
-        held.shown = held.shown.take().or(last);
         let mut letters = Letters::default();
         let width = rect.width();
         let standing = held.shown.as_ref().and_then(|(own, index)| drawings(own).get(*index));
@@ -187,7 +195,9 @@ fn changes(stretches: &[Stretch], moment: &Moment) -> (Vec<TimeSpan>, Vec<TimeSp
             if known.is_none_or(|(_, before)| before != own) {
                 changes.push(moment.steps.begins(number));
             }
-            if known.is_some_and(|(_, before)| before.shapes.is_empty() != own.shapes.is_empty()) {
+            let is_other =
+                |(_, before): (_, &Drawing)| before.shapes.is_empty() != own.shapes.is_empty();
+            if known.is_none_or(is_other) {
                 turns.push(moment.steps.begins(number));
             }
             before = Some((stretch.end(), own));
@@ -197,12 +207,16 @@ fn changes(stretches: &[Stretch], moment: &Moment) -> (Vec<TimeSpan>, Vec<TimeSp
 }
 
 impl Held {
+    fn at(&self, number: u64) -> Option<Shown> {
+        self.stretches.iter().find_map(|own| own.at(number))
+    }
+
     fn shapes(&mut self, at: TimeSpan, ctx: &Context) -> Vec<(Rect, Shape)> {
         // For a request at once egui draws two frames.
         const ONE_FRAME: Duration = Duration::from_nanos(1);
         let Some(stands) = &self.stands else { return Vec::new() };
         let number = stands.moment.frame_at(at);
-        let now = self.stretches.iter().find_map(|own| own.at(number));
+        let now = self.at(number);
         if now.is_some() {
             self.missed = None;
         } else if self.missed.replace(number).is_none() {

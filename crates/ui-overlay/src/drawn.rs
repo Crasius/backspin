@@ -154,9 +154,18 @@ impl Drawn {
             && (self.drawing().is_some() || (is_hidden && has_input))
     }
 
+    /// Takes what shows by now of a layer that went on without the page (`crate::roll`).
+    fn catch_up(&mut self, source: Source<'_>) {
+        let last = self.last.as_mut().filter(|last| last.0 == source.clip);
+        if let Some((last, (content, at))) = last.zip(self.roll.now(&source.moment)) {
+            (last.1, last.2) = (content, at);
+        }
+    }
+
     /// Asks the add-on for `scene` at `rect` and takes what has come (module doc).
     pub(crate) fn ask(&mut self, ui: &Ui, scene: Scene<'_>, rect: Rect) {
         let Scene { source, layer, look, board, plays, surface, scale } = scene;
+        self.catch_up(source);
         let per_point = ui.ctx().pixels_per_point();
         let [width, height, pixel] =
             [rect.width(), rect.height(), scale].map(|points| rounded(points * per_point));
@@ -391,8 +400,9 @@ pub fn show<T: Target>(
     let place = layer.look(ctx.target.overlay()).place;
     // One that is not there is asked for again: the clip's input may have come.
     let rect = rules::part_rect(place, extent, picture);
-    if !ctx.edit.drawn(part).is_there(layer, source) && !ask_shown(ui, ctx, layer, (rect, picture))
-    {
+    let drawn = ctx.edit.drawn(part);
+    drawn.catch_up(source);
+    if !drawn.is_there(layer, source) && !ask_shown(ui, ctx, layer, (rect, picture)) {
         return None;
     }
     if !is_live {

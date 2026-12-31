@@ -12,12 +12,13 @@
 //!   pictures, one that is late, before its first and after its last.
 //! - **What lies over the picture** (a layer of an add-on) is drawn anew without the page too, when the
 //!   desktop took a picture that is past another of its times ([`Marks::over`], [`Word`]). The playhead goes
-//!   along with that as well.
+//!   along with that as well, unless the desktop takes none. The page hears where such a layer comes or goes
+//!   ([`Marks::turns`]), with that picture too: the position is ahead of it, and a page drawn before it would
+//!   find the layer as it was.
 //! - **When to come again** ([`Turn::next`]). With the next picture; between two that lie far apart, or
 //!   when none comes, with the next mark. While nobody sees the player there are neither, only the end
 //!   of the play.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_model::time::TimeSpan;
@@ -26,7 +27,6 @@ use super::core::{Core, REST};
 use super::frames::Chosen;
 use super::{beside, inbox, rest, transport};
 use crate::clock::{repaint_after, span_to_duration};
-use crate::seek::VideoIndex;
 use crate::state::PlayerState;
 
 /// The shortest wait between two turns while playing. Our guard against a rate of nonsense.
@@ -34,6 +34,9 @@ const MIN_INTERVAL: Duration = Duration::from_millis(1);
 /// How long after its time a film's picture still counts as coming, in the clip's time. Ours: its thread
 /// wakes at that time and has yet to say so.
 const LATE: TimeSpan = TimeSpan::from_millis(2);
+/// How long the desktop may take for a picture that is due, in the clip's time, before the playhead goes on
+/// without it. Ours: a screen of 60 pictures a second has a slot every 17 ms.
+const SLOT: TimeSpan = TimeSpan::from_millis(20);
 
 /// What a turn leaves to whoever drives the player.
 pub(super) struct Turn {
@@ -64,6 +67,8 @@ pub struct Marks {
     pub head: TimeSpan,
     /// What lies over the picture: with the first picture from one of these on, in order.
     pub over: Vec<TimeSpan>,
+    /// Those of them with which the page draws: something comes there or goes.
+    pub turns: Vec<TimeSpan>,
 }
 
 impl Marks {
@@ -122,10 +127,11 @@ impl News {
         self.head = head.or(self.head);
     }
 
-    /// Whether what lies over the picture is another one with the picture of `shown` than it was drawn last.
-    fn is_past(&self, shown: TimeSpan) -> bool {
+    /// Whether another of the `times` lies between the picture with which what lies over it was drawn last and
+    /// that of `shown`.
+    fn is_past(&self, times: impl Fn(&Marks) -> &[TimeSpan], shown: TimeSpan) -> bool {
         let Some((marks, before)) = self.marks.as_ref().zip(self.over) else { return false };
-        let passed = |at| marks.over.partition_point(|mark| *mark <= at);
+        let passed = |at| times(marks).partition_point(|mark| *mark <= at);
         passed(before) != passed(shown)
     }
 
@@ -179,22 +185,25 @@ pub(super) fn took(core: &mut Core) -> Word {
         return Word::News;
     }
     let (Some(shown), Some(_)) = (core.shown(), marks(core)) else { return Word::Nothing };
-    if !core.news.is_past(shown.at) {
+    if !core.news.is_past(|marks| &marks.over, shown.at) {
         return Word::Nothing;
     }
+    let is_turn = core.news.is_past(|marks| &marks.turns, shown.at);
     core.news.over = Some(shown.at);
     core.news.head = head(core);
-    Word::Moves
+    if is_turn { Word::News } else { Word::Moves }
 }
 
 /// The clip's time at which a picture has what lies over it drawn, and the playhead with that: the one on its
 /// way to the desktop, else the next.
 fn next_over(core: &Core) -> Option<TimeSpan> {
-    let is_past = |at: &TimeSpan| core.news.is_past(*at);
-    let on_its_way = core.frames.chosen().filter(|own| core.frames.accepted() != Some(*own));
-    let time = |(own, video): (_, Arc<VideoIndex>)| video.time(own);
-    if on_its_way.zip(core.video()).and_then(time).as_ref().is_some_and(is_past) {
-        return Some(core.position());
+    let is_past = |at: &TimeSpan| core.news.is_past(|marks| &marks.over, *at);
+    let (video, accepted) = (core.video()?, core.frames.accepted());
+    let on_its_way = core.frames.chosen().filter(|own| accepted != Some(*own));
+    if on_its_way.and_then(|own| video.time(own)).as_ref().is_some_and(is_past) {
+        // By the first one it waits for: each that comes due in the meantime takes the place of the one before.
+        let (at, first) = (core.position(), accepted.and_then(|own| video.time(own + 1)));
+        return first.filter(|first| at < *first + SLOT).map(|_| at);
     }
     core.frames.upcoming().filter(is_past)
 }

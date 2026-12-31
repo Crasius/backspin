@@ -521,6 +521,7 @@ mod tests {
                 at: vec![ms(60)],
                 head: ms(40),
                 over: vec![],
+                turns: vec![],
             }));
             core.set_rate(Rate::Forward2);
             core.look();
@@ -552,7 +553,8 @@ mod tests {
             let (mut core, ms) = (lock(&rig.core), TimeSpan::from_millis);
             // The second picture shows at 33 ms and the fourth at 100.
             let over = vec![ms(20), ms(80), ms(90)];
-            core.watch(Some(Marks { every: ms(9_000), at: vec![], head: ms(9_000), over }));
+            let (every, head) = (ms(9_000), ms(9_000));
+            core.watch(Some(Marks { every, at: vec![], head, over, turns: vec![] }));
             core.set_rate(Rate::Forward2);
             core.look();
         }

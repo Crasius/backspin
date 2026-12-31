@@ -163,7 +163,7 @@ fn the_playhead_goes_along_with_a_film_only_where_that_draws_each_of_its_steps()
     for (name, (fps, pictures), start, comes_every, is_enough) in cases {
         let Rig { clock, mut core, .. } = Rig::new();
         let every = TimeSpan::from_secs(60);
-        core.watch(Some(Marks { every, at: Vec::new(), head: ms(40), over: Vec::new() }));
+        core.watch(Some(Marks { every, at: vec![], head: ms(40), over: vec![], turns: vec![] }));
         core.set_rate(Rate::Forward2);
         bring(&mut core, 0, Role::Play);
         core.look();
@@ -198,7 +198,7 @@ fn the_playhead_goes_along_with_a_layer_that_changes_with_the_pictures() {
         ("until half a second", pictures().take(14).collect(), false),
     ] {
         let Rig { clock, mut core, .. } = Rig::new();
-        core.watch(Some(Marks { every: ms(60_000), at: vec![], head: ms(40), over }));
+        core.watch(Some(over_the_picture(ms(40), over, vec![])));
         core.set_rate(Rate::Forward2);
         (0..30).for_each(|index| bring(&mut core, index, Role::Play));
         core.look();
@@ -218,6 +218,62 @@ fn the_playhead_goes_along_with_a_layer_that_changes_with_the_pictures() {
         let left_out = (0..24).filter(|step| !drawn.contains(step)).count();
         assert_eq!((left_out, asked == 0), (0, is_enough), "{name}: {asked} times, {drawn:?}");
     }
+}
+
+/// The marks of a page that draws for nothing but what lies over the picture.
+fn over_the_picture(head: TimeSpan, over: Vec<TimeSpan>, turns: Vec<TimeSpan>) -> Marks {
+    Marks { every: ms(60_000), at: vec![], head, over, turns }
+}
+
+/// Regression: each picture that came due while the desktop took none had the playhead wait anew, so it stood.
+#[test]
+fn the_playhead_goes_by_itself_while_the_desktop_takes_no_picture() {
+    let Rig { clock, mut core, .. } = Rig::new();
+    let each = (1..30).map(|own| ms(own * 1_000 / 30)).collect();
+    core.watch(Some(over_the_picture(ms(40), each, vec![])));
+    core.set_rate(Rate::Forward2);
+    (0..30).for_each(|index| bring(&mut core, index, Role::Play));
+    core.look();
+    let (mut stands, mut drawn) = (vec![0], vec![0]);
+    while core.position() < ms(900) {
+        // As the thread that shows the pictures: it comes again with the next one.
+        let turned = turn(&mut core);
+        let step = head(&core).expect("it plays");
+        if stands.last() != Some(&step) {
+            stands.push(step);
+        }
+        if turned.has_moved {
+            drawn.push(step);
+        }
+        let next = turned.next.expect("another picture").as_nanos().div_ceil(100);
+        clock.advance(TimeSpan::from_hns(i64::try_from(next).expect("a short while")));
+    }
+    assert!(stands.len() > 15 && drawn == stands, "{drawn:?} of {stands:?}");
+}
+
+/// Regression: the page was drawn when the position passed the time, still over the picture before it. It found
+/// the layer not there, and nobody drew it again with the picture itself.
+#[test]
+fn the_page_hears_of_a_layer_that_comes_with_the_picture_it_comes_with() {
+    let Rig { clock, mut core, .. } = Rig::new();
+    core.watch(Some(over_the_picture(ms(60_000), vec![ms(50), ms(150)], vec![ms(50)])));
+    core.set_rate(Rate::Forward2);
+    (0..6).for_each(|index| bring(&mut core, index, Role::Play));
+    core.look();
+    let mut heard = Vec::new();
+    // At twice the speed; the pictures show at 33, 67, 100, 133 and 167 ms.
+    for at in [40, 60, 70, 110, 140, 170] {
+        clock.advance(TimeSpan::from_hns((ms(at) - core.position()).as_hns() / 2));
+        let turned = turn(&mut core);
+        let took = turned.picture.map(|own| core.accept(own.picture.index()));
+        heard.push((turned.is_news, took));
+        if turned.is_news || took == Some(Word::News) {
+            core.look();
+        }
+    }
+    let (nothing, page, again) = (Some(Word::Nothing), Some(Word::News), Some(Word::Moves));
+    let wanted = [nothing, None, page, nothing, nothing, again];
+    assert_eq!(heard, wanted.map(|took| (false, took)));
 }
 
 #[test]

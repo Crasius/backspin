@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 
 use super::*;
 use crate::journal::upload_ids;
@@ -106,6 +106,67 @@ fn two_pcs_with_a_clip_of_one_name_never_meet() {
     let (bench, video) = pc("once-calls", 700);
     bench.upload_to(&way(&store), &video);
     assert_eq!(calls(&store), ["PUT mp4", "HEAD mp4", "PUT json"]);
+}
+
+/// The picture and the input track are on their way at the same moment: the bucket answers neither before the
+/// other one is there. The sidecar goes after both.
+#[test]
+fn what_lies_beside_the_video_goes_together_and_the_sidecar_last() {
+    let store = bucket(false);
+    let (bench, video) = pc("beside-together", 700);
+    let bench = bench.lanes(2);
+    let files = [PICTURE, INPUT].map(|own| bench.file(&format!("cs2/Ace.{own}"), 500));
+    let both = Barrier::new(2);
+    store.meets(move |asked| {
+        if [PICTURE, INPUT].iter().any(|own| asked.object.ends_with(own)) {
+            both.wait();
+        }
+        Act::Serve
+    });
+    let copy = bench.upload_to(&way(&store), &video);
+    assert_whole(&store, &copy, &video);
+    for (extension, file) in [PICTURE, INPUT].iter().zip(files) {
+        let Recorded { object, stat } = copy.stored(extension).unwrap();
+        assert_eq!(*store.object(&object).unwrap(), fs::read(file).unwrap());
+        assert_eq!((stat.size.as_bytes(), copy.sent.get(*extension)), (500, Some(&500)));
+    }
+    let mut asked = calls(&store);
+    asked[2..4].sort();
+    assert_eq!(asked, ["PUT mp4", "HEAD mp4", "PUT bspinput", "PUT jpg", "PUT json"]);
+}
+
+/// A picture that does not go keeps the sidecar here, and nothing else: the input track went, and the next try
+/// sends what is missing alone.
+#[test]
+fn a_file_that_does_not_go_leaves_the_others_where_they_are() {
+    for refused in [PICTURE, INPUT] {
+        let store = bucket(false);
+        let (bench, video) = pc("beside-refused", 700);
+        let bench = bench.lanes(2);
+        for own in [PICTURE, INPUT] {
+            bench.file(&format!("cs2/Ace.{own}"), 500);
+        }
+        store.meets(move |asked| {
+            if asked.method != "PUT" || !asked.object.ends_with(refused) {
+                return Act::Serve;
+            }
+            Act::Answer(Reply::error("403 Forbidden", "AccessDenied"))
+        });
+        let error = bench.upload_clip(&way(&store), &video).unwrap_err();
+        assert!(
+            matches!(&error, TransferError::Target(error) if error.is(Problem::KeysRefused)),
+            "{error}"
+        );
+        assert!(!calls(&store).contains(&"PUT json".to_owned()), "{:?}", calls(&store));
+        store.meets(|_| Act::Serve);
+        let before = calls(&store).len();
+        let copy = bench.upload_to(&way(&store), &video);
+        assert_whole(&store, &copy, &video);
+        assert!([PICTURE, INPUT].iter().all(|own| copy.stored(own).is_some()));
+        let mut puts = calls(&store).split_off(before);
+        puts.retain(|own| own.starts_with("PUT"));
+        assert_eq!(puts, [format!("PUT {refused}"), "PUT json".to_owned()]);
+    }
 }
 
 /// The answer to a write is lost, or the write itself: the name is the upload's, so what lies there is its own

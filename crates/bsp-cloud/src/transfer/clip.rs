@@ -1,6 +1,7 @@
 //! The upload of one clip: the video as `super::upload` sends a file, and what lies beside it.
 //!
-//! [`Transfer::upload_clip`] sends the video, then the picture, the input track and the sidecar,
+//! [`Transfer::upload_clip`] sends the video, then the picture and the input track at the same time, and the
+//! sidecar after them, so a sidecar means that the clip is whole. They go
 //! under `<game folder>/<file name>`, the names they have in the clips folder, with the mark of a name that
 //! is given once (`crate::target`); what lies beside the video has the video's, and at a target that names its
 //! objects a label that names the video (`crate::beside`, Labels). In a folder on a share it is
@@ -23,10 +24,16 @@
 //! What goes beside the video belongs to this clip and to the video that went up (`super::small`, Whose they
 //! are). When the user cut the clip meanwhile, or gave its name to another one, nothing goes beside it: the
 //! clip starts over, and the video without a sidecar is no clip to anybody.
+//!
+//! Each file takes a round trip or, where the target gives the address, three, and on a fast line they are a
+//! good part of a small clip's time: so what may go together does. In a move of many clips, which bounds its
+//! small calls by the clips it has open ([`Transfer::asks_freely`]), they go one after the other: other clips
+//! use the line meanwhile.
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use bsp_i18n::text;
 use bsp_media::{FileSource, MediaError};
@@ -36,7 +43,7 @@ use super::later::{Beside, label_beside};
 use super::small::{Content, Place, Sent, Small, read_beside};
 use super::stored::Stored;
 use super::upload::{FileUpload, Uploading};
-use super::{Transfer, TransferError};
+use super::{Transfer, TransferError, spawn};
 use crate::beside::{INPUT, PICTURE, SIDECAR};
 use crate::journal::{self, Journal};
 use crate::source::{LAYOUT_EXTENSION, fetch_layout, layout_from, layout_to_store};
@@ -73,7 +80,7 @@ impl<'a> std::ops::Deref for UploadingClip<'_, 'a> {
 }
 
 impl UploadingClip<'_, '_> {
-    /// Uploads a clip: its video, then its picture, its input track and its sidecar (module doc).
+    /// Uploads a clip: its video, then its picture and its input track, then its sidecar (module doc).
     /// The copy is the caller's to record in the sidecar; the journal goes after that.
     pub(super) fn upload_clip(&self, clip: &ClipUpload<'_>) -> Result<CloudCopy, TransferError> {
         let mut left = NAMES;
@@ -142,7 +149,7 @@ impl UploadingClip<'_, '_> {
         Ok(())
     }
 
-    /// Sends what lies beside the video of `copy` and records it there.
+    /// Sends what lies beside the video of `copy` and records it there, the sidecar last (module doc).
     fn beside(&self, clip: &ClipUpload<'_>, copy: &mut CloudCopy) -> Result<(), TransferError> {
         let goes = |extension: &str| match extension {
             LAYOUT_EXTENSION => clip.recording && copy.verified,
@@ -163,26 +170,73 @@ impl UploadingClip<'_, '_> {
         let of_the_video = |now: Option<FileStamp>| {
             now.map_or(self.stored.is_some(), |now| copy.matches_video(now.size, now.modified))
         };
-        for (extension, content) in read_beside(clip.clip, clip.video, of_the_video, &wanted)? {
-            let file = (extension, &content);
-            let sent = match &content {
-                Content::Open(video) if extension == LAYOUT_EXTENSION => {
-                    self.layout_here(clip, copy, video)?
-                }
-                _ if self.target.names_objects() => {
-                    let label = label_beside(clip.video, copy, extension)?;
-                    Some(Small(&self.0).file(file, Place::Label(&label), clip.checksum)?)
-                }
-                _ => Beside { transfer: &self.0, clip: clip.clip, checksum: clip.checksum }
-                    .send(copy, file)?,
-            };
-            let Some(sent) = sent else { continue };
-            if let Some(mark) = sent.mark {
-                copy.sent.insert(extension.to_owned(), mark);
-            }
-            self.note(clip, copy, (extension, sent));
+        let files = read_beside(clip.clip, clip.video, of_the_video, &wanted)?;
+        let (sidecar, others): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|(extension, _)| *extension == SIDECAR);
+        let at_once = if self.asks_freely { 1 } else { others.len().max(1) };
+        for files in others.chunks(at_once).chain([sidecar.as_slice()]) {
+            self.together(clip, copy, files)?;
         }
         Ok(())
+    }
+
+    /// Sends `files` beside the video of `copy` at the same time, and records each there once it went. When one
+    /// does not go the others still do; why it did not is what this ends with.
+    fn together(
+        &self,
+        clip: &ClipUpload<'_>,
+        copy: &mut CloudCopy,
+        files: &[(&'static str, Content)],
+    ) -> Result<(), TransferError> {
+        let Some((own, others)) = files.split_first() else { return Ok(()) };
+        let before = copy.clone();
+        let (copy, ended) = (Mutex::new(copy), Mutex::new(Ok(())));
+        let failed = |error: TransferError| {
+            let mut ended = ended.lock().unwrap_or_else(PoisonError::into_inner);
+            if ended.is_ok() {
+                *ended = Err(error);
+            }
+        };
+        let send = &|file: &(&'static str, Content)| match self.file_beside(clip, &before, file) {
+            Ok(Some(sent)) => {
+                let mut copy = copy.lock().unwrap_or_else(PoisonError::into_inner);
+                self.note(clip, &mut copy, (file.0, sent));
+            }
+            Ok(None) => {}
+            Err(error) => failed(error),
+        };
+        std::thread::scope(|scope| {
+            for file in others {
+                let sends = move || {
+                    self.lanes.entered();
+                    send(file);
+                };
+                spawn(scope, ("bsp-upload-beside", sends), &failed);
+            }
+            send(own);
+        });
+        ended.into_inner().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Sends the file with `extension` beside the video of `copy`; `None` when there is none to send.
+    fn file_beside(
+        &self,
+        clip: &ClipUpload<'_>,
+        copy: &CloudCopy,
+        (extension, content): &(&'static str, Content),
+    ) -> Result<Option<Sent>, TransferError> {
+        match content {
+            Content::Open(video) if *extension == LAYOUT_EXTENSION => {
+                self.layout_here(clip, copy, video)
+            }
+            _ if self.target.names_objects() => {
+                let label = label_beside(clip.video, copy, extension)?;
+                let place = Place::Label(&label);
+                Small(&self.0).file((extension, content), place, clip.checksum).map(Some)
+            }
+            _ => Beside { transfer: &self.0, clip: clip.clip, checksum: clip.checksum }
+                .send(copy, (extension, content)),
+        }
     }
 
     /// Stores the layout object of a recording's verified `copy`, made from its `video` here.
@@ -239,7 +293,10 @@ impl UploadingClip<'_, '_> {
     /// Records in `copy` what `went` up beside the video under `extension`, and in the clip's journal
     /// for the next try.
     fn note(&self, clip: &ClipUpload<'_>, copy: &mut CloudCopy, (extension, went): (&str, Sent)) {
-        let own = went.own;
+        let Sent { own, mark } = went;
+        if let Some(mark) = mark {
+            copy.sent.insert(extension.to_owned(), mark);
+        }
         if self.target.names_objects() {
             copy.beside.insert(extension.to_owned(), own.object);
         } else {

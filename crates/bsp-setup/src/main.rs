@@ -16,7 +16,7 @@ use bsp_setup::host::Host;
 use bsp_setup::install::{Progress, Request};
 use bsp_setup::layout::Places;
 use bsp_setup::platform::System;
-use bsp_setup::ui::{Loaded, Runner, only_there};
+use bsp_setup::ui::{Loaded, Runner, Unread, only_there};
 use bsp_setup::{handover, install, language, session, uninstall};
 use bsp_store::AppPaths;
 
@@ -82,9 +82,10 @@ struct Live {
 }
 
 impl Runner for Live {
-    fn load(&self) -> std::io::Result<Loaded> {
-        let (_, contents) = session::read_payload(&self.exe)?;
-        let existing = session::existing(&contents, &self.host, &self.places)?;
+    fn load(&self) -> Result<Loaded, Unread> {
+        let (_, contents) = session::read_payload(&self.exe).map_err(Unread::Setup)?;
+        let existing = session::existing(&contents, &self.host, &self.places);
+        let existing = existing.map_err(Unread::Installed)?;
         let fallback =
             bsp_store::default_install_dir().unwrap_or_else(|| PathBuf::from(r"C:\Backspin"));
         Ok(Loaded { contents, existing, default_dir: self.args.dir.clone().unwrap_or(fallback) })

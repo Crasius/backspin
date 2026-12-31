@@ -22,7 +22,8 @@
   },
   "broken": {
     "title": "Este instalador no puede instalar",
-    "again": "El archivo está dañado o incompleto. Vuelve a descargar el instalador."
+    "again": "El archivo está dañado o incompleto. Vuelve a descargar el instalador.",
+    "unread": "No se puede leer el Backspin de este PC. Windows dice: {error}"
   },
   "choose": {
     "install_title": "Instalar Backspin",

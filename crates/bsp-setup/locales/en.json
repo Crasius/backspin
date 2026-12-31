@@ -22,7 +22,8 @@
   },
   "broken": {
     "title": "This setup cannot install",
-    "again": "The file is damaged or incomplete. Download the setup again."
+    "again": "The file is damaged or incomplete. Download the setup again.",
+    "unread": "The Backspin on this PC cannot be read. Windows says: {error}"
   },
   "choose": {
     "install_title": "Install Backspin",

@@ -158,6 +158,13 @@ impl Parts {
         parts
     }
 
+    /// The words of this process in the user's language, for a start that shows no window.
+    pub fn speak() {
+        let settings = AppPaths::for_user().map(|paths| settings_file::load(&paths).settings);
+        let choice = settings.unwrap_or_default().general.language;
+        bsp_i18n::set_language(choice.over(bsp_i18n::system_language()));
+    }
+
     /// A shot start's ([`crate::shot`]): its own folders on the disk as [`Self::for_user`] reads
     /// them, but no write next to a clip and a recorder that is never reached.
     pub fn for_shot(paths: AppPaths) -> Self {

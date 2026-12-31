@@ -126,6 +126,7 @@ fn main() -> ExitCode {
             Handed::Silent => {}
         }
         if matches!(instance, Ok(None)) {
+            app::Parts::speak();
             platform::say(&app::window_title(), NO_ANSWER.get());
             return ExitCode::FAILURE;
         }
@@ -144,6 +145,7 @@ fn main() -> ExitCode {
     drop(instance);
     if ended.is_err() {
         // Nothing else says why no window came, or why it went.
+        app::Parts::speak();
         platform::say(&title, NO_WINDOW.get());
     }
     code_of(&ended)

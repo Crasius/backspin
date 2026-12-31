@@ -12,7 +12,7 @@ paths:
 
 # Recording pipeline: real time, budgets, game impact
 
-The recording path runs next to a game at up to 240 frames per second. Its first duty is to cost the game nothing it can feel; its second is to lose no frame of its own. The design is in `docs/architecture.md` (Pipeline). Rule ids are `PL-<nn>`; the Rust-level rules RS-ENG-01 to 03 in rule `crates` apply too.
+The recording path runs next to a game at up to 240 frames per second. Its first duty is to cost the game nothing it can feel; its second is to lose no frame of its own. The design is in `docs/architecture.md` (Recording pipeline). Rule ids are `PL-<nn>`; the Rust-level rules RS-ENG-01 to 03 in rule `crates` apply too.
 
 ## Threads and queues
 
@@ -40,7 +40,7 @@ The recording path runs next to a game at up to 240 frames per second. Its first
 
 ## GPU and CPU
 
-**PL-06 Stay on the GPU.** One D3D11 device on the adapter that renders the game (chosen by LUID, never "adapter 0", which can be the iGPU). Capture, colour conversion (BGRA or FP16 to NV12 or P010) and encode share it; no full frame is read back to the CPU. Detectors get only the region statistics and bit masks the conversion pass reduces their HUD regions to, a few KB per tick (rule `detect`, DT-04).
+**PL-06 Stay on the GPU.** One D3D11 device on the adapter that renders the game (chosen by LUID, never "adapter 0", which can be the iGPU). Capture, colour conversion (BGRA or FP16 to NV12 or 4:4:4) and encode share it; no full frame is read back to the CPU. Detectors get only the class bits a region pass reduces their HUD regions to, a few KB per tick (rule `detect`, DT-04).
 - Why: a full 1440p frame read back costs PCIe bandwidth and a GPU sync point every frame; the conversion is microseconds on the GPU.
 - Enforced by: review of every `Map` and `CopyResource` to a staging texture.
 

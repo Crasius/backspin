@@ -65,11 +65,12 @@
     "not_saved": "The setting was not saved"
   },
   "install": {
-    "none": "This is no add-on: pick the addon.json in the folder of an add-on",
+    "none": "This is no add-on: pick its file, or the addon.json in its folder",
     "no_id": "Its author has to mend it: `{id}` cannot be the id of an add-on",
     "shipped": "{name} comes with Backspin: switch it on under Settings, Add-ons, and leave this one out",
     "in_setup": "{name} comes with Backspin: add it with the Backspin setup, and leave this one out",
-    "wants_more": "{name} wants to do more than before: install it from Backspin",
+    "asks_first": "{name} needs your yes first: install it from Backspin",
+    "damaged": "{name} is no whole add-on: get its file again",
     "gone": "{name} is not there any more: pick it again",
     "no_room": "There is no room for {name}: free some space on the drive and try it again",
     "not_copied": "{name} could not be copied: restart Backspin and try it again",

@@ -161,7 +161,7 @@ function Build-Release($list) {
     # folder is named for the first command alone.
     $builds = @($list | ForEach-Object {
         $crate = if ($_.Exe) { $_.Crate } else { 'backspin-tool' }
-        $then = if ($_.Exe) { ':' } else { "rm -rf $packed && cd addons && ../$($_.Built) pack --all --to ../$packed" }
+        $then = if ($_.Exe) { ':' } else { "rm -rf $packed && cd addons && ../$($_.Built) pack --all --folders --to ../$packed" }
         [pscustomobject]@{ Name = $_.Name; Target = $_.Target; Profile = $_.Profile; Packages = "-p $crate"; Then = $then }
     })
     $logs = Join-Path $repo 'tmp/ship'

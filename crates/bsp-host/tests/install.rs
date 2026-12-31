@@ -1,5 +1,6 @@
-//! Add-ons from elsewhere that come in a new version (rule `testing`), from the click to what the
-//! windows see: the one before works on until the yes, and what the user had stays.
+//! Add-ons from elsewhere (rule `testing`), from the click to what the windows see: nothing of a new one
+//! is there before the yes, and of a new version the one before works on until then and what the user
+//! had stays.
 
 #![expect(clippy::unwrap_used, clippy::panic, reason = "a test fails by panicking")]
 
@@ -7,11 +8,12 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use backspin_contract::link::{About, AddonState, Agreed, Condition, FromHost, ToHost, Who};
-use backspin_contract::package::{Permission, Wish};
+use backspin_contract::package::{PACKED, Permission, Wish};
 use backspin_contract::place::Content;
 use backspin_contract::view::Kind;
 use backspin_contract::{Blob, encode};
@@ -20,6 +22,8 @@ use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use bsp_wasm::{Engine, Limits};
 use support::module::{page, showing};
 use support::{App, Place};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
 /// Writes a version of the add-on `own` that shows `size` letters and may do `wishes`.
 fn version(folder: &Path, version: &str, size: usize, wishes: &[Permission]) {
@@ -46,19 +50,6 @@ fn install(app: &App, from: &Path, agreed: Option<Agreed>) {
     app.send(ToHost::Install { path: from.display().to_string(), agreed });
 }
 
-/// Waits for the question whether a new version may do more; the yes to it.
-fn asked(app: &App, from: &Path) -> Agreed {
-    app.until(|notice| match notice {
-        FromHost::WantsMore { path, addon, version, sum, wishes, .. } => {
-            assert_eq!((path, addon.as_str()), (from.display().to_string(), "own"));
-            assert!(wishes.iter().all(|own| own.reason == "to tag clips"));
-            let permissions = wishes.into_iter().map(|own| own.permission).collect();
-            Some(Agreed { addon, version, sum, permissions })
-        }
-        _ => None,
-    })
-}
-
 /// What the user reads when `what` does not work.
 fn fails(app: &App, what: &str) -> String {
     app.until(|notice| match notice {
@@ -79,6 +70,33 @@ fn is_version(own: &AddonState, version: &str) -> bool {
     own.package.version == version
 }
 
+/// It asks for nothing, and is asked about all the same: nobody at Backspin made it.
+#[test]
+fn a_strangers_add_on_is_installed_and_on_after_the_yes_and_not_before() {
+    let place = Place::new("install-new");
+    let folder = place.paths.local_dir().join("from");
+    version(&folder, "1.0.0", 2, &[]);
+    let file = folder.with_extension(PACKED);
+    let mut zip = ZipWriter::new(fs::File::create(&file).unwrap());
+    for name in [PACKAGE_FILE, CODE_FILE] {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(&fs::read(folder.join(name)).unwrap()).unwrap();
+    }
+    zip.finish().unwrap();
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+
+    install(&app, &file, None);
+    let yes = app.asked(&file);
+    assert_eq!((yes.addon.as_str(), &yes.permissions[..]), ("own", &[][..]));
+    assert!(!place.paths.user_packages_dir().join("own").exists());
+
+    install(&app, &file, Some(yes));
+    let own = app.state("own", |own| own.is_on);
+    assert!(!own.is_ours);
+    assert_eq!(letters(&app, 1), 2);
+}
+
 #[test]
 fn a_new_version_takes_over_after_a_yes_and_keeps_what_the_user_had() {
     let place = Place::new("install");
@@ -93,7 +111,7 @@ fn a_new_version_takes_over_after_a_yes_and_keeps_what_the_user_had() {
     assert_eq!(letters(&app, 1), 1);
 
     install(&app, &newer, None);
-    let yes = asked(&app, &newer);
+    let yes = app.asked(&newer);
     assert_eq!(
         (yes.version.as_str(), &yes.permissions[..]),
         ("1.1.0", &[Permission::ChangeClips][..])
@@ -102,7 +120,7 @@ fn a_new_version_takes_over_after_a_yes_and_keeps_what_the_user_had() {
     // Another one of the same version lies there by now: the yes was not to that.
     version(&newer, "1.1.0", 2, &[Permission::ChangeClips, Permission::Sound]);
     install(&app, &newer, Some(yes));
-    let yes = asked(&app, &newer);
+    let yes = app.asked(&newer);
     assert_eq!(yes.permissions, [Permission::ChangeClips, Permission::Sound]);
 
     install(&app, &newer, Some(yes));
@@ -123,12 +141,12 @@ fn an_older_tool_hears_that_a_new_version_wants_more() {
     let tool = place.older_tool();
     install(&tool, &newer, None);
     let text = fails(&tool, "install");
-    assert!(text.contains("wants to do more"), "{text}");
+    assert!(text.contains("needs your yes"), "{text}");
 }
 
-/// It went while it was on, and comes back in a newer version: it would start by the switch of before,
-/// so it asks for all it wants. So does the same one in the place of itself, once that is damaged and
-/// did nothing of it any more.
+/// It went while it was on, and comes back in a newer version: that is a new one, and asks for all it
+/// wants. So does the same one in the place of itself, once that is damaged and did nothing of it any
+/// more.
 #[test]
 fn an_add_on_that_was_on_before_it_went_asks_when_it_comes_back() {
     let place = Place::new("install-back");
@@ -141,7 +159,7 @@ fn an_add_on_that_was_on_before_it_went_asks_when_it_comes_back() {
     let host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
     install(&app, &newer, None);
-    let yes = asked(&app, &newer);
+    let yes = app.asked(&newer);
     install(&app, &newer, Some(yes.clone()));
     let now = app.state("own", |own| is_version(own, "1.1.0"));
     assert!(now.is_on, "the user's switch stays");
@@ -152,7 +170,7 @@ fn an_add_on_that_was_on_before_it_went_asks_when_it_comes_back() {
     let app = place.app(Who::App);
     app.state("own", |own| matches!(own.condition, Condition::Cannot(_)));
     install(&app, &newer, None);
-    assert_eq!(asked(&app, &newer), yes);
+    assert_eq!(app.asked(&newer), yes);
 }
 
 /// Windows holds a file of it: it works on, and goes once nothing holds it.

@@ -37,6 +37,7 @@ use std::path::{Component, Path, PathBuf};
 use bsp_i18n::{Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::game::GameId;
+use bsp_model::ids::ClipId;
 use bsp_model::profile;
 use bsp_model::settings::StorageSettings;
 
@@ -186,15 +187,23 @@ impl AppPaths {
         self.local.join(format!("library-{LAYOUT}.db"))
     }
 
-    /// The running long recording, so a crash leaves a record of what to finalise (PL-08).
-    pub fn recording_state_file(&self) -> PathBuf {
-        self.local.join("recording-state.json")
+    /// The long recording `id` while it runs, so a crash leaves a record of what to finalise (PL-08).
+    pub fn recording_state_file(&self, id: ClipId) -> PathBuf {
+        self.local.join(format!("recording-state-{id}.json"))
     }
 
-    /// The clip the recorder is just writing, so one that a crash cuts off before its sidecar is a clip
-    /// at the next start.
-    pub fn clip_state_file(&self) -> PathBuf {
-        self.local.join("clip-state.json")
+    /// The clip `id` while the recorder writes it, so one that a crash cuts off before its sidecar is a
+    /// clip at the next start.
+    pub fn clip_state_file(&self, id: ClipId) -> PathBuf {
+        self.local.join(format!("clip-state-{id}.json"))
+    }
+
+    /// Whether a file called `name` in [`Self::local_dir`] is one of these two, or the
+    /// `recording-state.json` that every recording had up to 0.7.3.
+    pub fn is_state_file(name: &str) -> bool {
+        let is_of_a_kind =
+            |own: &str| ["recording-state", "clip-state"].iter().any(|kind| own.starts_with(kind));
+        name.strip_suffix(".json").is_some_and(is_of_a_kind)
     }
 
     /// The clips no add-on had heard of when the recorder ended, by their ids. The recorder is its

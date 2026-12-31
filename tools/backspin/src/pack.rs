@@ -1,7 +1,10 @@
-//! A package on the disk: what others install and what ships in `addons2`.
+//! A package on the disk: the file others install, and the folder that ships in `addons2`.
+//!
+//! **The file** ([`Made::sealed`]) is a zip with everything of the package but the machine code, which
+//! every PC makes for itself: Backspin loads nobody else's (`bsp_host`'s `runner::code`).
 
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -9,11 +12,14 @@ use backspin_contract::group::Group;
 use backspin_contract::name_of;
 use backspin_contract::op::Words;
 use backspin_contract::package::{
-    CODE_FILE, COMPILED_FILE, PACKAGE_FILE, Package, Permission, SettingKind, Setup,
+    CODE_FILE, COMPILED_FILE, MOST_FILES, MOST_IN_ALL, PACKAGE_FILE, PACKED, Package, Permission,
+    SettingKind, Setup,
 };
 use backspin_contract::place::{Contribution, Place, Stands};
 use bsp_integration::Description;
 use bsp_wasm::Engine;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
 use crate::build::{self, Speed};
 use crate::locales;
@@ -24,9 +30,21 @@ use crate::{Result, complain, say};
 /// What a package takes along as it lies in the add-on's folder.
 const FOLDERS: &[&str] = &["pictures", "game"];
 
+/// What becomes of a package, in the folder the author named or beside what cargo builds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum As {
+    /// One file, for others to install.
+    File,
+    /// A folder, as those of Backspin itself lie beside its programs.
+    Folder,
+}
+
 /// Builds `projects` and writes a package for each: into `to`, or beside what cargo builds.
-pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
-    let left = each(projects, |engine, own, made| write(engine, own, made, to))?;
+pub(crate) fn pack(projects: &[Project], to: Option<&Path>, how: As) -> Result {
+    let left = each(projects, |engine, own, made| match how {
+        As::File => write_file(own, made, to),
+        As::Folder => write_folder(engine, own, made, to),
+    })?;
     if left.is_empty() { Ok(()) } else { Err(format!("no package of {}", left.join(", "))) }
 }
 
@@ -85,7 +103,53 @@ fn made_of(engine: &Engine, own: &Project) -> Result<Made> {
     Ok(made)
 }
 
-fn write(engine: &Engine, own: &Project, made: &Made, to: Option<&Path>) -> Result {
+/// The file for others. The folder it is made of stays beside what cargo builds, so the next one is
+/// held against it.
+fn write_file(own: &Project, made: &Made, to: Option<&Path>) -> Result {
+    let folder = beside(own).join(&own.package.id);
+    let before = read(&folder);
+    made.write_whole(&folder, None)?;
+    let to = to.map_or_else(|| beside(own), Path::to_owned);
+    let file = to.join(format!("{}-{}.{PACKED}", made.package.id, made.package.version));
+    fs::create_dir_all(&to)
+        .and_then(|()| fs::write(&file, sealed(&folder)?))
+        .map_err(|error| format!("{}: {error}", file.display()))?;
+    say(made.told(Some(&file)));
+    before.iter().flat_map(|before| gone(before, &made.package.setup)).for_each(say);
+    Ok(())
+}
+
+/// Everything in the package in `folder` as one file. The same package gives the same bytes: a zip's
+/// entries have a time, and here it is none.
+fn sealed(folder: &Path) -> io::Result<Vec<u8>> {
+    let mut files = Vec::new();
+    let mut folders = vec![String::new()];
+    while let Some(inside) = folders.pop() {
+        for item in fs::read_dir(folder.join(&inside))? {
+            let item = item?;
+            let path = format!("{inside}{}", item.file_name().to_string_lossy());
+            if item.file_type()?.is_dir() {
+                folders.push(path + "/");
+            } else {
+                files.push((path, fs::read(item.path())?));
+            }
+        }
+    }
+    files.sort();
+    let bytes: usize = files.iter().map(|(_, own)| own.len()).sum();
+    if files.len() > MOST_FILES || bytes as u64 > MOST_IN_ALL {
+        let why = format!("Backspin takes {MOST_FILES} files of {} MB in all", MOST_IN_ALL >> 20);
+        return Err(io::Error::other(why));
+    }
+    let mut zip = ZipWriter::new(io::Cursor::new(Vec::new()));
+    for (path, bytes) in files {
+        zip.start_file(path, SimpleFileOptions::default())?;
+        zip.write_all(&bytes)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
+fn write_folder(engine: &Engine, own: &Project, made: &Made, to: Option<&Path>) -> Result {
     let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
     let before = read(&to);
     // The machine code is for the PC the tool runs on; a host makes its own where there is none.

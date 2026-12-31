@@ -1,6 +1,6 @@
 //! The packages that wait for a yes (`backspin_contract::link`), for the page that asks.
 
-use backspin_contract::package::Wish;
+use backspin_contract::package::{Package, Wish};
 
 use super::Places;
 
@@ -8,10 +8,9 @@ use super::Places;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
     pub path: String,
-    pub addon: String,
-    pub name: String,
-    pub version: String,
+    pub package: Package,
     pub sum: String,
+    /// What it wants to do beyond the version before.
     pub wishes: Vec<Wish>,
 }
 

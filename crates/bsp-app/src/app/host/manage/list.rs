@@ -7,8 +7,9 @@
 //! - **A row** has the add-on's icon, for a game its picture, then its name, one line under it, its
 //!   switch and a chevron. A game that is off has its picture faint. The line says what the add-on is
 //!   for; while the add-on has something to say (it works, waits, stopped, rests, or cannot run here)
-//!   it says that instead. An add-on that stopped has "Start again" beside its switch, and one that
-//!   rests because another one is off has "Switch on" for that (`super::others`).
+//!   it says that instead. That of an add-on from elsewhere begins with who made it. An add-on that
+//!   stopped has "Start again" beside its switch, and one that rests because another one is off has
+//!   "Switch on" for that (`super::others`).
 //! - **A click on the row** opens its details under it, one add-on at a time: everything the add-on
 //!   may do with its exact rule (`super::rules`) and the servers it connects to, its version, the
 //!   way to its page and "Uninstall" (`super::uninstall`).
@@ -387,6 +388,19 @@ impl Line {
 
 /// What the line under the name of `shown` says (module doc).
 fn line(host: &State, shown: &Shown<'_>) -> Line {
+    let line = stands(host, shown);
+    if shown.addon.is_ours {
+        return line;
+    }
+    let by = match details::author(shown.addon) {
+        Some(author) => t!("addons.by", author),
+        None => t!("addons.not_ours").to_owned(),
+    };
+    Line { words: format!("{by} {}", line.words).trim_end().to_owned(), ..line }
+}
+
+/// How `shown` stands, or what it is for.
+fn stands(host: &State, shown: &Shown<'_>) -> Line {
     let addon = shown.addon;
     let about = || Line::quiet(addon.package.description.clone());
     match &addon.condition {

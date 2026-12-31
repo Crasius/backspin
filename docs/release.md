@@ -8,7 +8,7 @@ The project's GitLab pipeline (`.gitlab-ci.yml`, `ci/checks.yml`, `ci/image.yml`
 2. Tag the merge commit right away and push the tag: `git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`. The `main` pipeline need not end first, because the publish asks for the proof itself (The publish).
 3. The tag's job `creative-downloads` publishes. Its artifacts `publish.json` and `release-notes.md` show what went out. When it ends as a warning (exit code 76), it published nothing and started a second pipeline for the tag, which checks, builds and publishes: wait for that one.
 
-The tag must equal the version in `Cargo.toml`: the publish stops otherwise (`ci/build-release.sh assemble`). The programs carry that version in their file properties: `winresource` takes it from Cargo (`crates/*/build.rs`). Settings, About names the commit of the merge request's head, which the tagged merge commit contains. Only a protected tag publishes; `v*` tags are protected, so only Maintainers can create one. The release notes are the tag's section of `CHANGELOG.md` (`ci/release-notes.sh`); a tag without its section stops the publish.
+The tag must equal the version in `Cargo.toml`: the publish stops otherwise (`ci/build-release.sh assemble`). Settings, About names the commit of the merge request's head, which the tagged merge commit contains. Only a protected tag publishes; `v*` tags are protected, so only Maintainers can create one. The release notes are the tag's section of `CHANGELOG.md` (`ci/release-notes.sh`); a tag without its section stops the publish.
 
 ### The publish
 
@@ -24,60 +24,44 @@ So a merge request that `main` overtook publishes nothing by itself: merge `main
 
 ### The release image
 
-Setting a version changes every crate of the workspace, but none of its dependencies. The parts therefore run in the image `ci/release`: the CI image and a layer with the dependencies compiled for the release profile (`ci/release-image.sh`). On `main`, job `release-image` builds it again when an external package, a manifest, the toolchain or the release flags (`ci/release-env.sh`) changed, and ends at once otherwise. An older image stays correct, since cargo compiles what it lacks. `ci/check-image-origin.sh` stops a part in an image that was not built from a commit on `main`. When the image is gone, start a pipeline on `main` by hand (Build, Pipelines, Run pipeline).
+Setting a version changes every crate of the workspace, but none of its dependencies. The parts therefore run in the release image: the CI image and a layer with the dependencies compiled for the release profile (`ci/release-image.sh`). On `main`, job `release-image` builds it again when an external package, a manifest, the toolchain or the release flags (`ci/release-env.sh`) changed, and ends at once otherwise. An older image stays correct, since cargo compiles what it lacks. `ci/check-image-origin.sh` stops a part in an image that was not built from a commit on `main`. When the image is gone, start a pipeline on `main` by hand (Build, Pipelines, Run pipeline).
 
 ## Platforms
 
-Backspin runs on Windows x64 only (Windows.Graphics.Capture, D3D11, WASAPI, the encoders' native SDKs). The pipeline runs on Linux, so every Windows step is a cross-build: `cargo xwin` in the `cargo-xwin` image, pinned by digest in `ci/image.yml`, with the MSVC CRT and the Windows SDK that `xwin` downloads into `.xwin-cache`.
+Backspin runs on Windows x64 only (Windows 10 or newer; target `x86_64-pc-windows-msvc`). The pipeline runs on Linux, so every Windows step is a cross-build with `cargo xwin`, which brings the MSVC CRT and the Windows SDK.
 
-| Download | Target | Runs on |
-|---|---|---|
-| `BackspinSetup` (`windows:x64`) | `x86_64-pc-windows-msvc` | Windows 10 or newer, x64 |
-| `BackspinPortable` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
-| `BackspinSetupWithCloud`, `BackspinPortableWithCloud` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
+There is no Windows arm64 build: the recorder encodes only through the runtimes of NVIDIA, AMD and Intel, which exist for x64.
 
-There is no Windows arm64 build. The recorder encodes only through NVENC, AMF and oneVPL, whose x64 runtimes (`nvEncodeAPI64.dll`, `amfrt64.dll`, Intel's VPL runtime) an Arm machine does not have.
-
-- MSVC, not GNU: the target of the MSVC CRT and the Windows SDK that `xwin` downloads (above).
 - `+crt-static`: a fresh Windows need not have the Visual C++ redistributable.
-- `/IGNORE:4099`: the CRT libraries name debug files that only Microsoft has, and the release profile strips debug info anyway. `lld-link` warns about each one otherwise.
-- The icon, the asInvoker manifest and the version info come from each program's `build.rs` through `winresource`, which calls `llvm-rc` on a Linux host. Its build dependency has no Windows-only cfg, because a build dependency's cfg reads the host.
-- `ring` is compiled by `clang-cl` from the image.
+- `/IGNORE:4099`: the CRT libraries name debug files that only Microsoft has, and `lld-link` warns about each one otherwise.
+- A `build.rs` has no Windows-only cfg on its build dependency `winresource`, because a build dependency's cfg reads the host, which is Linux here.
 - The encoder SDKs are loaded at run time from System32 or the driver store (RL018), so nothing of them links at build time. Their headers in `crates/*/vendor/` are only the source of the hand-written bindings.
 
 ## Packages
 
-The programs lie beside each other and every add-on is a package in `addons2\`, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds each program in a build of its own, so that its features never unify into another's; the packages are made by `backspin pack`, which runs on the runner itself. A package from there has no compiled module, because that would be the runner's: the add-on compiler, which ships beside the host, makes it on the user's PC at the first start. The parts build in parallel jobs (`release-part`); `build-release.sh assemble` places their files as two folders, one of them without `addons2/backspin-cloud/`. The publish appends each folder to a copy of the setup's program as its payload (`ci/pack-setup.sh`), because an artifact with the packed setups is too large for GitLab (413, 2026-12-24, v0.7.0). The downloads come out in `dist/windows-x64/`:
+The programs lie beside each other and every add-on is a package in `addons2\`, as `scripts/ship.ps1` lays them out in `dist\`. `ci/build-release.sh` builds each program in a build of its own, so that its features never unify into another's. An add-on's package from the pipeline holds no machine code, because that would be the runner's: the add-on compiler, which ships beside the host, makes it on the user's PC. The publish appends the payload to the setup, because an artifact with the packed setups is too large for GitLab. The downloads come out in `dist/windows-x64/`:
 
 ```text
-dist/windows-x64/
-  SetupProgram/        backspin-setup.exe, the setup without a payload; not a download
-  BackspinSetup/       Backspin Setup.exe (the payload appended), THIRD-PARTY-NOTICES.txt
-  BackspinPortable/    Backspin.exe, Backspin Recorder.exe, Backspin Host.exe,
-                         Backspin Add-on Compiler.exe, THIRD-PARTY-NOTICES.txt
-                         addons2/<id>/  addon.json, addon.wasm, pictures/, words/, game/
-  BackspinSetupWithCloud/, BackspinPortableWithCloud/
-                       the same two with the add-on backspin-cloud
-  BackspinStore/       the same as BackspinPortable, with the store build of Backspin.exe
+BackspinSetup/       Backspin Setup.exe (the payload appended), THIRD-PARTY-NOTICES.txt
+BackspinPortable/    Backspin.exe, Backspin Recorder.exe, Backspin Host.exe,
+                       Backspin Add-on Compiler.exe, THIRD-PARTY-NOTICES.txt
+                       addons2/<id>/  the add-on's package
+BackspinSetupWithCloud/, BackspinPortableWithCloud/
+                     the same two with the add-on backspin-cloud
+BackspinStore/       BackspinPortable with the store build of Backspin.exe; not published
 ```
 
-- **The setup** installs per user into `%LOCALAPPDATA%\Programs\Backspin` with the add-ons you switch on. Run again (the download, or Modify in Apps & Features), it adds and removes add-ons, updates the base to its version, or uninstalls. Headless: `"Backspin Setup.exe" [--install-dir <dir>] [--addons <id,...>] --quiet` and `--uninstall --quiet` (`bsp_setup::cli`). The copy in the install folder hands over to a copy in the temp folder and exits at once, so a headless uninstall through it returns before the folder is gone (`bsp_setup::handover`).
-- **Without and with Backspin Cloud.** The two downloads with the plain names hold nothing of the add-on `backspin-cloud`: no package, no page and no entry in the setup. The other files are the same. A setup without it leaves an installed Backspin Cloud at its old version (`bsp_setup::plan`), so its users update with the setup that carries it.
-- **The portable folder** is the programs with the add-ons, unpacked and run where it lies. It writes no registry entry and no shortcut.
-- **The payload** is the portable folder as a ustar archive under `gzip -9`, behind a trailer `BSPSETUP` and its length in 16 hex digits (`bsp_setup::payload`). `ci/pack-setup.sh` writes it with `tar` and `gzip` alone, so it runs on the Linux runner and in Git Bash on a local `dist\`: `sh ci/pack-setup.sh <backspin-setup.exe> <folder> <output exe>`. Deflate was chosen over zstd: zstd packs about a fifth smaller but takes about four times as long, flate2 is already in the dependency tree, and `gzip` is in every image.
+- **The setup** installs per user into `%LOCALAPPDATA%\Programs\Backspin` with the storages you switch on; every other add-on is part of Backspin and always comes along. Run again (the download, or Modify in Apps & Features), it adds and removes storages, updates everything to its version, or uninstalls. Headless: `"Backspin Setup.exe" [--install-dir <dir>] [--addons <id,...>] --quiet` and `--uninstall --quiet`. An uninstall started from the install folder hands over to a copy in the temp folder and returns before the folder is gone.
+- **Without and with Backspin Cloud.** The two downloads with the plain names hold nothing of the add-on `backspin-cloud`. A setup without it leaves an installed Backspin Cloud at its old version, so its users update with the setup that carries it.
+- **The portable folder** runs where it lies and writes no registry entry and no shortcut.
+- **The payload** is the portable folder as a ustar archive under `gzip -9` with a trailer (`bsp_setup::payload`). To pack a local `dist\`: `sh ci/pack-setup.sh <backspin-setup.exe> <folder> <output exe>`. Deflate was chosen over zstd: zstd packs about a fifth smaller but takes about four times as long, flate2 is already in the dependency tree, and `gzip` is in every image.
+- **The store folder** holds `Backspin.exe` built with `BSP_CHANNEL=store`, which shows no tip link. The tag's pipeline builds that program beside the publish (`store-build`); a pipeline by hand on `main` lays out the whole folder (`build-windows-x64`).
 
-**The store folder** `BackspinStore/` is the portable folder with `Backspin.exe` built a second time with `BSP_CHANNEL=store`. That build shows no tip link; the rest is byte for byte the portable folder's. It carries no setup. It is not published to Creative Downloads, so no release waits for it: the tag's pipeline builds its `Backspin.exe` beside the publish (`store-build`), and a pipeline by hand on `main` lays out the whole folder (`build-windows-x64`).
-
-`ci/publish-creative-downloads.sh` publishes the setups and the portable folders as Windows x64 downloads of the same release; the download page hands out each as a `.zip`, so a setup comes as a zip that holds the one program. A new add-on in `addons/` joins every download by itself. The publish stops when one of its files is missing from a portable folder, a setup has no payload or `BackspinPortable` holds Backspin Cloud.
+The download page hands out each download as a `.zip`. A new add-on in `addons/` joins every download by itself; the publish stops when one is missing from a portable folder or when `BackspinPortable` holds Backspin Cloud.
 
 ## Checks
 
-The merge request pipeline checks every change before it reaches `main`; the local check is `scripts/rust-check.sh`. The jobs are in `ci/checks.yml`:
-
-- `lint`: formatting, repo-lint and its own tests.
-- `notices`: `sh scripts/notices.sh --check` (Third-party notices), when one of its inputs changed.
-- `clippy-tests`, `clippy`, `doc` (`ci/rust-check.sh`): the two clippy passes and the doc build against the Windows target, for the whole workspace. `--all-targets` type-checks every test; the plain pass lints the shipped variant (rule `rust`, Check).
-- `secret-scan` runs the secret scan and `sh .agents/hooks/repo-check.sh` for repository hygiene.
+The merge request pipeline checks every change before it reaches `main`; the local check is `scripts/rust-check.sh`. The jobs are in `ci/checks.yml`. Two clippy passes run because `--all-targets` type-checks every test and only the plain pass lints the shipped variant. `secret-scan` also runs `sh .agents/hooks/repo-check.sh`.
 
 Only a merge request limited to Markdown files directly under `docs/` and the root README, changelog, contributing and security guides runs just `secret-scan` in the check stage. Any other path also selects `lint`, both clippy passes and `doc`. A push to `main` is checked again only when its tree is not the one the merge request's pipeline passed.
 
@@ -95,19 +79,18 @@ The workspace is built for Windows only: `bsp-model`, which nearly every crate d
 
 ## Secret scan
 
-Job `secret-scan` scans with gitleaks and its default rules (`ci/secret-scan.sh`): in a merge request the request's commits, from its diff base to `HEAD`, fetching the full history only when the shallow clone does not reach that base; in one that sets a new version and on `main` the full history. `.gitleaks.toml` exempts one value from the rule `generic-api-key`: the made-up GSI token `0123456789abcdef0123456789abcdef` of the CS2 and Dota 2 fixtures and tests. Any other value, and every other rule, still fails the job.
+Job `secret-scan` scans with gitleaks and its default rules (`ci/secret-scan.sh`): in a merge request the request's commits, from its diff base to `HEAD`, fetching the full history only when the shallow clone does not reach that base; in one that sets a new version and on `main` the full history. `.gitleaks.toml` exempts two things: the made-up GSI token of the CS2 and Dota 2 fixtures, for the rule `generic-api-key` only, and the generated `.agents/toolkit.lock.yaml`, whose git blob hashes that rule takes for secrets.
 
 ## Third-party notices
 
-`THIRD-PARTY-NOTICES.txt` lies beside the programs and beside the setup, as the licenses of the shipped crates ask. `cargo-about` writes them. It is the one generator, pinned by version in `ci/install-build-deps.sh`, which puts it into the CI image (the Linux build by its checksum there, the Windows build by its checksum in `scripts/windows-tool.sh`). The config and the template are `ci/about.toml` and `ci/about.hbs`, and `scripts/notices.sh` holds the file's format.
+`THIRD-PARTY-NOTICES.txt` lies beside the programs and beside the setup, as the licenses of the shipped crates ask. `cargo-about` writes it. Its version and Linux checksum are pinned in `ci/install-build-deps.sh`, the Windows checksum in `scripts/windows-tool.sh`; the config is `ci/about.toml`.
 
-- **They are committed**: `sh scripts/notices.sh` writes `assets/notices/THIRD-PARTY-NOTICES.txt` for every program, for the modules of the add-ons together, and for `Backspin Setup.exe`, whose copy stays beside the programs for Apps & Features. The app embeds that file and shows it in Settings, About, Third-party software, so a local ship carries the same list as a release. `ci/build-release.sh` copies it beside the programs.
-- **Drift**: the `notices` job runs `sh scripts/notices.sh --check`. Run it locally too when a change touches the lock, a manifest or one of the script's inputs; a stale file fails with "run sh scripts/notices.sh". After `cargo update` or a new dependency, run it and commit the file with the lock. On Windows, cargo-about and cargo-nextest share `%LOCALAPPDATA%/backspin-dev/tools` across checkouts. Each version downloads once.
+- **It is committed**: `sh scripts/notices.sh` writes `assets/notices/THIRD-PARTY-NOTICES.txt` for every program, for the modules of the add-ons together, and for `Backspin Setup.exe`, whose copy stays beside the programs for Apps & Features. The app embeds that file and shows it in Settings, About, Third-party software, so a local ship carries the same list as a release.
+- **Drift**: the `notices` job runs `sh scripts/notices.sh --check`. Run it locally too when a change touches a lock, a manifest or one of the script's inputs; a stale file fails with "run sh scripts/notices.sh". After `cargo update` or a new dependency, run it and commit the file with the lock.
 - **What it reads**: cargo-about searches every file of a crate for license texts. `ci/about.toml` names the license files of Microsoft's large bindings with their checksums, so it does not read their sources. Another text under those names makes it read the crate again.
-- It lists only what links on the Windows target, per program under its name, and a crate under a license outside `accepted` stops the build. MPL-2.0 (symphonia among them) asks to say where the source is: each entry names its repository. The workspace's own crates are `publish = false` and so not listed (`[private] ignore`).
-- The script appends what no crate brings: the Inter font's OFL text (`ui-theme`, in every program), the licenses of the NVENC, AMF and VPL headers the bindings were written from (each in the programs that link it) and the AnalogSense SDK's MIT notice (`bsp-input`, in the app and the recorder).
-- The Rust standard library and the statically linked Microsoft C runtime are named by hand in the file's preamble. egui's fonts come through `epaint_default_fonts`.
-- Backspin itself is licensed under FSL-1.1-ALv2: `LICENSE` at the root, `license-file` in the workspace's manifest.
+- It lists only what links on the shipped targets, per program under its name, and a crate under a license outside `accepted` stops the build. MPL-2.0 (symphonia among them) asks to say where the source is: each entry names its repository. The workspace's own crates are `publish = false` and so not listed (`[private] ignore`).
+- The script appends what no crate brings: the Inter font's OFL text, the licenses of the NVENC, AMF and VPL headers the bindings were written from and the AnalogSense SDK's MIT notice, each with the programs that hold it.
+- The Rust standard library and the statically linked Microsoft C runtime are named by hand in the file's preamble.
 
 ## Limits
 

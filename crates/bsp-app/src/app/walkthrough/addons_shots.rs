@@ -1,13 +1,16 @@
 //! Boards of the Add-ons page as the maintainer reads them, in German: the states of
-//! `others_walkthrough`. What an add-on says itself is German too, as in a package that ships.
+//! `others_walkthrough`, and add-ons from elsewhere. What an add-on says itself is German too, as in a
+//! package that ships.
 
-use backspin_contract::link::{AddonState, Condition};
+use backspin_contract::link::{AddonState, Condition, FromHost};
+use backspin_contract::package::{Permission, Wish};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use ui_theme::test_support::shots;
 
 use super::Stage;
 use super::others_walkthrough::{addons, click, started};
+use crate::app::host::fake::FakeHost;
 
 /// The words of the add-ons, by the add-on and their place in its package.
 const GERMAN: [(&str, &str, &str); 16] = [
@@ -29,17 +32,21 @@ const GERMAN: [(&str, &str, &str); 16] = [
     ("cloud-s3", "description", "Bewahrt ältere Clips in deinem Speicher auf."),
 ];
 
-fn german(name: &str, mut addons: Vec<AddonState>) -> Stage {
+fn german(name: &str, addons: Vec<AddonState>) -> Stage {
+    with_host(name, addons).0
+}
+
+fn with_host(name: &str, mut addons: Vec<AddonState>) -> (Stage, FakeHost) {
     for own in &mut addons {
         let words = GERMAN.iter().filter(|(id, ..)| *id == own.package.id);
         let words = words.map(|(_, place, word)| ((*place).to_owned(), (*word).to_owned()));
         own.package.translations.insert("de".to_owned(), words.collect());
         own.condition = Condition::Working;
     }
-    let (mut stage, _host) = started(&format!("addons-shots-{name}"), addons);
+    let (mut stage, host) = started(&format!("addons-shots-{name}"), addons);
     stage.speak(bsp_i18n::Language::of_tag("de").expect("the app speaks German"));
     stage.settle();
-    stage
+    (stage, host)
 }
 
 /// Writes what stands there in both themes.
@@ -80,4 +87,56 @@ fn add_ons_that_need_each_other_in_german() {
     let mut stage = german("goes-with", addons(&["notes", "discord"]));
     notes(&mut stage);
     shoot(&mut stage, "goes-with");
+}
+
+/// The question before a new add-on, before one that asks for nothing and before a version that wants
+/// more, and the row of one in the list.
+#[test]
+#[ignore = "shots: only writes boards of the Add-ons page; run with BSP_SHOTS set and --ignored"]
+fn an_add_on_from_elsewhere_in_german() {
+    let mut all = addons(&["league", "notes"]);
+    let at = all.iter().position(|own| own.package.id == "notes").unwrap();
+    let mut theirs = AddonState { is_ours: false, is_on: true, ..all.remove(at) };
+    theirs.package.author = "Mara Lindt".to_owned();
+    theirs.package.setup.needs_addons.clear();
+    theirs.package.setup.goes_with.clear();
+    let asks = |version: &str, wishes: &[(Permission, &str)]| {
+        let wish = |(permission, reason): &(Permission, &str)| Wish {
+            permission: permission.clone(),
+            reason: (*reason).to_owned(),
+        };
+        let wishes: Vec<_> = wishes.iter().map(wish).collect();
+        let mut package = theirs.package.clone();
+        package.version = version.to_owned();
+        package.description = "Deine Notizen zu jedem Match.".to_owned();
+        package.setup.permissions.clone_from(&wishes);
+        FromHost::WantsMore {
+            path: String::new(),
+            package: Box::new(package),
+            sum: String::new(),
+            wishes,
+        }
+    };
+    let server = Permission::Internet("stats.example".to_owned());
+    let more = [
+        (server, "um die Ränge eines Matches zu zeigen"),
+        (Permission::ChangeClips, "um einen Clip nach seiner Runde zu benennen"),
+        (Permission::Game, "um zu merken, wann ein Match endet"),
+    ];
+
+    let (mut stage, host) = with_host("elsewhere", all.clone());
+    host.say(asks("1.2.0", &more));
+    stage.settle();
+    shoot(&mut stage, "elsewhere-question");
+    click(&mut stage, Role::Button, "Abbrechen");
+    host.say(asks("1.2.0", &[]));
+    stage.settle();
+    shoot(&mut stage, "elsewhere-question-nothing");
+
+    all.push(theirs.clone());
+    let (mut stage, host) = with_host("elsewhere-there", all);
+    shoot(&mut stage, "elsewhere-row");
+    host.say(asks("1.3.0", &more[..1]));
+    stage.settle();
+    shoot(&mut stage, "elsewhere-update");
 }

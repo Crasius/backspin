@@ -10,14 +10,24 @@
 //! side, each for itself, and the next call begins when the last of them did. One that is not there any more
 //! goes with none.
 //!
+//! **The last of these looks is waited for without another one**, by those that looked faster and by a clip that
+//! comes meanwhile, whose own look was right before. That is the time of one answer at most, as long as a delete
+//! by itself may take between its look and its end. A look after that wait would make the others wait again, and
+//! so on.
+//!
+//! **Whoever the others wait for lets them go, whatever ends it.** A look and a call end when their guards are
+//! dropped ([`Look`], [`Call`]), so also when a thread breaks off. What came of such a call nobody knows: the
+//! clips that went with it hear that it failed and ask once more, each after a look.
+//!
 //! What a call brings is each clip's own, also what went wrong with it, and nothing else about the order
 //! of a clip changes (`super`): its sidecar names X until X said that the copy is gone.
 
 use std::collections::BTreeMap;
+use std::iter::repeat_with;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::CloudCopy;
-use bsp_cloud::target::{Target, TargetError};
+use bsp_cloud::target::{Problem, Target, TargetError};
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
@@ -25,9 +35,6 @@ use bsp_model::ids::ClipId;
 use crate::deletes::{Answer, delete_copies, delete_recorded};
 
 type CameTo = Result<Answer, TargetError>;
-
-/// Whether a clip is where it goes, by a look at it now.
-type Look<'a> = &'a dyn Fn() -> Result<bool, TargetError>;
 
 /// The deletes of one move (module doc). It holds no more copies than the move has clips open.
 #[derive(Default)]
@@ -59,7 +66,7 @@ impl Together {
         &self,
         line: &dyn Target,
         (clip, copy): (ClipId, &CloudCopy),
-        is_there: Look<'_>,
+        is_there: &dyn Fn() -> Result<bool, TargetError>,
         stop: &StopSignal,
     ) -> Result<Option<Answer>, TargetError> {
         let is_on = || {
@@ -70,21 +77,20 @@ impl Together {
             return is_on().and_then(|()| delete_recorded(line, clip, copy)).map(Some);
         }
         let mut state = self.state();
-        if state.is_asking {
-            state = self.waits(state);
-            drop(state);
-            let looked = is_on().and_then(|()| is_there());
-            state = self.state();
-            state.looks -= 1;
-            // The others may wait for this look alone.
-            self.came.notify_all();
-            if !matches!(looked, Ok(true)) {
-                return looked.map(|_gone| None);
+        let own = if state.is_asking {
+            self.waits(state);
+            let _look = Look(self);
+            if !is_on().and_then(|()| is_there())? {
+                return Ok(None);
             }
-        }
-        let own = state.next;
-        state.next += 1;
-        state.goes.push((own, (clip, copy.clone())));
+            // Before the look ends, or a call could begin without it.
+            self.state().takes((clip, copy.clone()))
+        } else {
+            let own = state.takes((clip, copy.clone()));
+            drop(state);
+            own
+        };
+        state = self.state();
         loop {
             if let Some(came_to) = state.came.remove(&own) {
                 return came_to.map(Some);
@@ -101,28 +107,66 @@ impl Together {
                 std::mem::take(&mut state.goes).into_iter().unzip();
             state.is_asking = true;
             drop(state);
-            let came = delete_copies(line, &many);
+            let mut call = Call { together: self, order, came: Vec::new() };
+            call.came = delete_copies(line, &many);
+            drop(call);
             state = self.state();
-            state.is_asking = false;
-            state.calls += 1;
-            state.looks = std::mem::take(&mut state.waits);
-            state.came.extend(order.into_iter().zip(came));
-            self.came.notify_all();
         }
     }
 
-    /// Waits until the call under way ended. Whoever does counts as one that looks from then on.
-    fn waits<'a>(&self, mut state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+    /// Waits until the call under way ended. Whoever does counts as one that looks from then on ([`Look`]).
+    fn waits(&self, mut state: MutexGuard<'_, State>) {
         let before = state.calls;
         state.waits += 1;
         #[cfg(test)]
         self.came.notify_all();
         let is_same = |state: &mut State| state.calls == before;
-        self.came.wait_while(state, is_same).unwrap_or_else(PoisonError::into_inner)
+        drop(self.came.wait_while(state, is_same));
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl State {
+    /// The next call takes `own` along; its number.
+    fn takes(&mut self, own: (ClipId, CloudCopy)) -> u64 {
+        let at = self.next;
+        self.next += 1;
+        self.goes.push((at, own));
+        at
+    }
+}
+
+/// The look of one clip that waited; the next call begins when none is left (module doc).
+struct Look<'a>(&'a Together);
+
+impl Drop for Look<'_> {
+    fn drop(&mut self) {
+        self.0.state().looks -= 1;
+        self.0.came.notify_all();
+    }
+}
+
+/// The call under way for the clips of these numbers, and what it came to for each (module doc).
+struct Call<'a> {
+    together: &'a Together,
+    order: Vec<u64>,
+    came: Vec<CameTo>,
+}
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        let broke_off = || Err(TargetError::new(Problem::Busy, text!("carry.lost")));
+        let each = std::mem::take(&mut self.came).into_iter().chain(repeat_with(broke_off));
+        let mut state = self.together.state();
+        state.is_asking = false;
+        state.calls += 1;
+        state.looks = std::mem::take(&mut state.waits);
+        state.came.extend(self.order.drain(..).zip(each));
+        drop(state);
+        self.together.came.notify_all();
     }
 }
 

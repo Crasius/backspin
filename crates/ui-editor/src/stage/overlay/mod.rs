@@ -322,11 +322,8 @@ fn plays(stage: &Stage<'_>) -> Option<Plays> {
 /// What of the open clip is on the screen, and how it runs.
 fn moment(stage: &Stage<'_>) -> Moment {
     let sidecar = &stage.session.entry.sidecar;
-    let runs = match stage.player.state() {
-        PlayerState::Playing if stage.player.rate().is_backward() => Runs::Back,
-        PlayerState::Playing => Runs::Forward,
-        _ => Runs::Stands,
-    };
+    let is_playing = stage.player.state() == PlayerState::Playing;
+    let runs = if is_playing { Runs::Forward } else { Runs::Stands };
     let steps = Steps::of(sidecar.video.frame_rate);
     Moment::new(time_shown(stage.player), runs, steps, sidecar.duration)
 }

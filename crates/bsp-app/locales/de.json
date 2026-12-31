@@ -550,7 +550,12 @@
     "in_background": "Arbeitet auch bei geschlossenem Backspin-Fenster weiter.",
     "this_pc": "Verbindet sich nur mit Programmen auf diesem PC.",
     "configured": "Verbindet sich nur mit dem Ort, den du in den Einstellungen des Add-ons einträgst.",
-    "servers": "Verbindet sich nur mit diesen Servern."
+    "servers": "Verbindet sich nur mit diesen Servern.",
+    "for_game": "Für das Spiel greift Backspin zu auf:",
+    "port": "Port {port} auf diesem PC",
+    "port_of_the_moment": "Einen Port auf diesem PC, den man erst kennt, wenn das Spiel läuft",
+    "reads": "{file}, zum Lesen",
+    "writes": "{file}, für eine eigene Datei"
   },
   "uninstall": {
     "title": "{name} deinstallieren?",
@@ -559,5 +564,15 @@
     "done": "{name} ist deinstalliert.",
     "failed": "{name} wurde nicht deinstalliert: {error}",
     "stays_without_setup": "Die Einstellungen bleiben auf diesem PC."
+  },
+  "arrivals": {
+    "from_file": "Aus einer Datei installieren",
+    "installed": "{name} {version} ist installiert.",
+    "ask": "{name} {version} installieren?",
+    "ask_update": "{name} auf {version} aktualisieren?",
+    "update": "Aktualisieren",
+    "install": "Installieren",
+    "wants_more": "Es will mehr dürfen als Version {before}:",
+    "wants": "Es ist eingeschaltet und will das dürfen:"
   }
 }

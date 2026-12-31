@@ -36,10 +36,14 @@ mod install;
 mod keep;
 mod library;
 pub mod manners;
+#[cfg(test)]
+#[path = "../tests/support/module.rs"]
+mod module;
 mod net;
 mod permission;
 mod platform;
 mod points;
+pub mod recorder;
 mod runner;
 #[cfg(test)]
 mod scratch;
@@ -147,7 +151,7 @@ impl Made {
             launch;
         // Before anything is read; the app says a change (`library`).
         bsp_i18n::set_language(language);
-        let Seams { mut media, storages, behave, rests_after, .. } = seams;
+        let Seams { mut media, storages, behave, rereads, rests_after, .. } = seams;
         #[cfg_attr(not(feature = "test-support"), expect(unused_mut, reason = "a test has doors"))]
         let mut world = World::of(storages.as_ref());
         #[cfg(feature = "test-support")]
@@ -207,6 +211,7 @@ impl Made {
             media: Arc::from(media),
             storages,
             behave,
+            rereads,
             rests_after,
             stays,
         });

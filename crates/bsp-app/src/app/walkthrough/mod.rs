@@ -40,6 +40,7 @@ mod addon_stage_walkthrough;
 mod addons_shots;
 mod addons_walkthrough;
 mod areas_walkthrough;
+mod arrivals_walkthrough;
 mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;
@@ -255,6 +256,11 @@ impl World {
             pick_picture: Rc::new(|_| {
                 let (answer, answered) = std::sync::mpsc::channel();
                 answer.send(ui_base::platform::PickedPicture::Cancelled).unwrap();
+                answered
+            }),
+            pick_package: Box::new(|_| {
+                let (answer, answered) = std::sync::mpsc::channel();
+                answer.send(ui_base::platform::PickedPackage::Cancelled).unwrap();
                 answered
             }),
             steam: None,

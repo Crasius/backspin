@@ -24,6 +24,11 @@
       "files": "Pictures (*.jpg, *.jpeg, *.png)",
       "title": "Choose a picture",
       "take": "Choose"
+    },
+    "package": {
+      "files": "Add-ons (addon.json)",
+      "title": "Install an add-on",
+      "take": "Install"
     }
   }
 }

@@ -71,7 +71,12 @@ pub(super) fn show(
 
 /// Draws what `addon` may do from `left` on.
 pub(super) fn rights(ui: &mut Ui, addon: &AddonState, left: f32) {
-    let _nobody = table(ui, (&addon.package.id, &rules::of(addon)), left);
+    lines(ui, (&addon.package.id, &rules::of(addon)), left);
+}
+
+/// Draws what is `told` of the add-on `id` from `left` on, where nothing in it can be clicked.
+pub(super) fn lines(ui: &mut Ui, own: (&str, &[Told]), left: f32) {
+    let _nobody = table(ui, own, left);
 }
 
 /// The table of what is `told` of the add-on `id`, from `left` on; what the user asked in it.

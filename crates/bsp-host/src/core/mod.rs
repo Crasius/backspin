@@ -16,6 +16,8 @@ mod operations;
 mod outside;
 mod packages;
 mod points;
+#[cfg(test)]
+mod stage;
 mod starts;
 mod storage;
 mod times;
@@ -41,6 +43,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{Choice, Found};
 
+use self::packages::swap::Ready;
 use crate::Secrets;
 use crate::install::Arrived;
 use crate::keep::Keep;
@@ -52,7 +55,7 @@ use crate::permission::Hosts;
 use crate::points::Points;
 use crate::runner::clicks::Click;
 use crate::runner::code::Kept;
-use crate::runner::mail::Mail;
+use crate::runner::mail::{Letter, Mail};
 use crate::runner::{Life, Shared, Usage};
 use crate::seams::MediaWork;
 use crate::work::{Key, Lanes};
@@ -185,6 +188,18 @@ pub(crate) enum Event {
         agreed: Option<Agreed>,
         result: Result<Box<Arrived>, String>,
     },
+    /// An add-on is done with the turn it was in, and takes no more letters until it is told to
+    /// (`packages::swap`).
+    Held {
+        addon: String,
+        run: u64,
+    },
+    /// A turn of an add-on is over in which it heard of a clip of the recorder.
+    Heard {
+        addon: String,
+        run: u64,
+        letter: Letter,
+    },
     /// Everybody who listens was told of this clip of the recorder ([`Telling`]).
     Told(ClipId),
     /// A run of a game is over, and its clips are in the library.
@@ -257,6 +272,8 @@ struct Up {
     openings: VecDeque<u64>,
     /// The user did something in it, which its `State` may hold ([`Core::runs_on`]).
     is_used: bool,
+    /// Its thread takes no more letters for now ([`Event::Held`]).
+    is_held: bool,
     /// When it rests, if nothing comes until then ([`Core::rest_later`]).
     rests: Option<Due>,
 }
@@ -298,6 +315,8 @@ pub(crate) struct Parts {
     pub(crate) media: Arc<dyn MediaWork>,
     pub(crate) storages: Option<Storages>,
     pub(crate) behave: Behave,
+    /// Has the recorder read the packages again ([`Core::tell_recorder`]).
+    pub(crate) rereads: Box<dyn Fn() + Send>,
     /// How long an add-on that is done waits for more before it rests.
     pub(crate) rests_after: Duration,
     /// Whether the host stays although nobody is there.
@@ -354,6 +373,10 @@ pub(crate) struct Core {
     leaving: HashSet<(String, u64)>,
     /// The folders of removed add-ons, until nothing of them runs ([`Core::clear_away`]).
     removed: HashMap<String, PathBuf>,
+    /// The packages that wait until the add-on in their place is done (`packages::swap`).
+    ready: Vec<Ready>,
+    /// The recorder reads the packages that count, or a window has it do so ([`Core::tell_recorder`]).
+    is_recorder_told: bool,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
     /// How the windows heard that each add-on stands, without its package ([`Core::tell`]).
@@ -400,6 +423,8 @@ impl Core {
             behind: None,
             leaving: HashSet::new(),
             removed: HashMap::new(),
+            ready: Vec::new(),
+            is_recorder_told: true,
             number: 0,
             told: BTreeMap::new(),
             untold: Untold::Nothing,
@@ -421,7 +446,9 @@ impl Core {
             for event in events.try_iter().take(TURN) {
                 self.take(event);
             }
+            self.swap();
             self.tell();
+            self.tell_recorder();
             self.let_clips_rest_later();
         }
         self.end(events);
@@ -551,8 +578,10 @@ impl Core {
             }
             Event::Clips(changed) => self.clips_changed(changed),
             Event::Arrived { client, path, agreed, result } => {
-                self.arrived((client, path), agreed.as_ref(), result);
+                self.arrived((client, path), agreed, result);
             }
+            Event::Held { addon, run } => self.held(&addon, run),
+            Event::Heard { addon, run, letter } => self.heard_of(&addon, run, letter),
             Event::Told(clip) => self.told_of(clip),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),

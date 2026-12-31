@@ -285,11 +285,6 @@ impl AppPaths {
         self.config.join("addons.json")
     }
 
-    /// The keys of ours that count no more ([`crate::packages::proof`]).
-    pub fn called_back_file(&self) -> PathBuf {
-        self.local.join("addon-keys.json")
-    }
-
     /// The settings of the add-on `id`, for all games and per game, which the add-on host writes.
     pub fn addon_settings_file(&self, id: &str) -> PathBuf {
         self.config.join("addon-settings").join(format!("{id}.json"))

@@ -251,7 +251,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
 /// The Add-ons page.
 fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     app.host.start();
-    let body = host::pages::settings_head(page, content, host::manage::list::TITLE.get());
+    let (body, asked) = host::manage::arrivals::head(page, content);
     let mut below = page.new_child(UiBuilder::new().max_rect(body));
     let known = app.host.places.addons();
     let shown = known.iter().map(|addon| {
@@ -264,7 +264,7 @@ fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     });
     let shown = shown.collect();
     let state = (&app.host.state(), app.host.places.is_known());
-    out.host = host::manage::list::show(&mut below, shown, state);
+    out.host = host::manage::list::show(&mut below, shown, state).or(asked);
 }
 
 /// The settings of an add-on that brings no page for them (`host::manage::values`).

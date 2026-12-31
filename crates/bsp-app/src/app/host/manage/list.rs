@@ -71,6 +71,8 @@ pub enum Asked {
     StartHost,
     /// Uninstall the add-on, after the question.
     Uninstall(String),
+    /// Install an add-on from a file (`super::arrivals`).
+    InstallFile,
     Values(Changed),
 }
 

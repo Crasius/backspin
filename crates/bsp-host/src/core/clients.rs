@@ -1,7 +1,8 @@
 //! The programs at the other end of the pipe: the app, the recorder and the authors' tool, with the
 //! views they have open, and what they are told of how things stand.
 //!
-//! **The host ends** [`LINGER`] after its last client left, once what somebody started is done. An
+//! **The host ends** [`LINGER`] after its last client left, once what somebody started is done, an
+//! installation that waits for its add-on too (`packages::swap`). An
 //! add-on that works in the background does not hold it: the recorder has a line for those as long
 //! as it runs (`bsp_games::Needs`), so who quits Backspin leaves nothing behind.
 //!
@@ -154,7 +155,6 @@ impl Core {
             ToHost::CancelJob(job) => self.cancel_job(job),
             ToHost::Move(ask) => self.move_asked(client, ask),
             ToHost::Install { path, agreed } => self.install(client, path, agreed),
-            ToHost::GoBack { addon } => self.go_back(client, &addon),
             ToHost::Remove { addon } => self.remove(client, &addon),
             ToHost::Reload { addon } => self.reload(&addon),
             ToHost::Running(runs) => self.games_changed(runs),
@@ -365,7 +365,7 @@ impl Core {
         self.leaves = None;
         // Work somebody started goes on after the window was closed.
         if self.clients.is_empty() {
-            let is_done = self.jobs.is_empty() && !self.is_carrying();
+            let is_done = self.jobs.is_empty() && !self.is_carrying() && self.ready.is_empty();
             if is_done { self.is_over = true } else { self.leave_later() }
         }
     }
@@ -504,7 +504,6 @@ impl Core {
             memory: own.usage.memory.load(Ordering::Relaxed),
             cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
             is_ours: own.found.is_ours,
-            came_with: own.found.came_with.clone(),
             storage: self.stores_as(&own.package.id),
         }
     }

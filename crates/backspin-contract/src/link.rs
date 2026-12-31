@@ -22,7 +22,7 @@ use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
 use crate::moving::{MoveAsk, MovePage, MoveState};
 use crate::op::{Fault, Op, RecorderOp};
-use crate::package::{Opening, Package, Permission, Rests, Wish};
+use crate::package::{Package, Permission, Rests, Wish};
 use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
@@ -134,7 +134,6 @@ pub struct Agreed {
     pub version: String,
     pub sum: String,
     pub permissions: Vec<Permission>,
-    pub opens: Vec<Opening>,
 }
 
 /// Who opened the pipe.
@@ -224,16 +223,12 @@ pub enum ToHost {
     CancelJob(u64),
     /// What the user asks of the move of clips between storages.
     Move(MoveAsk),
-    /// Puts a package into the user's add-ons: a folder, or a `.bspaddon` file of ours.
+    /// Puts a package into the user's add-ons, from the folder it lies in.
     Install {
         path: String,
         /// The user's yes to a [`FromHost::WantsMore`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agreed: Option<Agreed>,
-    },
-    /// Takes the update of an add-on out: the version that came with Backspin counts again.
-    GoBack {
-        addon: String,
     },
     /// Takes an add-on out; what it knows about clips stays.
     Remove {
@@ -366,8 +361,6 @@ pub enum FromHost {
         /// What tells this package from every other one of its version.
         sum: String,
         wishes: Vec<Wish>,
-        /// What Backspin would open for its games.
-        opens: Vec<Opening>,
     },
     /// A line an add-on wrote, for `backspin dev`.
     Log {
@@ -454,12 +447,9 @@ pub struct AddonState {
     /// The processor time it used since the host started.
     #[serde(skip_serializing_if = "is_default")]
     pub cpu_ms: u64,
-    /// Whether it is ours: it came with Backspin or carries our signature.
+    /// Whether it came with Backspin.
     #[serde(skip_serializing_if = "is_default")]
     pub is_ours: bool,
-    /// The version that came with Backspin, while this is an update of it ([`ToHost::GoBack`]).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub came_with: Option<String>,
     /// While it is a storage with a place: the name clips know their copies there by, and the app
     /// the pipe it plays them from.
     #[serde(skip_serializing_if = "Option::is_none")]

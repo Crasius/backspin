@@ -1,5 +1,5 @@
-//! The shell's file dialogs, each an `IFileOpenDialog`: the folder picker, the program picker and
-//! the picture picker.
+//! The shell's file dialogs, each an `IFileOpenDialog`: the folder picker, the program picker, the
+//! picture picker and the picker for an add-on.
 //!
 //! - **Folder picker** ([`pick_folder`]): `FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
 //!   FOS_PATHMUSTEXIST`, so the user picks an existing folder of the file system, never a library
@@ -15,6 +15,10 @@
 //!   filter "Pictures (*.jpg, *.jpeg, *.png)", with the program picker's options. It starts in the
 //!   folder the user last picked a picture from (its own client GUID), and in the Pictures folder
 //!   the first time.
+//! - **Add-on picker** ([`pick_package`]): one existing file under the filter "Add-ons
+//!   (addon.json)", the description in a package's folder, with the program picker's options. It
+//!   starts where the user last picked one (its own client GUID), and in the Downloads folder the
+//!   first time.
 //! - **Its own thread.** A dialog is modal and runs its own message loop until the user answers. On
 //!   the UI thread that loop would stop egui's frames, so each dialog shows on a fresh thread that
 //!   enters a single-threaded apartment (the shell's dialogs need one \[docs\]) and leaves it
@@ -41,21 +45,23 @@ use ::windows::Win32::System::Com::{
 };
 use ::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use ::windows::Win32::UI::Shell::{
-    FILEOPENDIALOGOPTIONS, FOLDERID_Pictures, FOLDERID_ProgramFiles, FOS_DONTADDTORECENT,
-    FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
-    IFileOpenDialog, IShellItem, KF_FLAG_DEFAULT, SHCreateItemFromParsingName,
-    SHGetKnownFolderItem, SIGDN_FILESYSPATH,
+    FILEOPENDIALOGOPTIONS, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_ProgramFiles,
+    FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST,
+    FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, KF_FLAG_DEFAULT,
+    SHCreateItemFromParsingName, SHGetKnownFolderItem, SIGDN_FILESYSPATH,
 };
 use ::windows::core::{GUID, HSTRING, PCWSTR, w};
 use bsp_i18n::t;
 
-use crate::platform::{PickedExe, PickedFolder, PickedPicture};
+use crate::platform::{PickedExe, PickedFolder, PickedPackage, PickedPicture};
 
 /// The program picker's own client GUID, under which the shell keeps its last folder (module
 /// doc, Program picker).
 const EXE_PICKER: GUID = GUID::from_u128(0x6b1f_3c2a_9d4e_4f7b_8a15_2c9e_7d0b_5a31);
 /// The picture picker's own client GUID (module doc, Picture picker).
 const PICTURE_PICKER: GUID = GUID::from_u128(0x2d8e_51a7_c3f0_4b96_9e2d_7a41_b8c6_0f53);
+/// The add-on picker's own client GUID (module doc, Add-on picker).
+const PACKAGE_PICKER: GUID = GUID::from_u128(0x91c4_07de_5a62_4e3b_b7f8_16d9_e0a5_38c2);
 
 /// Which dialog to show.
 enum Dialog {
@@ -65,6 +71,8 @@ enum Dialog {
     Exe,
     /// The picture picker.
     Picture,
+    /// The add-on picker.
+    Package,
 }
 
 /// What a dialog answered: the chosen path, `None` when the user cancelled it, or the system's
@@ -98,6 +106,16 @@ pub fn pick_picture(ctx: &egui::Context) -> Receiver<PickedPicture> {
         Ok(Some(picture)) => PickedPicture::Chosen(picture),
         Ok(None) => PickedPicture::Cancelled,
         Err(reason) => PickedPicture::Failed(reason),
+    })
+}
+
+/// Shows the add-on picker on a thread of its own and returns where its answer arrives; `ctx`
+/// repaints once it is there (module doc).
+pub fn pick_package(ctx: &egui::Context) -> Receiver<PickedPackage> {
+    on_own_thread(Dialog::Package, ctx, |answer| match answer {
+        Ok(Some(file)) => PickedPackage::Chosen(file),
+        Ok(None) => PickedPackage::Cancelled,
+        Err(reason) => PickedPackage::Failed(reason),
     })
 }
 
@@ -143,7 +161,7 @@ const fn folder_options() -> FILEOPENDIALOGOPTIONS {
     FILEOPENDIALOGOPTIONS(FOS_PICKFOLDERS.0 | FOS_FORCEFILESYSTEM.0 | FOS_PATHMUSTEXIST.0)
 }
 
-/// The program and picture pickers' options besides the shell's defaults (module doc).
+/// The options of the pickers for one file besides the shell's defaults (module doc).
 const fn exe_options() -> FILEOPENDIALOGOPTIONS {
     FILEOPENDIALOGOPTIONS(
         FOS_FILEMUSTEXIST.0 | FOS_PATHMUSTEXIST.0 | FOS_FORCEFILESYSTEM.0 | FOS_DONTADDTORECENT.0,
@@ -160,7 +178,7 @@ fn show(dialog: &Dialog, owner: usize) -> ::windows::core::Result<Option<PathBuf
     let defaults = unsafe { shown.GetOptions() }?;
     let options = match dialog {
         Dialog::Folder(_) => folder_options(),
-        Dialog::Exe | Dialog::Picture => exe_options(),
+        Dialog::Exe | Dialog::Picture | Dialog::Package => exe_options(),
     };
     // SAFETY: as above.
     unsafe { shown.SetOptions(FILEOPENDIALOGOPTIONS(defaults.0 | options.0)) }?;
@@ -168,6 +186,7 @@ fn show(dialog: &Dialog, owner: usize) -> ::windows::core::Result<Option<PathBuf
         Dialog::Folder(start) => start_in(&shown, start),
         Dialog::Exe => prepare_exe(&shown)?,
         Dialog::Picture => prepare_picture(&shown)?,
+        Dialog::Package => prepare_package(&shown)?,
     }
     let window = HWND(std::ptr::with_exposed_provenance_mut(owner));
     let owner = (!window.is_invalid()).then_some(window);
@@ -236,6 +255,30 @@ fn prepare_picture(dialog: &IFileOpenDialog) -> ::windows::core::Result<()> {
     // SAFETY: asks for this user's Pictures folder as a shell item; no token.
     let folder =
         unsafe { SHGetKnownFolderItem::<IShellItem>(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) };
+    if let Ok(folder) = folder {
+        // SAFETY: as above; `folder` is a live shell item. Without it the shell picks its own
+        // first folder.
+        unsafe { dialog.SetDefaultFolder(&folder) }.ok();
+    }
+    Ok(())
+}
+
+/// The add-on picker's filter, title, button and first folder (module doc, Add-on picker).
+fn prepare_package(dialog: &IFileOpenDialog) -> ::windows::core::Result<()> {
+    let name = HSTRING::from(t!("picker.package.files"));
+    let packages =
+        [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("addon.json") }];
+    // SAFETY: `dialog` is a live dialog of this thread; the filter's strings outlive the call.
+    unsafe { dialog.SetFileTypes(&packages) }?;
+    // SAFETY: as above; the GUID is a constant that outlives the call.
+    unsafe { dialog.SetClientGuid(&PACKAGE_PICKER) }?;
+    // SAFETY: as above; the strings outlive their calls.
+    unsafe { dialog.SetTitle(&HSTRING::from(t!("picker.package.title"))) }?;
+    // SAFETY: as above.
+    unsafe { dialog.SetOkButtonLabel(&HSTRING::from(t!("picker.package.take"))) }?;
+    // SAFETY: asks for this user's Downloads folder as a shell item; no token.
+    let folder =
+        unsafe { SHGetKnownFolderItem::<IShellItem>(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) };
     if let Ok(folder) = folder {
         // SAFETY: as above; `folder` is a live shell item. Without it the shell picks its own
         // first folder.

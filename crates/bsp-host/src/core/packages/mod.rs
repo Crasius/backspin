@@ -1,21 +1,28 @@
-//! The packages on this PC as the core has them: found at the start, switched, installed, removed.
+//! The packages on this PC as the core has them: found at the start, switched, installed ([`swap`]),
+//! removed.
+//!
+//! **The recorder reads the packages itself**, and has to again once others count
+//! ([`Core::tell_recorder`]). A window that is there has it do so, as soon as it knows of them itself.
+//! Without one the host does, also where the last window went before it came to that.
+
+pub(super) mod swap;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use backspin_contract::link::{Agreed, Condition, FromHost, WANTS_MORE};
+use backspin_contract::link::{Agreed, Condition, FromHost, WANTS_MORE, Who};
 use backspin_contract::message::{Changed, ToAddon};
 use backspin_contract::package::{Package, Permission};
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
 use bsp_store::packages::arriving::put_back;
 use bsp_store::packages::needs::{self, Stands};
-use bsp_store::packages::{self, Choice, Choices, Found, SHIPPED_FOLDER};
+use bsp_store::packages::{self, Choice, Choices, Found};
 
 use super::{Core, Event, Own, Untold};
-use crate::install::{Arrived, Before, More, Refused, bring, place};
+use crate::install::bring;
 use crate::keep::Keep;
 use crate::net::places::Places;
 use crate::runner::mail::Letter;
@@ -41,6 +48,16 @@ impl Core {
         }
         self.take_over(&new, &done);
         self.needs_changed();
+        // It reads them when it starts, as the host does.
+        self.is_recorder_told = true;
+    }
+
+    /// Has the recorder read the packages again (module doc).
+    pub(super) fn tell_recorder(&mut self) {
+        let has_app = self.clients.values().any(|own| own.who == Who::App);
+        if !has_app && !std::mem::replace(&mut self.is_recorder_told, true) {
+            (self.parts.rereads)();
+        }
     }
 
     /// Takes a package in, in the place of the one of its id. What that one was still to hear, the new
@@ -81,6 +98,7 @@ impl Core {
         };
         let listens = own.package.setup.listens.clone();
         self.addons.insert(id.clone(), own);
+        self.is_recorder_told = false;
         self.bind_storage(&id);
         self.untold = Untold::Packages;
         for event in left {
@@ -293,7 +311,7 @@ impl Core {
     }
 
     /// Installs the package at `path` (`crate::install`): what reads and copies it has a thread of its
-    /// own, and [`Self::arrived`] the last word.
+    /// own, and [`Self::swap`] the last word.
     pub(super) fn install(&mut self, client: ClientId, path: String, agreed: Option<Agreed>) {
         let (paths, events) = (self.parts.paths.clone(), self.parts.events.clone());
         // The host's own work has a share as an add-on has one.
@@ -301,28 +319,6 @@ impl Core {
             let result = bring(Path::new(&path), &paths).map(Box::new);
             let _ending = events.send(Event::Arrived { client, path, agreed, result });
         });
-    }
-
-    pub(super) fn arrived(
-        &mut self,
-        (client, path): (ClientId, String),
-        agreed: Option<&Agreed>,
-        result: Result<Box<Arrived>, String>,
-    ) {
-        let arrived = match result {
-            Ok(arrived) => *arrived,
-            Err(why) => return self.says_not_installed(client, why),
-        };
-        let choice = self.choice_of(arrived.id());
-        let own = self.addons.get(arrived.id()).filter(|own| own.found.problem.is_none());
-        let before = Before { choice: &choice, package: own.map(|own| &*own.package) };
-        match place(arrived, before, agreed, (&self.parts.paths, &self.parts.programs)) {
-            Ok(found) => self.takes(found, choice),
-            Err(Refused::Because(why)) => self.says_not_installed(client, why),
-            Err(Refused::WantsMore { package, sum, more }) => {
-                self.asks_for_more((client, path), &package, sum, more);
-            }
-        }
     }
 
     /// What the user chose of the add-on `id`, also of one that is not here now: the setup may have
@@ -340,7 +336,7 @@ impl Core {
         (client, path): (ClientId, String),
         package: &Package,
         sum: String,
-        more: More,
+        more: &[Permission],
     ) {
         let language = &self.parts.shared.language;
         let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
@@ -349,10 +345,9 @@ impl Core {
             let text = t!("install.wants_more", name);
             return self.says_not_installed(client, text);
         }
-        let More { permissions, opens } = more;
         let mut wishes = setup.permissions;
-        wishes.retain(|own| permissions.contains(&own.permission));
-        self.send(client, &FromHost::WantsMore { path, addon, name, version, sum, wishes, opens });
+        wishes.retain(|own| more.contains(&own.permission));
+        self.send(client, &FromHost::WantsMore { path, addon, name, version, sum, wishes });
     }
 
     fn says_not_installed(&self, client: ClientId, text: String) {
@@ -370,62 +365,17 @@ impl Core {
         self.start_needed(&id);
     }
 
-    /// The version of the add-on `id` that came with Backspin counts again, and its update goes: what
-    /// is left of the folder with the next start of the host. `client` hears when that did not work.
-    pub(super) fn go_back(&mut self, client: ClientId, id: &str) {
-        let Some(own) = self.addons.get(id).filter(|own| own.found.came_with.is_some()) else {
-            return;
-        };
-        let (name, choice) = (own.package.name.as_str(), own.choice.clone());
-        let shipped = packages::shipped(&self.parts.programs, id);
-        if shipped.is_none_or(|own| own.problem.is_some()) {
-            let text = t!("install.none_to_go_back", name);
-            return self.did_not((client, id), "back", text, "the shipped one cannot be used");
-        }
-        if let Err(error) = packages::uninstall(&own.found.folder) {
-            let text = t!("install.not_back", name);
-            return self.did_not((client, id), "back", text, &error);
-        }
-        if let Some(found) = packages::one(&self.parts.paths, &self.parts.programs, id) {
-            self.takes(found, choice);
-        }
-    }
-
-    /// `client` hears that something was not done with the add-on `id`, and what to do; `why` is for
-    /// the log and whoever develops.
-    fn did_not(
-        &self,
-        (client, id): (ClientId, &str),
-        what: &str,
-        text: String,
-        why: impl std::fmt::Display,
-    ) {
-        tracing::error!("{id}, {what}: {why}");
-        let (addon, what, detail) = (id.to_owned(), what.to_owned(), format!("{text}: {why}"));
-        self.send(client, &FromHost::Failed { addon, what, text, detail });
-    }
-
-    /// Uninstalls the add-on `id` ([`packages::uninstall`]), an update with the version it came for,
-    /// and leaves it switched off, for a later install. A package that does not go stays as it is,
-    /// and `client` hears why.
+    /// Uninstalls the add-on `id` ([`packages::uninstall`]) and leaves it switched off, for a later
+    /// install. A package that does not go stays as it is, and `client` hears why.
     pub(super) fn remove(&mut self, client: ClientId, id: &str) {
         let Some(own) = self.addons.get(id) else { return };
         let folder = own.found.folder.clone();
-        // It goes first: without it nothing is switched off, and the update works on.
-        let shipped = own.found.came_with.as_ref();
-        let shipped = shipped.map(|_| self.parts.programs.join(SHIPPED_FOLDER).join(id));
-        let gone = shipped.as_deref().map_or(Ok(()), packages::uninstall);
-        let gone = gone.and_then(|()| {
-            packages::uninstall(&folder).inspect_err(|_| {
-                let back = shipped.as_deref().map_or(Ok(()), packages::install_again);
-                if let Err(error) = back {
-                    tracing::error!("the version of {id} that came with Backspin is gone: {error}");
-                }
-            })
-        });
-        if let Err(error) = gone {
+        if let Err(error) = packages::uninstall(&folder) {
+            tracing::error!("{id}, uninstall: {error}");
             let text = t!("install.not_removed", name = own.package.name.as_str());
-            return self.did_not((client, id), "uninstall", text, &error);
+            let detail = format!("{text}: {error}");
+            let (addon, what) = (id.to_owned(), "uninstall".to_owned());
+            return self.send(client, &FromHost::Failed { addon, what, text, detail });
         }
         // Another one of this id is asked about the places anew.
         if let Some(own) = self.addons.get_mut(id) {
@@ -438,6 +388,8 @@ impl Core {
         self.removed.insert(id.to_owned(), folder);
         self.clear_away(id);
         self.untold = Untold::Packages;
+        self.is_recorder_told = false;
+        self.wants_no_more(id);
     }
 
     /// Deletes what a removed add-on leaves, once no thread of it reads there any more.

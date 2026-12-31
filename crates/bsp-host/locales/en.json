@@ -65,19 +65,16 @@
     "not_saved": "The setting was not saved"
   },
   "install": {
-    "none": "This is no add-on: pick a file that ends in .bspaddon, or the folder of an add-on",
+    "none": "This is no add-on: pick the addon.json in the folder of an add-on",
     "no_id": "Its author has to mend it: `{id}` cannot be the id of an add-on",
     "shipped": "{name} comes with Backspin: switch it on under Settings, Add-ons, and leave this one out",
-    "not_ours": "This file is damaged or no add-on of ours: download it again",
-    "not_newer": "You need not install this: you have {name} {there}, and this file has {version}",
+    "in_setup": "{name} comes with Backspin: add it with the Backspin setup, and leave this one out",
     "wants_more": "{name} wants to do more than before: install it from Backspin",
     "gone": "{name} is not there any more: pick it again",
     "no_room": "There is no room for {name}: free some space on the drive and try it again",
     "not_copied": "{name} could not be copied: restart Backspin and try it again",
     "too_large": "{name} is too large for an add-on: look for a newer version of it",
-    "not_removed": "{name} stays, because Windows still holds one of its files: restart Backspin and uninstall it again",
-    "not_back": "{name} stays as it is, because Windows still holds one of its files: restart Backspin and try it again",
-    "none_to_go_back": "The {name} that came with Backspin is damaged: install Backspin again, then go back"
+    "not_removed": "{name} stays, because Windows still holds one of its files: restart Backspin and uninstall it again"
   },
   "shelf": {
     "not_saved": "Could not save your collections: {error}"

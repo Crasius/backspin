@@ -12,15 +12,11 @@
     "no_picture": "the file is no JPEG or PNG"
   },
   "package": {
-    "called_back": "The key it was signed with counts no more: update Backspin, then download the add-on again",
-    "changed": "One of its files is damaged: download it again and install it",
     "damaged": "Its description is damaged: download it again and install it",
     "folder": "Its folder has another name than `{name}`: rename the folder, or install the add-on again",
-    "needs": "It needs Backspin {version}: update Backspin",
     "newer": "It needs a newer Backspin: update Backspin",
     "older": "It was made for an older Backspin: look for a newer version of it",
     "too_large": "Its code is larger than 16 MB: look for a newer version of it",
-    "unknown": "This Backspin does not know its signature: update Backspin, then install it again",
     "wrong": "Its author has to mend its description: {problem}"
   },
   "rests": {

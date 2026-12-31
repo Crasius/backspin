@@ -15,7 +15,7 @@ use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::picture::Moment;
 use bsp_store::packages::{self, Missing};
 use bsp_store::settings_file::{self, SettingsLoad};
-use ui_base::platform::{PickExe, PickFolder, PickPicture};
+use ui_base::platform::{PickExe, PickFolder, PickPackage, PickPicture};
 use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier};
 use ui_editor::{ClipFiles, DiskFiles};
 use ui_library::{PictureSource, Sources, Unplayable, Writes};
@@ -102,6 +102,9 @@ pub struct Parts {
     /// A game's own picture's picker, as the folder picker: the walkthroughs answer Cancel or the
     /// picture a walkthrough chose.
     pub pick_picture: PickPicture,
+    /// The picker for an add-on in a file, as the folder picker: the walkthroughs answer Cancel or
+    /// the file a walkthrough chose.
+    pub pick_package: PickPackage,
     /// The Steam client's folder, whose pictures of a game the settings' Games pages show; the
     /// walkthroughs pass none or a temp folder, never the user's.
     pub steam: Option<PathBuf>,
@@ -211,6 +214,7 @@ impl Parts {
             pick_folder: Box::new(ui_base::platform::pick_folder),
             pick_exe: Box::new(ui_base::platform::pick_exe),
             pick_picture: Rc::new(ui_base::platform::pick_picture),
+            pick_package: Box::new(ui_base::platform::pick_package),
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,

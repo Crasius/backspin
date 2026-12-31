@@ -2,18 +2,22 @@
 //! ([`backspin_contract::package::Rule`]).
 //!
 //! What it is permitted and says no rule for stands there too, in the app's words where a kind has
-//! some, else with the reason of the permission: nothing an add-on may do is left out.
+//! some, else with the reason of the permission: nothing an add-on may do is left out. Neither is what
+//! Backspin itself opens for a game the add-on brings: its files, ports and servers stand in a line
+//! for each game.
 
 use backspin_contract::link::AddonState;
-use backspin_contract::package::{Matter, Permission, Wish, is_this_pc};
+use backspin_contract::package::{Matter, Opening, Opens, Permission, Wish, is_this_pc};
 use bsp_i18n::t;
+use bsp_model::game::GameId;
+use bsp_store::packages;
 
 /// One line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Told {
     pub kind: String,
     pub rule: String,
-    /// The servers it connects to, under the rule of the network.
+    /// The servers it connects to, under the rule of the network, or what Backspin opens for a game.
     pub servers: Vec<String>,
     /// The add-on the line is about, by its id and its name, while it is off and "Switch on" stands
     /// beside it (`super::others`).
@@ -54,9 +58,50 @@ pub fn of(addon: &AddonState) -> Vec<Told> {
     let newer = setup.rules.iter().filter(|own| own.about == Matter::Newer);
     lines.extend(newer.map(|own| Told::new(kind(own.about).to_owned(), own.rule.clone())));
     let others = setup.permissions.iter().filter(|wish| wish.permission.matter().is_none());
-    let told = |wish: &Wish| Told::new(permission(&wish.permission), sentence(&wish.reason));
-    lines.extend(others.map(told));
+    lines.extend(others.map(asks_for));
+    lines.extend(games(&packages::opens(&addon.package)));
     lines
+}
+
+/// The lines of what a new version wants beyond the one before, each permission by itself.
+pub fn beyond(wishes: &[Wish]) -> Vec<Told> {
+    let told = |wish: &Wish| match (wish.permission.matter(), &wish.permission) {
+        (Some(Matter::Network), Permission::Internet(host)) => {
+            let servers = vec![host.clone()];
+            let rule = sentence(&wish.reason);
+            Told { servers, ..Told::new(kind(Matter::Network).to_owned(), rule) }
+        }
+        (Some(about), _) => Told::new(kind(about).to_owned(), sentence(&wish.reason)),
+        (None, _) => asks_for(wish),
+    };
+    wishes.iter().map(told).collect()
+}
+
+fn asks_for(wish: &Wish) -> Told {
+    Told::new(permission(&wish.permission), sentence(&wish.reason))
+}
+
+/// A line for each game: what Backspin itself opens to hear it.
+fn games(opens: &[Opening]) -> Vec<Told> {
+    let mut lines: Vec<(&str, Told)> = Vec::new();
+    for own in opens {
+        let what = match &own.what {
+            Opens::Host(host) => host.clone(),
+            Opens::Port(Some(port)) => t!("permission.port", port = i64::from(*port)),
+            Opens::Port(None) => t!("permission.port_of_the_moment").to_owned(),
+            Opens::Reads(file) => t!("permission.reads", file = file.as_str()),
+            Opens::Writes(file) => t!("permission.writes", file = file.as_str()),
+        };
+        if let Some((_, told)) = lines.iter_mut().find(|(game, _)| *game == own.game) {
+            told.servers.push(what);
+        } else {
+            let game = bsp_games::by_id(&GameId::new(&own.game));
+            let name = game.map_or(own.game.as_str(), |game| game.name);
+            let told = Told::new(name.to_owned(), t!("permission.for_game").to_owned());
+            lines.push((&own.game, Told { servers: vec![what], ..told }));
+        }
+    }
+    lines.into_iter().map(|(_, told)| told).collect()
 }
 
 /// The name of a kind.
@@ -185,6 +230,26 @@ mod tests {
         assert_eq!(network(Permission::Storage), configured);
         assert_eq!(network(Permission::Entered("hook".to_owned())), configured);
         assert_eq!(network(internet("example.com")), "Connects only to these servers.");
+    }
+
+    /// What Backspin opens for the add-on's game stands there as what the add-on itself may do does.
+    #[test]
+    fn what_backspin_opens_for_a_game_has_a_line_of_its_own() {
+        let mut own = addon(&[]);
+        own.package.setup.games = vec![
+            r#"{"id":"no-such-game","poll":{"port":2999},"report":{"hosts":["a.example"]}}"#.into(),
+        ];
+        let told = of(&own);
+        assert_eq!(told.len(), 1);
+        assert_eq!((told[0].kind.as_str(), told[0].servers.len()), ("no-such-game", 2));
+        assert!(told[0].servers.contains(&"Port 2999 on this PC".to_owned()));
+
+        let wish = Wish { permission: internet("b.example"), reason: "to ask".to_owned() };
+        let told = beyond(&[wish]);
+        assert_eq!(
+            (told[0].rule.as_str(), &told[0].servers[..]),
+            ("To ask.", &["b.example".to_owned()][..])
+        );
     }
 
     #[test]

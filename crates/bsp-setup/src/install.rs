@@ -1,17 +1,14 @@
 //! An install, a change of the add-ons and an update of the base are one operation:
 //! [`plan`] says what changes, the programs of the folder stop
 //! ([`crate::programs`]), the new files are unpacked into the staging folder, the swap renames
-//! them in ([`crate::swap`]), and only then do the registry entry and the shortcut follow. An
-//! add-on that goes takes the update of it along that lies in the user's folder. A failure before
-//! the swap's end leaves the folder as it was; the recorder starts again in every case if it ran.
+//! them in ([`crate::swap`]), and only then do the registry entry and the shortcut follow. A
+//! failure before the swap's end leaves the folder as it was; the recorder starts again in every
+//! case if it ran.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
-
-use bsp_store::packages;
-use bsp_store::packages::arriving::put_back;
 
 use crate::host::Host;
 use crate::layout::{ADDONS_DIR, OLD_ADDONS_DIR, Places, SETUP_EXE};
@@ -53,18 +50,11 @@ pub fn run(
     let installed = plan::installed_addons(dir)?;
     let plan = plan::plan(dir, contents, &installed, &request.addons)
         .map_err(|refusal| io::Error::other(refusal.to_string()))?;
-    let (old, gone) = (plan::old_addons(dir)?, plan::left_over(contents, &plan)?);
+    let old = plan::old_addons(dir)?;
     fs::create_dir_all(dir)?;
     progress(Progress::Stopping);
     let stopped = programs::stop(host, dir, &programs_in(dir, &old)?)?;
     let swapped = place(payload, contents, (&plan, &old), progress);
-    // Before the host is back: it would take the update for the add-on.
-    if let (Ok(()), Some(user)) = (&swapped, &places.user) {
-        // The host may have been ended with one of them on its way.
-        put_back(user);
-        let ids = gone.iter().filter_map(|folder| folder.file_name()?.to_str());
-        ids.for_each(|id| packages::remove_update(user, id));
-    }
     let restarted = programs::restart(host, dir, stopped);
     swapped?;
     let bytes = folder_bytes(dir)?;

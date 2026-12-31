@@ -246,7 +246,6 @@ fn show_welcome(
     });
     middle(ui, test, "welcome test", |ui| {
         risen(ui, part(ui, since, TEST_AT, RISE), |ui| {
-            panel::group_title(ui, t!("welcome.language"));
             recommended::language(settings, ui);
             ui.add_space(tokens::SPACE_XL);
             codecs(ui, settings);

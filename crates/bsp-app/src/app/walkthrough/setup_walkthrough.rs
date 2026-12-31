@@ -71,6 +71,15 @@ fn press(stage: &mut Stage, label: &str) {
     stage.settle();
 }
 
+/// Picks `language` in the welcome's list, whose name in the language in use is `list`.
+fn pick_language(stage: &mut Stage, list: &str, language: &str) {
+    stage.harness.get_by_role_and_label(Role::ComboBox, list).click();
+    stage.settle();
+    assert!(shots::save(&stage.harness, &format!("setup-1-list-{list}")).is_ok());
+    stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, language).click();
+    stage.settle();
+}
+
 fn shows(stage: &Stage, label: &str) -> bool {
     stage.harness.query_by_label(label).is_some()
 }
@@ -261,13 +270,11 @@ fn a_preset_sets_the_picture_and_its_rate_in_one_press() {
 #[test]
 fn the_welcome_asks_for_the_language_and_speaks_it_at_once() {
     let mut stage = first_start("setup-language");
-    stage.harness.get_by_role_and_label(Role::RadioButton, "Deutsch").click();
-    stage.settle();
+    pick_language(&mut stage, "Language", "Deutsch");
     assert!(shows(&stage, "Erst spielen. Dann clippen."));
     let choice = stage.harness.state().settings.settings().general.language;
     assert_eq!(choice, LanguageChoice::Of(Language::of_tag("de").unwrap()));
-    stage.harness.get_by_role_and_label(Role::RadioButton, "English").click();
-    stage.settle();
+    pick_language(&mut stage, "Sprache", "English");
     assert!(shows(&stage, "Play first. Clip it after."));
 }
 
@@ -300,8 +307,7 @@ fn the_codec_row_names_the_other_codecs_that_work() {
     press(&mut stage, SET_UP);
     assert!(shows(&stage, "Recommended. Also AV1, H.264."));
     press(&mut stage, "Back");
-    stage.harness.get_by_role_and_label(Role::RadioButton, "Español").click();
-    stage.settle();
+    pick_language(&mut stage, "Language", "Español");
     press(&mut stage, "Continuar");
     assert!(shots::save(&stage.harness, "setup-2-codecs-es").is_ok());
     assert!(shows(&stage, "Recomendado. También AV1, H.264."));

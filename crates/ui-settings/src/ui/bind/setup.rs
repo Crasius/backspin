@@ -13,13 +13,14 @@
 pub(crate) mod explain;
 mod pc;
 
-use bsp_i18n::{LANGUAGES, t, text};
+use bsp_i18n::{LANGUAGES, Language, t, text};
 use bsp_model::settings::{BufferStorage, HotkeyAction, LanguageChoice};
 use egui::{Rect, Ui, UiBuilder, pos2, vec2};
 use ui_theme::theme::tokens;
+use ui_widgets::layout::panel;
 
 use crate::logic::fields::Field;
-use crate::logic::lists;
+use crate::logic::lists::{self, Choices};
 use crate::page::encoder::recommended;
 use crate::page::{Action, Page, SettingsPage};
 use crate::save::When;
@@ -151,11 +152,14 @@ pub(super) fn row(ui: &mut Ui, page: &mut SettingsPage) -> Option<When> {
     None
 }
 
-/// The languages as one choice, for the welcome: whoever cannot read the page finds their own.
+/// The languages in a list as wide as the room, for the welcome, each by its own name: whoever cannot
+/// read the page finds theirs. It shows the one in use, also where Windows chose it.
 pub(crate) fn language(ui: &mut Ui, page: &mut SettingsPage, now: f64) {
-    let names: Vec<&str> = LANGUAGES.iter().map(|language| language.name).collect();
-    let in_use = LANGUAGES.iter().position(|language| language.tag == bsp_i18n::language().tag);
-    let picked = controls::segments(ui, &names, in_use.unwrap_or(usize::MAX));
+    let all: Vec<&Language> = LANGUAGES.iter().collect();
+    let choices = Choices::of(&all, &bsp_i18n::language(), |language| language.name.to_owned());
+    let label = panel::group_title(ui, t!("row.language")).id;
+    let width = ui.available_width();
+    let picked = controls::dropdown(ui, &choices, (t!("row.language"), label), width);
     if let Some(language) = picked.and_then(|at| LANGUAGES.get(at)) {
         page.draft.general.language = LanguageChoice::Of(language);
         page.commit(Field::Language, When::Now, now);

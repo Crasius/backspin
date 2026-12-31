@@ -586,7 +586,6 @@
     "skip": "Skip",
     "clip": "Your clip: {length}",
     "now": "Now",
-    "language": "Language",
     "av1_how": "The best picture in the least space. Only newer graphics cards record it, and older devices may not play it.",
     "hevc_how": "The same quality as H.264 in less space. Not everything plays it: some older phones, PCs and web pages cannot.",
     "h264_how": "Plays on any phone, PC and web page. Its files are larger for the same quality."

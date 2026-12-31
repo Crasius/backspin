@@ -586,7 +586,6 @@
     "skip": "Saltar",
     "clip": "Tu clip: {length}",
     "now": "Ahora",
-    "language": "Idioma",
     "av1_how": "La mejor imagen en el menor espacio. Solo lo graban las tarjetas gráficas nuevas, y algunos equipos viejos no lo abren.",
     "hevc_how": "La misma calidad que H.264 en menos espacio. No es compatible en todos lados: algunos teléfonos, PCs y páginas web no lo abren.",
     "h264_how": "Se ve en cualquier teléfono, PC y página web. Con la misma calidad, sus archivos pesan más."

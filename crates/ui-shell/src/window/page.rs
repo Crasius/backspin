@@ -9,6 +9,9 @@
 //!   ([`Unseen`]) for that frame.
 //! - **The window's facts** (place, size, focus, maximized) cost a dozen system calls, so they are read
 //!   only for a pass after an event that may have changed them, or on another scale.
+//! - **A window that moves** looks as before, so the desktop shows its last frame at the new place and egui
+//!   asks for none. The app keeps the place, though, and hears of it with a frame: one is due a moment
+//!   later ([`MOVED`]), so a window under the hand is drawn a few times a second and not for each step.
 //! - **Pictures.** egui names a picture once, when it is made. One that never reached a device, or was
 //!   lost with it, is therefore gone until its owner makes it again: [`Page::forget`] lets go of the
 //!   app's ([`App::forget_pictures`]), and [`Page::start_over`] also has egui build its font atlas anew.
@@ -27,6 +30,9 @@ use winit::window::Window;
 use super::screen::CardInfo;
 use crate::films;
 use crate::{App, Frame};
+
+/// How long after a move of the window the app hears of its place at the latest.
+const MOVED: Duration = Duration::from_millis(250);
 
 pub(crate) struct Page {
     app: Box<dyn App>,
@@ -55,7 +61,7 @@ impl Drawn {
     /// Whether a part of it moves by itself (`crate::films`).
     pub(crate) fn moves(&self) -> bool {
         self.jobs.iter().any(|job| match &job.primitive {
-            Primitive::Mesh(_) => false,
+            Primitive::Mesh(_) | Primitive::Clear(_) => false,
             Primitive::Callback(call) => films::moves(call),
         })
     }
@@ -130,6 +136,8 @@ impl Page {
         }
         if answer.repaint || matches!(event, WindowEvent::CloseRequested) {
             self.ctx.request_repaint();
+        } else if matches!(event, WindowEvent::Moved(_)) {
+            self.ctx.request_repaint_after(MOVED);
         }
     }
 

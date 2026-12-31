@@ -185,10 +185,8 @@ impl Part {
                     |facet: &Facet| index.session_words(&facet.kind, &facet.value).to_owned();
                 any_of(rules.facets.iter().map(words))
             }
-            Self::Duration => rules.duration.map(length_words).unwrap_or_default(),
-            Self::Title => {
-                rules.title.as_ref().map(|title| t!("rule.quoted", title)).unwrap_or_default()
-            }
+            Self::Duration => rules.duration.map_or_default(length_words),
+            Self::Title => rules.title.as_ref().map_or_default(|title| t!("rule.quoted", title)),
         }
     }
 }

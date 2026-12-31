@@ -206,7 +206,7 @@ impl Players for Steered<'_> {
         if self.is_own(clip) {
             return self.strip.clone();
         }
-        self.others.as_mut().map(|players| players.strip(clip)).unwrap_or_default()
+        self.others.as_mut().map_or_default(|players| players.strip(clip))
     }
 
     fn level(&self) -> Level {

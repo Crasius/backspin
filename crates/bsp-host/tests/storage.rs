@@ -410,8 +410,7 @@ fn an_old_place_that_was_not_taken_over_is_there_after_the_next_start() {
     }
     let saved = |id: &str, name: &str| {
         fs::read(place.paths.addon_data_dir(id).join("saved").join(file_name(name)))
-            .map(|own| String::from_utf8_lossy(&own).into_owned())
-            .unwrap_or_default()
+            .map_or_default(|own| String::from_utf8_lossy(&own).into_owned())
     };
     let start = |name: &str| {
         let (seams, _pipe) = storages(name);

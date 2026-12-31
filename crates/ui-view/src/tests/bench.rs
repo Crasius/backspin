@@ -70,7 +70,7 @@ fn scene(seed: usize) -> ColorImage {
         steep * ((x * wave + shift).sin() + 0.5 * (x * wave * 2.7 + 2.0 * shift).sin())
     };
     let mut image = ColorImage::filled([width, height], Color32::BLACK);
-    for (at, pixel) in image.pixels.iter_mut().enumerate() {
+    for (at, pixel) in image.pixels_mut().iter_mut().enumerate() {
         let (x, y) = (at % width, (at / width) as f32 / height as f32);
         let ([red, green, blue], light) = if y > 0.76 + hill(x, 0.07, 5.0) {
             (near, 1.0)

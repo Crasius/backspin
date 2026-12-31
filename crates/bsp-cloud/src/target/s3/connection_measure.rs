@@ -267,7 +267,7 @@ impl Other {
         let mut process = Command::new(own)
             .args(["--ignored", "--exact", "--nocapture", "target::s3::connection_measure::serves"])
             .env("BSP_STORE_WAYS", ways)
-            .env("BSP_STORE_LINE", line.map(Line::written).unwrap_or_default())
+            .env("BSP_STORE_LINE", line.map_or_default(Line::written))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

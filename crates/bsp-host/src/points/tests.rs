@@ -99,7 +99,7 @@ fn said(steps: &[Step<u32>]) -> Vec<(&str, &str)> {
 }
 
 fn heard(steps: &[Step<u32>]) -> Vec<String> {
-    told(steps).1.into_iter().next_back().map(|(_, own)| own).unwrap_or_default()
+    told(steps).1.into_iter().next_back().map_or_default(|(_, own)| own)
 }
 
 #[test]

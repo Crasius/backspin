@@ -408,7 +408,7 @@ impl OverlayShown {
     /// The layer `name` (`<add-on>/<contribution>`) on the last frame drawn.
     pub fn layer(&self, name: &str) -> LayerShown {
         let own = self.layers.iter().find(|(own, _)| own == name);
-        own.map(|(_, shown)| shown.clone()).unwrap_or_default()
+        own.map_or_default(|(_, shown)| shown.clone())
     }
 
     /// The clip's track is read and its lane drawn from it.

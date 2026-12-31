@@ -140,7 +140,7 @@ impl ExportPlan {
             in_at: range.start(),
             out_at: range.end(),
             keep_audio,
-            dir: video_path.parent().map(Path::to_path_buf).unwrap_or_default(),
+            dir: video_path.parent().map_or_default(Path::to_path_buf),
             // Named by the kept range's events, never the source's title (module doc).
             stem: clip_file_stem(
                 &source.game_name,
@@ -194,7 +194,7 @@ impl ExportPlan {
             // The out frame is the one the part's last instant shows.
             out_at: (end - TimeSpan::from_hns(1)).max(start),
             keep_audio: Vec::new(),
-            dir: video_path.parent().map(Path::to_path_buf).unwrap_or_default(),
+            dir: video_path.parent().map_or_default(Path::to_path_buf),
             stem: clip_file_stem(
                 &source.game_name,
                 made.local,
@@ -244,7 +244,7 @@ impl OverlayExportPlan {
             ..source.clone()
         };
         Self {
-            dir: video_path.parent().map(Path::to_path_buf).unwrap_or_default(),
+            dir: video_path.parent().map_or_default(Path::to_path_buf),
             stem: clip_file_stem(
                 &source.game_name,
                 made.local,

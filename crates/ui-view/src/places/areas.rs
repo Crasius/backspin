@@ -244,7 +244,7 @@ impl Places {
         let opened: Vec<String> = {
             let addons = self.addons.borrow();
             let own = addons.iter().find(|own| own.package.id == id);
-            own.map(|own| own.package.setup.regions.clone()).unwrap_or_default()
+            own.map_or_default(|own| own.package.setup.regions.clone())
         };
         let (own, others): (Vec<_>, Vec<_>) =
             self.wanted().into_iter().partition(|own| own.addon == id);

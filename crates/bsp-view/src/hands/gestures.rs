@@ -476,7 +476,7 @@ impl Hands {
 
     /// After the events of a frame: what time brings, and what the pointer rests on, `at` a place.
     pub fn rest(&mut self, whom: Whom<'_, '_>, at: Option<Pos>, now: f64, done: &mut Done) {
-        let pressed = self.down.as_ref().map(|own| whom.of(&own.who)).unwrap_or_default();
+        let pressed = self.down.as_ref().map_or_default(|own| whom.of(&own.who));
         if let Some(who) = self.dragged()
             && !pressed.iter().any(|own| own.id == who)
         {

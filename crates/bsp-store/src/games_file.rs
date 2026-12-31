@@ -83,7 +83,7 @@ pub fn load(paths: &AppPaths) -> GamesLoad {
 /// or damaged file reads as no games; the recorder sets a damaged one aside when it loads it.
 pub fn read(paths: &AppPaths) -> Vec<DetectedGame> {
     let bytes = std::fs::read(paths.detected_games_file()).unwrap_or_default();
-    serde_json::from_slice::<Stored>(&bytes).map(Stored::games).unwrap_or_default()
+    serde_json::from_slice::<Stored>(&bytes).map_or_default(Stored::games)
 }
 
 /// Saves `games` atomically (module doc, Save).

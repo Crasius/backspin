@@ -60,7 +60,7 @@ pub(super) fn picture<T: Target>(
         StrokeKind::Inside,
     );
     let room = card.shrink(1.0);
-    let aspect = still.map_or(vec2(16.0, 9.0), TextureHandle::size_vec2);
+    let aspect = still.map_or(vec2(16.0, 9.0), TextureHandle::resolution_vec2);
     let fit = fitted(aspect, room);
     let ground = still.map_or(Ground::Scene, Ground::Still);
     ui_overlay::canvas::show(ui, ctx, Frame { room, fit }, (ground, PICTURE.get()));

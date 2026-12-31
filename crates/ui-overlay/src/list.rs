@@ -191,7 +191,7 @@ fn picture<T: Target>(ui: &Ui, ctx: &Ctx<'_, T>, shows: &Shows, rect: Rect) {
         sign(icons::IMAGE);
         return;
     };
-    let size = texture.size_vec2();
+    let size = texture.resolution_vec2();
     let scale = (rect.size() / size).min_elem();
     let at = Rect::from_center_size(rect.center(), size * scale);
     let picture = egui::Image::new((texture.id(), at.size()));

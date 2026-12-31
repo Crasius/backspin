@@ -38,6 +38,8 @@ struct Pass {
     page: Option<[u32; 2]>,
     /// The window's size at that moment.
     window: [u32; 2],
+    /// Where the app was told that the window stands.
+    place: Option<egui::Pos2>,
     is_minimized: bool,
     is_asked_to_close: bool,
     /// The turns of the mouse wheel that came with it.
@@ -77,6 +79,7 @@ impl Probe {
         ctx.input(|input| Pass {
             page,
             window: self.window.inside(),
+            place: input.viewport().outer_rect.map(|rect| rect.min),
             is_minimized: input.viewport().minimized == Some(true),
             is_asked_to_close: input.viewport().close_requested(),
             wheel: input.events.iter().filter(is_wheel).count(),
@@ -680,6 +683,22 @@ fn a_page_at_rest_draws_nothing_in_a_loop_of_windows_own() {
     assert_eq!(told.recv().expect("the window runs"), Next::Rest(None), "nobody asks for a frame");
     assert_eq!(rig.passes.try_iter().collect::<Vec<_>>(), []);
     rig.window.leave_loop();
+    rig.close();
+}
+
+/// Regression: egui 0.38 asks for no frame when a window moves, and an app at rest never heard of the new
+/// place, which it keeps for the next start.
+#[test]
+fn a_window_that_moved_tells_the_app_its_place_with_one_frame() {
+    let rig = Rig::open();
+    for step in 1..=5 {
+        rig.window.move_to([-20_000 - step * 10, -20_000]);
+    }
+    let passes = rig.settle();
+    let scale = rig.ctx.pixels_per_point();
+    let drawn: Vec<_> = passes.iter().filter(|pass| pass.page.is_some()).collect();
+    assert_eq!(drawn.len(), 1, "{passes:?}");
+    assert_eq!(drawn[0].place, Some(pos2(-20_050.0, -20_000.0) / scale));
     rig.close();
 }
 

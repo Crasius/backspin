@@ -272,7 +272,7 @@ impl Places {
             menu_in: self.frame.get(),
             revision: 0,
             first: 0,
-            size: content.as_deref().map(size_of).unwrap_or_default(),
+            size: content.as_deref().map_or_default(size_of),
             content: content.clone(),
             root: None,
             is_asked_again: false,

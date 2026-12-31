@@ -213,7 +213,7 @@ fn ask(setup: &mut Setup, ui: &Ui) {
 }
 
 fn confirm_uninstall(setup: &mut Setup, ui: &mut Ui) {
-    let folder = setup.existing().map(|found| found.dir.display().to_string()).unwrap_or_default();
+    let folder = setup.existing().map_or_default(|found| found.dir.display().to_string());
     dialog::title(ui, t!("uninstall.title"));
     dialog::text(ui, &t!("uninstall.removes", folder));
     dialog::text(ui, t!("uninstall.stays"));

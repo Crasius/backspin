@@ -91,7 +91,7 @@ impl Runner for Live {
     }
 
     fn only_there(&self) -> BTreeMap<String, u32> {
-        AppPaths::for_user().map(only_there).unwrap_or_default()
+        AppPaths::for_user().map_or_default(only_there)
     }
 
     fn install(

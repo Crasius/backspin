@@ -77,7 +77,7 @@ impl Core {
         let language = &self.parts.shared.language;
         let language = language.read().unwrap_or_else(PoisonError::into_inner);
         let name = |own: &Own| own.package.in_language(&language).name;
-        self.addons.get(id).map(name).unwrap_or_default()
+        self.addons.get(id).map_or_default(name)
     }
 
     /// Asks the user once whether clips may go to a place (`http`, Where clips go).

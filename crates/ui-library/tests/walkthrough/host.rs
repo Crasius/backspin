@@ -225,7 +225,7 @@ pub fn slope(size: [usize; 2], seed: u32) -> ColorImage {
     let (from, to) = (Color32::from(from), Color32::from(to));
     let mut image = ColorImage::filled(size, from);
     let last = f32::from(u16::try_from(size[0] + size[1]).unwrap());
-    for (at, pixel) in image.pixels.iter_mut().enumerate() {
+    for (at, pixel) in image.pixels_mut().iter_mut().enumerate() {
         let along = u16::try_from(at % size[0] + at / size[0]).unwrap();
         *pixel = from.lerp_to_gamma(to, f32::from(along) / last);
     }

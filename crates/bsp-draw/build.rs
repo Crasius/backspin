@@ -23,6 +23,6 @@ fn main() -> std::io::Result<()> {
         let _infallible = writeln!(table, "    ({name:?}, include_bytes!({file:?})),");
     }
     table.push_str("];\n");
-    let out = std::env::var_os("OUT_DIR").map(PathBuf::from).unwrap_or_default();
+    let out = std::env::var_os("OUT_DIR").map_or_default(PathBuf::from);
     std::fs::write(out.join("icons.rs"), table)
 }

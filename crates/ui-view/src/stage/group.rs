@@ -144,6 +144,8 @@ impl Way {
             }
             // It draws itself, so it is only put where it stands.
             Shape::Callback(own) => own.rect = self.around(own.rect),
+            // As upright as egui's clip rects.
+            Shape::Clear(own) => *own = self.around(*own),
             Shape::Band(_) => {
                 let to = self.at(Pos2::ZERO) - Pos2::ZERO.to_vec2() * scale;
                 own.transform(TSTransform::new(Vec2::new(to.x, to.y), scale));

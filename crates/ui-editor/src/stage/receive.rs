@@ -62,8 +62,7 @@ fn saved(
     let Some(saving) = editor.saving.take().filter(|saving| saving.source.id == source) else {
         return;
     };
-    let folder =
-        saving.source.video_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let folder = saving.source.video_path.parent().map_or_default(std::path::Path::to_path_buf);
     match result {
         Ok(entry) => {
             toasts.saved(now, t!("saved.new"), Some(open_folder_action(folder)), entry.id);
@@ -217,6 +216,5 @@ fn folder_of(editor: &Editor, id: ClipId) -> std::path::PathBuf {
         .chain(saving)
         .find(|entry| entry.id == id)
         .and_then(|entry| entry.video_path.parent())
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_default()
+        .map_or_default(std::path::Path::to_path_buf)
 }

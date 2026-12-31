@@ -68,7 +68,7 @@ fn opened(app: &App) -> Id {
 }
 
 fn filed_in(app: &App, clip: ClipId) -> Vec<Id> {
-    app.clip_now(clip).fact::<Filed>().map(|filed| filed.collections).unwrap_or_default()
+    app.clip_now(clip).fact::<Filed>().map_or_default(|filed| filed.collections)
 }
 
 fn ace(tags: &[&str]) -> Clip {

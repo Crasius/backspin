@@ -110,7 +110,7 @@ impl Launch {
     /// The host of this user and profile, as `Backspin Host.exe` runs it.
     pub fn of_user(seams: Seams) -> io::Result<Self> {
         let program = std::env::current_exe()?;
-        let programs = program.parent().map(PathBuf::from).unwrap_or_default();
+        let programs = program.parent().map_or_default(PathBuf::from);
         let paths = AppPaths::for_user()?;
         let chosen = settings_file::load(&paths).settings.general.language;
         Ok(Self {

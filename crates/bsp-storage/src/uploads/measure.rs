@@ -135,7 +135,7 @@ impl Measuring {
             None => self.asked.then(|| held.unwrap_or(SpeedTest::Starting)),
         };
         let failed = self.failed.as_ref().filter(|_| test.is_none());
-        let failed = failed.map(Kept::said).unwrap_or_default();
+        let failed = failed.map_or_default(Kept::said);
         Speed { found: None, test, failed, asks: self.asks, done: self.done }
     }
 }

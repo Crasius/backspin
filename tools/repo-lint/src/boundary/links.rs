@@ -90,7 +90,7 @@ impl Links {
         let mut queue = VecDeque::from([start.as_str()]);
         while let Some(id) = queue.pop_front() {
             order.push(id);
-            for next in self.nodes.get(id).map(|node| node.linked.as_slice()).unwrap_or_default() {
+            for next in self.nodes.get(id).map_or_default(|node| node.linked.as_slice()) {
                 if !parent.contains_key(next.as_str()) && self.nodes.contains_key(next) {
                     parent.insert(next, Some(id));
                     queue.push_back(next);

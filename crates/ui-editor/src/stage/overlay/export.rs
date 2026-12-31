@@ -285,7 +285,7 @@ pub(in crate::stage) fn ended(
     };
     let is_open = editor.session.as_ref().is_some_and(|session| session.entry.id == source);
     let folder = open_folder_action(
-        running.source.video_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+        running.source.video_path.parent().map_or_default(std::path::Path::to_path_buf),
     );
     let told = match result {
         Ok(entry) => {

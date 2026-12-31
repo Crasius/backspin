@@ -287,7 +287,7 @@ impl Arranged {
         }
         let choices = parts.iter().map(|part| Choice::from(part.title.as_str())).collect();
         let chosen = u32::try_from(chosen).unwrap_or_default();
-        let on = said.map(|own| own.on.clone()).unwrap_or_default();
+        let on = said.map_or_default(|own| own.on.clone());
         let tabs = Node { on, ..Node::from(Kind::Tabs { choices, chosen }) };
         let children = std::iter::once(tabs).chain(own).collect();
         Node { children, ..Node::from(Kind::Column) }

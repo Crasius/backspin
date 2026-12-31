@@ -266,7 +266,7 @@ impl<P: From<Choice> + Clone> Stood<P> {
         others: Vec<Part<P>>,
         own: Vec<(String, Line<P>)>,
     ) -> Self {
-        let (mut parts, asked) = target.map(Target::parts).unwrap_or_default();
+        let (mut parts, asked) = target.map_or_default(Target::parts);
         parts.extend(others);
         // They have their part of the menu too.
         let nothing = |(addon, _): &(String, _)| Part::nothing(addon.clone());
@@ -278,7 +278,7 @@ impl<P: From<Choice> + Clone> Stood<P> {
             order: 0,
             group: part.group.as_ref(),
             can_stand_alone: part.line.as_ref().is_some_and(|line| !line.alone.is_empty()),
-            size: part.line.as_ref().map(Line::size).unwrap_or_default(),
+            size: part.line.as_ref().map_or_default(Line::size),
             levels: part.line.as_ref().map_or(0, Line::levels),
             what: part.line.clone(),
         }));

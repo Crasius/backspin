@@ -63,7 +63,7 @@ impl Organise {
     fn sentence(&self, id: Id, rules: Option<&Rules>) -> View<Picked> {
         let index = self.index();
         let start = if rules.is_some() { t!("rule.clips") } else { t!("collections.only_by_hand") };
-        let phrases = rules.map(|rules| rule_phrases(rules, &index)).unwrap_or_default();
+        let phrases = rules.map_or_default(|rules| rule_phrases(rules, &index));
 
         let count = index.count_by_hand(id);
         let by_hand =

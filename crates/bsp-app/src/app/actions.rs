@@ -328,7 +328,7 @@ pub(super) fn copy_files(
 /// The toast of files Copy file or a drag could not hand over: `text` says why; the first one's
 /// path to copy.
 pub(super) fn file_failed(toasts: &mut Toasts, now: f64, text: String, videos: &[PathBuf]) {
-    let first = videos.first().map(|video| video.display().to_string()).unwrap_or_default();
+    let first = videos.first().map_or_default(|video| video.display().to_string());
     toasts.error(now, text, WaysOut::new(ToastAction::copy(t!("files.copy_path"), first)));
 }
 

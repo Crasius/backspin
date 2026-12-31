@@ -65,7 +65,7 @@ impl Core {
     fn put(&mut self, found: Found, choice: Choice) {
         let id = found.package.id.clone();
         let up = self.addons.get(&id).and_then(|own| own.up.as_ref());
-        let left = up.map(|up| up.mail.events_left()).unwrap_or_default();
+        let left = up.map_or_default(|up| up.mail.events_left());
         self.close(&id);
         self.gives_no_more(&id);
         // It was installed again.

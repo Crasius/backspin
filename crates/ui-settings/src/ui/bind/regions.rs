@@ -275,7 +275,7 @@ fn picture(
     ground.widget_info(|| WidgetInfo::labeled(Role::Image, true, PICTURE.get()));
     let id = ground.id;
     // The game's picture at its own shape inside the box (module doc, The board).
-    let frame = still.map_or(rect, |still| fitted(still.size_vec2(), rect));
+    let frame = still.map_or(rect, |still| fitted(still.resolution_vec2(), rect));
     if ground.clicked() {
         board.picked = None;
         // A focused region would pick itself again.

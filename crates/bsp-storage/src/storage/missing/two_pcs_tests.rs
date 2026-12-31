@@ -187,7 +187,7 @@ fn a_copy_of_an_earlier_build_stays_until_the_user_deletes_the_clip() {
 
         // The program died before that was noted, and the other PC wrote the same bytes there since; the
         // bucket may keep versions by now.
-        let mut before = now.clone();
+        let mut before = now;
         before.left[0].objects.stays = false;
         let entry = read_listed(&video).unwrap();
         let patch = CopyPatch::Record(before.into_copy("Test"));
@@ -375,7 +375,7 @@ fn nothing_goes_beside_a_video_that_is_the_clips_no_more() {
         let sent = uploader(&pc.paths, &pc.target).try_to_send(&video);
         assert!(sent.is_err() && files_in(&store) == 1, "{sent:?}");
 
-        let now = if is_cut { video.clone() } else { video.with_file_name("Clutch.mp4") };
+        let now = if is_cut { video } else { video.with_file_name("Clutch.mp4") };
         let copy = pc.sends(&now);
         let whole = if is_cut { &b"a part"[..] } else { WHOLE };
         assert_eq!(*store.object(&copy.object).unwrap(), whole);

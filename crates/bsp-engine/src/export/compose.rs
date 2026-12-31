@@ -269,7 +269,7 @@ impl Reel<'_> {
     ) -> Result<(), ExportError> {
         let left = self.total.saturating_sub(self.done + 1);
         #[expect(clippy::cast_precision_loss, reason = "a few seconds of frames")]
-        let kept = (left < self.fade).then(|| left as f32 / self.fade as f32);
+        let kept = (left < self.fade).then_some(left as f32 / self.fade as f32);
         self.stage.encode(
             |device, target| composer.compose(device, source, kept, target),
             &self.packets,

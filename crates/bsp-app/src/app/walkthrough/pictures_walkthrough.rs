@@ -25,7 +25,7 @@ fn pictures(stage: &Stage) -> HashSet<TextureId> {
     let jobs = ctx.tessellate(stage.harness.output().shapes.clone(), ctx.pixels_per_point());
     let drawn = jobs.iter().filter_map(|job| match &job.primitive {
         Primitive::Mesh(mesh) => Some(mesh.texture_id),
-        Primitive::Callback(_) => None,
+        Primitive::Callback(_) | Primitive::Clear(_) => None,
     });
     drawn.filter(|id| *id != TextureId::default()).collect()
 }

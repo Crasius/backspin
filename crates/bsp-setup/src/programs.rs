@@ -110,7 +110,7 @@ mod tests {
             &self.registry
         }
         fn holders(&self, file: &Path) -> io::Result<Vec<u32>> {
-            Ok(lock(&self.running).get(file).map(|(pid, _, _)| vec![*pid]).unwrap_or_default())
+            Ok(lock(&self.running).get(file).map_or_default(|(pid, _, _)| vec![*pid]))
         }
         fn ask_to_close(&self, pid: u32) -> io::Result<()> {
             lock(&self.log).push(format!("close {pid}"));

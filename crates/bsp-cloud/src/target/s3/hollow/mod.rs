@@ -83,7 +83,7 @@ pub struct Setup {
 
 impl Setup {
     fn written(&self) -> String {
-        let line = self.line.map(Line::written).unwrap_or_default();
+        let line = self.line.map_or_default(Line::written);
         let holds = self.holds.as_ref().map(|own| {
             let Hold { kind, name, at, is_done } = own;
             format!("{kind},{name},{at},{is_done}")

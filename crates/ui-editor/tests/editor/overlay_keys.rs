@@ -323,7 +323,7 @@ fn inside_the_keys_space_widens_and_q_moves_and_both_hold() {
     drag(&mut rig, q, q + vec2(4.0 * quarter, 0.0));
     rig.harness.run_steps(2);
     assert_eq!(own_place(&mut rig, KeyPos::Q), None, "the room of W is taken");
-    let shown = on_disk(&mut rig).map(|overlay| overlay.keys.shown()).unwrap_or_default();
+    let shown = on_disk(&mut rig).map_or_default(|overlay| overlay.keys.shown());
     assert!(shown.iter().any(|cap| cap.key == CapKey::Key(KeyPos::W)), "the drop hides nothing");
     assert!(near(on_stage(&rig, "W").min, w.min), "W stays where it was");
     drag(&mut rig, q, q + vec2(20.0 * quarter, 0.0));

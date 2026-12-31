@@ -166,7 +166,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             Some(at) => self.is(at, state),
             None => node.is_by_itself(state) == Some(true),
         };
-        let lines = || entry.map(|at| self.lines_of(at)).unwrap_or_default();
+        let lines = || entry.map_or_default(|at| self.lines_of(at));
         self.finish_listing(listed, is_so, lines);
     }
 

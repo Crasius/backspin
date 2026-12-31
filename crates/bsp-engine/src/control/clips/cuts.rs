@@ -301,7 +301,7 @@ pub(crate) fn follow(control: &mut Control) {
 /// Cuts what was asked for: the clip, and the previous holder's part where it is due.
 fn finish(control: &mut Control, asked: Asked) -> Result<Saved, String> {
     let Asked { own, before, answers, .. } = asked;
-    let losses = answers.map(|answers| answers.losses()).unwrap_or_default();
+    let losses = answers.map_or_default(|answers| answers.losses());
     if !losses.is_empty() {
         tracing::warn!("a clip's last moment is not whole: {losses:?}");
     }

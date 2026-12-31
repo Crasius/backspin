@@ -444,7 +444,7 @@ impl SignIns {
     /// Where a request to `address` is sent.
     fn at(&self, address: &str) -> String {
         let address: Result<Uri, _> = address.parse();
-        address.map(|own| self.world.dialled(&own).to_string()).unwrap_or_default()
+        address.map_or_default(|own| self.world.dialled(&own).to_string())
     }
 
     /// Sends one request of `oauth2`.

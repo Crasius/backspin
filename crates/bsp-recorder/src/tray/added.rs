@@ -121,7 +121,7 @@ impl Pages {
 
     /// The lines of the page that stands.
     pub fn here(&self) -> &[MenuEntry] {
-        self.all.get(self.here).map(Vec::as_slice).unwrap_or_default()
+        self.all.get(self.here).map_or_default(Vec::as_slice)
     }
 
     /// Lets page `to` stand, which a line of this menu opens or leads back to. Returns the one that

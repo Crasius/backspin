@@ -159,7 +159,7 @@ fn rule_actions(row: &mut Ui, page: &mut SettingsPage, game: &GameId, width: f32
         .inner;
     let others = others(page, game);
     let choices = Choices {
-        current: others.first().map(|(_, name)| name.clone()).unwrap_or_default(),
+        current: others.first().map_or_default(|(_, name)| name.clone()),
         entries: others.iter().map(|(_, name)| (name.clone(), "")).collect(),
         selected: None,
     };

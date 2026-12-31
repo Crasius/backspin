@@ -232,7 +232,7 @@ impl Held {
             self.laid =
                 drawing.and_then(|own| Laid::of(&stands.letters, place, own, &stands.palette));
         }
-        self.laid.as_ref().map(Laid::shapes).unwrap_or_default()
+        self.laid.as_ref().map_or_default(Laid::shapes)
     }
 }
 

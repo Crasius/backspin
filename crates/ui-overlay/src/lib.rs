@@ -199,7 +199,7 @@ impl<B> Editing<B> {
 
     /// The layer `part` on the last frame drawn, for the walkthroughs.
     pub fn shown(&self, part: Part) -> drawn::LayerShown {
-        self.drawn.get(&part).map(drawn::Drawn::shown).unwrap_or_default()
+        self.drawn.get(&part).map_or_default(drawn::Drawn::shown)
     }
 
     /// When the drawing of the layer `part` changes while the clip plays, and when the layer comes or goes, as far

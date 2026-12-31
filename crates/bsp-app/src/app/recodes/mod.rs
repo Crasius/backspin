@@ -639,7 +639,7 @@ fn card(app: &App) -> Option<Standing> {
     }
     let (at, doing) = match &batch.step {
         Step::Fetching { at, .. } => {
-            let clip = batch.clips.get(*at).map(|item| item.clip.to_string()).unwrap_or_default();
+            let clip = batch.clips.get(*at).map_or_default(|item| item.clip.to_string());
             (*at, Doing::Getting(fetched(app, &clip)))
         }
         Step::Encoding { at, part, .. } => (*at, Doing::Encoding(*part)),
@@ -653,7 +653,7 @@ fn card(app: &App) -> Option<Standing> {
     Some(Standing::Running {
         at: done + 1,
         of: batch.clips.len(),
-        clip: batch.clips.get(at).map(|item| item.title.clone()).unwrap_or_default(),
+        clip: batch.clips.get(at).map_or_default(|item| item.title.clone()),
         template: batch.template.name(),
         doing,
         waits_for: batch.front.clone(),

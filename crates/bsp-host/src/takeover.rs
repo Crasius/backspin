@@ -285,7 +285,7 @@ fn bucket(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
         return Ok(false);
     }
     let target = old.targets.into_iter().next();
-    let after = target.as_ref().map(|own| own.after_upload).unwrap_or_default();
+    let after = target.as_ref().map_or_default(|own| own.after_upload);
     let rules = rules(old.upload_after, old.kinds, after);
     save(keep, CHOSEN, &Chosen { rules, line: line(&old.network) })?;
     let Some(target) = target else { return Ok(true) };
@@ -332,7 +332,7 @@ fn bucket(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
 fn folder(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
     let id = AddonId::new(SHARE).ok_or(io::ErrorKind::InvalidInput)?;
     let Some(old) = load(paths, &id)? else { return Ok(false) };
-    let after = old.place.as_ref().map(|own| own.after_upload).unwrap_or_default();
+    let after = old.place.as_ref().map_or_default(|own| own.after_upload);
     let rules = rules(old.upload_after, old.kinds, after);
     save(keep, CHOSEN, &Chosen { rules, line: Line::default() })?;
     let Some(own) = old.place else { return Ok(true) };

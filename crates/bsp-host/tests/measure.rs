@@ -386,7 +386,7 @@ fn drawn(layer: &Layer) -> Drawn {
         surface: 1,
         size: [height, height],
         scale: 1.0,
-        values: layer.looks.first().map(|look| look.values.clone()).unwrap_or_default(),
+        values: layer.looks.first().map_or_default(|look| look.values.clone()),
         ..Drawn::default()
     };
     let Some(pieces) = &layer.pieces else { return drawn };

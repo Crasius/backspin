@@ -1,6 +1,6 @@
 # Thresholds and test exemptions for the lints in [workspace.lints] (.agents/rules/crates.md, Lints).
 # Clippy reads only the nearest clippy.toml: a crate-local file would replace this one, not add
-# to it (clippy 1.99.1), so every crate shares this file.
+# to it (clippy 1.101.0), so every crate shares this file.
 
 # RS-READ-03: function length and nesting depth. Clippy counts every block, including the impl,
 # the fn body and each closure, so 6 allows four levels of control flow inside a method

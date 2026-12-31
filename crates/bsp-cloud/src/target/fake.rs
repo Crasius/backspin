@@ -624,7 +624,7 @@ impl Target for FakeTarget {
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.failing(Call::Delete)?;
         let mut state = self.state();
-        let under = state.objects.get(&own.object).map(Vec::as_slice).unwrap_or_default();
+        let under = state.objects.get(&own.object).map_or_default(Vec::as_slice);
         let at = match &own.stat.version {
             Some(version) => under.iter().position(|one| one.version.as_ref() == Some(version)),
             None => under.len().checked_sub(1),

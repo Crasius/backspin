@@ -337,7 +337,7 @@ impl Session {
         let sidecar = &self.entry.sidecar;
         self.meta = words::meta(&sidecar.game_name, sidecar.created, now, offset_minutes);
         self.events = words::events(sidecar);
-        self.place = self.place_at.map(|(at, of)| t!("place", at, of)).unwrap_or_default();
+        self.place = self.place_at.map_or_default(|(at, of)| t!("place", at, of));
         self.details = Details {
             length: timecode::clock(sidecar.duration),
             size: self.entry.size.to_string(),

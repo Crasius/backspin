@@ -435,7 +435,7 @@ fn answer(state: &mut State, call: &Call) -> Reply {
     if call.path.starts_with("/connect/") {
         return connect(state, call);
     }
-    let agent = call.headers.get("user-agent").map(String::as_str).unwrap_or_default();
+    let agent = call.headers.get("user-agent").map_or_default(String::as_str);
     if agent != concat!("Backspin/", env!("CARGO_PKG_VERSION")) {
         state.problems.push(format!("the app calls itself {agent:?}"));
     }

@@ -147,7 +147,7 @@ pub(in crate::stage) fn arrived(
     let Some(overlay) = session.overlay.as_mut() else { return };
     if let Err(reason) = result {
         let folder = session.entry.video_path.parent();
-        let folder = folder.map(std::path::Path::to_path_buf).unwrap_or_default();
+        let folder = folder.map_or_default(std::path::Path::to_path_buf);
         let text = t!("overlay.not_used_for", reason = &reason);
         toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
         return;

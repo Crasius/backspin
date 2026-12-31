@@ -192,7 +192,7 @@ fn differing(
         // Under another spelling each clip has another path.
         let is_spelled_so = own.path.file_name() == path.file_name();
         let is_whole = listed.is_none_or(|listed| listed.is_whole);
-        let mut left: HashMap<&str, &Files> = listed.map(clips_of).unwrap_or_default();
+        let mut left: HashMap<&str, &Files> = listed.map_or_default(clips_of);
         find.rows(&[own.row.into()], |row| {
             match left.remove(row.text(0)) {
                 Some(files) if is_spelled_so && is_same(row, files) => {}

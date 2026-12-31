@@ -31,7 +31,7 @@ pub(crate) fn name(setup: &mut Setup, beside: &Names) {
     let here = on_this_pc();
     for own in others {
         let known = here.iter().find(|package| package.id == own.addon);
-        own.name = known.map(|package| package.name.clone()).unwrap_or_default();
+        own.name = known.map_or_default(|package| package.name.clone());
     }
 }
 

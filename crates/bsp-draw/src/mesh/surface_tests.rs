@@ -376,5 +376,5 @@ fn what_is_no_form_or_no_number_draws_nothing_and_breaks_nothing() {
     // One that crosses itself is filled somehow, and it ends.
     let bow = vec![at(0.0, 0.0), at(50.0, 50.0), at(50.0, 0.0), at(0.0, 50.0), at(25.0, 90.0)];
     let bow = own(Form::Areas(vec![bow]), rect, Filled::Color(RED));
-    assert_ne!(laid(&bow, 1.0).indices, []);
+    assert_ne!(laid(&bow, 1.0).indices, [] as [u32; 0]);
 }

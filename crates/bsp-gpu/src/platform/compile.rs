@@ -47,9 +47,7 @@ pub(crate) fn compile(source: &str, rules: FloatRules) -> Result<Vec<u8>, String
     };
     match (compiled, code) {
         (Ok(()), Some(code)) => Ok(blob_bytes(&code).to_vec()),
-        _ => Err(log
-            .map(|log| String::from_utf8_lossy(blob_bytes(&log)).into_owned())
-            .unwrap_or_default()),
+        _ => Err(log.map_or_default(|log| String::from_utf8_lossy(blob_bytes(&log)).into_owned())),
     }
 }
 

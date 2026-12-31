@@ -133,7 +133,7 @@ pub(super) fn tick(control: &mut Control) {
 }
 
 fn watch(control: &mut Control, now: Timestamp) {
-    let events = control.watcher.as_mut().map(|w| w.scan_all(now)).unwrap_or_default();
+    let events = control.watcher.as_mut().map_or_default(|w| w.scan_all(now));
     for event in events {
         late::watched(control, event, now);
     }
@@ -284,7 +284,7 @@ fn check_health(control: &mut Control, now: Timestamp) -> bool {
     let holder = control.holder().map(|at| &control.runs[at]);
     let live = holder.and_then(|run| run.live.as_ref());
     let audio = live.and_then(Live::audio);
-    let lost_audio = audio.map(AudioTracks::lost_devices).unwrap_or_default();
+    let lost_audio = audio.map_or_default(AudioTracks::lost_devices);
     let encoder_failure = live.and_then(|l| l.encoder_health().failure());
     let capture = live.and_then(Live::capture_health);
     // The signal only explains a failing capture (`crate::health`), so it is asked only then.
@@ -403,7 +403,7 @@ pub(super) fn publish_status(control: &mut Control, now: Timestamp, changed: boo
     let state =
         holder.map_or(RecorderState::WaitingForGame, |at| control.runs[at].session.state(now));
     let live = holder.and_then(|at| control.runs[at].live.as_mut());
-    let outer = live.map(|live| live.publish(&control.counters)).unwrap_or_default();
+    let outer = live.map_or_default(|live| live.publish(&control.counters));
     let game_pid = holder.map(|at| control.runs[at].sighting.pid);
     let others = (0..control.runs.len()).filter(|at| Some(*at) != holder);
     let running: Vec<RunningGame> = holder

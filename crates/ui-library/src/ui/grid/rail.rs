@@ -213,7 +213,7 @@ pub(super) fn show(
     let thumb = draw_thumb(ui, rect, thumb_at(place.offset));
     let id = Id::unique("library date rail");
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    let named = sections.get(current).map(|section| section.label.clone()).unwrap_or_default();
+    let named = sections.get(current).map_or_default(|section| section.label.clone());
     response.widget_info(|| {
         WidgetInfo::slider(true, f64::from(share(place.offset, place.range)), t!("rail.name"))
     });

@@ -202,7 +202,7 @@ mod tests {
 
         let size = |id: FilmId| match (stills.all.get(&id), stills.small(id)) {
             (Some(State::There { surface, .. }), Small::There(small)) => {
-                Some((surface.size(), small.size()))
+                Some((surface.resolution(), small.resolution()))
             }
             (_, Small::Gone) => None,
             _ => panic!("it was read"),

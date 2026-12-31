@@ -73,7 +73,7 @@ fn nearest_rank(last: usize, quantile: f32) -> usize {
     reason = "the suggested method path does not satisfy the closure's higher-ranked lifetime"
 )]
 pub fn atlas_size(ctx: &egui::Context) -> [usize; 2] {
-    ctx.fonts(|fonts| fonts.font_image_size())
+    ctx.fonts(|fonts| fonts.font_image_resolution())
 }
 
 pub struct FrameStats {

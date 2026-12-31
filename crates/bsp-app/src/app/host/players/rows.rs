@@ -34,7 +34,7 @@ impl Rows {
     pub(super) fn of(&mut self, clip: ClipId) -> Strip {
         self.asked.push(clip);
         let own = self.keys.get(&clip).and_then(|key| self.strips.drawn(key, self.tick));
-        own.map(|own| Strip { cells: own.cells.clone(), aspect: own.aspect }).unwrap_or_default()
+        own.map_or_default(|own| Strip { cells: own.cells.clone(), aspect: own.aspect })
     }
 
     /// Lets the pictures go; those that are drawn next are made anew.

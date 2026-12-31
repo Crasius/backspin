@@ -7,8 +7,9 @@ use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
     IsWindow, IsWindowVisible, MSG, PostMessageW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetWindowPos, ShowWindowAsync,
-    TranslateMessage, WM_APP, WM_CLOSE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos,
+    ShowWindowAsync, TranslateMessage, WM_APP, WM_CLOSE, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT,
 };
 use winit::window::Window;
 
@@ -101,6 +102,13 @@ impl Hand {
         let quiet = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
         // SAFETY: sizes the test's own window; the call waits for the window's thread.
         unsafe { SetWindowPos(self.window(), None, 0, 0, width, height, quiet) }.expect("sized");
+    }
+
+    /// Puts the window's top left corner `at`, in pixels of the desktop; returns when it is there.
+    pub(crate) fn move_to(self, at: [i32; 2]) {
+        let quiet = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        // SAFETY: moves the test's own window; the call waits for the window's thread.
+        unsafe { SetWindowPos(self.window(), None, at[0], at[1], 0, 0, quiet) }.expect("moved");
     }
 
     /// Has Windows' loop run inside a message of the window, before whatever is posted later.

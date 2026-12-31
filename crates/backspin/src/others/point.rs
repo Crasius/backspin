@@ -85,7 +85,7 @@ pub fn gifts<P: Point>(about: &P::About) -> Vec<Gift<P::Value>> {
     let all = run::gifts(of::<P>(), about, |given: &[Given]| {
         given.iter().filter_map(read::<P>).collect::<Vec<_>>()
     });
-    all.map(|all| Vec::clone(&all)).unwrap_or_default()
+    all.map_or_default(|all| Vec::clone(&all))
 }
 
 fn read<P: Point>(given: &Given) -> Option<Gift<P::Value>> {

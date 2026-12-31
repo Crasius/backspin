@@ -311,9 +311,7 @@ fn text(inputs: &Inputs<'_>, game: &GameProfile) -> GameText {
         Sources::of(&sources::Inputs { game: integration, on, report, installed })
     });
     GameText {
-        facts: integration
-            .map(|integration| badges::facts(integration.auto_clip_facts))
-            .unwrap_or_default(),
+        facts: integration.map_or_default(|integration| badges::facts(integration.auto_clip_facts)),
         on,
         needs_setup,
         status,
@@ -382,9 +380,7 @@ pub(crate) fn microphones(settings: &Settings, devices: Option<&[DeviceInfo]>) -
     let current = match (chosen, at, devices) {
         (None, ..) => default,
         _ if is_default => default,
-        (Some(_), Some(at), _) => {
-            others.get(at).map(|device| device.name.clone()).unwrap_or_default()
-        }
+        (Some(_), Some(at), _) => others.get(at).map_or_default(|device| device.name.clone()),
         (Some(_), None, None) => t!("texts.microphone_chosen").to_owned(),
         (Some(_), None, Some(_)) => t!("texts.microphone_gone").to_owned(),
     };
@@ -416,7 +412,7 @@ fn gpus(settings: &Settings, gpus: Option<&[GpuInfo]>) -> Choices {
         .and_then(|choice| choice.position(list.iter().map(|gpu| (gpu.luid, gpu.name.as_str()))));
     let current = match (chosen, at, gpus) {
         (None, ..) => GAME_GPU.get().to_owned(),
-        (Some(_), Some(at), _) => list.get(at).map(|gpu| gpu.name.clone()).unwrap_or_default(),
+        (Some(_), Some(at), _) => list.get(at).map_or_default(|gpu| gpu.name.clone()),
         (Some(_), None, None) => t!("texts.gpu_chosen").to_owned(),
         (Some(_), None, Some(_)) => t!("texts.gpu_gone").to_owned(),
     };

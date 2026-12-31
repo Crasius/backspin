@@ -45,7 +45,7 @@ pub(super) struct Who<'f> {
 
 /// Who stands in `page` and in the areas in it.
 pub(super) fn taken(stage: &Stage<'_>, page: &str) -> Taken {
-    stage.painter.as_ref().map(|own| own.places.taken(page)).unwrap_or_default()
+    stage.painter.as_ref().map_or_default(|own| own.places.taken(page))
 }
 
 /// How the app draws the areas of a page itself.

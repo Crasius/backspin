@@ -23,9 +23,7 @@ impl Samples {
     /// The samples of a frame in system memory.
     pub fn of(frame: &Frame) -> Self {
         let wide = frame.bit_depth() > 8;
-        let read = |plane: Plane| {
-            frame.plane(plane).map(|plane| visible(&plane, wide)).unwrap_or_default()
-        };
+        let read = |plane: Plane| frame.plane(plane).map_or_default(|plane| visible(&plane, wide));
         Self {
             width: frame.width(),
             height: frame.height(),

@@ -125,7 +125,7 @@ pub fn keys_of(shown: &OverlayShown) -> KeysShown {
     let of = |(key, at): (PieceKey, Rect)| CapShown {
         key: key_of(key.id(&pieces)),
         rect: at,
-        label: drawing.as_ref().zip(rect).map(|own| word_in(own, at)).unwrap_or_default(),
+        label: drawing.as_ref().zip(rect).map_or_default(|own| word_in(own, at)),
         depth: drawing.as_ref().zip(rect).map_or(0.0, |own| depth_in(own, at)),
     };
     KeysShown { rect, caps: caps.into_iter().map(of).collect(), builds }
@@ -151,7 +151,7 @@ fn word_in(own: (&Drawing, Rect), room: Rect) -> String {
     let mut all = Vec::new();
     words(&own.0.shapes, &mut all);
     let its = all.into_iter().find(|(at, _)| is_in(own, *at, room));
-    its.map(|(_, text)| text).unwrap_or_default()
+    its.map_or_default(|(_, text)| text)
 }
 
 /// How far the cap in `room` is filled: the plate in the colour of a pressed key, whole or cut at

@@ -263,7 +263,7 @@ mod tests {
     }
 
     fn rows(list: Option<&Options>) -> Vec<(&str, usize)> {
-        let values = list.map(|list| list.values.as_slice()).unwrap_or_default();
+        let values = list.map_or_default(|list| list.values.as_slice());
         values.iter().map(|choice| (choice.label.as_str(), choice.count)).collect()
     }
 

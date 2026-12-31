@@ -230,7 +230,7 @@ pub fn check_sources(path: &str, source: &Source, base_dirs: &[String]) -> Vec<F
             continue;
         }
         let is_call = tokens.get(index + 1).is_some_and(|next| next.text == "(");
-        let arguments = tokens.get(index + 1..).map(call_arguments).unwrap_or_default();
+        let arguments = tokens.get(index + 1..).map_or_default(call_arguments);
         if name.starts_with("LoadLibraryEx")
             && is_call
             && !arguments.iter().any(|argument| argument.text == SYSTEM32)
@@ -298,7 +298,7 @@ fn check_driver_store_loader(path: &str, source: &Source) -> Vec<Finding> {
             );
             continue;
         }
-        let arguments = tokens.get(index + 1..).map(call_arguments).unwrap_or_default();
+        let arguments = tokens.get(index + 1..).map_or_default(call_arguments);
         let missing: Vec<&str> = std::iter::once(DRIVER_STORE_PATH)
             .chain(DRIVER_STORE_FLAGS.iter().copied())
             .filter(|needed| !arguments.iter().any(|argument| argument.text == *needed))

@@ -385,7 +385,7 @@ impl Pictures for Art {
             };
             Some(ctx.load_texture("shot", image, TextureOptions::LINEAR))
         });
-        made.as_ref().map_or(Shown::Missing, |own| Shown::Ready(own.id(), own.size_vec2()))
+        made.as_ref().map_or(Shown::Missing, |own| Shown::Ready(own.id(), own.resolution_vec2()))
     }
 }
 
@@ -402,7 +402,7 @@ fn colors(image: &RgbaImage) -> Option<ColorImage> {
 fn painted(name: &str) -> ColorImage {
     let seed = name.bytes().fold(7_u8, |sum, byte| sum.wrapping_mul(31) ^ byte);
     let mut image = ColorImage::filled([64, 36], Color32::BLACK);
-    for (at, pixel) in image.pixels.iter_mut().enumerate() {
+    for (at, pixel) in image.pixels_mut().iter_mut().enumerate() {
         let part = u8::try_from(at / 64 * 3).unwrap_or(0);
         *pixel = Color32::from_rgb(seed / 2 + part / 2, 90 - part / 2, 140 - seed / 3 + part / 3);
     }

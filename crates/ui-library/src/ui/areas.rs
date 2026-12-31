@@ -212,7 +212,7 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>, painter: Option<P
 fn subject(page: &Page<'_>, area: &str) -> Subject {
     let about = match area {
         EMPTY => About::None,
-        DETAILS => details::current(page).map(details::about).unwrap_or_default(),
+        DETAILS => details::current(page).map_or_default(details::about),
         _ => About::Wall,
     };
     (about, game_of(page, area).map(str::to_owned))

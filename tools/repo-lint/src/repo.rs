@@ -211,14 +211,10 @@ pub fn parse_metadata(json: &str, root: &str) -> Result<Vec<Crate>, RepoError> {
             RepoError(format!("cargo metadata: {name} lives outside the repository"))
         })?;
         let dir = manifest.trim_end_matches("Cargo.toml").trim_end_matches('/').to_owned();
-        let dependencies = package["dependencies"]
-            .as_array()
-            .map(|deps| merge_dependencies(deps))
-            .unwrap_or_default();
-        let roots = package["targets"]
-            .as_array()
-            .map(|targets| target_roots(targets, root))
-            .unwrap_or_default();
+        let dependencies =
+            package["dependencies"].as_array().map_or_default(|deps| merge_dependencies(deps));
+        let roots =
+            package["targets"].as_array().map_or_default(|targets| target_roots(targets, root));
         crates.push(Crate { name, dir, dependencies, roots });
     }
     crates.sort_by(|a, b| a.name.cmp(&b.name));

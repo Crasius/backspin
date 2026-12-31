@@ -228,7 +228,7 @@ impl RunBook {
     /// What `with` does with the run `id`; the default without it.
     fn of<T: Default>(&self, id: RunId, with: impl FnOnce(&mut Known) -> T) -> T {
         let mut book = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        book.runs.iter_mut().find(|own| own.run.id == id).map(with).unwrap_or_default()
+        book.runs.iter_mut().find(|own| own.run.id == id).map_or_default(with)
     }
 
     fn keep(&self, runs: &[GameRun]) {

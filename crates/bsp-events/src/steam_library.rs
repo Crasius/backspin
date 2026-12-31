@@ -35,7 +35,7 @@ pub(crate) fn install_dirs(
     let (mut with_game, mut others) = (Vec::new(), Vec::new());
     let root = vdf::parse(libraryfolders).ok();
     let folders = root.as_ref().and_then(|root| root.get("libraryfolders"));
-    for (key, entry) in folders.map(Vdf::entries).unwrap_or_default() {
+    for (key, entry) in folders.map_or_default(Vdf::entries) {
         match entry {
             // The format before 2021: `"1" "D:\\SteamLibrary"` next to non-library keys.
             Vdf::Text(path) if key.bytes().all(|b| b.is_ascii_digit()) => {

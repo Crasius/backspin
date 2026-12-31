@@ -104,7 +104,7 @@ fn codec_list(
         return None;
     }
     let encoder = encoder::encoder(page);
-    let tests = encoder.map(|encoder| encoder.tests).unwrap_or_default();
+    let tests = encoder.map_or_default(|encoder| encoder.tests);
     let mut entries: Vec<Entry<'_>> = codecs
         .iter()
         .map(|codec| {

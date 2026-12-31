@@ -217,7 +217,7 @@ fn place_of(
 ) -> (Reverse<i64>, String, String, String, u128) {
     let at = entry.map_or(0, |entry| entry.sidecar.created.as_unix_millis());
     let id = entry.map_or(0, |entry| entry.id.as_u128());
-    let game = || entry.map(|entry| entry.sidecar.game.as_str().to_owned()).unwrap_or_default();
+    let game = || entry.map_or_default(|entry| entry.sidecar.game.as_str().to_owned());
     match block.group.and_then(|group| groups.all.get(group)) {
         Some(group) => {
             let (game, addon, key) = group.name();
@@ -357,7 +357,7 @@ mod tests {
                 Over::Day => "day".to_owned(),
                 Over::Nothing => "-".to_owned(),
                 Over::Group { group, days } => {
-                    let days = days.as_ref().map(|days| format!(" ({days})")).unwrap_or_default();
+                    let days = days.as_ref().map_or_default(|days| format!(" ({days})"));
                     format!("{}{days}", groups.all[*group].own().key)
                 }
             };

@@ -1,10 +1,13 @@
 //! What the reading of packages and their proofs costs (`super`).
 //! `cargo test --release -p bsp-store --lib proof::measure -- --ignored --nocapture`
 
+use std::fs;
+
 use bsp_model::time::{Clock, QpcClock};
+use bsp_signed::listed;
+use bsp_signed::testing::sign;
 
 use super::super::{COMPILED_FILE, SHIPPED_FOLDER, find};
-use super::testing::sign;
 use super::*;
 use crate::scratch::Scratch;
 

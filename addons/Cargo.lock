@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aimlab"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "game-aimlab",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "backspin-cloud"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "kit-storage",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "cs2"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "game-cs2",
@@ -191,7 +191,7 @@ dependencies = [
 
 [[package]]
 name = "dota-2"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "game-dota2",
@@ -373,7 +373,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "keyboard-overlay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
 ]
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "kovaaks"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "game-kovaaks",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "league-of-legends"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "game-league",
@@ -477,14 +477,14 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mouse-overlay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
 ]
 
 [[package]]
 name = "network-share"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "kit-storage",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "organise"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "serde_json",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "s3-storage"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "kit-storage",
@@ -671,7 +671,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "valorant"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "backspin",
  "game-valorant",

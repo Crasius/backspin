@@ -40,7 +40,9 @@
 //! refuses the call go one by one as above.
 //!
 //! A wrong word about what is gone would cost clips, so the call goes only to the services in
-//! [`PROVEN`], where `tests/b2_live.rs` held the answer against what the bucket had after it.
+//! [`PROVEN`], where `tests/b2_live.rs` held the answer against what the bucket had after it. Backblaze B2 on
+//! 2026-12-31: one call took every version it named and said so of each. A newer version under one of the
+//! names stayed, and so did an object whose version id stood beside another object's name.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,7 +58,7 @@ use crate::target::{ErrorClass, Problem, Recorded, TargetError, names};
 /// Objects of one `DeleteObjects` (module doc, Many at once).
 const MANY: usize = 1000;
 /// The ends of the hosts of the services whose `DeleteObjects` was proven (module doc, Many at once).
-const PROVEN: [&str; 0] = [];
+const PROVEN: [&str; 1] = [".backblazeb2.com"];
 
 /// Whether many objects of `bucket` go with one call (module doc, Many at once).
 pub(super) fn is_proven(bucket: &Bucket) -> bool {

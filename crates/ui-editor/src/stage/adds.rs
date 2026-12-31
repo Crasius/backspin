@@ -12,6 +12,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip;
 use backspin_contract::link::About;
@@ -42,7 +43,7 @@ pub(super) fn about(id: ClipId) -> About {
 pub(super) struct Stands {
     pub added: Rc<Added>,
     /// What it shows; `None` while the answer is on its way.
-    pub content: Option<Rc<Content>>,
+    pub content: Option<Arc<Content>>,
 }
 
 /// What stands around the open clip this frame.
@@ -131,7 +132,7 @@ impl Adds {
     }
 
     /// `added` with what it shows, while it has a room (module doc).
-    fn stands(&mut self, added: Rc<Added>, content: Option<Rc<Content>>) -> Option<Stands> {
+    fn stands(&mut self, added: Rc<Added>, content: Option<Arc<Content>>) -> Option<Stands> {
         let name = name_of(&added);
         let has_room = match content.as_deref() {
             None => self.stood.contains(&name),

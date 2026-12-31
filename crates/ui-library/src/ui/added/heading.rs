@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
@@ -55,7 +56,7 @@ pub(in crate::ui) struct Said {
     pub added: Rc<Added>,
     /// What the add-on was asked about: its game, or these clips.
     pub about: About,
-    content: Rc<Content>,
+    content: Arc<Content>,
     at: usize,
     /// It is of the whole group and only these clips stand here; what is true of the group's name
     /// holds, its figures may not.
@@ -84,7 +85,7 @@ impl Said {
         let Content::Groups(groups) = &*content else { return whole };
         let at = groups.iter().position(|own| own.key == group.own().key);
         let Some(at) = at else { return whole };
-        Self { about, content: Rc::clone(&content), at, is_of_all: false, ..whole }
+        Self { about, content: Arc::clone(&content), at, is_of_all: false, ..whole }
     }
 
     pub fn group(&self) -> Option<&place::Group> {

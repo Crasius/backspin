@@ -10,6 +10,7 @@
 //! tile shows that clip here.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
@@ -322,7 +323,7 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
 }
 
 /// A part of an add-on and what it says about the clip.
-type Said = (Rc<Added>, Rc<Content>);
+type Said = (Rc<Added>, Arc<Content>);
 
 pub(super) fn about(entry: &ClipEntry) -> About {
     About::Clip(backspin_contract::clip::ClipId(entry.id.as_u128()))

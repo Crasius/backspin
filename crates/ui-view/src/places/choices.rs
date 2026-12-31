@@ -2,6 +2,7 @@
 //! ([`crate::menu`]).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::link::{About, Cause, Condition, ToHost};
 use backspin_contract::message::ViewId;
@@ -24,7 +25,7 @@ pub struct Answer {
 impl Places {
     /// What `whose` answered last, with that answer's name. It is asked for as long as somebody
     /// calls this; none until the add-on has answered in this run, and for what is not there.
-    pub fn answer_of(&self, whose: &Whose) -> Option<(Rc<Content>, Answer)> {
+    pub fn answer_of(&self, whose: &Whose) -> Option<(Arc<Content>, Answer)> {
         let added = self.named(whose)?;
         let content = self.show(&added, whose.about.clone())?;
         Some((content, self.answer_in(&added, &whose.about)?))

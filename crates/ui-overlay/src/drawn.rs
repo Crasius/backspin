@@ -11,10 +11,12 @@
 //!   moment at a time and not for stretches nobody would see.
 //! - **No data, no layer.** An add-on that finds nothing to draw in a clip sends an empty drawing;
 //!   the layer is not there then, for the pointer too. A layer of pieces the user hid all of is.
+//! - **Over a clip that plays** the layer goes on without the page, where the caller has a way for it
+//!   ([`Plays`], `crate::roll`).
 //! - **Cost.** The shapes are laid out only when what they are made from changes (`Key`), and the
 //!   question is written again only then.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Drawing;
@@ -34,6 +36,7 @@ use crate::frames::{Moment, Stretch};
 use crate::layers::LayerOf;
 use crate::part;
 use crate::pieces::{Layout, PieceKey, Shows, arrange};
+use crate::roll::{Come, Plays, Roll};
 use crate::rules::{self, Extent};
 use crate::{Ctx, Part, Target};
 
@@ -70,7 +73,7 @@ struct Asks {
 /// What the shapes on screen were laid out from (module doc, Cost).
 struct Key {
     /// The drawing: the answer it came in and which of its frames it is.
-    drawing: (Rc<Content>, usize),
+    drawing: (Arc<Content>, usize),
     rect: Rect,
     per_point: u32,
     /// The palette the words were laid out under: a theme switch loads the fonts again, and
@@ -80,7 +83,7 @@ struct Key {
 
 impl Key {
     fn is(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.drawing.0, &other.drawing.0)
+        Arc::ptr_eq(&self.drawing.0, &other.drawing.0)
             && (self.drawing.1, self.rect, self.per_point, self.is_dark)
                 == (other.drawing.1, other.rect, other.per_point, other.is_dark)
     }
@@ -91,7 +94,9 @@ impl Key {
 pub struct Drawn {
     asks: Option<(Asks, Blob)>,
     /// The drawing on the screen, with the clip it is of.
-    last: Option<(ClipId, Rc<Content>, usize)>,
+    last: Option<(ClipId, Arc<Content>, usize)>,
+    /// Its drawings over a clip that plays.
+    roll: Roll,
     key: Option<Key>,
     laid: Laid,
     /// What the pieces were arranged from.
@@ -112,6 +117,7 @@ pub(crate) struct Scene<'a> {
     pub layer: &'a LayerOf,
     pub look: &'a LayerLook,
     pub board: Option<&'a Board>,
+    pub plays: Option<&'a Plays>,
     /// Which place of the app it is in.
     pub surface: u8,
     /// A pixel of the look in points.
@@ -148,9 +154,18 @@ impl Drawn {
             && (self.drawing().is_some() || (is_hidden && has_input))
     }
 
+    /// Takes what shows by now of a layer that went on without the page (`crate::roll`).
+    fn catch_up(&mut self, source: Source<'_>) {
+        let last = self.last.as_mut().filter(|last| last.0 == source.clip);
+        if let Some((last, (content, at))) = last.zip(self.roll.now(&source.moment)) {
+            (last.1, last.2) = (content, at);
+        }
+    }
+
     /// Asks the add-on for `scene` at `rect` and takes what has come (module doc).
     pub(crate) fn ask(&mut self, ui: &Ui, scene: Scene<'_>, rect: Rect) {
-        let Scene { source, layer, look, board, surface, scale } = scene;
+        let Scene { source, layer, look, board, plays, surface, scale } = scene;
+        self.catch_up(source);
         let per_point = ui.ctx().pixels_per_point();
         let [width, height, pixel] =
             [rect.width(), rect.height(), scale].map(|points| rounded(points * per_point));
@@ -170,7 +185,7 @@ impl Drawn {
             self.asks = Some((asks, Blob(encode(&drawn))));
         }
         let Some((_, drawn)) = &self.asks else { return };
-        let mut now = None;
+        let (mut now, mut come): (_, Vec<Come>) = (None, Vec::new());
         let mut show = |stretch: &Stretch| {
             let about = About::Frames {
                 clip: source.clip,
@@ -181,7 +196,11 @@ impl Drawn {
                 drawn: drawn.clone(),
             };
             let content = source.places.show(&layer.added, about);
-            if let (Some(content), Some(at)) = (content, stretch.shown) {
+            let Some(content) = content else { return };
+            if stretch.count > 1 {
+                come.push((stretch.first, Arc::clone(&content)));
+            }
+            if let Some(at) = stretch.shown {
                 now = Some((source.clip, content, at));
             }
         };
@@ -189,6 +208,11 @@ impl Drawn {
             source.moment.stretches().iter().for_each(&mut show);
         } else {
             source.moment.alone().iter().for_each(&mut show);
+        }
+        if plays.is_some() {
+            self.roll.take(come, &source.moment);
+        } else {
+            self.roll.rest();
         }
         self.is_traced = now.is_some();
         if let Some(now) = now {
@@ -207,7 +231,26 @@ impl Drawn {
         pictures: &mut dyn Pictures,
     ) {
         self.ask(ui, scene, rect);
-        self.show(ui, scene.layer, (rect, clip), pictures);
+        if !self.goes_on(ui, scene, (rect, clip)) {
+            self.show(ui, scene.layer, (rect, clip), pictures);
+        }
+    }
+
+    /// Paints it so that it goes on without the page, if it can (`crate::roll`).
+    fn goes_on(&mut self, ui: &Ui, scene: Scene<'_>, (rect, clip): (Rect, Rect)) -> bool {
+        let Some(plays) = scene.plays else { return false };
+        let painter = ui.painter_at(clip);
+        let last = self.last.as_ref().map(|(_, content, at)| (Arc::clone(content), *at));
+        if !self.roll.stand(&painter, (rect, scene.source.moment), last) {
+            return false;
+        }
+        self.rect = Some(rect);
+        plays(&painter, painter.clip_rect(), self.roll.part(ui.ctx()));
+        true
+    }
+
+    pub(crate) fn roll(&self) -> &Roll {
+        &self.roll
     }
 
     fn show(
@@ -225,7 +268,7 @@ impl Drawn {
         let mut ink = Ink::new(&palette, &layer.added.addon, pictures);
         let painter = ui.painter_at(clip);
         let key = Key {
-            drawing: (Rc::clone(&content), at),
+            drawing: (Arc::clone(&content), at),
             rect,
             per_point: ui.ctx().pixels_per_point().to_bits(),
             is_dark: ui.visuals().dark_mode,
@@ -357,8 +400,9 @@ pub fn show<T: Target>(
     let place = layer.look(ctx.target.overlay()).place;
     // One that is not there is asked for again: the clip's input may have come.
     let rect = rules::part_rect(place, extent, picture);
-    if !ctx.edit.drawn(part).is_there(layer, source) && !ask_shown(ui, ctx, layer, (rect, picture))
-    {
+    let drawn = ctx.edit.drawn(part);
+    drawn.catch_up(source);
+    if !drawn.is_there(layer, source) && !ask_shown(ui, ctx, layer, (rect, picture)) {
         return None;
     }
     if !is_live {
@@ -437,7 +481,8 @@ fn with<T: Target, R>(
     let look = layer.look(ctx.target.overlay());
     let board = ctx.edit.texts.board(layer, source).map(|board| &*board);
     let scale = picture.height() / LOOK_HEIGHT;
-    let scene = Scene { source, layer, look, board, surface: PICTURE, scale };
+    let plays = ctx.plays.as_ref();
+    let scene = Scene { source, layer, look, board, plays, surface: PICTURE, scale };
     Some(act(ctx.edit.drawn.entry(layer.part).or_default(), scene, ctx.pictures))
 }
 

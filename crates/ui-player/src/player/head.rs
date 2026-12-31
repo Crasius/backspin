@@ -1,11 +1,12 @@
-//! What follows the playhead on a page ([`Head`]): the line itself, the tint of what was played. A window
-//! draws it anew without the page (`ui_shell::live`) whenever the position passes another of its marks
-//! ([`super::Marks`]).
+//! What follows the playhead on a page ([`Head`]): the line itself, the tint of what was played, and what lies
+//! over the picture. A window draws it anew without the page (`ui_shell::live`) whenever the position or the
+//! picture passes another of its marks ([`super::Marks`]).
 
 use std::sync::{Arc, Mutex};
 
 use bsp_model::time::TimeSpan;
 use egui::{Painter, Rect, Shape};
+use ui_shell::live::Cut;
 use ui_theme::theme::look;
 
 use super::core::Core;
@@ -35,6 +36,24 @@ impl Head {
             let mut shapes = shapes(at);
             round(&mut shapes);
             shapes
+        });
+    }
+
+    /// Paints over the picture, cut at `rect` and each at its own, what `shapes` gives for the time of the one
+    /// on the screen, as long as the page stands.
+    pub fn paint_over(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        shapes: impl Fn(TimeSpan) -> Vec<Cut> + Send + Sync + 'static,
+    ) {
+        let core = Arc::clone(&self.0);
+        ui_shell::live::paint_cut(painter, rect, move || {
+            let at = {
+                let core = lock(&core);
+                core.shown().map_or_else(|| core.position(), |shown| shown.at)
+            };
+            shapes(at)
         });
     }
 }

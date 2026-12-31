@@ -27,7 +27,7 @@ pub(crate) struct Films {
     within: Vec<(TextureId, Slot<ID3D11ShaderResourceView>)>,
     /// The page has a film that has no picture yet.
     pub(crate) lacks_one: bool,
-    /// What the parts that move by themselves cover, wherever they are in it.
+    /// What the parts that move by themselves cover now, if they show anything.
     pub(crate) moving: Option<RECT>,
 }
 
@@ -57,8 +57,9 @@ impl Films {
                 films.meet(card, film, canvas.whole(call.rect).zip(area))
             } else if let Some(live) = call.callback.downcast_ref::<Live>() {
                 let clip = call.rect.intersect(job.clip_rect);
-                films.moves_at(canvas.area(clip));
-                Call::Live(live.drawn(clip, canvas.pixels_per_point))
+                let drawn = live.drawn(clip, canvas.pixels_per_point);
+                films.moves_at(covered(&drawn, canvas));
+                Call::Live(drawn)
             } else if let Some(over) = call.callback.downcast_ref::<over::Call>() {
                 // One without a picture is not missed: its time may not have come.
                 let area = canvas.area(call.rect.intersect(job.clip_rect));
@@ -107,6 +108,16 @@ impl Films {
     pub(crate) fn view(&self, id: TextureId) -> Option<&Slot<ID3D11ShaderResourceView>> {
         self.within.iter().find(|(own, _)| *own == id).map(|(_, view)| view)
     }
+}
+
+/// What the shapes of a part cover of `canvas`, if anything.
+fn covered(jobs: &[ClippedPrimitive], canvas: Canvas) -> Option<RECT> {
+    let each = jobs.iter().filter_map(|job| {
+        let Primitive::Mesh(mesh) = &job.primitive else { return None };
+        // A point more, so no rounding cuts an edge.
+        canvas.area(mesh.calc_bounds().expand(1.0).intersect(job.clip_rect))
+    });
+    each.reduce(|all, own| canvas::around(Some(all), own))
 }
 
 #[cfg(test)]
@@ -208,7 +219,8 @@ pub(crate) mod tests {
         assert_eq!(page(&gpu, &film, at)(20, 20), RED, "its clip closed");
     }
 
-    /// It is asked anew for each frame of the same shapes, stands in the page's order and fades with it.
+    /// It is asked anew for each frame of the same shapes, stands in the page's order and fades with it, and
+    /// each shape is cut where it says.
     #[test]
     fn a_part_that_moves_is_drawn_where_it_is_now() {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -220,10 +232,11 @@ pub(crate) mod tests {
             painter.rect_filled(square(0.0, 64.0), 0, Color32::RED);
             let left = Arc::clone(&left);
             painter.set_opacity(0.5);
-            crate::live::paint(&painter, square(0.0, 64.0), move || {
+            crate::live::paint_cut(&painter, square(0.0, 64.0), move || {
                 let from = f32::from(u8::try_from(left.load(Ordering::Relaxed)).expect("a place"));
                 let at = Rect::from_min_max(pos2(from, 0.0), pos2(from + 16.0, 64.0));
-                vec![egui::Shape::rect_filled(at, 0, Color32::BLUE)]
+                let cut = Rect::from_min_max(pos2(0.0, 0.0), pos2(64.0, 48.0));
+                vec![(cut, egui::Shape::rect_filled(at, 0, Color32::BLUE))]
             });
             painter.set_opacity(1.0);
             painter.rect_filled(square(28.0, 36.0), 0, Color32::BLUE);
@@ -236,7 +249,35 @@ pub(crate) mod tests {
             let pixels = card.frame(&mut out.textures_delta, CANVAS, &jobs).expect("a picture");
             let at = |x: usize, y: usize| pixels[(y * 64 + x) * 4..][..4].to_vec();
             assert_eq!([at(8, 8), at(32, 8), at(32, 32)], expected.map(Vec::from), "at {place}");
+            assert_eq!([at(8, 56), at(32, 56)], [RED; 2].map(Vec::from), "cut, at {place}");
         }
+    }
+
+    /// As a galley of many colours is laid out: the shape says its colour.
+    #[test]
+    fn letters_without_a_colour_fade_like_the_rest_of_a_part() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            let mut painter = ui.ctx().layer_painter(LayerId::background());
+            let font = egui::FontId::proportional(20.0);
+            let word = painter.layout_no_wrap("By itself".to_owned(), font, Color32::PLACEHOLDER);
+            painter.set_opacity(0.5);
+            crate::live::paint(&painter, square(0.0, 64.0), move || {
+                vec![egui::Shape::galley(pos2(0.0, 0.0), Arc::clone(&word), Color32::BLUE)]
+            });
+        });
+        // No renderer takes the letters here.
+        out.textures_delta.clear();
+        let calls = out.shapes.iter().filter_map(|own| match &own.shape {
+            egui::Shape::Callback(call) => call.callback.downcast_ref::<Live>(),
+            _ => None,
+        });
+        let jobs: Vec<_> = calls.flat_map(|live| live.drawn(square(0.0, 64.0), 1.0)).collect();
+        let [ClippedPrimitive { primitive: Primitive::Mesh(letters), .. }] = &jobs[..] else {
+            panic!("a word alone");
+        };
+        let half = Color32::BLUE.gamma_multiply(0.5);
+        assert!(letters.vertices.iter().all(|own| own.color == half), "{:?}", letters.vertices[0]);
     }
 
     /// The matrix and the range of the clip, on every edge of the colours.

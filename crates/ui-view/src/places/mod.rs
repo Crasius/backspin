@@ -12,7 +12,8 @@
 //!
 //! - **Asking is showing.** The first [`Places::show`] of a view tells the host to show it; a
 //!   view nobody asked for in `KEEP_FRAMES` frames is hidden again, and those of a page the user
-//!   left at once ([`Places::left`]). No page opens or closes
+//!   left at once ([`Places::left`]). A stretch of a layer's frames goes after `KEEP_STRETCHES`: the clip is
+//!   past it, and a page that stands still while a clip plays counts few frames. No page opens or closes
 //!   anything. A clip's menu that opens again before that is asked for again: the add-on hears of
 //!   every opening, and what it said last stands meanwhile.
 //! - **Nothing waits.** The content is the last one the add-on sent; until the first one comes
@@ -79,6 +80,8 @@ use crate::looks;
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
 /// must not close and open it.
 const KEEP_FRAMES: u64 = 90;
+/// The same for a stretch of a layer's frames.
+const KEEP_STRETCHES: u64 = 4;
 /// The messages of the host one frame takes, and the bytes of views after which it takes no more.
 const MOST_MESSAGES: usize = 256;
 const MOST_BYTES: usize = 1 << 20;
@@ -204,7 +207,8 @@ impl Places {
     }
 
     /// Starts a frame: takes what the host sent and hides what nobody asked for any more. Says
-    /// whether something changed that is on the screen.
+    /// whether something changed that is on the screen, which takes another frame to settle. A stretch of a
+    /// layer's frames does not: it is drawn ahead, and stands at its place without any layout.
     pub fn begin_frame(&self) -> bool {
         let frame = self.frame.get() + 1;
         self.frame.set(frame);
@@ -221,7 +225,9 @@ impl Places {
                 break;
             }
         }
-        self.close_all(|_, open| open.asked_in + KEEP_FRAMES < frame);
+        self.close_all(|_, open| {
+            open.asked_in + if open.is_stretch() { KEEP_STRETCHES } else { KEEP_FRAMES } < frame
+        });
         self.begin_areas();
         changed
     }
@@ -664,6 +670,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use backspin_contract::clip::Span;
+    use backspin_contract::drawing::Drawing;
     use backspin_contract::link::{About, Cause, Condition};
     use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
@@ -1071,6 +1078,41 @@ mod tests {
         host.shows(views[0], 2, words("Frame 900"));
         places.begin_frame();
         assert_eq!(title(&places.show(&added, frame(900)).unwrap()), "Frame 900");
+    }
+
+    /// A stretch of a layer's frames is large, and the page counts few frames while a clip plays.
+    #[test]
+    fn a_stretch_that_came_needs_no_other_frame_and_closes_long_before_other_views_do() {
+        let (host, places, added, page) = page();
+        let stretch = About::Frames {
+            clip: ClipId(1),
+            from: Span(0),
+            step_us: 16_666,
+            count: 30,
+            surface: 0,
+            drawn: Blob::default(),
+        };
+        assert_eq!(places.show(&added, stretch.clone()), None);
+        let asked = host.said.take().into_iter().find_map(|said| match said {
+            ToHost::Show { view, about, .. } if about == stretch => Some(view),
+            _ => None,
+        });
+        let frames = Content::Frames(vec![Drawing::new(1.0, 1.0); 30]);
+        host.shows(asked.expect("it is asked for"), 1, encode(&frames));
+        assert!(!places.begin_frame(), "the frame that takes it draws it");
+        assert_eq!(places.show(&added, stretch).as_deref(), Some(&frames));
+        let closed = |frames: u64| {
+            (0..frames).for_each(|_| _ = places.begin_frame());
+            let said = host.said.take().into_iter();
+            let hidden = said.filter_map(|said| match said {
+                ToHost::Hide(view) => Some(view),
+                _ => None,
+            });
+            hidden.collect::<Vec<_>>()
+        };
+        assert_eq!(closed(KEEP_STRETCHES), [], "the next pass may want it again");
+        assert_eq!(closed(1), [asked.expect("as above")]);
+        assert_eq!(closed(KEEP_FRAMES), [page]);
     }
 
     /// The host says how one add-on stands: its package stays, the others stay as they are, and a

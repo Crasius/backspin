@@ -1,10 +1,13 @@
 //! The device with all that hangs on it ([`Screen`]): the painter, the chain it draws into and the
 //! tree the desktop takes it from. It is made and dropped as one.
 //!
-//! **The last frame once more** ([`Screen::draw`] of the same [`Drawn`]) draws only what its moving parts
-//! cover (`crate::live`), once both buffers of the chain hold the page: the first time after a page the
-//! other buffer still has the page before. While a clip plays that is a strip of the window, 35 times a
-//! second.
+//! **The last frame once more** ([`Screen::draw`] of the same [`Drawn`]) draws only where its moving parts
+//! are or were since the page was drawn (`crate::live`), once both buffers of the chain hold the page: the
+//! first time after a page the other buffer still has the page before. A clip that plays has the playhead
+//! below it, up to 35 times a second, and the layers of add-ons on it, up to once for each of its pictures.
+//! All of them share one area. One for each was dearer: at 144 pictures a second the app took 132 to 138 ms
+//! a second with them and 114 to 119 with one, as every area is another round of calls to the card and
+//! another region for the desktop.
 //!
 //! **What the desktop took is what is there** ([`Screen::show`]). Its tree changes after it took the
 //! interface's frame, never before: the new chain, the films that come, go or move below, and with them
@@ -24,7 +27,7 @@ use bsp_gpu::GpuDevice;
 use windows::Win32::Foundation::{HWND, RECT};
 
 use super::page::Drawn;
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, around};
 use crate::error::DrawError;
 use crate::film;
 use crate::films::Films;
@@ -92,6 +95,8 @@ pub(crate) struct Screen {
     lacks_film: bool,
     /// How many of the chain's buffers hold the page drawn last, its moving parts wherever they were.
     copies: u32,
+    /// Where its moving parts were since then: either buffer may still have them there.
+    moved: Option<RECT>,
     /// What the frame drawn last differs in from the one before it; none for all of it.
     area: Option<RECT>,
     /// How the frame drawn last was to be shown, which the desktop did not take.
@@ -120,6 +125,7 @@ impl Screen {
             films: Vec::new(),
             lacks_film: false,
             copies: 0,
+            moved: None,
             area: None,
             refused: None,
             tree,
@@ -235,8 +241,10 @@ impl Screen {
         }
         if turn == Turn::New || is_new_chain || films.below != self.films {
             self.copies = 0;
+            self.moved = None;
         }
-        self.area = films.moving.filter(|_| self.copies >= BUFFERS);
+        self.moved = films.moving.map(|own| around(self.moved, own)).or(self.moved);
+        self.area = self.moved.filter(|_| self.copies >= BUFFERS);
         let target = self.chain.target(&self.card, size)?;
         painter.paint(&target, canvas, (&drawn.jobs, &films), self.area)?;
         painter.free(&drawn.pictures);

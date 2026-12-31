@@ -8,6 +8,7 @@
 
 mod lost_tests;
 mod measure_tests;
+mod outside_tests;
 
 use std::sync::atomic::AtomicU8;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -65,7 +66,8 @@ struct Probe {
     is_loading: bool,
     /// A film below the page, and where.
     film: Option<(Film, Rect)>,
-    /// The place of a bar over the page that moves by itself, which tells of each time it is drawn.
+    /// The place of a bar over the page that moves by itself, which tells of each time it is drawn; it has
+    /// a word below it that stands.
     bar: Option<(Arc<AtomicU8>, Sender<()>)>,
 }
 
@@ -126,6 +128,11 @@ impl App for Probe {
                 let left = row.left() + f32::from(at.load(Ordering::Relaxed));
                 let bar = Rect::from_min_size(pos2(left, row.top()), vec2(9.5, 60.0));
                 vec![Shape::rect_filled(bar, 2, Color32::BLUE)]
+            });
+            let font = FontId::proportional(20.0);
+            let word = ui.painter().layout_no_wrap("By itself".to_owned(), font, Color32::BLUE);
+            crate::live::paint(ui.painter(), rect, move || {
+                vec![Shape::galley(pos2(60.0, 90.0), Arc::clone(&word), Color32::BLUE)]
             });
         }
         let size = rect.size() * ui.ctx().pixels_per_point();

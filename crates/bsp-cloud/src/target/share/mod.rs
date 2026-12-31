@@ -17,7 +17,8 @@
 //! parts the temp file holds, each read back and named by its checksum) or the sweep removes
 //! ([`Target::unfinished`], [`Target::abort`]). Which names are a temp file's `unfinished` says, once
 //! for all. A piece is held by its offset, which the part size of the upload's cut gives; the target
-//! keeps the cut of each upload it began or resumed.
+//! keeps the cut of each upload it began or resumed. Pieces come in any order, so the temp file is
+//! sparse until it is whole (`files::takes_any_order`).
 //!
 //! # A name that is taken
 //! The folder is the user's, and more than this add-on writes there: the app's move of clips, another
@@ -442,8 +443,11 @@ impl Target for ShareTarget {
                 .map_err(|error| self.failed(&error, text!("share.make_folder")))?;
         }
         let id = names::new_id()?;
-        files::open_for_piece(&unfinished::temp_of(&place, &id), true, false)
+        let file = files::open_for_piece(&unfinished::temp_of(&place, &id), true, false)
             .map_err(|error| self.failed(&error, text!("share.start")))?;
+        if !object.is_single() {
+            files::takes_any_order(&file);
+        }
         self.cuts().insert(id.clone(), object.part_size.as_bytes());
         Ok(session(Some(id), Vec::new()))
     }

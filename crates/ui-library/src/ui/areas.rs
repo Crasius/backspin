@@ -149,7 +149,7 @@ fn room(area: &str) -> MarginF32 {
 /// Draws `area` with everybody who stands in it into `rect`, where it reaches the edges.
 pub(super) fn show(ui: &mut Ui, (page, view): Parts<'_, '_, '_>, area: &'static str, rect: Rect) {
     if !is_taken(page, area) {
-        return areas::scoped(ui, area, |ui| draw(ui, (page, view), area, rect));
+        return areas::scoped(ui, area, rect, |ui| draw(ui, (page, view), area, rect));
     }
     let placed = rect - room(area);
     page.state.areas.now.push(area);
@@ -195,7 +195,7 @@ fn stood(ui: &Ui, (page, view): Parts<'_, '_, '_>, area: &str, width: f32) -> St
 pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>, painter: Option<Painter<'_>>) {
     let picked = answer::picked(page);
     let Some(mut painter) = painter.filter(|_| page.taken.has(SELECTION, picked.game())) else {
-        return areas::scoped(ui, SELECTION, |ui| select::bar(ui, row, page));
+        return areas::scoped(ui, SELECTION, row, |ui| select::bar(ui, row, page));
     };
     let about = picked.about();
     page.state.areas.now.push(SELECTION);
@@ -299,7 +299,7 @@ fn library(ui: &mut Ui, (page, view): Parts<'_, '_, '_>, full: Rect) {
     if grid::has_clips(page) {
         show(ui, (page, view), CLIPS, wall);
     } else {
-        areas::scoped(ui, CLIPS, |ui| draw(ui, (page, view), CLIPS, wall));
+        areas::scoped(ui, CLIPS, wall, |ui| draw(ui, (page, view), CLIPS, wall));
     }
     if let Some(panel) = panel {
         details::show(ui, panel, page, view);

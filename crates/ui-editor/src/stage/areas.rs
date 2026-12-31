@@ -91,7 +91,7 @@ pub(super) trait Page: Copy {
     /// Draws `area` with everybody who stands in it.
     fn area(self, ui: &mut Ui, stage: &mut Stage<'_>, area: &str, rect: Rect) {
         if !self.is_taken(area) {
-            return areas::scoped(ui, area, |ui| self.draw(ui, stage, area, rect));
+            return areas::scoped(ui, area, rect, |ui| self.draw(ui, stage, area, rect));
         }
         lent(stage, area, |stage, painter, spot| {
             areas::show(ui, painter, &mut Shown { stage, page: self }, spot, rect);

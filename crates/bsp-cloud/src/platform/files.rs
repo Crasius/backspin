@@ -13,11 +13,15 @@ use windows::Win32::Storage::FileSystem::SetFileInformationByHandle;
 use windows::Win32::Storage::FileSystem::{
     FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MoveFileExW,
 };
+#[cfg(test)]
+use windows::Win32::Storage::FileSystem::{FILE_STANDARD_INFO, FileStandardInfo};
 use windows::Win32::System::IO::DeviceIoControl;
+#[cfg(test)]
+use windows::Win32::System::Ioctl::{DISK_PERFORMANCE, IOCTL_DISK_PERFORMANCE};
 use windows::Win32::System::Ioctl::{FILE_SET_SPARSE_BUFFER, FSCTL_SET_SPARSE};
 use windows::core::HSTRING;
 
-/// Says whether a part of `file` nobody wrote takes no room and no time \\[docs: `FSCTL_SET_SPARSE`\\].
+/// Says whether a part of `file` nobody wrote takes no room and no time \[docs: `FSCTL_SET_SPARSE`\].
 /// A drive that knows no such files fails.
 pub(crate) fn set_sparse(file: &File, is_sparse: bool) -> io::Result<()> {
     let ask = FILE_SET_SPARSE_BUFFER { SetSparse: is_sparse };
@@ -38,6 +42,46 @@ pub(crate) fn set_sparse(file: &File, is_sparse: bool) -> io::Result<()> {
         )
     };
     set.map_err(|error| to_io(&error))
+}
+
+/// The bytes the drive of the open `volume` wrote since Windows started, whoever wrote them \[docs:
+/// `IOCTL_DISK_PERFORMANCE`\].
+#[cfg(test)]
+pub(crate) fn written_on(volume: &File) -> io::Result<u64> {
+    let mut told = DISK_PERFORMANCE::default();
+    let len = u32::try_from(size_of_val(&told)).unwrap_or(0);
+    let mut returned = 0;
+    // SAFETY: the handle is of a volume that outlives the call, which fills `told`, a live local of the
+    // stated length and of the kind this call gives; `returned` is a live local.
+    let asked = unsafe {
+        DeviceIoControl(
+            HANDLE(volume.as_raw_handle()),
+            IOCTL_DISK_PERFORMANCE,
+            None,
+            0,
+            Some((&raw mut told).cast()),
+            len,
+            Some(&raw mut returned),
+            None,
+        )
+    };
+    asked.map_err(|error| to_io(&error))?;
+    Ok(told.BytesWritten.cast_unsigned())
+}
+
+/// The room the open `file` takes on its drive.
+#[cfg(test)]
+pub(crate) fn room_of(file: &File) -> io::Result<u64> {
+    let mut own = FILE_STANDARD_INFO::default();
+    let len = u32::try_from(size_of_val(&own)).unwrap_or(0);
+    // SAFETY: the handle is of a file that outlives the call, which fills `own`, a live local of the
+    // stated length and of the kind that is asked for.
+    let asked = unsafe {
+        let handle = HANDLE(file.as_raw_handle());
+        GetFileInformationByHandleEx(handle, FileStandardInfo, (&raw mut own).cast(), len)
+    };
+    asked.map_err(|error| to_io(&error))?;
+    Ok(own.AllocationSize.cast_unsigned())
 }
 
 /// When the open `file` was written last, and when anything of it was changed last, its name and its

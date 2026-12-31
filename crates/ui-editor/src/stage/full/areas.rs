@@ -77,14 +77,10 @@ pub(super) fn end(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
     );
     let taken = pages::taken(stage, FULL);
     let own = Own::of(stage, &taken);
-    let rect = if own.is_taken(END) {
-        let width = end_width(places);
-        let high = own.high(ui, stage, END, width) + own.more(ui, stage, END, width);
-        Rect::from_center_size(room.center(), vec2(width, high.min(room.height())))
-    } else {
-        room
-    };
-    show(ui, stage, END, rect);
+    let width = end_width(places);
+    let high = own.high(ui, stage, END, width) + own.more(ui, stage, END, width);
+    let size = vec2(width, high.min(room.height()));
+    show(ui, stage, END, Rect::from_center_size(room.center(), size));
 }
 
 fn end_width(places: &Places) -> f32 {

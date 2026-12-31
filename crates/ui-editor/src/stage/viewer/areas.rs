@@ -108,7 +108,7 @@ pub(in crate::stage) fn show(
             ground.paint(ui, whole.expand(tokens::SPACE_M).intersect(window));
         }
     } else {
-        areas::scoped(ui, PLAYER, |ui| own.player(ui, stage, whole));
+        areas::scoped(ui, PLAYER, whole, |ui| own.player(ui, stage, whole));
     }
     cut::actions(ui, stage, places.around.hint);
     let card = places.around.card;

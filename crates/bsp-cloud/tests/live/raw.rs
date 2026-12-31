@@ -1,9 +1,10 @@
 //! Requests the target contract does not make, for what the live check wants to see of B2
-//! itself: the versions a bucket keeps of an object, and what the key may do
-//! (`b2_authorize_account`).
+//! itself: the versions a bucket keeps of an object, a delete that hides one, a copy within the store, and
+//! what the key may do (`b2_authorize_account`).
 //!
 //! Signed as the S3 target signs (`rusty-s3`, a presigned URL) and sent by an agent set up like
-//! the target's: `https` only, no proxy, no redirect, certificates checked by Windows.
+//! the target's (`super::budget`): `https` only but on this PC's loopback, where the check is tried out, no
+//! proxy, no redirect, certificates checked by Windows.
 //!
 //! # No secret in a text
 //! A reply gives its status, its S3 error code and the service's message. B2's message for a
@@ -12,19 +13,21 @@
 //! text can hold the signed URL. The answer of `b2_authorize_account` holds a token; only the
 //! fields of [`Account`] are taken from it.
 
-use std::sync::Arc;
+use std::fmt::Write as _;
+use std::ops::Range;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_cloud::secret::{S3Keys, Secret};
 use bsp_cloud::settings::{Addressing, S3Target as S3Settings};
-use rusty_s3::actions::{DeleteObject, GetObject};
+use rusty_s3::actions::{DeleteObject, GetObject, PutObject, UploadPart};
 use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
 use serde_json::Value;
 use ureq::http::Request;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::{Agent, SendBody};
+
+use super::budget::agent;
 
 /// B2's native API, for the one call that tells where the S3 endpoint is \[docs:
 /// `b2_authorize_account`, version 4, the one whose answer has `allowed.buckets`\].
@@ -48,8 +51,7 @@ pub struct Account {
 pub fn authorize(keys: &S3Keys) -> Result<Account, String> {
     let pair = Secret::new(format!("{}:{}", keys.access_key_id(), keys.secret_key()));
     let basic = Secret::new(format!("Basic {}", BASE64.encode(pair.expose())));
-    super::spend(0, 0, 1);
-    let mut response = agent()
+    let mut response = agent(true)
         .get(AUTHORIZE)
         .header("authorization", basic.expose())
         .call()
@@ -109,6 +111,11 @@ impl Reply {
         (200..300).contains(&self.status)
     }
 
+    /// The `ETag` in the answer to a copy.
+    pub fn etag(&self) -> Option<String> {
+        field(&self.body, "ETag")
+    }
+
     /// The status with the S3 error code and the start of the service's message.
     pub fn outcome(&self) -> String {
         if self.status == 0 {
@@ -133,6 +140,17 @@ pub struct Version {
     pub size: u64,
 }
 
+/// What a copy within the store is made of ([`Raw::copy`]).
+pub struct Copying<'a> {
+    /// The source's full name in the same bucket, and which version of it.
+    pub from: &'a str,
+    pub version: Option<&'a str>,
+    /// Only while the source has this `ETag`.
+    pub only_if: Option<&'a str>,
+    /// Which of its bytes a part is made of.
+    pub range: Option<Range<usize>>,
+}
+
 /// The bucket of the live check, for raw requests (module doc).
 pub struct Raw {
     agent: Agent,
@@ -150,7 +168,7 @@ impl Raw {
         let bucket = Bucket::new(url, style, place.bucket.clone(), place.region.clone())
             .expect("the endpoint and the bucket make a URL");
         let credentials = Credentials::new(keys.access_key_id(), keys.secret_key());
-        Self { agent: agent(), bucket, credentials }
+        Self { agent: agent(is_far(&place.endpoint)), bucket, credentials }
     }
 
     /// `DeleteObject` of one version: the bytes are gone, no marker is left.
@@ -160,10 +178,62 @@ impl Raw {
         self.send(&action)
     }
 
+    /// `DeleteObject` by the name alone, as a program does that knows of no versions: it hides the newest.
+    pub fn hide(&self, key: &str) -> Reply {
+        self.send(&DeleteObject::new(&self.bucket, Some(&self.credentials), key))
+    }
+
+    /// `CopyObject` to `to`, or `UploadPartCopy` as the numbered part of an upload there.
+    pub fn copy(&self, own: &Copying<'_>, to: &str, part: Option<(&str, u16)>) -> Reply {
+        let version = own.version.map(|own| format!("?versionId={}", encoded(own)));
+        let from = encoded(own.from);
+        let source = format!("{}/{from}{}", self.bucket.name(), version.unwrap_or_default());
+        let mut headers = vec![("x-amz-copy-source", source)];
+        headers.extend(own.only_if.map(|etag| ("x-amz-copy-source-if-match", etag.to_owned())));
+        let range = own.range.as_ref().map(|own| format!("bytes={}-{}", own.start, own.end - 1));
+        headers.extend(range.map(|range| ("x-amz-copy-source-range", range)));
+        let credentials = Some(&self.credentials);
+        if let Some((upload, number)) = part {
+            let action = UploadPart::new(&self.bucket, credentials, to, number, upload);
+            return self.send_with(action, &headers);
+        }
+        self.send_with(PutObject::new(&self.bucket, credentials, to), &headers)
+    }
+
     /// `ListObjectVersions` under `prefix`, every page: a signed GET on the bucket with the
     /// query `versions`, as the target lists unfinished uploads.
     pub fn versions(&self, prefix: &str) -> Result<Vec<Version>, String> {
         let mut versions = Vec::new();
+        let is_all = self.pages(prefix, |page| {
+            for (tag, marker) in [("Version", false), ("DeleteMarker", true)] {
+                versions.extend(elements(page, tag).filter_map(|entry| {
+                    Some(Version {
+                        key: field(entry, "Key")?,
+                        id: field(entry, "VersionId")?,
+                        marker,
+                        size: field(entry, "Size").and_then(|size| size.parse().ok()).unwrap_or(0),
+                    })
+                }));
+            }
+        })?;
+        let too_many = || format!("listing the versions: more than {MAX_PAGES} pages");
+        is_all.then_some(versions).ok_or_else(too_many)
+    }
+
+    /// How many versions and delete markers the bucket has outside the folder `own`, and whether that is
+    /// all: nothing but the count leaves this function.
+    pub fn outside(&self, own: &str) -> Result<(usize, bool), String> {
+        let (own, mut count) = (format!("{own}/"), 0);
+        let is_theirs = |entry: &&str| field(entry, "Key").is_none_or(|key| !key.starts_with(&own));
+        let is_all = self.pages("", |page| {
+            let each = ["Version", "DeleteMarker"].into_iter().flat_map(|tag| elements(page, tag));
+            count += each.filter(is_theirs).count();
+        })?;
+        Ok((count, is_all))
+    }
+
+    /// Hands the pages of the versions under `prefix` to `each`; whether [`MAX_PAGES`] were enough.
+    fn pages(&self, prefix: &str, mut each: impl FnMut(&str)) -> Result<bool, String> {
         let mut markers: Option<(String, String)> = None;
         for _page in 0..MAX_PAGES {
             let mut action = GetObject::new(&self.bucket, Some(&self.credentials), "");
@@ -178,30 +248,41 @@ impl Raw {
             if !reply.ok() || !reply.body.contains("<ListVersionsResult") {
                 return Err(format!("listing the versions: {}", reply.outcome()));
             }
-            for (tag, marker) in [("Version", false), ("DeleteMarker", true)] {
-                versions.extend(elements(&reply.body, tag).filter_map(|entry| {
-                    Some(Version {
-                        key: field(entry, "Key")?,
-                        id: field(entry, "VersionId")?,
-                        marker,
-                        size: field(entry, "Size").and_then(|size| size.parse().ok()).unwrap_or(0),
-                    })
-                }));
-            }
+            each(&reply.body);
             if field(&reply.body, "IsTruncated").as_deref() != Some("true") {
-                return Ok(versions);
+                return Ok(true);
             }
             let next = |tag| field(&reply.body, tag).unwrap_or_default();
             markers = Some((next("NextKeyMarker"), next("NextVersionIdMarker")));
         }
-        Err(format!("listing the versions: more than {MAX_PAGES} pages"))
+        Ok(false)
     }
 
     fn send<'a, A: S3Action<'a>>(&self, action: &A) -> Reply {
-        let url = String::from(action.sign(SIGNED_FOR));
-        let request = Request::builder().method(A::METHOD.to_str()).uri(url);
-        super::spend(0, 0, 1);
-        let response = self.agent.run(request.body(SendBody::none()).expect("a request of names"));
+        let request = Request::builder().method(A::METHOD.to_str()).uri(signed(action));
+        self.run(request.body(SendBody::none()).expect("a request of names"))
+    }
+
+    /// The same without a body and with `headers`, which are signed too.
+    fn send_with<'a, A: S3Action<'a>>(
+        &self,
+        mut action: A,
+        headers: &'a [(&'static str, String)],
+    ) -> Reply {
+        for (name, value) in headers {
+            action.headers_mut().insert(*name, value.as_str());
+        }
+        let mut request = Request::builder().method(A::METHOD.to_str()).uri(signed(&action));
+        for (name, value) in headers {
+            request = request.header(*name, value);
+        }
+        let request = request.header("content-length", 0);
+        let mut nothing = std::io::empty();
+        self.run(request.body(SendBody::from_reader(&mut nothing)).expect("a request of names"))
+    }
+
+    fn run(&self, request: Request<SendBody<'_>>) -> Reply {
+        let response = self.agent.run(request);
         let Ok(response) = response else {
             return Reply { status: 0, body: String::new() };
         };
@@ -212,24 +293,27 @@ impl Raw {
     }
 }
 
-/// An agent set up as the S3 target's (module doc).
-fn agent() -> Agent {
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::Rustls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .build();
-    let config = Agent::config_builder()
-        .http_status_as_error(false)
-        .https_only(true)
-        .proxy(None)
-        .max_redirects(0)
-        .max_redirects_will_error(false)
-        .user_agent("Backspin")
-        .tls_config(tls)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .build();
-    Agent::new_with_config(config)
+/// Its address, signed. It never leaves this module: the signature is good for [`SIGNED_FOR`].
+fn signed<'a, A: S3Action<'a>>(action: &A) -> String {
+    String::from(action.sign(SIGNED_FOR))
+}
+
+/// `name` as an address has it: every byte but letters, digits, `-`, `_`, `.`, `~` and `/` by its number.
+fn encoded(name: &str) -> String {
+    let mut own = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~/".contains(&byte) {
+            own.push(char::from(byte));
+        } else {
+            write!(own, "%{byte:02X}").expect("a text takes a text");
+        }
+    }
+    own
+}
+
+/// Whether `endpoint` is past this PC's loopback.
+pub fn is_far(endpoint: &str) -> bool {
+    !endpoint.starts_with("http://127.0.0.1:")
 }
 
 /// The raw text of every `<tag>…</tag>` in `xml`, in order.
@@ -244,7 +328,12 @@ fn elements<'a>(xml: &'a str, tag: &str) -> impl Iterator<Item = &'a str> {
     })
 }
 
-/// The text of the first `<tag>` in `xml`. The names this check stores need no entities.
+/// The text of the first `<tag>` in `xml`, without entities: an object with `&` in its name is deleted under
+/// that name, and a service that is asked for another one says that it is gone.
 fn field(xml: &str, tag: &str) -> Option<String> {
-    elements(xml, tag).next().map(|text| text.trim().to_owned())
+    let plain =
+        [("lt", "<"), ("gt", ">"), ("quot", "\""), ("#34", "\""), ("apos", "'"), ("#39", "'")];
+    let plain = plain.into_iter().chain([("amp", "&")]);
+    let text = elements(xml, tag).next()?.trim().to_owned();
+    Some(plain.fold(text, |text, (name, own)| text.replace(&format!("&{name};"), own)))
 }

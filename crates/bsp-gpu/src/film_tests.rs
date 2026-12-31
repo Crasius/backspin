@@ -282,8 +282,10 @@ fn follows_the_rule(device: &GpuDevice, name: &str, picture: FilmPicture<'_>, fi
 
 const SIZE: FrameSize = FrameSize { width: 48, height: 30 };
 
-/// A video in every kind a decoder gives, in both ranges, and a still picture.
-fn every_kind_follows_the_rule(device: &Arc<GpuDevice>) {
+/// A video in every kind a decoder gives, in both ranges, and a still picture. Returns the kinds of
+/// which the card holds no picture.
+fn every_kind_follows_the_rule(device: &Arc<GpuDevice>) -> Vec<&'static str> {
+    let mut not_held = Vec::new();
     let kinds = [
         ("4:2:0", PictureFormat::Nv12, Colour::RECORDED),
         ("4:2:0 in full range", PictureFormat::Nv12, FULL_601),
@@ -293,12 +295,20 @@ fn every_kind_follows_the_rule(device: &Arc<GpuDevice>) {
     ];
     for (name, format, colour) in kinds {
         let film = Film::video(format, colour, SIZE);
-        let lease = PictureLease::of_samples(device, format, SIZE, &film.samples()).unwrap();
+        let lease = match PictureLease::of_samples(device, format, SIZE, &film.samples()) {
+            Ok(lease) => lease,
+            Err(GpuError::Call { call: "CreateTexture2D(pictures)", .. }) => {
+                not_held.push(name);
+                continue;
+            }
+            Err(error) => panic!("{name}: {error}"),
+        };
         follows_the_rule(device, name, FilmPicture::Video(&lease, colour), &film);
     }
     let (film, pixels) = Film::still(SIZE);
     let still = Still::new(device, SIZE, &pixels).unwrap();
     follows_the_rule(device, "a still picture", FilmPicture::Still(&still), &film);
+    not_held
 }
 
 /// What `composer` makes over black, read back.
@@ -357,7 +367,8 @@ fn a_film_is_the_layer_of_its_pixels(device: &Arc<GpuDevice>) {
 
 #[test]
 fn a_film_is_drawn_by_the_rule_of_every_kind() {
-    every_kind_follows_the_rule(&software_device().expect("Windows' software renderer"));
+    let device = software_device().expect("Windows' software renderer");
+    assert_eq!(every_kind_follows_the_rule(&device), [""; 0]);
 }
 
 #[test]
@@ -371,7 +382,10 @@ fn every_card_draws_a_film_by_the_rule_and_the_same_for_both() {
     for card in list_adapters().unwrap() {
         println!("{}", card.name);
         let device = Arc::new(GpuDevice::new(AdapterChoice::Luid(card.luid)).unwrap());
-        every_kind_follows_the_rule(&device);
+        // A card that decodes no 4:4:4 may have no picture of it; its decoder refuses such a video.
+        let not_held = every_kind_follows_the_rule(&device);
+        println!("not held: {not_held:?}");
+        assert!(not_held.iter().all(|name| name.starts_with("4:4:4")), "{not_held:?}");
         a_film_is_the_layer_of_its_pixels(&device);
         a_video_of_odd_sides(&device);
     }

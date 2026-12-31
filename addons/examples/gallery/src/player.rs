@@ -10,7 +10,7 @@ pub(crate) const ALL: &[Specimen] = &[
     specimen!(picture_row, "Its row of pictures").of("Player::strip").room(620.0, 120.0),
     specimen!(app_controls, "Its controls").of("Player::controls").room(620.0, 120.0),
     specimen!(play_button, "Its play button and its time").of("Player::play_button"),
-    specimen!(own_player, "A player of your own").of("player").room(480.0, 392.0),
+    specimen!(own_player, "A player of your own").of("player").room(480.0, 394.0),
     specimen!(timeline, "A timeline of your own").of("Player::time").room(480.0, 120.0),
     specimen!(scenes, "Scenes that light up").of("Player::is_between").room(480.0, 160.0),
     specimen!(set_start, "The time for a handler").of("Player::with_time"),

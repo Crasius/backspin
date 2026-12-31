@@ -574,6 +574,10 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         bsp_i18n::decimal(own, usize::from(digits))
     }
 
+    fn point(&self) -> char {
+        bsp_i18n::language().decimal
+    }
+
     fn send(&mut self, action: u32, value: Value, cause: Cause) {
         // It is about the clip before.
         if self.is_resting() {

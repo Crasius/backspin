@@ -16,7 +16,7 @@
 use backspin_contract::clip::ClipId;
 use backspin_contract::view::{Picture, Played, PlayerNow, PlayerPart, Steer};
 use bsp_i18n::t;
-use bsp_view::{Id, look as core, time};
+use bsp_view::{Id, Stage, look as core, time};
 use egui::accesskit::Role;
 use egui::epaint::RectShape;
 use egui::{
@@ -252,7 +252,8 @@ fn controls(view: &mut Drawer<'_, '_>, ui: &mut Ui, seen: &Seen<'_>, rect: Rect)
     let chosen = SPEEDS.iter().position(|(own, _)| (own - seen.now.speed).abs() < 0.01);
     let chosen = chosen.unwrap_or(SPEEDS.len());
 
-    let (at, length) = (time(seen.now.at, 0), time(seen.own.length.secs(), 0));
+    let whole = |own| time(own, 0, view.stage.point());
+    let (at, length) = (whole(seen.now.at), whole(seen.own.length.secs()));
     let second = seen.now.at.floor();
     view.looks_the_same(seen.key, [second, second + 1.0]);
     let words = format!("{at} / {length}");

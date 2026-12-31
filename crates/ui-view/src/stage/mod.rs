@@ -479,6 +479,14 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
         }
     }
 
+    fn is_page(&self) -> bool {
+        self.is_page
+    }
+
+    fn page_hears(&self, ui: &Ui, key: &str) -> bool {
+        !self.is_resting() && hands::page_hears(ui, key)
+    }
+
     fn focus(&self, ui: &Ui) -> Option<(Rect, bool)> {
         hands::focused(ui).map(|(own, is_seen)| (area(own), is_seen))
     }

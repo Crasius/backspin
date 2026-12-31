@@ -86,6 +86,7 @@ impl Paints {
 
 /// The app's hand on one view: the painter, whose view it is, and what its nodes leave for each
 /// other beside what the core keeps. `'d` is the tree's.
+#[expect(clippy::struct_excessive_bools, reason = "each says something of its own")]
 pub(crate) struct Hand<'d, 'a> {
     /// The view's own tree, where it stands, and the regions it stands in.
     root: &'d Node,
@@ -106,6 +107,8 @@ pub(crate) struct Hand<'d, 'a> {
     pub setting: Option<&'d str>,
     /// The same of the app's own row that the whole view is the control of.
     pub row: Option<&'d str>,
+    /// It is a page: its outermost view hears its keys wherever the keyboard is.
+    pub is_page: bool,
     /// Whether the buttons being drawn have no outline: they stand on a field's own ground.
     pub is_plain: bool,
     /// How deep the item being drawn is in its tree.
@@ -142,6 +145,7 @@ pub(crate) struct OneView<'v> {
     /// What its state in egui's memory hangs on.
     pub id: Id,
     pub room: Room,
+    pub is_page: bool,
     pub is_resting: bool,
 }
 
@@ -247,7 +251,7 @@ impl Painter<'_> {
 
     /// Draws a node that came inside something else: a heading of a group, a mark's detail.
     pub fn node(&mut self, ui: &mut Ui, added: &Added, about: &About, node: &Node) {
-        self.node_in(ui, (added, about), node, None);
+        self.node_in(ui, (added, about), node, (None, false));
     }
 
     /// Draws the control an add-on has at the end of a row of the app called `row`: a control without a
@@ -259,7 +263,7 @@ impl Painter<'_> {
         node: &Node,
         row: &str,
     ) {
-        self.node_in(ui, (added, about), node, Some(row));
+        self.node_in(ui, (added, about), node, (Some(row), false));
     }
 
     fn node_in(
@@ -267,17 +271,18 @@ impl Painter<'_> {
         ui: &mut Ui,
         (added, about): (&Added, &About),
         node: &Node,
-        row: Option<&str>,
+        (row, is_page): (Option<&str>, bool),
     ) {
         let nest = Nest::around(added, self.nest.as_ref());
         let is_filled = fills_its_room(&added.contribution.place);
         let room = if is_filled { Room::Filled } else { Room::Its };
         let id = view_id(ui.scope_id(), (added, about), Some(node));
-        self.nested(ui, OneView { added, about, node, row, nest, id, room, is_resting: false });
+        let is_resting = false;
+        self.nested(ui, OneView { added, about, node, row, nest, id, room, is_page, is_resting });
     }
 
     pub(crate) fn nested(&mut self, ui: &mut Ui, own: OneView<'_>) {
-        let OneView { added, about, node, row, nest, id, room, is_resting } = own;
+        let OneView { added, about, node, row, nest, id, room, is_page, is_resting } = own;
         let is_resting = is_resting || self.paints == Paints::Only;
         if is_resting {
             // Not even the focus; it looks as before.
@@ -285,7 +290,7 @@ impl Painter<'_> {
             ui.disable();
         }
         let mut d = Hand::view(self, (added, about, node), (theme::palette(ui.ctx()), id), nest);
-        (d.stage.is_resting, d.stage.row) = (is_resting, row);
+        (d.stage.is_resting, d.stage.is_page, d.stage.row) = (is_resting, is_page, row);
         let width = ui.available_width();
         d.stage.place = seen(ui);
         d.begin(ui, node, id, width);
@@ -423,7 +428,8 @@ impl Painter<'_> {
             ui_widgets::within(ui, inner, |ui| {
                 head(ui);
                 let below = ui.available_rect_before_wrap();
-                ui_widgets::within(ui, below, |ui| self.node(ui, added, about, node));
+                let own = |ui: &mut Ui| self.node_in(ui, (added, about), node, (None, true));
+                ui_widgets::within(ui, below, own);
             });
         } else {
             let salt = view_id(ui.scope_id(), (added, about), node);
@@ -432,7 +438,7 @@ impl Painter<'_> {
             scrolling::show_carried(area, ui, (id, false), |ui| {
                 head(ui);
                 if let Some(node) = node {
-                    self.node(ui, added, about, node);
+                    self.node_in(ui, (added, about), node, (None, true));
                 }
             });
         }
@@ -527,6 +533,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             id,
             setting: None,
             row: None,
+            is_page: false,
             is_plain: false,
             level: 0,
             naming: None,

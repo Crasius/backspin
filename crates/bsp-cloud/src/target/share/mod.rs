@@ -29,8 +29,8 @@
 //!
 //! # Deleting
 //! From the look at a file to its end nobody can write to it or put another one in its place: it is
-//! held open for that long and deleted through the same handle ([`HeldFile`]). It has to be the file
-//! that was recorded:
+//! held open for that long and deleted through the same handle (`bsp_store::library::HeldFile`). It has to
+//! be the file that was recorded:
 //! - by which file it is, how long, and when it was changed last (`files::version_of`), which was
 //!   recorded as its version; or
 //! - where that differs, for a backup or a move to another disk changes it too, by all of its bytes,

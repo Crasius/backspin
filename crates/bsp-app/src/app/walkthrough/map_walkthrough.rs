@@ -38,6 +38,8 @@ use crate::app::nav::{Page, Section};
 use crate::app::ui_state::UiState;
 
 const SIZE: Vec2 = vec2(1500.0, 920.0);
+/// Of the settings: a row and its control at the other end are seen together.
+const SETTINGS: Vec2 = vec2(1100.0, 920.0);
 
 /// The app with the add-ons at every place.
 fn open(world: World, left: &UiState) -> (Stage, Arc<ManualClock>) {
@@ -92,19 +94,20 @@ impl Map {
     }
 }
 
-/// Where in `room` the add-on stands at `place`: around all its words.
+/// Where in `room` the add-on stands at `place`: around all its words, and the control they name at the
+/// end of their row.
 fn stands(stage: &Stage, place: &Place, room: Rect) -> Rect {
     let found = place.words.iter().map(|words| {
         let topmost = |all: Vec<Rect>| {
             let here = all.into_iter().filter(|rect| room.intersects(*rect));
             here.min_by(|a, b| a.top().total_cmp(&b.top()))
         };
-        let spoken = || {
-            let nodes = stage.harness.query_all_by_label(words);
-            topmost(nodes.map(|node| node.rect()).collect())
-        };
-        let found = topmost(painted(stage, words)).or_else(spoken);
-        found.unwrap_or_else(|| panic!("`{}` shows nothing that says `{words}`", place.call))
+        let named = || stage.harness.query_all_by_label(words).map(|node| node.rect());
+        let found = topmost(painted(stage, words)).or_else(|| topmost(named().collect()));
+        let found =
+            found.unwrap_or_else(|| panic!("`{}` shows nothing that says `{words}`", place.call));
+        let in_its_row = named().filter(|rect| found.y_range().contains(rect.center().y));
+        in_its_row.fold(found, Rect::union)
     });
     found.reduce(Rect::union).expect("a place in the window has words")
 }
@@ -311,6 +314,8 @@ fn every_area_and_every_place_is_somewhere_in_the_window() {
     rest(&mut stage);
     let title = "The library without a clip";
     map.screen(&mut stage, ("library-empty", title), &["backspin/library"], &[]);
+    stage.harness.set_size(SETTINGS);
+    stage.settle();
     the_settings(&mut map, &mut stage);
 
     let missing = area::ALL.iter().map(|own| own.name).filter(|own| !map.areas.contains(own));

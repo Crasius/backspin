@@ -100,6 +100,8 @@ pub(crate) struct Hand<'d, 'a> {
     pub id: Id,
     /// The name of the settings row being drawn: its control has none of its own.
     pub setting: Option<&'d str>,
+    /// The same of the app's own row that the whole view is the control of.
+    pub row: Option<&'d str>,
     /// Whether the buttons being drawn have no outline: they stand on a field's own ground.
     pub is_plain: bool,
     /// How deep the item being drawn is in its tree.
@@ -130,6 +132,8 @@ pub(crate) struct OneView<'v> {
     pub added: &'v Added,
     pub about: &'v About,
     pub node: &'v Node,
+    /// The name of the row it is the control of.
+    pub row: Option<&'v str>,
     pub nest: Nest,
     /// What its state in egui's memory hangs on.
     pub id: Id,
@@ -232,15 +236,37 @@ impl Painter<'_> {
 
     /// Draws a node that came inside something else: a heading of a group, a mark's detail.
     pub fn node(&mut self, ui: &mut Ui, added: &Added, about: &About, node: &Node) {
+        self.node_in(ui, (added, about), node, None);
+    }
+
+    /// Draws the control an add-on has at the end of a row of the app called `row`: a control without a
+    /// name of its own has that one.
+    pub fn control(
+        &mut self,
+        ui: &mut Ui,
+        (added, about): (&Added, &About),
+        node: &Node,
+        row: &str,
+    ) {
+        self.node_in(ui, (added, about), node, Some(row));
+    }
+
+    fn node_in(
+        &mut self,
+        ui: &mut Ui,
+        (added, about): (&Added, &About),
+        node: &Node,
+        row: Option<&str>,
+    ) {
         let nest = Nest::around(added, self.nest.as_ref());
         let is_filled = fills_its_room(&added.contribution.place);
         let room = if is_filled { Room::Filled } else { Room::Its };
         let id = view_id(ui.scope_id(), (added, about), Some(node));
-        self.nested(ui, OneView { added, about, node, nest, id, room, is_resting: false });
+        self.nested(ui, OneView { added, about, node, row, nest, id, room, is_resting: false });
     }
 
     pub(crate) fn nested(&mut self, ui: &mut Ui, own: OneView<'_>) {
-        let OneView { added, about, node, nest, id, room, is_resting } = own;
+        let OneView { added, about, node, row, nest, id, room, is_resting } = own;
         let is_resting = is_resting || self.paints == Paints::Only;
         if is_resting {
             // Not even the focus; it looks as before.
@@ -248,7 +274,7 @@ impl Painter<'_> {
             ui.disable();
         }
         let mut d = Hand::view(self, (added, about, node), (theme::palette(ui.ctx()), id), nest);
-        d.stage.is_resting = is_resting;
+        (d.stage.is_resting, d.stage.row) = (is_resting, row);
         let width = ui.available_width();
         d.stage.place = seen(ui);
         d.begin(ui, node, id, width);
@@ -433,6 +459,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             palette,
             id,
             setting: None,
+            row: None,
             is_plain: false,
             level: 0,
             naming: None,

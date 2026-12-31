@@ -269,6 +269,74 @@ fn the_tiles_in_view_stay_in_view_while_clips_arrive_above_in_any_count() {
     assert_eq!(top, [103, 102, 101, 1, 2], "back at the top, the new clips come first");
 }
 
+/// Regression (review of 30 December): a day keeps its big tile while it is in view, also when it has
+/// too few clips for one by then. It gave the tile up once it was scrolled out, and all that was in
+/// view jumped by the row that went.
+#[test]
+fn the_tiles_in_view_stay_when_a_day_above_them_loses_its_big_tile() {
+    let scratch = Scratch::new("hero-leaves");
+    let paths = scratch.paths();
+    support::write_clips(&paths, 1..=3);
+    for id in 4..=90 {
+        Clip::new(id).at(24 * 60 + 5 * i64::try_from(id).unwrap()).write(&paths);
+    }
+    let mut harness = support::harness(App::new(&scratch, HeldWrites::open()), vec2(1440.0, 900.0));
+    settle(&mut harness);
+    let hero = (1..=3).find(|&id| drawn(&harness, id).is_hero).unwrap();
+    let gone = support::shown(harness.state(), hero % 3 + 1);
+    std::fs::remove_file(&gone.video_path).unwrap();
+    std::fs::remove_file(&gone.sidecar_path).unwrap();
+    harness.state_mut().refresh();
+    settle(&mut harness);
+    assert!(drawn(&harness, hero).is_hero, "it stays while its day is in view");
+    harness.hover_at(pos2(6.0, 500.0));
+    harness.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, -700.0),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    // It scrolls, and is drawn there with the layout of before.
+    harness.step();
+    harness.step();
+    let before = cards(&harness);
+    assert!(before.iter().all(|(clip, _)| clip.as_u128() != hero), "its day is out of view");
+    settle(&mut harness);
+    let after = cards(&harness);
+    for (clip, was) in &before {
+        let is = after.iter().find(|(own, _)| own == clip).map(|(_, rect)| *rect);
+        // The wheel's last points come after `before`; the row that went is as high as a tile.
+        let is_near = is.is_some_and(|is| (is.min - was.min).length() < was.height() / 2.0);
+        assert!(is_near, "{clip:?}: {was:?}, {is:?}");
+    }
+}
+
+/// Regression (review of 30 December): the best clip of a search kept the big tile of its day when the
+/// search ended, although the day has a better one.
+#[test]
+fn a_day_has_its_own_best_clip_big_once_a_search_ends() {
+    let scratch = Scratch::new("hero-search");
+    let paths = scratch.paths();
+    Clip::new(5).at(30).favourite().with(&["headshot"]).write(&paths);
+    support::write_clips(&paths, [1, 10, 11, 12]);
+    let mut harness = support::harness(App::new(&scratch, HeldWrites::open()), WINDOW);
+    settle(&mut harness);
+    assert!(drawn(&harness, 5).is_hero);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    harness.run();
+    harness.event(Event::Text("Round 1".to_owned()));
+    settle(&mut harness);
+    let found = cards(&harness);
+    assert_eq!(found.len(), 4);
+    assert!(found.iter().any(|(clip, _)| drawn(&harness, clip.as_u128()).is_hero));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.key_press(Key::Backspace);
+    settle(&mut harness);
+    assert_eq!(cards(&harness).len(), 5);
+    assert!(drawn(&harness, 5).is_hero, "the star wins the day again");
+}
+
 /// The app's wheel pace (egui's 40 points a notch felt too slow): one wheel notch moves the wall by
 /// the app's [`ui_theme::theme::style::WHEEL_LINE`], not egui's default.
 #[test]
@@ -361,7 +429,7 @@ fn ctrl_wheel_and_keys_over_the_wall_step_the_tile_size_and_keep_the_view() {
         };
         assert_eq!(columns(&harness), expected, "the setting applies live: {size:?}");
         let name = format!("library-tile-size-{}", size.label().to_lowercase());
-        ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
+        ui_theme::test_support::shots::save(&harness, &name).unwrap();
     }
     harness.state_mut().settings.tile_size = TileSize::Medium;
     settle(&mut harness);

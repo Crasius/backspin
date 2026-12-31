@@ -5,7 +5,12 @@
 
 use crate::finding::{Finding, Rule};
 use crate::items::TEST_FEATURE;
-use crate::repo::Crate;
+use crate::repo::{Crate, CrateDependency};
+
+/// The crates that are tests' own and stand above what they run: they may turn on `test-support` of
+/// a normal dependency, since no program links them. In [`DIRECTION`] other crates name them only as
+/// a dev-dependency.
+const TESTS_OWN: &[&str] = &["bsp-addon-stage", "bsp-view-walks"];
 
 /// The direction table (what each crate is for: .agents/rules/crates.md, Workspace): each member, the
 /// workspace crates it may depend on as a normal, build or dev dependency, and the ones it may
@@ -16,28 +21,61 @@ use crate::repo::Crate;
 /// each game's integration crate, one row for all of them, and only `bsp-games` may
 /// depend on them, so a new game adds no row.
 const DIRECTION: &[(&str, &[&str], &[&str])] = &[
-    // Layer 0: the add-on contract as plain data, and the domain model on it.
-    ("bsp-i18n", &[], &[]),
-    ("bsp-addon", &[], &[]),
-    ("bsp-model", &["bsp-addon"], &[]),
+    // Layer 0: the add-on contract as plain data, the reading of language files, and the domain
+    // model.
+    ("backspin-contract", &[], &[]),
+    ("backspin-words", &[], &[]),
+    ("bsp-i18n", &["backspin-words"], &[]),
+    ("bsp-model", &[], &[]),
+    // How a program behaves beside a game: the recorder, its workers and the add-on host.
+    ("bsp-process", &[], &[]),
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-store", &["bsp-addon", "bsp-model"], &["bsp-testkit"]),
-    ("bsp-input", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-ipc", &["bsp-addon", "bsp-model"], &["bsp-testkit"]),
-    ("bsp-integration", &["bsp-model"], &[]),
+    ("bsp-sqlite", &[], &[]),
+    (
+        "bsp-store",
+        &["backspin-contract", "bsp-model", "bsp-integration", "bsp-sqlite"],
+        &["bsp-testkit"],
+    ),
+    ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
+    ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
+    ("bsp-integration", &["backspin-contract", "bsp-model"], &[]),
+    // What several add-ons put into one place, merged by their groups: for the app and the tray.
+    ("bsp-groups", &["backspin-contract"], &[]),
+    // The add-ons' side: the macros and the SDK. An add-on knows `backspin` and nothing else here,
+    // so neither may use a crate of the app.
+    ("backspin-macros", &["backspin-words"], &[]),
+    ("backspin", &["backspin-contract", "backspin-macros", "backspin-words"], &[]),
+    // Where everything in an add-on's view stands, whatever paints it.
+    ("bsp-view", &["backspin-contract"], &["backspin", "bsp-view-walks"]),
+    // What every painter of a view has to hold, played on a screen of its own. No program links it.
+    ("bsp-view-walks", &["backspin", "backspin-contract", "bsp-view"], &[]),
     // Layer 2: the games' integrations and their registry.
     ("game-*", &["bsp-model", "bsp-integration"], &[]),
-    ("bsp-games", &["bsp-model", "bsp-integration", "game-*"], &["bsp-detect"]),
+    (
+        "bsp-games",
+        &["bsp-model", "bsp-integration", "bsp-store", "backspin-contract", "game-*"],
+        &["bsp-detect"],
+    ),
     // The clip trigger policy, pure: the engine's runs, the match report's replay and the app's
     // split of a long recording decide by it.
     ("bsp-policy", &["bsp-model"], &[]),
+    // An add-on's view as a picture, without a window: for an export and for what add-ons make.
+    ("bsp-draw", &["backspin-contract", "bsp-view"], &["backspin", "bsp-input", "bsp-model"]),
+    // The sandbox around an add-on's module, and the program that compiles a module and ends: the
+    // compiler is in no program that stays.
+    ("bsp-wasm", &["backspin-contract"], &[]),
+    ("bsp-addon-compile", &["backspin-contract", "bsp-wasm"], &[]),
     // Layer 3.
     ("bsp-gpu", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-audio", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-media", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-events", &["bsp-model", "bsp-integration", "bsp-policy"], &["bsp-testkit", "bsp-games"]),
+    (
+        "bsp-events",
+        &["bsp-model", "bsp-integration", "bsp-policy", "bsp-sqlite"],
+        &["bsp-testkit", "bsp-games"],
+    ),
     ("bsp-detect", &["bsp-model", "bsp-integration"], &["bsp-testkit", "bsp-games"]),
     ("bsp-sdk", &["bsp-model"], &[]),
     // Layer 4.
@@ -48,14 +86,16 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-model", "bsp-gpu", "bsp-sdk"],
         &["bsp-testkit", "bsp-decode", "bsp-media"],
     ),
-    // Hardware video decode for the app: the vendors' decoders on the recording adapter.
-    ("bsp-decode", &["bsp-model", "bsp-gpu", "bsp-media", "bsp-sdk"], &["bsp-testkit"]),
-    // The cloud module: the upload engine the cloud add-ons share.
+    // Hardware video decode: the graphics card's decoder through Windows' interface.
+    ("bsp-decode", &["bsp-model", "bsp-gpu", "bsp-media"], &["bsp-testkit"]),
+    // The targets, the transfer and the streaming source of the storages.
     ("bsp-cloud", &["bsp-model", "bsp-store", "bsp-media"], &["bsp-testkit"]),
     // Layer 5.
     (
         "bsp-engine",
         &[
+            "backspin-contract",
+            "bsp-draw",
             "bsp-model",
             "bsp-ring",
             "bsp-store",
@@ -77,61 +117,121 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // Layer 6: the recorder process (bin backspin-recorder, shipped as Backspin Recorder.exe).
     (
         "bsp-recorder",
-        &["bsp-model", "bsp-store", "bsp-ipc", "bsp-games", "bsp-engine", "bsp-input"],
-        &["bsp-testkit", "bsp-addon"],
+        &[
+            "backspin-contract",
+            "bsp-groups",
+            "bsp-model",
+            "bsp-store",
+            "bsp-ipc",
+            "bsp-integration",
+            "bsp-games",
+            "bsp-engine",
+            "bsp-input",
+            "bsp-process",
+        ],
+        // Its tests play the whole line: a real host, a real module, a real video.
+        &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
+    // The app's window, and an app without one for the tests.
+    ("ui-shell", &["bsp-gpu", "bsp-model"], &[]),
     // The theme without a window: what the widgets and an add-on's view stand on.
-    ("ui-theme", &["bsp-model"], &[]),
+    // `ui-shell` only for its tests' support, whose pictures the window's painter draws.
+    ("ui-theme", &["bsp-model", "ui-shell"], &[]),
     ("ui-base", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     ("ui-widgets", &["bsp-model", "bsp-store", "ui-theme"], &[]),
-    // The add-on kit: what an add-on's program links; no crate of the base may.
+    // What add-ons make of clips, through the recorder's export worker.
     (
-        "bsp-addon-kit",
+        "bsp-studio",
+        &["backspin-contract", "bsp-draw", "bsp-ipc", "bsp-media", "bsp-model", "bsp-store"],
+        &["bsp-testkit"],
+    ),
+    // The storages of add-ons that keep clips elsewhere; only the add-on host links them (RL019,
+    // module `base`).
+    (
+        "bsp-storage",
         &[
-            "bsp-addon",
+            "backspin-contract",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
+            "bsp-process",
             "bsp-cloud",
             "bsp-media",
             "bsp-decode",
-            "ui-theme",
-            "ui-widgets",
         ],
         &["bsp-testkit"],
     ),
-    // The add-ons' programs: `addon-cloud-s3` (bin backspin-addon-cloud-s3, shipped as
-    // `addons\cloud-s3\Backspin S3 Storage.exe`) and every later one, one row for all of them
-    // as for the games. No row lists an add-on or the kit but this one: the base never links
-    // either (RL019, module `base`).
+    // The add-on host (bin backspin-host, shipped as Backspin Host.exe): the one program that runs
+    // add-ons. No crate of the recorder or the app may link it (RL019, module `base`).
     (
-        "addon-*",
+        "bsp-host",
         &[
-            "bsp-addon",
-            "bsp-addon-kit",
-            "bsp-model",
-            "bsp-store",
-            "bsp-ipc",
+            "backspin-contract",
             "bsp-cloud",
-            "bsp-media",
-            "bsp-decode",
-            "ui-theme",
-            "ui-widgets",
+            "bsp-events",
+            "bsp-games",
+            "bsp-input",
+            "bsp-ipc",
+            "bsp-model",
+            "bsp-process",
+            "bsp-storage",
+            "bsp-store",
+            "bsp-studio",
+            "bsp-wasm",
         ],
-        &["bsp-testkit"],
+        &["bsp-media", "bsp-testkit"],
+    ),
+    // What an add-on shows, drawn with the app's own widgets.
+    (
+        "ui-view",
+        &["backspin-contract", "bsp-draw", "bsp-groups", "bsp-view", "ui-theme", "ui-widgets"],
+        &["backspin", "bsp-model", "bsp-view-walks"],
+    ),
+    // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
+    // program links it.
+    (
+        "bsp-addon-stage",
+        // bsp-cloud: the keys the host keeps (KeyStore), in memory here.
+        &["backspin", "backspin-contract", "bsp-cloud", "bsp-host", "bsp-store", "ui-view"],
+        &["bsp-ipc", "bsp-media", "bsp-model", "bsp-storage", "bsp-wasm", "ui-theme", "ui-widgets"],
     ),
     (
         "ui-player",
-        &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],
+        // `bsp-gpu` for the texture a decoded picture lies in, `ui-shell` for the film that shows it, the
+        // contract for the speeds a clip has in a view of an add-on too.
+        &[
+            "backspin-contract",
+            "bsp-gpu",
+            "bsp-model",
+            "bsp-media",
+            "bsp-decode",
+            "ui-shell",
+            "ui-theme",
+            "ui-base",
+        ],
         &["bsp-testkit"],
     ),
-    // The input overlay's editing, shared by the clip editor and the settings: no window, no
-    // player, no store.
-    ("ui-overlay", &["bsp-model", "bsp-input", "ui-theme", "ui-widgets"], &[]),
+    // How the user moves and sizes a layer on the player's picture: no player, no store.
+    (
+        "ui-overlay",
+        &[
+            "backspin-contract",
+            "bsp-model",
+            "bsp-input",
+            "ui-theme",
+            "ui-base",
+            "ui-view",
+            "ui-widgets",
+        ],
+        &["bsp-addon-stage", "bsp-draw", "bsp-store"],
+    ),
     (
         "ui-library",
         &[
+            "backspin-contract",
+            "bsp-groups",
+            "ui-view",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
@@ -142,11 +242,13 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-widgets",
             "ui-player",
         ],
-        &["bsp-testkit"],
+        &["backspin", "bsp-addon-stage", "bsp-testkit"],
     ),
     (
         "ui-editor",
         &[
+            "backspin-contract",
+            "ui-view",
             "bsp-model",
             "bsp-store",
             "bsp-input",
@@ -157,23 +259,25 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-overlay",
             "ui-player",
         ],
-        &["bsp-testkit"],
+        &["bsp-addon-stage", "bsp-testkit"],
     ),
     (
         "ui-settings",
         &[
+            "backspin-contract",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
             "bsp-integration",
             "bsp-games",
             "bsp-input",
+            "ui-view",
             "ui-theme",
             "ui-base",
             "ui-widgets",
             "ui-overlay",
         ],
-        &["bsp-testkit"],
+        &["backspin-contract", "bsp-addon-stage", "bsp-testkit"],
     ),
     // Layer 10: the app (bin backspin, shipped as Backspin.exe), on every ui-* crate.
     (
@@ -186,30 +290,62 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-ipc",
             "bsp-media",
             "bsp-decode",
-            "bsp-addon",
+            "backspin-contract",
+            "bsp-draw",
+            "bsp-groups",
+            "bsp-input",
             "ui-theme",
             "ui-base",
+            "ui-shell",
             "ui-widgets",
+            "ui-view",
+            "ui-overlay",
             "ui-player",
             "ui-library",
             "ui-editor",
             "ui-settings",
         ],
-        &["bsp-testkit"],
+        &["bsp-addon-stage", "bsp-testkit"],
     ),
     // The setup (bin backspin-setup, shipped as Backspin Setup.exe): its own
     // window on the app's theme and widgets; it links no program it installs.
-    ("bsp-setup", &["bsp-model", "bsp-addon", "bsp-store", "ui-theme", "ui-widgets"], &[]),
+    ("bsp-setup", &["backspin-contract", "bsp-model", "bsp-store", "ui-theme", "ui-widgets"], &[]),
     ("repo-lint", &[], &[]),
-    ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games"], &[]),
+    ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games", "bsp-integration"], &[]),
     ("render-icon", &[], &[]),
     // The anti-cheat proof: the product's reads through bsp-capture, run against the
     // pattern window in its ignored test.
     ("ac-proof", &["bsp-capture"], &["bsp-model", "bsp-testkit"]),
+    // The add-on author's command (`cargo backspin`), and the two that draw an invented library.
+    (
+        "backspin-tool",
+        &[
+            "backspin",
+            "backspin-contract",
+            "backspin-words",
+            "bsp-groups",
+            "bsp-integration",
+            "bsp-ipc",
+            "bsp-model",
+            "bsp-store",
+            "bsp-view",
+            "bsp-wasm",
+            "ui-theme",
+            "ui-view",
+            "ui-widgets",
+        ],
+        &[],
+    ),
+    (
+        "demo-library",
+        &["backspin", "backspin-contract", "bsp-input", "bsp-model", "bsp-store"],
+        &[],
+    ),
+    ("sample-clips", &["bsp-engine", "bsp-model"], &[]),
 ];
 
 /// The words of every crate that shows any: layer 0 below the whole table, so no row names it. It
-/// uses no workspace crate itself.
+/// uses only `backspin-words`, which add-ons read their words with too.
 const WORDS_CRATE: &str = "bsp-i18n";
 
 /// The workspace crates a member may depend on: any kind, and dev-only.
@@ -228,28 +364,31 @@ fn names(pattern: &str, name: &str) -> bool {
 
 /// UI crates; only the app's crates may depend on them, so the recorder and the domain crates
 /// stay testable without a window.
-const UI_CRATES: &[&str] = &["egui", "eframe", "egui_extras", "egui_kittest", "resvg"];
+const UI_CRATES: &[&str] = &["egui", "eframe", "egui_extras", "egui_kittest", "epaint", "resvg"];
 /// The window crate: the app's window. A crate that draws without a window of its own may not
 /// depend on it ([`is_windowless`]).
 const WINDOW_CRATE: &str = "eframe";
 
-/// The UI owners without a window: the theme and the widgets, which an add-on's view
-/// links, the add-on kit and the add-ons' programs, whose views draw into the app's frame.
+/// The UI owners without a window: the theme and the widgets.
 fn is_windowless(name: &str) -> bool {
-    matches!(name, "ui-theme" | "ui-widgets" | "bsp-addon-kit") || name.starts_with("addon-")
+    matches!(name, "ui-theme" | "ui-widgets")
 }
 
-/// The app's crates: the `bsp-app` bin and the `ui-*` crates below it, plus `render-icon`, the dev
-/// tool that draws the app icon (a UI asset; it ships nothing and links into no binary), and the
-/// add-on kit and the add-ons' programs, whose views are egui code without a window, and
-/// `bsp-setup`, the setup with its own window.
+/// The app's crates: the `bsp-app` bin and the `ui-*` crates below it, plus `bsp-setup`, the setup
+/// with its own window, and two tools: `render-icon` draws the app icon (a UI asset; it ships
+/// nothing and links into no binary), `backspin-tool` shows an add-on's view to its author.
 fn is_ui_owner(name: &str) -> bool {
-    name == "bsp-app"
-        || name == "bsp-setup"
-        || name == "render-icon"
-        || name == "bsp-addon-kit"
+    matches!(name, "bsp-app" | "bsp-setup" | "render-icon" | "backspin-tool")
         || name.starts_with("ui-")
-        || name.starts_with("addon-")
+}
+
+/// `bsp-draw` draws covers and layers into a video without a window: it reads the app's icons,
+/// which are SVG, and none of the other UI crates. The tests of `bsp-addon-stage` click through the
+/// storages' pages as the app draws them; its library, which other crates' tests link, does not.
+fn may_use(krate: &str, dependency: &CrateDependency) -> bool {
+    is_ui_owner(krate)
+        || (krate == "bsp-draw" && dependency.name == "resvg")
+        || (krate == "bsp-addon-stage" && dependency.dev_only)
 }
 
 pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
@@ -286,7 +425,7 @@ pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
                     ),
                 ));
             }
-            if UI_CRATES.contains(&name) && !is_ui_owner(&krate.name) {
+            if UI_CRATES.contains(&name) && !may_use(&krate.name, dependency) {
                 findings.push(Finding::file(
                     Rule::UiDependency,
                     &manifest,
@@ -302,7 +441,7 @@ pub fn check_crates(crates: &[Crate]) -> Vec<Finding> {
                     &manifest,
                     format!(
                         "{} depends on {WINDOW_CRATE}; it draws without a window of its own (the \
-                         theme, the widgets, the add-on kit and the add-ons' views). Use \
+                         theme and the widgets). Use \
                          egui and ui-theme; the window code stays in ui-base",
                         krate.name
                     ),
@@ -372,7 +511,9 @@ pub fn check_member_manifest(path: &str, text: &str) -> Vec<Finding> {
             ),
         ));
     }
-    for line in test_feature_lines(text) {
+    let is_tests_own = TESTS_OWN.iter().any(|name| path == format!("crates/{name}/Cargo.toml"));
+    let shipped = if is_tests_own { Vec::new() } else { test_feature_lines(text) };
+    for line in shipped {
         findings.push(Finding::at(
             Rule::TestSupportFeature,
             path,
@@ -494,7 +635,6 @@ pub fn nesting(value: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repo::CrateDependency;
 
     #[test]
     fn reads_dependencies_from_every_kind_of_table() {
@@ -558,8 +698,7 @@ mod tests {
         );
     }
 
-    /// The widgets and the theme stay off the window crate: an add-on's view links them
-    /// without `eframe`.
+    /// The widgets and the theme stay off the window crate.
     #[test]
     fn the_theme_and_the_widgets_never_depend_on_the_window_crate() {
         let crates = [
@@ -578,41 +717,19 @@ mod tests {
         );
     }
 
-    /// An add-on's view draws into the app's frame, so the kit and every add-on stand on
-    /// egui and the theme, never on the window crate, not even in their tests.
+    /// Only the add-on host may depend on the storages: neither the app nor a UI crate does.
     #[test]
-    fn the_kit_and_the_add_ons_never_depend_on_the_window_crate() {
+    fn the_app_never_depends_on_the_storages() {
         let crates = [
-            krate("bsp-addon-kit", &[("egui", false), ("eframe", true)]),
-            krate("addon-cloud-s3", &[("bsp-addon-kit", false), ("egui", false)]),
-            krate("addon-share", &[("bsp-addon-kit", false), ("eframe", false)]),
-            krate("ui-player", &[("egui", false), ("eframe", false)]),
-        ];
-        assert_eq!(
-            found(&crates),
-            [
-                (Rule::UiDependency, "crates/bsp-addon-kit/Cargo.toml".to_owned()),
-                (Rule::UiDependency, "crates/addon-share/Cargo.toml".to_owned()),
-            ]
-        );
-    }
-
-    /// Only an add-on may depend on the kit, and nothing may depend on an add-on's program.
-    #[test]
-    fn only_an_add_on_uses_the_kit_and_nothing_depends_on_an_add_on() {
-        let crates = [
-            krate("bsp-addon-kit", &[("bsp-addon", false)]),
-            krate("addon-cloud-s3", &[("bsp-addon-kit", false), ("bsp-cloud", false)]),
-            krate("addon-share", &[("bsp-addon-kit", false), ("addon-cloud-s3", false)]),
-            krate("bsp-app", &[("bsp-addon", false), ("bsp-addon-kit", false)]),
-            krate("ui-settings", &[("addon-cloud-s3", true)]),
-            krate("bsp-addon", &[]),
+            krate("bsp-storage", &[("bsp-cloud", false)]),
+            krate("bsp-app", &[("backspin-contract", false), ("bsp-storage", false)]),
+            krate("ui-settings", &[("bsp-storage", true)]),
+            krate("backspin-contract", &[]),
             krate("bsp-cloud", &[]),
         ];
         assert_eq!(
             found(&crates),
             [
-                (Rule::CrateDirection, "crates/addon-share/Cargo.toml".to_owned()),
                 (Rule::CrateDirection, "crates/bsp-app/Cargo.toml".to_owned()),
                 (Rule::CrateDirection, "crates/ui-settings/Cargo.toml".to_owned()),
             ]
@@ -647,6 +764,9 @@ mod tests {
             krate("bsp-app", &[("ui-player", false), ("egui_kittest", true)]),
             krate("repo-lint", &[("bsp-model", false)]),
             krate("render-icon", &[("resvg", false)]),
+            krate("backspin-tool", &[("egui", false), ("egui_kittest", false)]),
+            krate("bsp-draw", &[("resvg", false), ("egui", false)]),
+            krate("bsp-addon-stage", &[("egui", false), ("egui_kittest", true)]),
         ];
         assert_eq!(
             found(&crates),
@@ -655,8 +775,23 @@ mod tests {
                 (Rule::CrateDirection, "crates/bsp-capture/Cargo.toml".to_owned()),
                 (Rule::CrateDirection, "crates/bsp-recorder/Cargo.toml".to_owned()),
                 (Rule::CrateDirection, "crates/repo-lint/Cargo.toml".to_owned()),
+                (Rule::UiDependency, "crates/bsp-draw/Cargo.toml".to_owned()),
+                (Rule::UiDependency, "crates/bsp-addon-stage/Cargo.toml".to_owned()),
             ]
         );
+    }
+
+    /// What an add-on's view is and where it stands knows no framework: any painter can stand on it.
+    #[test]
+    fn a_views_core_its_contract_and_the_sdk_know_no_ui_crate() {
+        for name in ["bsp-view", "backspin-contract", "backspin"] {
+            let manifest = format!("crates/{name}/Cargo.toml");
+            let uses = |own: &str| found(&[krate(name, &[(own, false)]), krate("ui-theme", &[])]);
+            for own in ["egui", "epaint", "eframe", "resvg"] {
+                assert_eq!(uses(own), [(Rule::UiDependency, manifest.clone())], "{name}: {own}");
+            }
+            assert_eq!(uses("ui-theme"), [(Rule::CrateDirection, manifest)], "{name}");
+        }
     }
 
     /// One row holds every game crate, a new game needs none, and only the registry
@@ -714,5 +849,13 @@ mod tests {
             [dev-dependencies]\nbsp-model = { workspace = true, features = [\"test-support\"] }\n\
             [target.'cfg(windows)'.dev-dependencies]\nbsp-gpu = { workspace = true, features = [\"test-support\"] }\n";
         assert_eq!(test_feature_lines(manifest), [5, 8]);
+        let found = |path: &str| {
+            let all = check_member_manifest(path, manifest);
+            all.iter().filter(|finding| finding.rule == Rule::TestSupportFeature).count()
+        };
+        assert_eq!(found("crates/bsp-app/Cargo.toml"), 2);
+        assert_eq!(found("crates/bsp-addon-stage/Cargo.toml"), 0, "no program links it");
+        let links = DIRECTION.iter().flat_map(|(_, normal, _)| *normal);
+        assert_eq!(links.filter(|name| TESTS_OWN.contains(name)).count(), 0);
     }
 }

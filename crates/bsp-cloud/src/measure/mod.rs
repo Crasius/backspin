@@ -1,6 +1,5 @@
 //! The speed test (`docs/architecture.md`, Cloud, Measuring the line): how fast the target takes an
-//! upload, and, as a job of its own, how fast a copy comes back. The upload runs on as many
-//! connections at once as the uploads use, so its rate is what the uploads can reach, not one
+//! upload. It runs on 16 connections at once, so its rate is not one
 //! connection's (one connection carried 121 Mbit/s on a line ten times as fast). It still sets no
 //! rate limit, which is the user's alone, and it stands for the line's speed in the busy level
 //! until the user types the line's own (`crate::settings`, Busy). It watches no other traffic: the
@@ -13,11 +12,10 @@
 //! twice changes nothing.
 //!
 //! # The run
-//! `run` holds the test itself ([`measure_line`], [`measure_download`]) against the target
-//! contract, with the counters, the clock and the wait handed in, so the tests run it on a
-//! target in memory. Every number in it is our own. It says which step it is in through the
-//! probe's [`Steps`] (`steps`), so the settings page can show the step, its time left and the
-//! upload's rate while the test runs.
+//! `run` holds the test itself ([`measure_line`]) against the target contract, with the counters,
+//! the clock and the wait handed in, so the tests run it on a target in memory. Every number in it
+//! is our own. It says which step it is in through the probe's [`Steps`] (`steps`), so a page can
+//! show the step, its time left and the upload's rate while the test runs.
 //!
 //! # What it cannot see
 //! The line beyond the target: a bucket that takes less than the line gives is rated as the
@@ -36,8 +34,7 @@ use bsp_model::units::Bitrate;
 use crate::target::TargetError;
 
 pub use run::{
-    Counters, DOWNLOAD_BLOCK, DOWNLOAD_FOR, DOWNLOAD_MAX, KnownCopy, OBJECT, PART, Probe,
-    UPLOAD_FOR, UPLOAD_MAX, clear_leftovers, measure_download, measure_line,
+    Counters, OBJECT, PART, Probe, UPLOAD_FOR, UPLOAD_MAX, clear_leftovers, measure_line,
 };
 pub use steps::{At, Step, Steps};
 

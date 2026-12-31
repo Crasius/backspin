@@ -1,10 +1,10 @@
 //! The state of a running upload on disk (`docs/architecture.md`, Cloud, The upload, safe
 //! against a crash).
 //!
-//! One file per clip whose video is on its way, `<local folder>\cloud\uploads\<clip id>.json`
+//! One file per clip that is on its way, `<local folder>\cloud\uploads\<clip id>.json`
 //! (`crate::files::journal_file`): the target, the object, the upload id, the
 //! part size, the file's length and modified time when reading began, and each finished part
-//! with its number, length, MD5, its CRC64NVME when the upload sends checksums, and the `ETag`
+//! with its number, length, the sums its proof asks for ([`crate::target::Proof`]), and the `ETag`
 //! the target answered. It is written atomically (`bsp_store::atomic`) when the upload begins,
 //! so a crash right after leaves a file that names the upload, and again after every part. The
 //! caller deletes it once the copy is recorded in the clip's sidecar ([`remove`]).
@@ -18,16 +18,40 @@
 //!
 //! # Resume
 //! A journal found at start may be picked up only when it still describes this upload
-//! ([`Journal::describes`]): the same target and object, the file's length and time unchanged,
-//! not older than [`MAX_AGE`]. The transfer then asks the target which parts it holds
+//! ([`Journal::describes`]): the same target, place and object, the file's length and time unchanged,
+//! not older than [`MAX_AGE`], its parts proven as the target proves them now. The transfer then asks the target which parts it holds
 //! ([`Journal::agrees_with`]) and sends exactly the parts the journal lacks. Anything else
 //! aborts the upload at the target and starts over.
 //!
 //! # Rounds without progress
 //! A target may refuse the parts of one upload for good while it answers its other calls
 //! (`crate::transfer::upload`, A stuck upload). The journal counts the rounds in a row that
-//! reached the parts and landed none ([`Journal::stalled`]); a landed part sets it back to
-//! zero. A journal of an earlier build has no count and starts at zero.
+//! reached the parts and landed none, or had them all and could not finish ([`Journal::stalled`]); a
+//! landed part sets it back to zero. A journal of an earlier build has no count and starts at zero.
+//!
+//! # Whose the object is
+//! Under a name that was given once an object that is whole is this upload's, whether its last answer came
+//! or not (`crate::target`, A name that is given once). In a folder on a share it is only when the share
+//! said so and it is still the very file it named then ([`Journal::made`]). One with the very same bytes
+//! proves nothing there: another PC with the same clip may have put it there, and deletes it when its own
+//! clip is cut. So an upload whose last answer was lost goes there a second time, under another name.
+//!
+//! # A receipt
+//! An upload that has to be a certain copy's video names that copy ([`Journal::like`]), and says whether its
+//! own name was given once. So the journal of a finished one says that this PC made the object, and of which
+//! video ([`Journal::is_receipt`]). A move of clips deletes a copy only on such a word, so it keeps the
+//! journal until then (`bsp_storage::carry`).
+//!
+//! # What it leaves
+//! A journal never deletes an object that is whole, not even one its own upload made: another PC with
+//! the same clip may have found it there since, taken it for its copy and let its video go. So an upload
+//! that is given up leaves it, and the log names it ([`Journal::say_left`]).
+//!
+//! # Versions
+//! Version 3 has the fields of version 2 and names an object that is called otherwise than its clip. 0.7.3
+//! would finish such an upload and put the clip's sidecar beside another name, so it must not read one. A
+//! journal of version 2 is read here and stays one: whether its upload goes on is asked of its object
+//! (`crate::target::Target::may_go_on`).
 //!
 //! A journal that cannot be read (a damaged file, another version) is no journal: the upload
 //! starts over, and the upload the lost journal named is aborted by the sweep of unfinished
@@ -42,15 +66,17 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::TargetId;
+use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
-use crate::target::{HeldPiece, PieceDone};
+use crate::target::{HeldPiece, PieceDone, Proof, Recorded, RemoteRef, RemoteStat, Session};
 use crate::verify::{FileStamp, bare_etag};
 
-/// The version this build writes and reads.
-const VERSION: u32 = 2;
+/// The version this build writes.
+const VERSION: u32 = 3;
+/// The oldest one it reads (module doc, Versions).
+const OLDEST: u32 = 2;
 
 /// A journal older than this is not resumed (our own: a target may forget an unfinished upload
 /// after seven days \[docs: R2\]).
@@ -66,6 +92,10 @@ pub struct Journal {
     version: u32,
     pub clip: ClipId,
     pub target: TargetId,
+    /// Where the target was ([`crate::target::Target::place`]). What lies under the same name in another
+    /// folder, such as a mirror of this one, is not this upload's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// The object's name under the target's root, as the upload was asked for.
     pub name: String,
     /// The object's full name on the target.
@@ -77,11 +107,24 @@ pub struct Journal {
     pub file_size: u64,
     /// The file's modified time when reading began.
     pub file_modified: WallTime,
+    /// The video of another target's copy that this one has to be (module doc, A receipt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub like: Option<Recorded>,
     pub started: WallTime,
     /// The upload sends a CRC64NVME with every part and for the whole object.
     pub checksum: bool,
+    /// What proves the parts, and so which sums they carry.
+    #[serde(default)]
+    pub proof: Proof,
     /// The finished parts by rising number, each once (module doc, A set of parts).
     pub parts: Vec<PieceDone>,
+    /// The name of the object was given to this upload alone ([`crate::Target::is_once`]).
+    #[serde(default)]
+    pub is_once: bool,
+    /// Which file a share said the parts became ([`crate::target::RemoteStat::version`]; module doc, Whose
+    /// the object is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
     /// Rounds in a row that reached the parts and landed none (module doc, Rounds without
     /// progress).
     #[serde(default)]
@@ -90,6 +133,9 @@ pub struct Journal {
     /// objects by itself (`crate::CloudCopy::beside`): the next try stores no second one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, String>,
+    /// The same on any other target, as it said of each (`crate::Objects::beside`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub objects: BTreeMap<String, Recorded>,
     /// What of the files here they hold (`crate::CloudCopy::sent`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent: BTreeMap<String, u64>,
@@ -100,13 +146,17 @@ pub struct Journal {
 pub struct Opening {
     pub clip: ClipId,
     pub target: TargetId,
+    pub place: Option<String>,
     pub name: String,
     pub object: String,
+    pub is_once: bool,
     pub upload_id: Option<String>,
     pub part_size: u64,
     pub file: FileStamp,
+    pub like: Option<Recorded>,
     pub started: WallTime,
     pub checksum: bool,
+    pub proof: Proof,
 }
 
 impl Journal {
@@ -116,17 +166,23 @@ impl Journal {
             version: VERSION,
             clip: opening.clip,
             target: opening.target,
+            place: opening.place,
             name: opening.name,
             object: opening.object,
             upload_id: opening.upload_id,
             part_size: opening.part_size,
             file_size: opening.file.size.as_bytes(),
             file_modified: opening.file.modified,
+            like: opening.like,
             started: opening.started,
             checksum: opening.checksum,
+            proof: opening.proof,
             parts: Vec::new(),
+            is_once: opening.is_once,
+            file: None,
             stalled: 0,
             beside: BTreeMap::new(),
+            objects: BTreeMap::new(),
             sent: BTreeMap::new(),
         }
     }
@@ -144,7 +200,9 @@ impl Journal {
             }
         };
         match serde_json::from_slice::<Self>(&bytes) {
-            Ok(journal) if journal.version == VERSION && journal.is_whole() => Some(journal),
+            Ok(journal) if (OLDEST..=VERSION).contains(&journal.version) && journal.is_whole() => {
+                Some(journal)
+            }
             Ok(_) | Err(_) => {
                 tracing::warn!(
                     "An upload journal is damaged or of another version; the upload starts over."
@@ -205,9 +263,45 @@ impl Journal {
         self.stalled = 0;
     }
 
+    /// Records which file the share said it made (module doc, Whose the object is).
+    pub fn made(&mut self, own: &RemoteRef) {
+        self.file.clone_from(&own.version);
+    }
+
+    /// Whether `now`, which lies in a folder under the object's name, is the very file the share said this
+    /// upload became.
+    pub fn is_made(&self, now: &RemoteStat) -> bool {
+        self.file.is_some() && self.file == now.version
+    }
+
+    /// Whether this upload made `copy` (module doc, Whose the object is).
+    pub fn is_of(&self, copy: &CloudCopy) -> bool {
+        let is_its_file = || self.file.is_some() && self.file == copy.objects.version;
+        let is_named = self.target == copy.target && self.object == copy.object;
+        is_named && (self.is_once || is_its_file())
+    }
+
+    /// Whether this upload made `copy`, and made it of the very video `like` (module doc, A receipt).
+    pub fn is_receipt(&self, copy: &CloudCopy, like: &Recorded) -> bool {
+        self.like.as_ref() == Some(like) && self.is_of(copy)
+    }
+
     /// Whether part `number` is finished.
     pub fn has(&self, number: u32) -> bool {
         holds(&self.parts, number)
+    }
+
+    /// Names in the log what the upload may leave at the target when nobody goes on with it (module
+    /// doc, What it leaves).
+    pub fn say_left(&self) {
+        if self.bytes_done() == self.file_size && !self.parts.is_empty() {
+            let beside: Vec<&str> = self.objects.values().map(|own| own.object.as_str()).collect();
+            tracing::warn!(
+                "Clip {}: {} stays at the target if its upload made it, with {beside:?} beside it.",
+                self.clip,
+                self.object
+            );
+        }
     }
 
     /// Bytes of the finished parts.
@@ -248,13 +342,26 @@ pub fn upload_ids(dir: &Path) -> BTreeSet<String> {
 }
 
 /// Deletes the journals in `dir` that are [`Journal::expired`] at `now`: no upload resumes from
-/// one, so the sweep may abort the upload it names (`crate::transfer::leftovers`). How many
-/// went; one that could not be deleted is logged and stays.
-pub fn remove_expired(dir: &Path, now: WallTime) -> u32 {
-    let mut removed = 0_u32;
+/// one, so the sweep may abort the uploads they name (`crate::transfer::leftovers`). Returned are those to
+/// `place` ([`Journal::place`]): what lies under the same name and id in another folder is not theirs. One
+/// that could not be deleted is logged and stays.
+pub fn remove_expired(dir: &Path, place: Option<&str>, now: WallTime) -> Vec<Session> {
+    let mut removed = Vec::new();
     for (path, journal) in journals(dir).filter(|(_, journal)| journal.expired(now)) {
         match remove(&path) {
-            Ok(()) => removed += 1,
+            Ok(()) => {
+                journal.say_left();
+                // One piece leaves no upload behind.
+                if journal.upload_id.is_some() && journal.place.as_deref() == place {
+                    removed.push(Session {
+                        object: journal.object,
+                        upload_id: journal.upload_id,
+                        held: Vec::new(),
+                        checksum: false,
+                        over: None,
+                    });
+                }
+            }
             Err(error) => {
                 tracing::warn!("The expired journal of clip {} stays: {error}", journal.clip);
             }

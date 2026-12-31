@@ -1,0 +1,11 @@
+{
+  "addon": {
+    "name": "Coach",
+    "description": "An example: a player of its own, with notes beside the clip."
+  },
+  "player": "A player with your notes",
+  "notes": "Notes",
+  "new": "New note",
+  "what": "What do you see here?",
+  "remove": "Remove this note"
+}

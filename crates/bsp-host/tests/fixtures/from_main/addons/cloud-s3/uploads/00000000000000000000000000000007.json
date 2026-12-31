@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "clip": "00000000000000000000000000000007",
+  "target": "s3-1",
+  "name": "cs2/7/clip.mp4",
+  "object": "games/pc/cs2/7/clip.mp4",
+  "upload_id": "upload-1",
+  "part_size": 8388608,
+  "file_size": 20971520,
+  "file_modified": 1796000000000,
+  "started": 1797200000000,
+  "checksum": true,
+  "parts": [
+    {
+      "number": 1,
+      "len": 8388608,
+      "md5": "9db120e8880f33acf4ddeb40892c390c",
+      "etag": "\"tag\"",
+      "crc64nvme": 7
+    }
+  ],
+  "stalled": 0
+}

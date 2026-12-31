@@ -14,11 +14,12 @@ pub enum Fuse {
 }
 
 impl Fuse {
-    /// The profile's `fusion` or its `tally`, checked; both or neither is refused.
+    /// The profile's `fusion` or its `tally`, checked; both are refused, and neither is for a
+    /// profile without events to make.
     pub(super) fn of(
         fusion: Option<FusionSpec>,
         tally: Option<TallySpec>,
-    ) -> Result<Self, ProfileError> {
+    ) -> Result<Option<Self>, ProfileError> {
         match (fusion, tally) {
             (Some(fusion), None) => {
                 let counts_ok = fusion.fire_ticks >= 1
@@ -28,7 +29,7 @@ impl Fuse {
                 if !counts_ok || fusion.confidence_cap > 100 {
                     return Err(invalid(format!("fusion thresholds out of range: {fusion:?}")));
                 }
-                Ok(Self::Banner(fusion))
+                Ok(Some(Self::Banner(fusion)))
             }
             (None, Some(tally)) => {
                 let counts_ok = tally.fire_ticks >= 1
@@ -37,8 +38,9 @@ impl Fuse {
                 if !counts_ok || tally.confidence_cap > 100 {
                     return Err(invalid(format!("tally thresholds out of range: {tally:?}")));
                 }
-                Ok(Self::Tally(tally))
+                Ok(Some(Self::Tally(tally)))
             }
+            (None, None) => Ok(None),
             _ => Err(invalid("a profile has either `fusion` or `tally`".to_owned())),
         }
     }

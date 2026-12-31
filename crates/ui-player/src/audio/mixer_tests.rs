@@ -140,7 +140,7 @@ fn an_ended_track_adds_silence_an_empty_ring_starves_and_a_seek_drops_old_frames
 /// The decode thread sleeps until the output says that it has work: a ring that nobody tops up
 /// starves, and a new segment that nobody hears of stays silent.
 #[test]
-fn the_decode_thread_is_wanted_for_a_segment_for_each_20_ms_and_for_a_short_ring() {
+fn the_decode_thread_is_wanted_for_a_segment_for_each_20_ms_for_a_short_ring_and_at_the_end() {
     let mut rig = rig(1);
     let wants =
         |rig: &mut Rig, frames: usize| rig.feed.fill(&mut vec![0.0; frames * 2], TimeSpan::ZERO);
@@ -157,7 +157,31 @@ fn the_decode_thread_is_wanted_for_a_segment_for_each_20_ms_and_for_a_short_ring
     assert!(wants(&mut rig, 480), "the ring ran short");
     assert!(wants(&mut rig, 480), "and stays short until it is topped up");
     rig.shared.set_finished(0, true);
+    assert!(wants(&mut rig, 480), "the player's clock goes on without the sound that ended");
     assert!(!wants(&mut rig, 480), "an ended track needs no more");
+}
+
+/// A paused clip's stream stops: the callback says once that the pause has faded out, not before.
+/// A play that waits for its picture is silent too, and no pause.
+#[test]
+fn a_pause_is_told_once_when_its_fade_has_sounded_and_a_held_play_never() {
+    let mut rig = rig(1);
+    let wants =
+        |rig: &mut Rig, frames: usize| rig.feed.fill(&mut vec![0.0; frames * 2], TimeSpan::ZERO);
+    rig.shared.begin_segment(1, TimeSpan::ZERO, &[0], &[false]);
+    push(&mut rig.rings[0], 4000, (0.5, 0.5));
+    rig.shared.hold();
+    assert!(wants(&mut rig, 0), "the segment");
+    assert!(!wants(&mut rig, 480) && !rig.shared.may_rest(), "held, not paused");
+    rig.shared.play(1);
+    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.may_rest());
+    rig.shared.pause();
+    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.may_rest(), "it fades out");
+    assert!(wants(&mut rig, 480) && rig.shared.may_rest());
+    assert!(!wants(&mut rig, 480), "told already");
+    rig.shared.play(1);
+    assert!(!rig.shared.may_rest(), "asked for again, also before a buffer goes out");
+    assert!(!wants(&mut rig, 480));
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use std::io;
 use std::sync::Arc;
 
-use bsp_decode::{Backend, DecodeError};
+use bsp_decode::DecodeError;
 use bsp_i18n::t;
 use bsp_media::MediaError;
 use bsp_model::clip::AudioTrackKind;
@@ -14,9 +14,10 @@ use bsp_model::units::FrameRate;
 use crate::seek::VideoIndex;
 
 /// Where the player stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlayerState {
     /// No clip is open.
+    #[default]
     Empty,
     /// The decode thread opens the clip and decodes its first frame.
     Loading,
@@ -63,7 +64,7 @@ impl FailReason {
             | MediaError::InvalidInput(_) => Self::Damaged,
             MediaError::Unsupported(_) => Self::Unsupported,
             MediaError::NoVideo => Self::NoVideo,
-            MediaError::VideoDecoder { .. } | MediaError::AudioDecoder(_) => Self::Decoder,
+            MediaError::AudioDecoder(_) => Self::Decoder,
         }
     }
 
@@ -169,8 +170,6 @@ pub struct ClipInfo {
     pub frame_rate: FrameRate,
     /// A recording that ended without its index: it plays to its last complete fragment.
     pub truncated: bool,
-    /// Whose decoder its video decodes on.
-    pub backend: Backend,
     /// The audio tracks in file order.
     pub tracks: Vec<TrackInfo>,
     /// Where its time lies in its file's bytes.
@@ -311,7 +310,7 @@ mod tests {
         assert_eq!(FailReason::of(&MediaError::Truncated("moov")), FailReason::Damaged);
         assert_eq!(FailReason::of(&MediaError::Unsupported("codec")), FailReason::Unsupported);
         assert_eq!(FailReason::of(&MediaError::NoVideo), FailReason::NoVideo);
-        let decoder = MediaError::VideoDecoder { stage: "send_data", code: -22 };
+        let decoder = MediaError::AudioDecoder("packet".to_owned());
         assert_eq!(FailReason::of(&decoder), FailReason::Decoder);
     }
 }

@@ -93,6 +93,12 @@ impl FacetLog {
         self.stretches.back().map(|stretch| stretch.facets.as_slice())
     }
 
+    /// What the sources of `game` state now.
+    pub(crate) fn open(&self, game: &GameId) -> &[Facet] {
+        let open = self.stretches.iter().rev().find(|stretch| stretch.is_open_for(game));
+        open.map_or(&[], |stretch| stretch.facets.as_slice())
+    }
+
     /// The sources of `game` state nothing from `at` on: its open stretch ends there.
     pub(crate) fn end(&mut self, game: &GameId, at: Timestamp) {
         for stretch in self.stretches.iter_mut().filter(|stretch| stretch.is_open_for(game)) {

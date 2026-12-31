@@ -11,24 +11,24 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use bsp_addon::message::action::{Action, Does, UPLOAD_NOW};
-use bsp_addon::message::slot::{ClipSlot, Phase, Tone};
-use bsp_addon::message::{FromAddon, Outcome, Progress, ToAddon};
+use bsp_ipc::storage::message::action::{Action, UPLOAD_NOW};
+use bsp_ipc::storage::message::slot::{ClipSlot, Phase, Tone};
+use bsp_ipc::storage::message::{FromStorage, Outcome, Progress, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
-use bsp_store::addons::Discovered;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
 use egui::{Event, PointerButton, pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
+use super::copies_walkthrough::cloud;
 use super::shots_walkthrough::{
     Shot, count_as, has_check, hybrid, open_on, open_with, pick_tiles, rail_row, shoot, tile,
     write_shelf,
@@ -36,7 +36,6 @@ use super::shots_walkthrough::{
 use super::{Stage, World};
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
-use crate::app::parts::AddonParts;
 use crate::app::ui_state::UiState;
 
 /// The add-on's id and its place's name on the cards.
@@ -55,7 +54,7 @@ fn shelf_world(
     name: &str,
     has_rail: bool,
     settings: &Settings,
-    on_disk: impl Fn(u128, &ClipEntry),
+    on_disk: impl Fn(&Catalogue, u128, &ClipEntry),
 ) -> (World, Vec<Shot>) {
     let mut shots = hybrid();
     for (n, shot) in shots.iter_mut().enumerate() {
@@ -68,10 +67,11 @@ fn shelf_world(
     }
     let world = World::new(name);
     world.write_settings(settings);
-    world.write_ui_state(&UiState { collections_rail: has_rail, ..UiState::default() });
+    world.write_ui_state(&UiState { library_rail: has_rail, ..UiState::default() });
+    let library = world.library();
     for shot in &shots {
         let entry = shot.clip.write(&world.scratch.paths());
-        on_disk(shot.clip.id, &entry);
+        on_disk(&library, shot.clip.id, &entry);
     }
     world.recorder.serve();
     (world, shots)
@@ -80,7 +80,7 @@ fn shelf_world(
 /// The wall with the shelf of collections, clips in them by hand, the rail open.
 fn shelf_stage(name: &str) -> Stage {
     let entries = Mutex::new(HashMap::new());
-    let (world, shots) = shelf_world(name, true, &Settings::default(), |clip, entry| {
+    let (world, shots) = shelf_world(name, true, &Settings::default(), |_, clip, entry| {
         entries.lock().unwrap().insert(clip, entry.clone());
     });
     let [highlights, clutches, raw, funny] = write_shelf(&world);
@@ -96,7 +96,10 @@ fn shelf_stage(name: &str) -> Stage {
     let entries = entries.into_inner().unwrap();
     for (clip, collection) in by_hand {
         let entry = entries.get(&clip).expect("a shot's clip");
-        library::update_sidecar(entry, |sidecar| sidecar.collections.push(collection)).unwrap();
+        library::update_sidecar(&world.library(), entry, |sidecar| {
+            sidecar.collections.push(collection);
+        })
+        .unwrap();
     }
     open_on(world, &shots)
 }
@@ -174,7 +177,7 @@ fn media_drag_three_clips_onto_a_collection() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_search_with_results() {
-    let (world, shots) = shelf_world("media2-search", false, &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-search", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     let search = stage
         .harness
@@ -194,7 +197,7 @@ fn media_search_with_results() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_filter_with_several_filters() {
-    let (world, shots) = shelf_world("media2-filters", false, &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-filters", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     click_button(&mut stage, "Filter");
     click_button(&mut stage, "Game");
@@ -222,7 +225,8 @@ fn media_filter_with_several_filters() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_favourites() {
-    let (world, shots) = shelf_world("media2-favourites", false, &Settings::default(), |_, _| {});
+    let (world, shots) =
+        shelf_world("media2-favourites", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     click_button(&mut stage, "Filter");
     let favourites =
@@ -238,7 +242,7 @@ fn media_favourites() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_tag_for_a_selection() {
-    let (world, shots) = shelf_world("media2-tag", false, &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-tag", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     count_as(&mut stage, &[(7, 16), (6, 23)]);
     pick_tiles(&mut stage, &[101, 102, 106]);
@@ -257,31 +261,17 @@ fn media_tag_for_a_selection() {
 /// The cloud add-on in memory: every clip's menu holds the upload, the clip only in the cloud
 /// Move back; each pick is taken at once.
 fn dial() -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, |clip| {
+    FakeDial::new(Arc::new(|message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, |clip| {
             let only_there = clip == ClipId::from_u128(ONLY_THERE).to_string();
             let (id, label) =
                 if only_there { ("bring_back", BRING_BACK) } else { (UPLOAD_NOW, UPLOAD) };
-            let action = Action {
-                id: id.to_owned(),
-                label: label.to_owned(),
-                icon: None,
-                disabled: None,
-                does: Does::Runs,
-            };
+            let action = Action { id: id.to_owned(), label: label.to_owned(), disabled: None };
             Some(vec![action])
         }),
-        ToAddon::Invoke { job, .. } => {
-            vec![FromAddon::Done {
-                job: *job,
-                outcome: Outcome::Nothing,
-                sentence: None,
-                copies: None,
-            }]
+        ToStorage::Invoke { job, .. } => {
+            vec![FromStorage::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
         }
         _ => Vec::new(),
     }))
@@ -304,11 +294,11 @@ fn copy_of(entry: &ClipEntry) -> ClipCopy {
 
 /// Round 104 and 107 also in the cloud; [`ONLY_THERE`] only there, its picture kept on this PC
 /// as the recorder leaves it when the video goes.
-fn in_the_cloud(clip: u128, entry: &ClipEntry) {
+fn in_the_cloud(library: &Catalogue, clip: u128, entry: &ClipEntry) {
     if !matches!(clip, 104 | 107 | ONLY_THERE) {
         return;
     }
-    library::update_sidecar(entry, |sidecar| sidecar.copies.push(copy_of(entry))).unwrap();
+    library::update_sidecar(library, entry, |sidecar| sidecar.copies.push(copy_of(entry))).unwrap();
     if clip != ONLY_THERE {
         return;
     }
@@ -322,7 +312,7 @@ fn in_the_cloud(clip: u128, entry: &ClipEntry) {
         None => (PICTURE_WIDTH, 459, vec![96; usize::try_from(PICTURE_WIDTH * 459 * 4).unwrap()]),
     };
     let jpeg = picture::encode(width, height, &pixels, Stamp::of(entry)).unwrap();
-    picture::write_picture(&entry.video_path, &jpeg).unwrap();
+    picture::write_picture(library, entry.id, &entry.video_path, &jpeg).unwrap();
     fs::remove_file(&entry.video_path).unwrap();
 }
 
@@ -333,21 +323,18 @@ fn slot(n: u128, phase: Phase, text: &str) -> ClipSlot {
 
 /// The library shots' wall with the cloud add-on on and ready, and every upload state on a clip.
 fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
+    let settings = Settings::default();
     let (world, shots) = shelf_world(name, false, &settings, in_the_cloud);
     let mut stage = open_with(world, &shots, |parts| {
-        let found = vec![Discovered {
-            folder: PathBuf::from(format!(r"C:\nowhere\addons\{ID}")),
-            manifest: Ok(fake::manifest(ID)),
-        }];
-        parts.addons = AddonParts { found, dial: Arc::clone(dial) as _ };
+        parts.addons = cloud(dial);
     });
     dial.set_wake(stage.wakes.wake());
-    stage.until("the add-on to be ready", |app| {
+    stage.until("the storage to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
-    stage.until("the add-on to be watched", |_| dial.sent().contains(&ToAddon::Watch { on: true }));
+    stage.until("the storage to be watched", |_| {
+        dial.sent().contains(&ToStorage::Watch { on: true })
+    });
     count_as(&mut stage, &[(7, 16), (6, 23)]);
     let going = ClipSlot {
         progress: Some(Progress { done: 420, total: 1_000 }),
@@ -359,7 +346,7 @@ fn cloud_stage(name: &str, dial: &Arc<FakeDial>) -> Stage {
         badge: Some("Waits: game running".to_owned()),
         ..slot(103, Phase::Waiting, game)
     };
-    dial.push(FromAddon::Slots(vec![
+    dial.push(FromStorage::Slots(vec![
         slot(101, Phase::Queued, &format!("Queued for {PLACE}")),
         going,
         waits,

@@ -16,11 +16,15 @@
 //! - **The history**. For a game with one (`bsp_integration::HistoryDef`), a new run
 //!   whose series has no best yet asks the game's database once: opened read-only for the
 //!   game's one statement, bound with the run's values, and closed again
-//!   (`crate::platform`, module `sqlite`), so the recorder holds the reader's lock for that one
+//!   (module `history`), so the recorder holds the reader's lock for that one
 //!   statement and no handle between two runs. A database the game has locked for a commit is
 //!   waited for up to [`HISTORY_BUSY`] (our own number), without a lock of ours; after that, or
 //!   when it does not open or answer, the run is judged by the folder alone and the sink hears
 //!   why (`StatsUpdate::HistoryUnread`).
+//! - **What is on its way.** The game's code says what a file is and whose answer may take a while,
+//!   and the game may end meanwhile. So the thread holds a mark from the look that finds a new file
+//!   until everything it found is told or was none of a run, and every run goes to the sink with it:
+//!   the engine knows that something of the game is still to come.
 //! - **Stop.** [`StatsThread::join`], or dropping it, sets the stop signal the thread waits on;
 //!   the scan asks between two file reads and before the history's question, so the join waits
 //!   for one read or one answer at most.
@@ -35,12 +39,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bsp_i18n::t;
-use bsp_integration::{HistoryDef, HistoryValue, StatsDef};
+use bsp_integration::{GameCode, HistoryDef, HistoryValue, StatsDef};
 use bsp_model::game::GameId;
 use bsp_model::time::WallTime;
 
 use super::watcher::{Entry, Found, Reads, Watcher};
-use super::{StatsPlace, StatsUpdate};
+use super::{StatsPlace, StatsUpdate, history};
 use crate::platform::{self, FolderChanges, StopSignal, Wake};
 
 /// The wait between two looks while a run file is still being written or the folder cannot be
@@ -71,28 +75,35 @@ pub struct StatsCounts {
 pub struct StatsThread {
     game: GameId,
     stop: Arc<StopSignal>,
+    /// Stopped too, so a scan waits for no answer any more.
+    code: Arc<dyn GameCode>,
     /// `None` once joined.
     thread: Option<JoinHandle<StatsCounts>>,
 }
 
 impl StatsThread {
-    /// Watches `game`'s stats folder at `place` with the game's `def` and hands every update to
-    /// `sink`.
-    pub fn start(
+    /// Watches `game`'s stats folder at `place` with the game's `def` and `code` and hands every
+    /// update to `sink`, a run with the mark `arrive` gave when its file was found (module doc,
+    /// What is on its way).
+    pub fn start<M: Send + 'static>(
         game: GameId,
-        def: &'static StatsDef,
+        (def, code): (&StatsDef, Arc<dyn GameCode>),
         place: StatsPlace,
-        sink: impl FnMut(StatsUpdate) + Send + 'static,
+        arrive: impl Fn() -> M + Send + 'static,
+        sink: impl FnMut(StatsUpdate, Option<&M>) + Send + 'static,
     ) -> io::Result<Self> {
-        Self::start_with_retry(game, def, place, sink, || WATCH_EVERY)
+        Self::start_with_retry(game, (def, code), place, (arrive, sink), || WATCH_EVERY)
     }
 
     /// The retry clock runs only while a file is incomplete or a folder cannot be watched.
-    fn start_with_retry(
+    fn start_with_retry<M: Send + 'static>(
         game: GameId,
-        def: &'static StatsDef,
+        (def, code): (&StatsDef, Arc<dyn GameCode>),
         place: StatsPlace,
-        sink: impl FnMut(StatsUpdate) + Send + 'static,
+        (arrive, sink): (
+            impl Fn() -> M + Send + 'static,
+            impl FnMut(StatsUpdate, Option<&M>) + Send + 'static,
+        ),
         retry: impl FnMut() -> Duration + Send + 'static,
     ) -> io::Result<Self> {
         let stop = Arc::new(StopSignal::new()?);
@@ -100,19 +111,21 @@ impl StatsThread {
         let watch = Watch {
             game: game.clone(),
             disk: Disk { folder, history: def.history.zip(history), stop: Arc::clone(&stop) },
-            watcher: Watcher::new(def),
+            watcher: Watcher::new(Arc::clone(&code), def.history.is_some()),
             stop: Arc::clone(&stop),
             folder_written: None,
             folder_failure: None,
             file_failure: None,
             failing: None,
             counts: StatsCounts::default(),
+            mark: None,
+            arrive,
             sink,
         };
         let thread = thread::Builder::new()
             .name(format!("stats {}", game.as_str()))
             .spawn(move || watch.run(retry))?;
-        Ok(Self { game, stop, thread: Some(thread) })
+        Ok(Self { game, stop, code, thread: Some(thread) })
     }
 
     /// The game whose folder it watches.
@@ -122,16 +135,21 @@ impl StatsThread {
 
     /// Stops the thread, waits until it ended and returns its counters (module doc, Stop).
     pub fn join(mut self) -> StatsCounts {
-        self.stop.set();
+        self.end();
         // An error is a panic of the sink on the stats thread, already reported there.
         self.thread.take().map_or_else(StatsCounts::default, |t| t.join().unwrap_or_default())
+    }
+
+    fn end(&self) {
+        self.stop.set();
+        self.code.stop();
     }
 }
 
 impl Drop for StatsThread {
     /// Stops the thread without waiting for it (module doc, Stop).
     fn drop(&mut self) {
-        self.stop.set();
+        self.end();
     }
 }
 
@@ -150,7 +168,7 @@ impl Reads for Disk {
 
     fn history(&mut self, values: &[HistoryValue]) -> Result<Option<f64>, String> {
         let (def, database) = self.history.as_ref().ok_or("the game has no history")?;
-        platform::first_number(database, def.best_earlier, values, HISTORY_BUSY)
+        history::first_number(database, def.best_earlier, values, HISTORY_BUSY)
             .map_err(|why| format!("{}: {why}", database.display()))
     }
 
@@ -160,7 +178,7 @@ impl Reads for Disk {
 }
 
 /// The thread's state.
-struct Watch<S> {
+struct Watch<M, A, S> {
     game: GameId,
     disk: Disk,
     watcher: Watcher,
@@ -174,6 +192,9 @@ struct Watch<S> {
     /// What the sink last heard: `None` before it heard anything, `Some(false)` watching.
     failing: Option<bool>,
     counts: StatsCounts,
+    /// While something is on its way (module doc).
+    mark: Option<M>,
+    arrive: A,
     sink: S,
 }
 
@@ -186,7 +207,7 @@ enum Look {
     Timed,
 }
 
-impl<S: FnMut(StatsUpdate)> Watch<S> {
+impl<M, A: Fn() -> M, S: FnMut(StatsUpdate, Option<&M>)> Watch<M, A, S> {
     fn run(mut self, mut retry: impl FnMut() -> Duration) -> StatsCounts {
         let mut changes: Option<FolderChanges> = None;
         let mut look = Look::Timed;
@@ -213,7 +234,7 @@ impl<S: FnMut(StatsUpdate)> Watch<S> {
                 Err(error) => {
                     self.counts.failures += 1;
                     let why = t!("stats.wait", error = error.to_string());
-                    (self.sink)(StatsUpdate::Failed(self.game.clone(), why));
+                    (self.sink)(StatsUpdate::Failed(self.game.clone(), why), None);
                     break;
                 }
             }
@@ -253,18 +274,21 @@ impl<S: FnMut(StatsUpdate)> Watch<S> {
     }
 
     fn scan(&mut self, listing: &[Entry]) {
+        if self.mark.is_none() && self.watcher.finds(listing) {
+            self.mark = Some((self.arrive)());
+        }
         for found in self.watcher.scan(listing, &mut self.disk) {
             match found {
                 Found::Highscore(highscore) => {
                     self.counts.runs += 1;
                     self.counts.highscores += 1;
                     self.file_failure = None;
-                    (self.sink)(StatsUpdate::Highscore(self.game.clone(), highscore));
+                    self.tell(StatsUpdate::Highscore(self.game.clone(), highscore));
                 }
                 Found::Run(run) => {
                     self.counts.runs += 1;
                     self.file_failure = None;
-                    (self.sink)(StatsUpdate::Run(self.game.clone(), run));
+                    self.tell(StatsUpdate::Run(self.game.clone(), run));
                 }
                 Found::Failed(why) => {
                     self.counts.failures += 1;
@@ -272,10 +296,18 @@ impl<S: FnMut(StatsUpdate)> Watch<S> {
                 }
                 Found::HistoryUnread(why) => {
                     self.counts.failures += 1;
-                    (self.sink)(StatsUpdate::HistoryUnread(self.game.clone(), why));
+                    self.tell(StatsUpdate::HistoryUnread(self.game.clone(), why));
                 }
             }
         }
+        if !self.watcher.has_pending() {
+            self.mark = None;
+        }
+    }
+
+    /// Tells the sink of a run it found.
+    fn tell(&mut self, update: StatsUpdate) {
+        (self.sink)(update, self.mark.as_ref());
     }
 
     /// Tells the sink when the watch starts or stops failing (module doc of `stats_files`,
@@ -285,11 +317,11 @@ impl<S: FnMut(StatsUpdate)> Watch<S> {
         match failure {
             Some(why) if self.failing != Some(true) => {
                 self.failing = Some(true);
-                (self.sink)(StatsUpdate::Failed(self.game.clone(), why));
+                (self.sink)(StatsUpdate::Failed(self.game.clone(), why), None);
             }
             None if self.failing != Some(false) => {
                 self.failing = Some(false);
-                (self.sink)(StatsUpdate::Watching(self.game.clone()));
+                (self.sink)(StatsUpdate::Watching(self.game.clone()), None);
             }
             Some(_) | None => {}
         }

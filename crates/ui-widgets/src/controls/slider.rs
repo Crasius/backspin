@@ -19,11 +19,13 @@ use std::ops::RangeInclusive;
 
 use egui::accesskit::Role;
 use egui::{
-    Color32, EventFilter, Key, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2,
-    vec2,
+    Color32, EventFilter, Key, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, motion};
+
+use crate::keeps;
 
 /// The track's thickness and the knob's radius (`.tr`: 4 and 16).
 const TRACK: f32 = tokens::TRACK_THICKNESS;
@@ -35,7 +37,7 @@ const VALUE_GAP: f32 = tokens::GAP_10;
 /// Width of the transport's volume (`.vt`: 120).
 pub const VOLUME_WIDTH: f32 = tokens::VOLUME_WIDTH;
 /// A level or progress bar's thickness.
-const BAR: f32 = 6.0;
+pub const BAR: f32 = 6.0;
 /// The indeterminate sweep: its cycle and how long it runs before it stands still.
 const SWEEP: motion::Loop = motion::Loop { period: 1.4, bound: 30.0 };
 
@@ -171,7 +173,7 @@ fn track(
             vertical_arrows: true,
             ..EventFilter::default()
         };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+        keeps::focused(ui, response.id, filter);
         let (less, more) = ui.input(|input| {
             (
                 input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowDown),
@@ -244,8 +246,19 @@ struct Memo {
 /// A bar `width` wide: filled to `fraction` (0..1), or with `None` a sweep that runs for a bounded
 /// time and then stands still. `name` says what progresses, for screen readers.
 pub fn progress_bar(ui: &mut Ui, fraction: Option<f32>, width: f32, name: &str) -> Response {
+    let ink = theme::palette(ui.ctx()).accent;
+    progress_bar_in(ui, fraction, vec2(width, BAR), (name, ink))
+}
+
+/// [`progress_bar`] of any size and colour.
+pub fn progress_bar_in(
+    ui: &mut Ui,
+    fraction: Option<f32>,
+    size: Vec2,
+    (name, ink): (&str, Color32),
+) -> Response {
     let palette = theme::palette(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(width, BAR), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let shown = fraction.map(|fraction| fraction.clamp(0.0, 1.0));
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, name);
@@ -277,7 +290,7 @@ pub fn progress_bar(ui: &mut Ui, fraction: Option<f32>, width: f32, name: &str) 
         }),
     };
     if let Some(filled) = filled.filter(|filled| filled.width() > 0.0) {
-        ui.painter().rect_filled(filled, tokens::RADIUS_PILL, palette.accent);
+        ui.painter().rect_filled(filled, tokens::RADIUS_PILL, ink);
     }
     response
 }

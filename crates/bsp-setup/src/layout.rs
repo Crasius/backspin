@@ -3,14 +3,14 @@
 //! under HKCU and the Start menu shortcut. Tests move the registry root and the Start menu folder
 //! ([`Places::from_env`]), so they never touch the user's entries.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The setup's file name, in the download and in the install folder.
-pub const SETUP_EXE: &str = "Backspin Setup.exe";
+pub const SETUP_EXE: &str = bsp_model::exe::SETUP;
 /// The add-ons' folder inside the install folder.
-pub const ADDONS_DIR: &str = "addons";
-/// The install folder's name under `%LOCALAPPDATA%\Programs`.
-pub const FOLDER_NAME: &str = "Backspin";
+pub const ADDONS_DIR: &str = bsp_store::packages::SHIPPED_FOLDER;
+/// Where the add-ons lay before Backspin 2 (`crate::plan`).
+pub const OLD_ADDONS_DIR: &str = "addons";
 /// The name of the Uninstall key and of nothing else of ours.
 pub const UNINSTALL_NAME: &str = "Backspin";
 /// The recorder's autostart value (`bsp_recorder::autostart::RUN_VALUE`, which the setup does not
@@ -70,15 +70,4 @@ impl Places {
     pub fn shortcut(&self) -> Option<PathBuf> {
         self.start_menu.as_ref().map(|folder| folder.join(SHORTCUT))
     }
-}
-
-/// The default install folder: `%LOCALAPPDATA%\Programs\Backspin`, where per-user programs go.
-pub fn default_install_dir() -> Option<PathBuf> {
-    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    Some(local.join("Programs").join(FOLDER_NAME))
-}
-
-/// The base's programs in `dir`: the files the setup stops before it swaps.
-pub fn base_programs(dir: &Path) -> [PathBuf; 2] {
-    [dir.join(bsp_model::exe::APP), dir.join(bsp_model::exe::RECORDER)]
 }

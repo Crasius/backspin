@@ -24,42 +24,70 @@ bsp-games.workspace = true
 # The auto clip rules a recording is split into clips by (src/app/split.rs).
 bsp-policy.workspace = true
 bsp-store.workspace = true
+# The file with the layers of add-ons for an export (its writer; nothing is drawn here), what the
+# clip's track holds for them, and the editor's rules for where they stand.
+bsp-draw.workspace = true
+bsp-input.workspace = true
+ui-overlay.workspace = true
 bsp-ipc.workspace = true
-# The add-on contract: the messages, a stream's blocks, a view's frame-in and paint
-# list (src/app/addons/). The base links no add-on.
-bsp-addon.workspace = true
 # The byte source a clip an add-on serves is read through, and its stored layout.
 bsp-media.workspace = true
+# What add-ons show and ask, from the add-on host (src/app/host/).
+backspin-contract.workspace = true
+ui-view.workspace = true
+# The add-ons' pages that are one entry.
+bsp-groups.workspace = true
 # The GPU the app decodes on follows the settings.
 bsp-decode.workspace = true
 ui-theme.workspace = true
 ui-base.workspace = true
+ui-shell.workspace = true
 ui-widgets.workspace = true
 ui-player.workspace = true
 ui-library.workspace = true
 ui-settings.workspace = true
 ui-editor.workspace = true
-eframe.workspace = true
 egui.workspace = true
+# The pictures of an add-on's package (src/app/host/pictures.rs) and the app's own mark.
+image.workspace = true
 serde.workspace = true
+# The fields of `ui-state.json` that the app does not read itself.
+serde_json.workspace = true
 tracing.workspace = true
 # The window's HWND for Copy file: the clipboard needs its owner window (src/platform/).
 raw-window-handle.workspace = true
 # The recorder starts without a console window; a second start brings the running window to
-# the front (src/platform/). A view's section and events, the section's random token and the
-# cancel of a data pipe read that hangs (src/app/addons/view/platform.rs, src/platform/io.rs).
+# the front (src/platform/). A view's section and events and the section's random token
+# (src/app/addons/view/platform.rs).
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Security_Cryptography",
-    "Win32_System_IO",
     "Win32_System_Memory",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
+# The add-ons the app ships, at work inside the walkthroughs (`shipped`).
+backspin-cloud.workspace = true
+beside.workspace = true
+bsp-addon-stage.workspace = true
+keyboard-overlay.workspace = true
+mouse-overlay.workspace = true
+organise.workspace = true
+# The add-on that stands at every place, for the map of the window (`map_walkthrough`).
+gallery.workspace = true
+# Those in the pictures of the documentation (`examples_walkthrough`).
+coach.workspace = true
+discord.workspace = true
+workbench.workspace = true
+bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
+# A thread in place of the export worker.
+bsp-ipc = { workspace = true, features = ["test-support"] }
+# A made-up companion file of recorded input (`host_circle`, `overlay_circle`).
+bsp-input = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The synthetic thumbnails and the real fixture clip of the walkthroughs.
 bsp-media = { workspace = true, features = ["test-support"] }
@@ -72,8 +100,9 @@ ui-settings = { workspace = true, features = ["test-support"] }
 ui-editor = { workspace = true, features = ["test-support"] }
 # The player's null output (`Sound::Null`): the add-on tests play a clip's sound without a device.
 ui-player = { workspace = true, features = ["test-support"] }
-egui_kittest = { workspace = true, features = ["eframe"] }
-serde_json.workspace = true
+# The app opened without a window.
+ui-shell = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
 
 [build-dependencies]
 # The icon and the asInvoker manifest of Backspin.exe (build.rs).

@@ -6,12 +6,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bsp_model::clip::Trim;
-use bsp_model::collection::Edit;
+use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{OverlaySettings, PresetId};
-use bsp_model::time::Clock;
+use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::library::ClipEntry;
+use bsp_store::library::films::shelf::Shelf;
+use ui_base::platform::PickPicture;
 use ui_base::runtime::{ColdTier, Spawner};
+use ui_overlay::Part;
 
 use super::{ClipFiles, CopySave};
 #[cfg(doc)]
@@ -32,6 +35,10 @@ pub struct EditorEnv {
     pub labels: Labels,
     /// Every write next to a clip ([`ClipFiles`]): [`DiskFiles`] in the app.
     pub files: Arc<dyn ClipFiles>,
+    /// Where the looks of the settings have the files of their pictures.
+    pub shelf: Shelf,
+    /// Windows' picker for a picture: `ui_base::platform::pick_picture` in the app.
+    pub pick_picture: PickPicture,
 }
 
 /// A clip before or after the open one in the library's order.
@@ -67,11 +74,14 @@ pub enum EditorAction {
     Open(ClipId),
     /// A new clip was written ("Save as new clip"): add it to the library.
     Saved(ClipEntry),
-    /// The clip's files changed (a rename, a favourite, the tags, a label, its video cut to the
-    /// kept part, its input data removed).
+    /// The clip's files changed (a rename, a favourite, a label, its video cut to the kept part,
+    /// its input data removed).
     Updated(ClipEntry),
     /// The app saves changes to a game or all games made through "Look of" in the Viewer.
     OverlayDefaults(Box<OverlaySettings>),
+    /// "Settings" beside "Look of": the overlay page of the settings for `game`, or for all games, with
+    /// `part` picked. Its way back leads to this clip at this time, where the same part is picked.
+    OverlaySettings { clip: ClipId, at: TimeSpan, game: Option<GameId>, part: Part },
     /// The clip was deleted for good; the stage shows nothing until the next open.
     Deleted(ClipId),
     /// Show this file in Explorer, selected.
@@ -85,34 +95,17 @@ pub enum EditorAction {
     /// is not applied.
     DragFile(PathBuf),
     /// A save of Trim on a clip only on a copy: the app makes it (`on_copy`).
-    TrimCopy {
-        clip: ClipId,
-        save: CopySave,
-    },
+    TrimCopy { clip: ClipId, save: CopySave },
     /// Stop on the app's trim of this clip's copy, or Dismiss on its failure (`on_copy`).
     StopCopyTrim(ClipId),
     /// "Try again" on the app's failed trim of this clip's copy (`on_copy`).
     CopyTrimAgain(ClipId),
     /// The header's "Try again" on the clip's failed upload ([`CopyLine::retry`]).
     TryUploadAgain(ClipId),
-    /// Changes are owned by the library, including the recent order and rule evaluation.
-    Membership {
-        clip: ClipId,
-        edit: Edit,
-    },
-    CreateCollection {
-        clip: ClipId,
-        path: String,
-    },
     /// A preset in the Export list (`logic::export::presets`): `range` is Trim's kept part (`None`
     /// for the whole clip), `gains` one per sound track in percent, 0 for a track left out. The app
     /// asks its export queue for it.
-    Export {
-        clip: ClipId,
-        range: Option<Trim>,
-        preset: PresetId,
-        gains: Vec<u16>,
-    },
+    Export { clip: ClipId, range: Option<Trim>, preset: PresetId, gains: Vec<u16> },
     /// "Edit presets…" under the Export list: Settings, Export.
     EditPresets,
 }

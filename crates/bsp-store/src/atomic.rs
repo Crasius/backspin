@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 
-use crate::at_path;
+use crate::{at_path, platform};
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -68,20 +68,35 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     write(path, &bytes)
 }
 
+/// [`write_json`] for a file that must not be there yet ([`write_new`]).
+pub fn write_new_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    write_new(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// [`write`](fn@write) of a file that must not be there yet: `AlreadyExists` when it is, also when it
+/// came while this one was written.
+pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temp = temp_path(path)?;
+    let written = write_durably(&temp, bytes).and_then(|()| platform::rename_new(&temp, path));
+    if written.is_err() {
+        // As in `write`.
+        let _left_behind = fs::remove_file(&temp);
+    }
+    written.map_err(|e| at_path(e, path))
+}
+
 fn write_durably(temp: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create_new(temp)?;
+    fill(&File::create_new(temp)?, bytes)
+}
+
+/// Writes `bytes` to the new `file` and to the disk.
+pub(crate) fn fill(mut file: &File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     #[cfg(any(test, feature = "test-support"))]
     if bsp_model::scratch::is_declared() {
         return Ok(());
     }
     file.sync_all()
-}
-
-/// True for the temp files of [`write`](fn@write).
-pub(crate) fn is_temp_name(name: &str) -> bool {
-    let ext = name.rsplit_once('.').map(|(_, ext)| ext);
-    name.starts_with('.') && ext.is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
 }
 
 #[cfg(test)]

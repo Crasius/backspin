@@ -120,7 +120,7 @@ fn state(game: &GameId, source: GameSource, state: &SourceState) -> Status {
 /// (`ModeDef::switch`, CS2's seven), none for a game without modes. A mode without a switch
 /// stands for a value no switch covers and always makes auto clips.
 pub fn modes(game: &GameProfile) -> Vec<&'static ModeDef> {
-    bsp_games::by_id(&game.id).map(|game| game.switched_modes().collect()).unwrap_or_default()
+    bsp_games::by_id(&game.id).map_or_default(|game| game.switched_modes().collect())
 }
 
 /// How the mode `key` of `game` reads in a sentence (module doc, Match modes).

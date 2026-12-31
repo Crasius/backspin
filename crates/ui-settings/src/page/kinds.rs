@@ -15,7 +15,6 @@ use super::addons::PlaceAsked;
 use crate::drive::DriveCheck;
 use crate::free::FreeSpace;
 use crate::logic::backdrop::Backdrops;
-use crate::playback::PlaybackProbe;
 use crate::ui::bind::backdrop::Frames;
 
 /// What the page starts from.
@@ -48,9 +47,6 @@ pub struct Setup {
     /// Asks whether the replay buffer's drive is an SSD (`AppPaths::check_replay_buffer_drive` in
     /// the app).
     pub buffer_drive: DriveCheck,
-    /// Asks the player's hardware decoder what it plays in 4:4:4
-    /// (`ui_player::hardware::full_chroma` in the app, a fake in tests; `crate::playback`).
-    pub playback: PlaybackProbe,
     /// The library's frame decoder, for the overlay page's backdrop (`crate::ui::bind::backdrop`):
     /// the library's picture source in the app, synthetic frames in tests.
     pub frames: Frames,
@@ -160,6 +156,10 @@ pub enum Action {
     OpenSupport,
     /// Storage's "Where clips go": a place was picked, or its line's button pressed.
     Place(PlaceAsked),
+    /// The overlay page's way back to the clip that opened it ([`super::super::open_overlay`]).
+    BackToClip,
     /// Open the page with "Move clips": the search found it.
     MoveClips,
+    /// General's "Colours": the look at this place of [`super::Looks::names`], or Backspin's own.
+    Look(Option<usize>),
 }

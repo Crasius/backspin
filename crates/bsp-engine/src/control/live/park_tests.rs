@@ -12,7 +12,10 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_events::stats_files::{Highscore, StatsUpdate};
+use bsp_gpu::AdapterInfo;
+use bsp_model::clip::VideoCodec::{Av1, Hevc};
 use bsp_model::clip::{ClipKind, Facet, FacetKind, Sidecar};
+use bsp_model::control::{CodecSupport, EncodeSupport, EncoderBackend};
 use bsp_model::event::{Confidence, Event, EventSource};
 use bsp_model::game::GameId;
 use bsp_model::settings::{GameField, RateControl, Settings};
@@ -24,7 +27,7 @@ use super::*;
 use crate::control::detect_tests::{Harness, KILL, at, detected, edit_rules, near, settings};
 use crate::control::session::Input;
 use crate::control::settings::take_sent;
-use crate::control::stats_tests::{post as post_stats, watch};
+use crate::control::sources::stats_tests::{post as post_stats, watch};
 use crate::control::{ControlMessage, Scope, clips, effects};
 use crate::test_kinds::declared;
 
@@ -122,7 +125,7 @@ fn only_kill(settings: &mut Settings, game: &str, before: i64, after: i64) {
     });
 }
 
-/// A kill of `game`'s detector at `time`, as the conversion thread sends it.
+/// A kill of `game`'s detector at `time`, as the video thread sends it.
 fn kill_at(game: &GameId, time: Timestamp) -> ControlMessage {
     let kind = declared(game.as_str(), KILL);
     let event = Event::new(kind, time, EventSource::Detector);
@@ -343,6 +346,46 @@ fn a_refused_resume_keeps_the_ring_and_resumes_on_a_later_try() {
     harness.end();
 }
 
+/// Regression: the run's card was gone at a resume and another one served it. The run kept the
+/// first card's codec, which the second one may not have, and its answers under the second one's
+/// name.
+#[test]
+fn a_resume_on_another_card_asks_that_card_before_the_video_starts() {
+    let mut harness = Harness::with_runs("park-card", Scope::default(), settings());
+    harness.see(&finals(), 1);
+    harness.see(&battlefield(), 2);
+    let card = |luid, name: &str, backend, av1| resume::Card {
+        adapter: AdapterInfo {
+            name: name.to_owned(),
+            luid,
+            vendor: 0,
+            device: 0,
+            dedicated_memory: ByteSize::from_gib(8),
+            driver: luid,
+        },
+        encode: EncodeSupport { backend, av1, hevc: CodecSupport::TenBit, ..Default::default() },
+        converts: false,
+    };
+    let nvidia = card(1, "A", EncoderBackend::Nvenc, CodecSupport::TenBit);
+    let amd = card(2, "B", EncoderBackend::Amf, CodecSupport::No);
+    let never = |_| unreachable!("the session asked this card");
+    // On A, on A again, on B when A is gone, and on A when it is back.
+    let turns = [(&nvidia, Av1), (&nvidia, Av1), (&amd, Hevc), (&nvidia, Av1)];
+    for ((card, codec), secs) in turns.into_iter().zip([10, 20, 30, 40]) {
+        hand_to(&mut harness, &battlefield(), secs);
+        let run = harness.control.run_of(&finals()).unwrap();
+        harness.control.runs[run].live.as_mut().unwrap().on_card(card.clone());
+        hand_to(&mut harness, &finals(), secs + 5);
+        let live = live(&harness, &finals());
+        assert_eq!(live.parked_since(), None);
+        assert_eq!(live.chosen.map(resume::Chosen::codec), Some(codec), "{card:?}");
+        assert_eq!(live.encoder_health().backend(), card.encode.backend);
+        let offered = harness.control.shared.devices.offered(&card.adapter, never);
+        assert_eq!(offered, card.encode, "the settings show it under its own name");
+    }
+    harness.end();
+}
+
 /// A device loss reported on a parked buffer (a stage saw it while it stopped) starts no stage:
 /// the parked run waits, and its resume starts on a fresh loss, so no rebuild follows.
 #[test]
@@ -475,13 +518,13 @@ fn a_retarget_during_a_recording_keeps_the_new_file_waiting_for_a_refused_resume
     let now = harness.control.clock.now();
     harness.control.runs[run].session.apply(Input::ToggleRecording { at: now }, true, now).unwrap();
     harness.control.runs[run].live.as_mut().unwrap().refuse_resumes(1);
-    let recordings = harness.control.last_recording;
+    let recordings = harness.control.writes.recordings();
 
     harness.see(&finals(), 7);
     let waiting = live(&harness, &finals());
     assert!(waiting.parked_since().is_some(), "the first resume try failed");
-    assert!(waiting.feed.is_some() && waiting.audio_feed.is_some(), "the new file's feeds wait");
-    assert_eq!(harness.control.last_recording, recordings + 1, "a new file");
+    assert!(waiting.feed.is_some() && !waiting.audio_feeds.is_empty(), "the new file's feeds wait");
+    assert_eq!(harness.control.writes.recordings(), recordings + 1, "a new file");
     assert!(harness.control.recording.is_some(), "it runs");
     assert!(harness.run(&finals()).session.recording(), "the session records on");
     assert_eq!(harness.failures(), [], "no CommandFailed");
@@ -491,7 +534,7 @@ fn a_retarget_during_a_recording_keeps_the_new_file_waiting_for_a_refused_resume
     effects::follow_device(&mut harness.control);
     let resumed = live(&harness, &finals());
     assert_eq!(resumed.parked_since(), None, "resumed on the later try");
-    assert!(resumed.feed.is_none() && resumed.audio_feed.is_none(), "the feeds went on");
+    assert!(resumed.feed.is_none() && resumed.audio_feeds.is_empty(), "the feeds went on");
     assert!(harness.run(&finals()).session.recording(), "still recording");
     harness.end();
 }

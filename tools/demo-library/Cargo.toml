@@ -1,0 +1,18 @@
+[package]
+name = "demo-library"
+description = "Fills an empty Backspin of another profile with an invented library: videos drawn by a program, evenings nobody played."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-input.workspace = true
+bsp-model.workspace = true
+bsp-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true

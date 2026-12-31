@@ -7,13 +7,21 @@
 //! "Backspin Setup.exe" --uninstall [--install-dir <dir>] --quiet
 //! ```
 //!
+//! `--background` opens the window without the focus, for a script that operates it, as the app's does.
+//!
 //! Without `--install-dir` the setup uses the folder of the existing install, else the default
-//! folder; without `--addons` a rerun keeps the installed add-ons and a first install adds none.
-//! `--addons ""` removes every add-on.
+//! folder; without `--addons` a first install has all add-ons, and a rerun keeps the installed ones and
+//! adds the new ones (`crate::plan`). `--addons` names exactly the ones that are there afterwards, so
+//! `--addons ""` removes every one of them. An add-on is also known by the id it had before
+//! Backspin 2 (`cloud-s3`, `share`).
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::PathBuf;
+
+use backspin_contract::package::is_id;
+
+use crate::plan::package_of;
 
 /// What a start of the setup asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +30,7 @@ pub struct Args {
     pub addons: Option<BTreeSet<String>>,
     pub is_uninstall: bool,
     pub is_quiet: bool,
+    pub is_background: bool,
     /// The setup this copy was handed over from (`crate::handover`).
     pub handed_over_from: Option<PathBuf>,
 }
@@ -47,6 +56,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
             }
             Some("--uninstall") => parsed.is_uninstall = true,
             Some("--quiet") => parsed.is_quiet = true,
+            Some("--background") => parsed.is_background = true,
             _ => return Err(format!("unknown argument {}", arg.to_string_lossy())),
         }
     }
@@ -55,8 +65,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
 
 fn ids(list: &str) -> Result<BTreeSet<String>, String> {
     let ids: BTreeSet<String> =
-        list.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect();
-    match ids.iter().find(|id| !bsp_addon::is_id(id)) {
+        list.split(',').map(str::trim).filter(|id| !id.is_empty()).map(package_of).collect();
+    match ids.iter().find(|id| !is_id(id)) {
         Some(bad) => Err(format!("--addons: \"{bad}\" is not an add-on id")),
         None => Ok(ids),
     }
@@ -75,11 +85,15 @@ mod tests {
         let install = args(&["--install-dir", r"C:\x", "--addons", "share, cloud-s3", "--quiet"]);
         let install = install.unwrap();
         assert_eq!(install.dir, Some(PathBuf::from(r"C:\x")));
-        assert_eq!(install.addons.unwrap().into_iter().collect::<Vec<_>>(), ["cloud-s3", "share"]);
+        assert_eq!(
+            install.addons.unwrap().into_iter().collect::<Vec<_>>(),
+            ["network-share", "s3-storage"]
+        );
         assert!(install.is_quiet && !install.is_uninstall);
         assert_eq!(args(&["--addons", ""]).unwrap().addons, Some(BTreeSet::new()));
         let uninstall = args(&["--uninstall", "--quiet"]).unwrap();
         assert!(uninstall.is_uninstall && uninstall.is_quiet && uninstall.addons.is_none());
+        assert!(!uninstall.is_background && args(&["--background"]).unwrap().is_background);
     }
 
     #[test]

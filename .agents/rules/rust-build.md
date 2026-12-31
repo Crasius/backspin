@@ -21,11 +21,17 @@ outcome below holds after a change to one of them.
 - Members inherit version, edition and `rust-version` from the workspace, set `publish = false` and
   `lints.workspace = true`. `rust-version` is the pinned toolchain's version.
 - `Cargo.lock` is committed; a pipeline cargo call runs with `--locked`. Why: CI then builds what ran locally.
-- Keep git-ignored `target/` output local to the checkout. Reuse it at the same path. On an idle copy with reliable access times, `cargo sweep --time 7` and `cargo sweep --installed` can reclaim old builds when cargo-sweep is installed.
+- Keep git-ignored `target/` output local to the checkout and reuse it at the same path. Two checkouts never share a
+  `CARGO_TARGET_DIR`. Why: cargo can then run the code of the other one.
+- Build folders need no upkeep by hand where the machine's resource guard looks after them. Run every cargo command
+  through it (`.agents/guides/checks.md`), also the first one in a new worktree: it starts with the downloaded crates built.
+  After a run the guard removes what cargo can never read again. Its README names the switches.
+- Never sweep by age (`cargo sweep --time`). Why: cargo notes no use, so age takes living builds and keeps dead ones.
+  Without such a guard, delete the whole `target/` of your own finished checkout.
 - `[profile.dev]` sets `debug = "line-tables-only"`, `[profile.dev.package."*"]` `debug = false`. Why: full debug
   info is most of `target/`; backtraces keep file and line, and nobody steps through dependencies.
-- The dev profile builds dependencies at `opt-level = 2` and nine own packages at `opt-level = 1`: `bsp-model`,
-  `bsp-detect`, `bsp-audio`, `bsp-input`, `bsp-engine`, `bsp-media`, `ui-overlay`, `ui-base` and `ui-theme`
+- The dev profile builds dependencies at `opt-level = 2` and eight own packages at `opt-level = 1`: `bsp-model`,
+  `bsp-detect`, `bsp-audio`, `bsp-input`, `bsp-engine`, `bsp-media`, `ui-base` and `ui-theme`
   (`Cargo.toml` says why for each group). Every other own package stays at 0. Why: their sample, pixel and
   per-frame loops set the tests' run time; a package joins the list only with a measured test time.
 
@@ -68,7 +74,6 @@ outcome below holds after a change to one of them.
   The resource guard's share (its processor count times its CPU limit) sets the defaults when available:
   the tests take all of it, the build nine tenths. Why: a build at the whole share crossed the limit, and the guard paused it.
 - With `CI=true`, every Cargo command uses `--locked`. The script exits 0 on success, 1 on failure and 2 on bad usage.
-- On idle copies, include `target/app` and `target/addons/*` in sweep scope via `CARGO_TARGET_DIR`.
 
 ## Pipeline
 - The project's Windows checks and Linux pipeline have different jobs. See `docs/release.md`, Tests.

@@ -188,6 +188,20 @@ pub(crate) fn backend(settings: &Settings, gpus: Option<&[GpuInfo]>) -> Option<E
 }
 
 impl Texts {
+    /// The texts before anything was asked of Windows or the recorder.
+    pub(crate) fn first(settings: &Settings, paths: &AppPaths, detected: &[DetectedGame]) -> Self {
+        Self::build(&Inputs {
+            settings,
+            devices: None,
+            gpus: None,
+            screen: crate::page::SCREEN,
+            integrations: None,
+            paths,
+            running: None,
+            detected,
+        })
+    }
+
     pub(crate) fn build(inputs: &Inputs<'_>) -> Self {
         let settings = inputs.settings;
         let recording = &settings.recording;
@@ -221,6 +235,11 @@ impl Texts {
     /// The tile of the game `id`, if the gallery lists it.
     pub(crate) fn tile(&self, id: &GameId) -> Option<&Tile> {
         self.tiles.iter().find(|tile| tile.game.id == *id)
+    }
+
+    /// The name of the game `id`; the id itself of one the gallery does not list.
+    pub(crate) fn name<'a>(&'a self, id: &'a GameId) -> &'a str {
+        self.tile(id).map_or(id.as_str(), |tile| &tile.game.name)
     }
 }
 
@@ -292,9 +311,7 @@ fn text(inputs: &Inputs<'_>, game: &GameProfile) -> GameText {
         Sources::of(&sources::Inputs { game: integration, on, report, installed })
     });
     GameText {
-        facts: integration
-            .map(|integration| badges::facts(integration.auto_clip_facts))
-            .unwrap_or_default(),
+        facts: integration.map_or_default(|integration| badges::facts(integration.auto_clip_facts)),
         on,
         needs_setup,
         status,
@@ -363,9 +380,7 @@ pub(crate) fn microphones(settings: &Settings, devices: Option<&[DeviceInfo]>) -
     let current = match (chosen, at, devices) {
         (None, ..) => default,
         _ if is_default => default,
-        (Some(_), Some(at), _) => {
-            others.get(at).map(|device| device.name.clone()).unwrap_or_default()
-        }
+        (Some(_), Some(at), _) => others.get(at).map_or_default(|device| device.name.clone()),
         (Some(_), None, None) => t!("texts.microphone_chosen").to_owned(),
         (Some(_), None, Some(_)) => t!("texts.microphone_gone").to_owned(),
     };
@@ -397,7 +412,7 @@ fn gpus(settings: &Settings, gpus: Option<&[GpuInfo]>) -> Choices {
         .and_then(|choice| choice.position(list.iter().map(|gpu| (gpu.luid, gpu.name.as_str()))));
     let current = match (chosen, at, gpus) {
         (None, ..) => GAME_GPU.get().to_owned(),
-        (Some(_), Some(at), _) => list.get(at).map(|gpu| gpu.name.clone()).unwrap_or_default(),
+        (Some(_), Some(at), _) => list.get(at).map_or_default(|gpu| gpu.name.clone()),
         (Some(_), None, None) => t!("texts.gpu_chosen").to_owned(),
         (Some(_), None, Some(_)) => t!("texts.gpu_gone").to_owned(),
     };
@@ -438,7 +453,6 @@ mod tests {
                 luid: 1,
                 name: "iGPU".to_owned(),
                 dedicated_memory: ByteSize::ZERO,
-                driver: 0,
                 encode: EncodeSupport::default(),
                 is_default: false,
             },
@@ -446,7 +460,6 @@ mod tests {
                 luid: 2,
                 name: "RTX".to_owned(),
                 dedicated_memory: ByteSize::from_gib(24),
-                driver: 0,
                 encode: EncodeSupport { hevc: CodecSupport::TenBit, ..EncodeSupport::default() },
                 is_default: true,
             },
@@ -466,9 +479,9 @@ mod tests {
         let mut settings = Settings::default();
         let cs2 = GameId::new("cs2");
         settings.integrations.installed.insert(cs2.clone());
-        // As shipped, before the recorder said anything: the Multi-kill row alone.
+        // As shipped, before the recorder said anything: the Multi-kill and Clutch rows.
         let texts = build(&settings, None, None);
-        let shipped = ("Auto clips on, 1 target".to_owned(), Dot::On);
+        let shipped = ("Auto clips on, 2 targets".to_owned(), Dot::On);
         assert_eq!(texts.game(&cs2).unwrap().status, shipped);
         assert_eq!(texts.tile(&cs2).unwrap().status, shipped, "no entry, no mark");
         rules::edit(&mut settings.auto_clips, &cs2, |table| {
@@ -478,9 +491,9 @@ mod tests {
         });
         let texts = build(&settings, None, None);
         let game = texts.game(&cs2).unwrap();
-        assert_eq!(game.status, ("Auto clips on, 3 targets".to_owned(), Dot::On));
+        assert_eq!(game.status, ("Auto clips on, 4 targets".to_owned(), Dot::On));
         let tile = texts.tile(&cs2).unwrap();
-        assert_eq!(tile.status.0, "Auto clips on, 3 targets, own settings", "its entry");
+        assert_eq!(tile.status.0, "Auto clips on, 4 targets, own settings", "its entry");
         let dota = GameId::new("dota-2");
         settings.auto_clips.disabled_games.push(dota.clone());
         let texts = build(&settings, None, None);

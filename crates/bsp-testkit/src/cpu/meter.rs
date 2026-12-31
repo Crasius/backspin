@@ -223,6 +223,16 @@ pub fn report(from: &Mark, to: &Mark) -> CpuReport {
 }
 
 impl CpuReport {
+    /// How long the span was, in seconds.
+    pub const fn span_seconds(&self) -> f64 {
+        self.seconds
+    }
+
+    /// The CPU time the whole process used in the span, in seconds, from cycles.
+    pub fn process_seconds(&self) -> f64 {
+        per_second(self.process.cycles, self.rate)
+    }
+
     /// Milliseconds of CPU per second of the span, from cycles.
     fn ms(&self, cycles: u64) -> f64 {
         per_second(cycles, self.rate * self.seconds) * 1_000.0

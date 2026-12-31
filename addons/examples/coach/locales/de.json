@@ -1,0 +1,11 @@
+{
+  "addon": {
+    "name": "Coach",
+    "description": "Ein Beispiel: ein eigener Player mit Notizen neben dem Clip."
+  },
+  "player": "Ein Player mit deinen Notizen",
+  "notes": "Notizen",
+  "new": "Neue Notiz",
+  "what": "Was siehst du hier?",
+  "remove": "Diese Notiz entfernen"
+}

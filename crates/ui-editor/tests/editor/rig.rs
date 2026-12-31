@@ -16,28 +16,43 @@
 //! move on, do not follow how long a worker took. A walkthrough runs such a timer with
 //! `run_steps`.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, mpsc};
 
+use backspin_contract::view::Shows;
 use bsp_i18n::{Language, set_language};
 use bsp_media::test_support::TempDir;
+use bsp_model::game::GameId;
+use bsp_model::ids::ClipId;
+use bsp_model::settings::OverlaySettings;
 use bsp_model::time::{Clock, ManualClock, Timestamp};
 use bsp_store::library::ClipEntry;
+use egui::accesskit::Role;
 use egui::{Key, Modifiers, Painter, Rect, UiBuilder, Vec2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_base::platform::PickedPicture;
 use ui_base::runtime::{Background, ColdTier};
 use ui_editor::overlay_export::{ExportFailure, Exporter};
 use ui_editor::{DiskFiles, Editor, EditorAction, EditorEnv, Labels, Mode, OpenClip, Places};
-use ui_player::{Env, Picture, Player, Sound, Surface};
+use ui_player::{Env, OneDecoder, Picture, Player, Sound, Surface};
 use ui_theme::test_support::clip_audit::{self, Window};
 use ui_theme::test_support::wait::Wakes;
 use ui_theme::toasts::Toasts;
+use ui_view::{Own, Parts};
+use ui_widgets::feedback::toast;
 
+use crate::file::Collections;
 use crate::fixture;
+use crate::overlays::Overlays;
 
 /// The shots' window without the caption strip.
 pub const BOARD: Vec2 = Vec2::new(1440.0, 900.0);
+/// One in which the Viewer's card is high enough for every moment without scrolling.
+pub const TALL_BOARD: Vec2 = Vec2::new(1920.0, 1200.0);
 
 /// What the recording surface was given.
 #[derive(Default)]
@@ -45,10 +60,10 @@ pub struct Painted {
     /// The rect of the last frame drawn.
     pub rect: Option<Rect>,
     pub uploads: usize,
-    pub releases: usize,
+    pub clears: usize,
 }
 
-/// A [`Surface`] that records instead of drawing (no GL).
+/// A [`Surface`] that records instead of drawing.
 struct RecordingSurface(Arc<Mutex<Painted>>);
 
 impl Surface for RecordingSurface {
@@ -58,14 +73,8 @@ impl Surface for RecordingSurface {
         painted.rect = Some(rect);
     }
 
-    fn release(&mut self, _painter: &Painter) {
-        self.0.lock().unwrap().releases += 1;
-    }
-
-    fn release_again(&mut self, _painter: &Painter) {}
-
-    fn has_picture(&self) -> bool {
-        self.0.lock().unwrap().uploads > 0
+    fn clear(&mut self) {
+        self.0.lock().unwrap().clears += 1;
     }
 }
 
@@ -82,6 +91,11 @@ pub struct Shell {
     pub actions: Vec<EditorAction>,
     /// The room above the stage: the app's caption strip in the shots.
     pub top: f32,
+    /// The add-ons the app ships, from the first clip on, with no collections until `organise` brings
+    /// some.
+    pub overlays: Overlays,
+    /// The places of a walkthrough's own add-ons in their stead (`added`).
+    pub added: Option<ui_view::Places>,
 }
 
 impl Shell {
@@ -118,8 +132,11 @@ pub struct Rig {
     pub clock: Arc<ManualClock>,
     pub painted: Arc<Mutex<Painted>>,
     pub dir: TempDir,
+    pub name: String,
     /// The fixture clip the rig wrote.
     pub entry: ClipEntry,
+    /// What the user answers in the next pickers for a picture; with none left they cancel.
+    pub picks: Rc<RefCell<VecDeque<PickedPicture>>>,
     _background: Background,
     wakes: Wakes,
 }
@@ -153,6 +170,8 @@ impl Rig {
             library: vec![entry.clone()],
             actions: Vec::new(),
             top: setup.top,
+            overlays: Overlays::over(name, dir.path(), &Collections::new()),
+            added: None,
         };
         let (theme, palette) = if setup.is_light {
             (egui::Theme::Light, bsp_model::settings::Theme::Light)
@@ -174,12 +193,17 @@ impl Rig {
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
             sound: Sound::Off,
             wake: wakes.wake(),
+            redraw: wakes.wake(),
+            decoder: OneDecoder::default(),
         };
         let painted = Arc::new(Mutex::new(Painted::default()));
         let surface =
             setup.surface.unwrap_or_else(|| Box::new(RecordingSurface(Arc::clone(&painted))));
         let player = Player::with_surface(env, surface);
-        let background = Background::new(harness.ctx.clone());
+        let background = Background::with_exit_wait(harness.ctx.clone(), None);
+        let picks = Rc::<RefCell<VecDeque<PickedPicture>>>::default();
+        let answers = Rc::clone(&picks);
+        let of_looks = fixture::shelf(dir.path());
         let editor_env = EditorEnv {
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
             spawner: background.spawner(),
@@ -187,9 +211,32 @@ impl Rig {
             kept: None,
             utc_offset_minutes: 60,
             labels: setup.labels,
-            files: Arc::new(DiskFiles { export: setup.export }),
+            files: Arc::new(DiskFiles {
+                library: fixture::library(dir.path()),
+                shelf: of_looks.clone(),
+                export: setup.export,
+            }),
+            shelf: of_looks,
+            pick_picture: Rc::new(move |ctx| {
+                let (told, picker) = mpsc::channel();
+                let answer = answers.borrow_mut().pop_front();
+                told.send(answer.unwrap_or(PickedPicture::Cancelled)).unwrap();
+                ctx.request_repaint();
+                picker
+            }),
         };
-        let mut rig = Self { harness, clock, painted, dir, entry, _background: background, wakes };
+        let name = name.to_owned();
+        let mut rig = Self {
+            harness,
+            clock,
+            painted,
+            dir,
+            name,
+            entry,
+            picks,
+            _background: background,
+            wakes,
+        };
         rig.harness.state_mut().editor = Some(Editor::new(editor_env, player));
         rig
     }
@@ -203,6 +250,8 @@ impl Rig {
 
     /// Opens `clip` and waits as [`Self::open_entry`] does.
     pub fn open_clip(&mut self, clip: OpenClip) {
+        // A walkthrough may have written its input since the last one.
+        self.shell().overlays.changed(&clip.entry);
         self.editor().open(clip);
         self.settle("the opened clip", |shell| {
             let editor = shell.editor();
@@ -210,10 +259,28 @@ impl Rig {
                 && editor.frame_count().is_some()
                 && editor.held_strips() > 0
         });
+        // All three may come with one frame. What add-ons say about the clip shows with the next.
+        self.rest();
     }
 
     pub fn editor(&mut self) -> &mut Editor {
         self.harness.state_mut().editor.as_mut().unwrap()
+    }
+
+    /// Scrolls to `name` in the clip's details and clicks it.
+    pub fn reach(&mut self, role: Role, name: &str) {
+        self.harness.get_by_role_and_label(role, name).scroll_to_me();
+        self.rest();
+        self.harness.get_by_role_and_label(role, name).click();
+        self.harness.run_steps(2);
+    }
+
+    /// The looks of the settings, each game named as the rig's clip names its own.
+    pub fn follow(&mut self, looks: &OverlaySettings) {
+        let (own, name) = (self.entry.sidecar.game.clone(), self.entry.sidecar.game_name.clone());
+        let name_of =
+            |game: &GameId| if *game == own { name.clone() } else { game.as_str().to_owned() };
+        self.editor().set_overlay_defaults(looks, name_of);
     }
 
     pub fn shell(&self) -> &Shell {
@@ -338,6 +405,25 @@ impl Rig {
     }
 }
 
+/// What the views of add-ons know of the library: the open clip alone.
+struct OpenOne(Option<ClipId>);
+
+impl Parts for OpenOne {
+    fn title_of(&self, clip: backspin_contract::clip::ClipId) -> Option<String> {
+        (self.0? == ClipId::from_u128(clip.0)).then(|| "Triple on B site".to_owned())
+    }
+
+    fn touched(&mut self, _: backspin_contract::clip::ClipId, _: &egui::Response, _: Own) {}
+
+    fn show_on_wall(&mut self, _: &str, _: &Shows) {}
+
+    fn on_wall(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn close(&mut self) {}
+}
+
 /// One frame of the shell: the page's ground, the stage under the room at the top, then the
 /// toasts in the room it leaves free.
 fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
@@ -349,13 +435,31 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
     let page = Rect::from_min_max(pos2(whole.left(), whole.top() + shell.top), whole.max);
     let mut stage = ui.new_child(UiBuilder::new().id_salt("stage").max_rect(page));
     stage.set_clip_rect(page);
-    let shown = editor.show(&mut stage, &mut shell.toasts);
-    shell.toast_rect = ui_widgets::feedback::toast::show(ui.ctx(), &mut shell.toasts, shown.toasts);
+    let (mut pictures, mut parts) =
+        (ui_view::NoPictures, OpenOne(editor.clip().map(|clip| clip.id)));
+    let places = if let Some(added) = &shell.added {
+        added.begin_frame();
+        added
+    } else {
+        shell.overlays.begin_frame(editor);
+        &shell.overlays.places
+    };
+    let painter = ui_view::Painter::new(places, &mut pictures, &mut parts);
+    let shown = editor.show(&mut stage, &mut shell.toasts, Some(painter));
+    shell.toast_rect = toast::show(ui, &mut shell.toasts, shown.toasts, &mut toast::Alone);
     shell.places = Some(shown.places);
     for action in shown.actions {
         if let EditorAction::Saved(entry) = &action {
             shell.library.push(entry.clone());
         }
+        // As the app tells the host.
+        if let EditorAction::Saved(entry) | EditorAction::Updated(entry) = &action {
+            shell.overlays.changed(entry);
+        }
         shell.actions.push(action);
+    }
+    if shell.overlays.is_waiting() {
+        // As the app's line does when the host answered.
+        ui.ctx().request_repaint();
     }
 }

@@ -1,0 +1,18 @@
+{
+  "id": "theme-hearth",
+  "name": "Hearth",
+  "version": "1.0.0",
+  "contract": 5,
+  "description": "Warm wood tones and soft corners, for long evenings.",
+  "author": "Northbyte",
+  "translations": {
+    "de": {"name": "Kamin", "description": "Warme Holztöne und weiche Ecken, für lange Abende."},
+    "es": {"name": "Chimenea", "description": "Tonos cálidos de madera y esquinas suaves."}
+  },
+  "has_code": false,
+  "theme": {
+    "dark": { "frame": "#1c1613", "text_primary": "#f4eadf", "accent": "#e08f5c" },
+    "light": { "frame": "#f8f1e7", "text_primary": "#2e221a", "accent": "#a94f22" },
+    "radius": 18
+  }
+}

@@ -35,12 +35,12 @@ pub(crate) enum RowId {
     /// "Record press depth".
     InputDepth,
     /// The input overlay of the clips without a look of their own: "Own look for this game" (on
-    /// a game's page only), the layer's switch, each part's look and switch, and "Overlay editor"
-    /// (`super::super::bind::overlay`).
+    /// a game's page only), the overlay's switch, the look and the switch of the layer at this
+    /// place among those add-ons draw, and "Overlay editor" (`super::super::bind::overlay`). While
+    /// no add-on draws one, none of them shows.
     OverlayOwn,
     OverlayOn,
-    OverlayMouse,
-    OverlayKeys,
+    OverlayLayer(usize),
     OverlayEdit,
     GameSound,
     OtherApps,
@@ -64,6 +64,8 @@ pub(crate) enum RowId {
     StartWithWindows,
     Language,
     Theme,
+    /// The look an add-on brings; shown only while one can be picked.
+    Look,
     ClipSound,
     BestClipBig,
     HoverPreview,
@@ -107,11 +109,7 @@ impl RowId {
     pub(crate) const fn is_overlay(self) -> bool {
         matches!(
             self,
-            Self::OverlayOwn
-                | Self::OverlayOn
-                | Self::OverlayMouse
-                | Self::OverlayKeys
-                | Self::OverlayEdit
+            Self::OverlayOwn | Self::OverlayOn | Self::OverlayLayer(_) | Self::OverlayEdit
         )
     }
 
@@ -164,11 +162,9 @@ impl RowId {
             Self::Input => Field::Input,
             Self::InputKeys => Field::InputKeys,
             Self::InputDepth => Field::InputDepth,
-            Self::OverlayOwn
-            | Self::OverlayOn
-            | Self::OverlayMouse
-            | Self::OverlayKeys
-            | Self::OverlayEdit => Field::Overlay,
+            Self::OverlayOwn | Self::OverlayOn | Self::OverlayLayer(_) | Self::OverlayEdit => {
+                Field::Overlay
+            }
             Self::OtherApps => Field::SystemAudio,
             Self::Microphone => Field::Microphone,
             Self::MicrophoneDevice => Field::MicrophoneDevice,
@@ -200,6 +196,7 @@ impl RowId {
             | Self::OpenFolder
             | Self::KeptClips
             | Self::Move
+            | Self::Look
             | Self::OwnLicence
             | Self::ThirdParty
             | Self::Translation(_)

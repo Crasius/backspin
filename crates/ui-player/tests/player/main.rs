@@ -21,6 +21,8 @@ mod rates;
 #[cfg(test)]
 mod renditions;
 #[cfg(test)]
+mod shared;
+#[cfg(test)]
 mod source;
 #[cfg(test)]
 mod support;

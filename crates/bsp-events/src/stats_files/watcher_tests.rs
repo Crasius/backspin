@@ -6,36 +6,31 @@
 //! so it has a history. A run's one facet is its series as a scenario.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use bsp_integration::{HistoryDef, StatsRoot};
+use bsp_integration::{Code, Game, Native, StatsReader};
 use bsp_model::clip::{Facet, FacetKind};
-use bsp_model::event::{BOOKMARK, EventDef};
 use bsp_model::time::TimeSpan;
 
 use super::*;
 
-/// The kind the made-up games' highscores are: a definition with an id of its own.
-static HIGHSCORE: EventDef = EventDef { id: "highscore", ..BOOKMARK };
-
-static DEF: StatsDef = StatsDef {
-    root: StatsRoot::SteamInstall("Game"),
-    folder: &["stats"],
-    series_word: "series",
-    series_prefix,
-    read,
-    history: None,
-    highscore: &HIGHSCORE,
+static DEF: Game = Game {
+    code: Code { stats: Some(StatsReader { series_prefix, read }), ..Code::NONE },
+    ..Game::listed("named", "Named", &[], None)
 };
 
-static PLAYS: StatsDef = StatsDef {
-    root: StatsRoot::LocalLowPlayers(&["Maker", "Game", "Users"]),
-    folder: &["plays"],
-    series_word: "series",
-    series_prefix: play_prefix,
-    read: read_play,
-    history: Some(HistoryDef { database: &["runs.db"], best_earlier: "SELECT best" }),
-    highscore: &HIGHSCORE,
+/// It has a history; its names tell no series.
+static PLAYS: Game = Game {
+    code: Code {
+        stats: Some(StatsReader { series_prefix: play_prefix, read: read_play }),
+        ..Code::NONE
+    },
+    ..Game::listed("plays", "Plays", &[], None)
 };
+
+fn watcher(game: &'static Game) -> Watcher {
+    Watcher::new(Arc::new(Native::new(game)), std::ptr::eq(game, &raw const PLAYS))
+}
 
 fn series_prefix(name: &str) -> Option<&str> {
     let end = name.strip_suffix(".run")?.find('#')?;
@@ -162,7 +157,7 @@ fn a_new_run_is_a_highscore_above_the_best_earlier_run_of_its_series_or_as_its_f
     folder.write("a#2.run", "12\n", 2);
     folder.write("b#1.run", "50\n", 3);
     folder.write("notes.txt", "mine\n", 4);
-    let mut watcher = Watcher::new(&DEF);
+    let mut watcher = watcher(&DEF);
     assert_eq!(folder.scan(&mut watcher), [], "the baseline");
     assert!(folder.reads.is_empty(), "the baseline reads nothing");
 
@@ -190,7 +185,7 @@ fn a_new_run_is_a_highscore_above_the_best_earlier_run_of_its_series_or_as_its_f
 fn a_run_whose_earlier_runs_do_not_read_is_a_highscore() {
     let mut folder = Folder::default();
     folder.write("a#1.run", "ten\n", 1);
-    let mut watcher = Watcher::new(&DEF);
+    let mut watcher = watcher(&DEF);
     folder.scan(&mut watcher);
     folder.write("a#2.run", "3\n", 10);
     assert_eq!(folder.scan(&mut watcher), [highscore("a#2 3", 10)]);
@@ -203,7 +198,7 @@ fn a_run_whose_earlier_runs_do_not_read_is_a_highscore() {
 fn a_file_being_written_is_read_again_and_a_broken_one_is_a_failure() {
     let mut folder = Folder::default();
     folder.write("a#1.run", "10\n", 1);
-    let mut watcher = Watcher::new(&DEF);
+    let mut watcher = watcher(&DEF);
     folder.scan(&mut watcher);
 
     folder.write("a#2.run", "1", 10);
@@ -234,7 +229,7 @@ fn a_file_being_written_is_read_again_and_a_broken_one_is_a_failure() {
 fn a_stop_ends_the_scan_between_two_reads() {
     let mut folder = Folder::default();
     folder.write("a#1.run", "10\n", 1);
-    let mut watcher = Watcher::new(&DEF);
+    let mut watcher = watcher(&DEF);
     folder.scan(&mut watcher);
     folder.write("a#2.run", "11\n", 10);
     folder.stop_after = Some(folder.stop_asked + 1);
@@ -252,7 +247,7 @@ fn a_series_read_from_the_files_is_judged_by_the_folder_and_the_history() {
     folder.write("2.play", "track 900\n", 2);
     folder.write("1.replay", "flick 999\n", 3);
     folder.recorded.insert("flick".to_owned(), 40.0);
-    let mut watcher = Watcher::new(&PLAYS);
+    let mut watcher = watcher(&PLAYS);
     assert_eq!(folder.scan(&mut watcher), [], "the baseline");
 
     folder.write("3.play", "flick 35\n", 10);
@@ -278,7 +273,7 @@ fn a_history_that_does_not_answer_is_told_and_the_folder_judges_alone() {
     folder.write("1.play", "flick 30\n", 1);
     folder.recorded.insert("flick".to_owned(), 40.0);
     folder.history_down = Some("the database is locked".to_owned());
-    let mut watcher = Watcher::new(&PLAYS);
+    let mut watcher = watcher(&PLAYS);
     folder.scan(&mut watcher);
     folder.write("2.play", "flick 35\n", 10);
     let unread = Found::HistoryUnread("the database is locked".to_owned());
@@ -293,7 +288,7 @@ fn a_history_that_does_not_answer_is_told_and_the_folder_judges_alone() {
 #[test]
 fn a_run_ends_when_its_file_says_and_an_unfinished_run_is_dropped() {
     let mut folder = Folder::default();
-    let mut watcher = Watcher::new(&PLAYS);
+    let mut watcher = watcher(&PLAYS);
     folder.scan(&mut watcher);
     folder.write("1.play", "flick 30 6000\n", 10_000);
     assert_eq!(folder.scan(&mut watcher), [highscore("flick 30", 6_000)], "written 4 s later");
@@ -309,4 +304,33 @@ fn a_run_ends_when_its_file_says_and_an_unfinished_run_is_dropped() {
     folder.stop_after = Some(folder.stop_asked + 4);
     assert_eq!(folder.scan(&mut watcher), [], "stopped before the history");
     assert_eq!(folder.asked, ["flick"], "the history was not asked for track");
+}
+
+/// While the game's add-on is gone nothing is taken as seen, and nobody is told: the run written
+/// meanwhile is judged when it is back, against its earlier runs.
+#[test]
+fn a_run_written_while_the_games_code_was_gone_is_judged_later() {
+    struct Shaky(AtomicBool, Native);
+
+    impl GameCode for Shaky {
+        fn ask(&self, ask: GameAsk) -> GameAnswer {
+            if self.0.load(Ordering::Relaxed) {
+                return GameAnswer::Gone("it ended".to_owned());
+            }
+            self.1.ask(ask)
+        }
+    }
+
+    let code = Arc::new(Shaky(AtomicBool::new(false), Native::new(&DEF)));
+    let asked: Arc<dyn GameCode> = Arc::clone(&code) as _;
+    let (mut folder, mut watcher) = (Folder::default(), Watcher::new(asked, false));
+    folder.write("a#1.run", "5\n", 10);
+    assert_eq!(folder.scan(&mut watcher), []);
+    code.0.store(true, Ordering::Relaxed);
+    folder.write("a#2.run", "7\n", 20);
+    assert_eq!(folder.scan(&mut watcher), []);
+    assert!(watcher.has_pending(), "it is looked at again");
+    code.0.store(false, Ordering::Relaxed);
+    assert_eq!(folder.scan(&mut watcher), [highscore("a#2 7", 20)]);
+    assert!(!watcher.has_pending());
 }

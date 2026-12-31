@@ -6,7 +6,10 @@
 //! - a text field (the Name field, a new tag) takes every key, letters are text;
 //! - a slider (a track's volume, the listening volume) keeps the arrows;
 //! - a button keeps Enter, which presses it (UI-02). Space plays and pauses even there, as an
-//!   exception to UI-02.
+//!   exception to UI-02;
+//! - what an add-on has in the page keeps the keys it takes itself while it has the keyboard, such as the
+//!   arrows of a player's pictures or a key of its own, and Escape while the user types in it
+//!   (`ui_widgets::keeps`).
 //!
 //! # The Viewer's keys
 //! Left and Right open the previous and next clip, Shift+Left and Shift+Right seek
@@ -81,8 +84,6 @@ pub enum Command {
     Keys,
     /// T: the clip's input overlay on or off; nothing on a clip without input data.
     Overlay,
-    /// C in the Viewer: the library's quick add of collections for the clip.
-    Collect,
     /// X: the Export list of presets.
     Export,
 }
@@ -122,7 +123,6 @@ pub fn viewer_command(key: Key, modifiers: Modifiers, focus: Focus) -> Option<Co
         Key::Delete if arrows_free => Some(Command::Delete),
         Key::F2 => Some(Command::Rename),
         Key::E => Some(Command::Trim),
-        Key::C => Some(Command::Collect),
         Key::I => Some(Command::SetIn),
         Key::O => Some(Command::SetOut),
         Key::Enter if focus != Focus::Button => Some(Command::Save),
@@ -252,7 +252,6 @@ mod tests {
         assert_eq!(key(Key::Delete, Modifiers::NONE), Some(Command::Delete));
         assert_eq!(key(Key::E, Modifiers::NONE), Some(Command::Trim));
         assert_eq!(key(Key::F2, Modifiers::NONE), Some(Command::Rename));
-        assert_eq!(key(Key::C, Modifiers::NONE), Some(Command::Collect));
         assert_eq!(key(Key::X, Modifiers::NONE), Some(Command::Export));
         assert_eq!(key(Key::X, Modifiers::CTRL), None, "Ctrl+X stays the system's");
         assert_eq!(key(Key::C, Modifiers::CTRL), None, "Ctrl+C copies the file");

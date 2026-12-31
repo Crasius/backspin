@@ -1,55 +1,46 @@
-//! The add-on host against the in-memory add-on and the tests' data pipes. What they hold:
-//! discovery lists every package and starts only a usable one; the handshake refuses a wrong
-//! contract; jobs end with their outcome or with the add-on; a clip only on a copy plays through
-//! the add-on, a replaced one fails with the add-on's sentence, a killed add-on fails the player
-//! and never hangs it; a clip whose add-on is missing says so. `views` hosts a view through
-//! memory and through the real section; `child` runs a real add-on program, the test binary
-//! itself started as a child that serves the control and data pipes; `e2e` runs the wired app
-//! with the S3 add-on's own program against a local S3 server.
+//! The app's storages against the in-memory one and the tests' files. What they hold: only a
+//! storage that is on is reached, and one of another version is refused; jobs end with their
+//! outcome or with the storage; a clip only on a copy plays through its storage, a replaced one
+//! fails with the storage's sentence, a killed one fails the player and never hangs it; a clip
+//! whose storage is missing says so. The engine behind the pipe has tests of its own
+//! (`bsp_storage`), and the host that runs it too.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use bsp_addon::message::action::REMOVE_FROM_PC;
-use bsp_addon::message::{FromAddon, Outcome, ToAddon, Track};
-use bsp_model::addon::{AddonId, AddonSettings};
+use bsp_ipc::storage::VERSION;
+use bsp_ipc::storage::message::action::REMOVE_FROM_PC;
+use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
+use bsp_media::held::HeldState;
+use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::AppPaths;
-use bsp_store::addons::Discovered;
 use bsp_store::library::ClipEntry;
-use egui::{Painter, Rect};
+use bsp_store::packages::{Choices, PACKAGE_FILE};
 use serde_json::Value;
-use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Sound, Surface};
+use ui_player::{ClipSource, Env, Nowhere, OneDecoder, Player, PlayerState, Sound};
 use ui_theme::test_support::wait::{Wake, Wakes};
 
-use super::Addons;
-use super::fake::{self, FakeDial, Serve};
+use super::fake::{self, FakeDial, Serve, Shelf};
 use super::link::{LinkState, Note};
-use super::stream::PipeState;
+use super::{Addons, Standing, Storage};
 use crate::app::walkthrough::clips::Clip;
 
-mod child;
 mod clipboard;
-mod e2e;
-mod e2e_measure;
 mod two_tracks;
 mod two_tracks_measure;
-mod views;
 
 const ID: &str = "cloud-s3";
 
-/// A temp folder for one test's clips, removed at its end.
-struct Temp(PathBuf);
+/// A folder of a test's own that goes with it.
+struct Temp(Folder);
 
 impl Temp {
     fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("bsp-app-addons-{name}-{}", std::process::id()));
-        let _absent = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        Self(root)
+        Self(Folder::new(&format!("bsp-app-addons-{name}")))
     }
 
     fn paths(&self) -> AppPaths {
@@ -57,22 +48,9 @@ impl Temp {
     }
 }
 
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _left_behind = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn found(id: &str, contract: u32) -> Discovered {
-    let mut manifest = fake::manifest(id);
-    manifest.contract = contract;
-    Discovered { folder: PathBuf::from(format!(r"C:\nowhere\addons\{id}")), manifest: Ok(manifest) }
-}
-
-fn switched_on(id: &str) -> AddonSettings {
-    let mut switches = AddonSettings::default();
-    switches.set_enabled(AddonId::new(id).unwrap(), true);
-    switches
+/// The storage of these tests, which is on.
+fn cloud() -> Storage {
+    fake::storage(ID, "Cloud S3")
 }
 
 thread_local! {
@@ -91,13 +69,13 @@ fn standing_clock() -> Arc<dyn Clock> {
     Arc::new(ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1)))
 }
 
-fn host(found: Vec<Discovered>, dial: Arc<FakeDial>) -> Addons {
-    host_on(found, dial, standing_clock())
+fn host(dial: Arc<FakeDial>) -> Addons {
+    host_on(dial, standing_clock())
 }
 
-fn host_on(found: Vec<Discovered>, dial: Arc<FakeDial>, clock: Arc<dyn Clock>) -> Addons {
+fn host_on(dial: Arc<FakeDial>, clock: Arc<dyn Clock>) -> Addons {
     dial.set_wake(wake());
-    Addons::new(found, dial, wake(), clock)
+    Addons::new(dial, wake(), clock)
 }
 
 /// Waits for `done`, which another thread brings about and wakes this test for ([`WAKES`]); `what`
@@ -138,64 +116,57 @@ fn copied(entry: &ClipEntry, id: &str) -> ClipEntry {
 }
 
 #[test]
-fn an_addon_with_a_wrong_contract_is_listed_and_never_started() {
-    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
-    let mut addons = host(vec![found("upcoming", bsp_addon::CONTRACT + 1)], Arc::clone(&dial));
-    addons.follow(&switched_on("upcoming"));
-    assert_eq!(addons.listed().len(), 1, "listed with its reason on the add-ons page");
-    assert!(!addons.usable(&switched_on("upcoming")).contains("upcoming"));
-    assert!(addons.link("upcoming").is_none());
-    assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "never dialled, so never started");
+fn only_a_storage_that_is_on_is_reached_and_another_version_is_refused() {
+    let dial = FakeDial::new(fake::welcome(VERSION + 7));
+    let mut addons = host(Arc::clone(&dial));
+    for standing in [Standing::Off, Standing::Broken, Standing::Unset] {
+        assert!(addons.follow(vec![Storage { standing, ..cloud() }]));
+        assert!(addons.link(ID).is_none() && !addons.usable().contains(ID), "{standing:?}");
+    }
+    assert_eq!(dial.dials.load(Ordering::SeqCst), 0);
 
-    // Its manifest is right but its answer is not: the link refuses and stays down.
-    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT + 7));
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&switched_on(ID));
+    addons.follow(vec![cloud()]);
     let link = Arc::clone(addons.link(ID).unwrap());
     until("the refusal", || matches!(link.state(), LinkState::Refused(_)));
-    assert!(link.send(&ToAddon::QueryStatus).is_err(), "nothing but Hello was sent");
+    assert!(link.send(&ToStorage::QueryStatus).is_err(), "nothing but Hello was sent");
     link.redial();
-    assert_eq!(dial.dials.load(Ordering::SeqCst), 1, "a refused add-on is not dialled again");
-    assert!(matches!(dial.sent().as_slice(), [ToAddon::Hello { .. }]));
+    assert_eq!(dial.dials.load(Ordering::SeqCst), 1, "a refused storage is not dialled again");
+    assert!(matches!(dial.sent().as_slice(), [ToStorage::Hello { .. }]));
 }
 
 #[test]
-fn a_job_ends_with_its_outcome_or_with_the_addon_and_a_switch_off_shuts_it_down() {
+fn a_job_ends_with_its_outcome_or_with_its_storage() {
     let dial = FakeDial::new(Arc::new(|message| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::Invoke { job: 1, .. } => vec![
-            FromAddon::Started { job: 1 },
-            FromAddon::Done {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::Invoke { job: 1, .. } => vec![
+            FromStorage::Started { job: 1 },
+            FromStorage::Done {
                 job: 1,
                 outcome: Outcome::Changed,
                 sentence: Some("Done".to_owned()),
-                copies: None,
             },
-            FromAddon::ClipChanged { clip: "07".to_owned() },
+            FromStorage::ClipChanged { clip: "07".to_owned() },
         ],
-        ToAddon::Invoke { job, .. } => vec![FromAddon::Progress {
+        ToStorage::Invoke { job, .. } => vec![FromStorage::Progress {
             job: *job,
-            progress: bsp_addon::message::Progress { done: 3, total: 9 },
-            step: None,
+            progress: bsp_ipc::storage::message::Progress { done: 3, total: 9 },
         }],
         _ => Vec::new(),
     }));
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    let mut addons = host(Arc::clone(&dial));
     let ctx = egui::Context::default();
-    assert!(addons.start(ID, REMOVE_FROM_PC, None, None).is_err(), "not switched on");
-    addons.follow(&switched_on(ID));
+    assert!(addons.start(ID, REMOVE_FROM_PC, None).is_err(), "not switched on");
+    addons.follow(vec![cloud()]);
+    assert!(!addons.follow(vec![cloud()]), "nothing new");
     ready(&addons, ID);
-    assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some("07".to_owned()), None), Ok(1));
+    assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some("07".to_owned())), Ok(1));
     let notes = addons.poll(&ctx);
     assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(matches!(&notes[0], Note::Finished { job: 1, result: Ok((Outcome::Changed, _)), .. }));
     assert_eq!(notes[1], Note::Changed("07".to_owned()));
 
-    // A job in flight fails when the add-on ends; the next request dials again.
-    assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some("08".to_owned()), None), Ok(2));
+    // A job in flight fails when the storage ends; the next request dials again.
+    assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some("08".to_owned())), Ok(2));
     assert_eq!(
         addons.live("08").and_then(|on| on.slot.progress).map(|p| (p.done, p.total)),
         Some((3, 9))
@@ -208,34 +179,15 @@ fn a_job_ends_with_its_outcome_or_with_the_addon_and_a_switch_off_shuts_it_down(
     ready(&addons, ID);
     assert_eq!(dial.dials.load(Ordering::SeqCst), 2);
 
-    addons.follow(&AddonSettings::default());
-    until("the shutdown", || dial.sent().last() == Some(&ToAddon::Shutdown));
+    assert!(addons.follow(Vec::new()));
     assert!(addons.link(ID).is_none());
-}
-
-/// A surface that takes the pictures and draws nothing.
-#[derive(Default)]
-struct NoSurface {
-    has_picture: bool,
-}
-
-impl Surface for NoSurface {
-    fn show(&mut self, _painter: &Painter, _rect: Rect, upload: Option<Picture>) {
-        self.has_picture |= upload.is_some();
-    }
-    fn release(&mut self, _painter: &Painter) {
-        self.has_picture = false;
-    }
-    fn release_again(&mut self, _painter: &Painter) {}
-    fn has_picture(&self) -> bool {
-        self.has_picture
-    }
 }
 
 /// A player without sound and without a window, and what its decode thread made of `clip`.
 fn play(clip: ClipSource) -> (Player, PlayerState) {
-    let env = Env { clock: standing_clock(), sound: Sound::Off, wake: wake() };
-    let mut player = Player::with_surface(env, Box::<NoSurface>::default());
+    let (clock, decoder) = (standing_clock(), OneDecoder::default());
+    let env = Env { clock, sound: Sound::Off, wake: wake(), redraw: wake(), decoder };
+    let mut player = Player::with_surface(env, Box::new(Nowhere));
     player.open_source(clip);
     until("the clip to open", || {
         player.update();
@@ -245,26 +197,21 @@ fn play(clip: ClipSource) -> (Player, PlayerState) {
     (player, state)
 }
 
-/// The in-memory add-on that serves `video` on two pipes per stream, or fails a stream with the
+/// The in-memory add-on that has all of `video` in files of `temp`, or fails a stream with the
 /// sentence `replaced` holds.
-fn serving(video: &Path, replaced: Arc<Mutex<Option<String>>>) -> Arc<FakeDial> {
-    let bytes: Arc<[u8]> = std::fs::read(video).unwrap().into();
+fn serving(temp: &Temp, video: &Path, replaced: Arc<Mutex<Option<String>>>) -> Arc<FakeDial> {
+    let bytes = std::fs::read(video).unwrap();
+    let shelf = Shelf::new(&temp.0.join("held"), &bytes, None, Serve::Held);
     FakeDial::new(Arc::new(move |message| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::OpenStream { stream, .. } => {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::OpenStream { stream, .. } => {
             if let Some(sentence) = replaced.lock().unwrap().clone() {
-                return vec![FromAddon::StreamFailed { stream: *stream, sentence, retry: false }];
+                return vec![FromStorage::StreamFailed { stream: *stream, sentence, retry: false }];
             }
-            let pipes = vec![fake::pipe_name("now"), fake::pipe_name("ahead")];
-            for pipe in &pipes {
-                fake::serve_track(pipe, Arc::clone(&bytes), Serve::Blocks);
-            }
-            let len = u64::try_from(bytes.len()).unwrap();
-            let track = Track { len, identity: "\"etag\"".to_owned(), pipes, layout_pipe: None };
-            vec![FromAddon::Opened { stream: *stream, tracks: vec![track] }]
+            vec![FromStorage::Opened { stream: *stream, tracks: vec![shelf.track()] }]
+        }
+        ToStorage::ReadStream { stream, track, want } => {
+            shelf.told((*stream, *track), *want).into_iter().collect()
         }
         _ => Vec::new(),
     }))
@@ -281,9 +228,9 @@ fn the_strip_of_a_clip_only_on_a_copy_reads_the_players_stream_and_opens_no_seco
 
     let temp = Temp::new("one-stream");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
-    let dial = serving(&entry.video_path, Arc::new(Mutex::new(None)));
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&switched_on(ID));
+    let dial = serving(&temp, &entry.video_path, Arc::new(Mutex::new(None)));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![cloud()]);
     let game = Arc::new(AtomicBool::new(true));
     let viewed = Arc::new(Viewed::new(Some(addons.streamer()), entry.clone(), Arc::clone(&game)));
     assert!(viewed.strip(4, 90).is_err(), "a game may run");
@@ -301,9 +248,9 @@ fn the_strip_of_a_clip_only_on_a_copy_reads_the_players_stream_and_opens_no_seco
     assert_eq!(cells.len(), 4);
     assert!(cells.iter().all(|cell| cell.height == 90));
     let opens =
-        dial.sent().iter().filter(|sent| matches!(sent, ToAddon::OpenStream { .. })).count();
+        dial.sent().iter().filter(|sent| matches!(sent, ToStorage::OpenStream { .. })).count();
     assert_eq!(opens, 1, "the player and the strip share one stream");
-    assert_eq!(prepared.stream.state(), PipeState::Ready, "the player's stream still reads");
+    assert_eq!(prepared.stream.state(), HeldState::Ready, "the player's stream still reads");
 
     drop(player);
     prepared.stream.close();
@@ -313,50 +260,34 @@ fn the_strip_of_a_clip_only_on_a_copy_reads_the_players_stream_and_opens_no_seco
     let preview = addons.streamer().open_near(&entry).unwrap();
     preview.stream.close();
     let nears = dial.sent().into_iter().filter_map(|sent| match sent {
-        ToAddon::OpenStream { near, .. } => Some(near),
+        ToStorage::OpenStream { near, .. } => Some(near),
         _ => None,
     });
     assert_eq!(nears.collect::<Vec<_>>(), [false, true]);
 }
 
-/// The strip of a clip only on a copy waits until the add-on holds the whole clip: its map pipe
-/// says half first, and the strip reads only after the map that says all.
+/// The strip of a clip only on a copy waits until the whole clip is here: the storage says half
+/// first, and the strip reads only after the word that says all.
 #[test]
-fn a_strip_waits_until_the_addon_holds_the_whole_clip() {
+fn a_strip_waits_until_the_whole_clip_is_here() {
     use std::sync::atomic::AtomicBool;
-    use std::sync::mpsc;
-
-    use bsp_ipc::held::HeldMap;
 
     use super::stream::strip::Viewed;
 
     let temp = Temp::new("strip-held");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
-    let bytes: Arc<[u8]> = std::fs::read(&entry.video_path).unwrap().into();
-    let len = u64::try_from(bytes.len()).unwrap();
-    let (asked, asks) = mpsc::channel();
-    let (maps, answers) = mpsc::channel::<HeldMap>();
-    let answers = Arc::new(Mutex::new(Some(answers)));
+    let bytes = std::fs::read(&entry.video_path).unwrap();
+    let shelf = Shelf::new(&temp.0.join("held"), &bytes, None, Serve::Held);
+    let (none, whole) = (shelf.map(0), shelf.map(u64::MAX));
     let dial = FakeDial::new(Arc::new(move |message| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::OpenStream { stream, .. } => {
-            let pipes = ["now", "ahead", "held"].map(fake::pipe_name).to_vec();
-            for pipe in &pipes[..2] {
-                fake::serve_track(pipe, Arc::clone(&bytes), Serve::Blocks);
-            }
-            fake::serve_maps(&pipes[2], asked.clone(), answers.lock().unwrap().take().unwrap());
-            let track = Track { len, identity: "\"etag\"".to_owned(), pipes, layout_pipe: None };
-            vec![FromAddon::Opened { stream: *stream, tracks: vec![track] }]
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::OpenStream { stream, .. } => {
+            vec![FromStorage::Opened { stream: *stream, tracks: vec![shelf.track()] }]
         }
         _ => Vec::new(),
     }));
-    let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
-    let clip = found(ID, bsp_addon::CONTRACT);
-    let mut addons = host_on(vec![clip], Arc::clone(&dial), Arc::new(clock.clone()));
-    addons.follow(&switched_on(ID));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![cloud()]);
     let game = Arc::new(AtomicBool::new(false));
     let viewed = Arc::new(Viewed::new(Some(addons.streamer()), entry, game));
     let prepared = viewed.open().unwrap();
@@ -368,46 +299,47 @@ fn a_strip_waits_until_the_addon_holds_the_whole_clip() {
             (is_whole.load(Ordering::SeqCst), cells)
         })
     };
-    let map = |version, bits| HeldMap { version, len, piece: len.div_ceil(2), bits: vec![bits] };
-    assert_eq!(asks.recv(), Ok(0), "the app holds no map yet");
-    // The watcher's rest after this ask is over once it has the answer.
-    clock.advance(TimeSpan::from_secs(1));
-    maps.send(map(1, 0b01)).unwrap();
-    assert_eq!(asks.recv(), Ok(1), "it took the half and asks for the next");
+    let stream = dial.sent().into_iter().find_map(|sent| match sent {
+        ToStorage::OpenStream { stream, .. } => Some(stream),
+        _ => None,
+    });
+    let held = |map| FromStorage::Held { stream: stream.unwrap(), track: 0, map };
+    dial.push(held(none));
     is_whole.store(true, Ordering::SeqCst);
-    maps.send(map(2, 0b11)).unwrap();
+    dial.push(held(whole));
     let (was_whole, cells) = job.join().unwrap();
     assert_eq!(cells.unwrap().len(), 4);
-    assert!(was_whole, "no picture was read while the add-on held half");
+    assert!(was_whole, "no picture was read before the clip was here");
+    assert_eq!(prepared.stream.tracks()[0].waits(), 0, "and none asked for a part");
     prepared.stream.close();
 }
 
 /// Replaces the flaky `app::cloud` test of the in-process stream (it left with `app/cloud/`): the
-/// same clip plays through the add-on's pipes, deterministically.
+/// same clip plays from the add-on's files, deterministically.
 #[test]
 fn a_clip_only_on_a_copy_plays_through_its_addon_and_a_replaced_one_fails_with_its_message() {
     let temp = Temp::new("plays");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
     let replaced = Arc::new(Mutex::new(None));
-    let dial = serving(&entry.video_path, Arc::clone(&replaced));
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&switched_on(ID));
+    let dial = serving(&temp, &entry.video_path, Arc::clone(&replaced));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![cloud()]);
     let streamer = addons.streamer();
 
     let prepared = streamer.open(&entry).unwrap();
     let (player, state) = play(prepared.clip);
     assert_eq!(state, PlayerState::Ready, "the first frame is decoded");
     assert_eq!(player.clip().unwrap().width, 320);
-    assert_eq!(prepared.stream.state(), PipeState::Ready);
-    assert!(prepared.stream.tracks()[0].stats().fetched >= 1);
+    assert_eq!(prepared.stream.state(), HeldState::Ready);
+    assert!(prepared.stream.tracks()[0].waits() >= 1);
     drop(player);
     prepared.stream.close();
-    assert!(dial.sent().iter().any(|sent| matches!(sent, ToAddon::CloseStream { .. })));
+    assert!(dial.sent().iter().any(|sent| matches!(sent, ToStorage::CloseStream { .. })));
 
     // The add-on ends while a clip is open: the player fails, it never hangs.
     let prepared = streamer.open(&entry).unwrap();
     dial.kill();
-    assert_eq!(prepared.stream.state(), PipeState::Lost);
+    assert_eq!(prepared.stream.state(), HeldState::Lost);
     let (_, state) = play(prepared.clip);
     assert!(matches!(state, PlayerState::Failed(_)), "{state:?}");
 
@@ -422,27 +354,27 @@ fn a_clip_only_on_a_copy_plays_through_its_addon_and_a_replaced_one_fails_with_i
 /// the stage; a stream that went without a word keeps ours.
 #[test]
 fn a_stream_its_addon_lost_says_the_addons_reason() {
-    use bsp_addon::message::StreamState;
+    use bsp_ipc::storage::message::StreamState;
     use ui_editor::{Fare, RemoteStream as _};
 
     use super::ui::{LOST, Streaming};
 
     let temp = Temp::new("lost-why");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
-    let dial = serving(&entry.video_path, Arc::new(Mutex::new(None)));
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&switched_on(ID));
+    let dial = serving(&temp, &entry.video_path, Arc::new(Mutex::new(None)));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![cloud()]);
     let streamer = addons.streamer();
 
     let prepared = streamer.open(&entry).unwrap();
     let opened = dial.sent().into_iter().find_map(|sent| match sent {
-        ToAddon::OpenStream { stream, .. } => Some(stream),
+        ToStorage::OpenStream { stream, .. } => Some(stream),
         _ => None,
     });
     let refused =
         "The cloud storage refused the access. Test the connection in the Cloud settings.";
     let lost = StreamState::Lost { sentence: refused.to_owned() };
-    dial.push(FromAddon::StreamState { stream: opened.unwrap(), state: lost });
+    dial.push(FromStorage::StreamState { stream: opened.unwrap(), state: lost });
     let stream = Streaming::new(prepared.stream);
     until("the add-on's word", || matches!(stream.fare(), Fare::Lost(_)));
     assert_eq!(stream.fare(), Fare::Lost(refused.into()));
@@ -463,8 +395,9 @@ fn a_copy_of_a_removed_addon_says_its_addon_is_not_installed() {
     let written = Clip::new(2).real().write(&temp.paths());
     let mut entry = copied(&written, "gone-site");
     entry.sidecar.copies[0].label = "Video site".to_owned();
-    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
-    let addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
+    let dial = FakeDial::new(fake::welcome(VERSION));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![Storage { standing: Standing::Off, ..cloud() }]);
     let said = "Only on Video site · its add-on isn't installed";
     assert_eq!(addons.serves(&entry).err().unwrap().said(), said);
     assert_eq!(addons.streamer().open(&entry).err().unwrap().said(), said);
@@ -480,31 +413,31 @@ fn a_clip_whose_addon_is_missing_says_which_addon_it_needs_and_dials_nothing() {
     let written = Clip::new(2).real().write(&temp.paths());
     let entry = copied(&written, ID);
     std::fs::remove_file(&entry.video_path).unwrap();
-    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
+    let dial = FakeDial::new(fake::welcome(VERSION));
 
     // Installed but switched off: its name.
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&AddonSettings::default());
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![Storage { standing: Standing::Off, ..cloud() }]);
     let failed = addons.streamer().open(&entry).err().unwrap();
     assert_eq!(failed.said(), "Only on Backblaze B2 · backspin · needs the add-on Cloud S3");
-    assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some(entry.id.to_string()), None).ok(), None);
+    assert_eq!(addons.start(ID, REMOVE_FROM_PC, Some(entry.id.to_string())).ok(), None);
     assert_eq!(dial.dials.load(Ordering::SeqCst), 0, "nothing dialled, nothing deleted remotely");
 }
 
 /// What an add-on pushes is what the frame reads, without a pipe; a cancel goes to the add-on.
 #[test]
 fn the_status_and_the_slots_an_addon_pushes_are_read_from_memory() {
-    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&switched_on(ID));
+    let dial = FakeDial::new(fake::welcome(VERSION));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![cloud()]);
     ready(&addons, ID);
-    let status = bsp_addon::message::Status {
-        activity: bsp_addon::message::status::Activity::Waiting,
+    let status = bsp_ipc::storage::message::Status {
+        activity: bsp_ipc::storage::message::status::Activity::Waiting,
         waits_for: Some("A game is running.".to_owned()),
         ..Default::default()
     };
-    dial.push(FromAddon::Status(status.clone()));
-    let slot = bsp_addon::message::ClipSlot {
+    dial.push(FromStorage::Status(status.clone()));
+    let slot = bsp_ipc::storage::message::ClipSlot {
         clip: "09".to_owned(),
         badge: Some("Uploading".to_owned()),
         line: None,
@@ -512,21 +445,12 @@ fn the_status_and_the_slots_an_addon_pushes_are_read_from_memory() {
         phase: None,
         rate: None,
     };
-    dial.push(FromAddon::Slots(vec![slot.clone()]));
+    dial.push(FromStorage::Slots(vec![slot.clone()]));
     assert_eq!(addons.status(ID), Some(status));
     assert_eq!(addons.live("09").map(|on| on.slot), Some(slot));
     assert_eq!(addons.live("10"), None);
     addons.cancel(ID, 4);
-    assert_eq!(dial.sent().last(), Some(&ToAddon::Cancel { job: 4 }));
-}
-
-#[test]
-fn a_sections_token_is_128_random_bits() {
-    let first = super::platform::random_token().unwrap();
-    let second = super::platform::random_token().unwrap();
-    assert_eq!(first.len(), 32);
-    assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    assert_ne!(first, second);
+    assert_eq!(dial.sent().last(), Some(&ToStorage::Cancel { job: 4 }));
 }
 
 /// No limit on the selection, and no ask per clip. A menu on a selection of 5000 clips is one ask
@@ -535,13 +459,13 @@ fn a_sections_token_is_128_random_bits() {
 /// dropped.
 #[test]
 fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
-    use bsp_addon::message::ClipOffer;
-    use bsp_addon::message::action::{Action, BRING_BACK, Does, MAX_ASKED};
+    use bsp_ipc::storage::message::ClipOffer;
+    use bsp_ipc::storage::message::action::{Action, BRING_BACK, MAX_ASKED};
     use bsp_model::ids::ClipId;
 
-    let dial = FakeDial::new(fake::welcome(bsp_addon::CONTRACT));
-    let mut addons = host(vec![found(ID, bsp_addon::CONTRACT)], Arc::clone(&dial));
-    addons.follow(&switched_on(ID));
+    let dial = FakeDial::new(fake::welcome(VERSION));
+    let mut addons = host(Arc::clone(&dial));
+    addons.follow(vec![cloud()]);
     ready(&addons, ID);
     let clips: Vec<String> = (1..=5000_u128).map(|n| ClipId::from_u128(n).to_string()).collect();
     addons.ask_offers(&clips[..10], None);
@@ -550,7 +474,7 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
         .sent()
         .into_iter()
         .filter_map(|sent| match sent {
-            ToAddon::ClipActions { ask, clips, .. } => Some((ask, clips.len())),
+            ToStorage::ClipActions { ask, clips, .. } => Some((ask, clips.len())),
             _ => None,
         })
         .collect();
@@ -560,22 +484,42 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
     let back = Action {
         id: BRING_BACK.to_owned(),
         label: "Bring back to this PC".to_owned(),
-        icon: None,
         disabled: None,
-        does: Does::Runs,
     };
     let offer = |clip: &String, away: bool| ClipOffer {
         clip: clip.clone(),
         actions: if away { vec![back.clone()] } else { Vec::new() },
     };
-    dial.push(FromAddon::Actions { ask: 1, offers: vec![offer(&clips[0], true)] });
+    dial.push(FromStorage::Actions { ask: 1, offers: vec![offer(&clips[0], true)] });
     let stranger = ClipId::from_u128(9999).to_string();
     let answer = clips.iter().enumerate().map(|(at, clip)| offer(clip, at == 4799));
     let offers = answer.chain([offer(&stranger, true)]).collect();
-    dial.push(FromAddon::Actions { ask: 2, offers });
+    dial.push(FromStorage::Actions { ask: 2, offers });
     until("every offer", || !addons.is_waiting());
-    assert_eq!(addons.offer(ID, &clips[4799], BRING_BACK), Some(back));
+    assert_eq!(addons.offers(&clips[4799]), [(ID.to_owned(), back)]);
     assert!(addons.answered(ID, &clips[0]) && addons.offers(&clips[0]).is_empty(), "not ask 1's");
     assert!(clips.iter().all(|clip| addons.answered(ID, clip)), "every clip's offer is kept");
     assert!(!addons.answered(ID, &stranger), "a clip the ask did not name");
+}
+
+/// Before the host is there the packages say it: one that cannot run is broken while it is on, and
+/// no place to pick while it is off.
+#[test]
+fn a_storage_on_the_disk_that_cannot_run_is_there_only_while_it_is_on() {
+    let temp = Temp::new("on-disk");
+    let paths = temp.paths();
+    let folder = paths.user_packages_dir().join("nas");
+    std::fs::create_dir_all(&folder).unwrap();
+    let place = r#"[{"id":"nas","place":"Storage","does":"Shows","title":"NAS"}]"#;
+    let package = format!(r#"{{"id":"nas","name":"NAS","contract":0,"contributions":{place}}}"#);
+    std::fs::write(folder.join(PACKAGE_FILE), package).unwrap();
+    let standing = |is_on| {
+        let mut choices = Choices::default();
+        choices.addons.entry("nas".to_owned()).or_default().is_on = Some(is_on);
+        choices.save(&paths).unwrap();
+        let there = super::on_disk(&paths, &temp.0.join("programs"));
+        there.iter().map(|own| own.standing).collect::<Vec<_>>()
+    };
+    assert_eq!(standing(true), [Standing::Broken]);
+    assert_eq!(standing(false), []);
 }

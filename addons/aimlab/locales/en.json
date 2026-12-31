@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "Aimlabs",
+    "description": "Auto clips of your highscores."
+  },
+  "may": {
+    "game": "to notice your highscores"
+  }
+}

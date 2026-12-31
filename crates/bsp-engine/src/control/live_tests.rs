@@ -52,17 +52,17 @@ fn a_lost_device_is_retried_on_schedule_with_the_issue_and_given_up_with_the_rec
     let ring = Arc::new(SharedRing::new(ByteSize::from_mib(1), TimeSpan::from_secs(30)));
     let mut live = Live::without_threads(ring, Arc::new(SessionSpecs::default()));
     seam::refuse_rebuilds(REBUILD_TRIES);
-    assert_eq!(live.follow_device(start), None, "nothing is lost");
+    assert!(!live.follow_device(start), "nothing is lost");
     assert_eq!(live.encoder_health().failure(), None);
 
     live.loss.report(DeviceRemoval::Reset);
-    assert_eq!(live.follow_device(start), None, "the first try, refused");
+    assert!(!live.follow_device(start), "the first try, refused");
     let issue = live.encoder_health().failure().unwrap();
     assert!(issue.contains("the GPU was reset") && issue.contains("try 1 of 10"), "{issue}");
     // A recording that starts during the rebuild keeps its video feed here.
     let (video, video_out) = feed(4_096);
     let (audio, _audio_out) = feed(4_096);
-    super::feeds::start(&mut live, Feeds { video, audio });
+    super::feeds::start(&mut live, Feeds { video, audio: vec![(AudioTrackKind::Game, audio)] });
     assert!(live.feed.is_some() && !video_out.is_finished());
 
     // The later tries at 0.5, 1.5, 3.5 ... 121.5 s after the loss, none before its time.
@@ -88,6 +88,20 @@ fn a_lost_device_is_retried_on_schedule_with_the_issue_and_given_up_with_the_rec
     assert_eq!(video_out.cut(), Some(Cut::DeviceLost));
     live.follow_device(start);
     assert_eq!(live.encoder_health().failure(), Some(spent), "the issue stays");
+}
+
+/// A recording on a buffer without threads runs until it is stopped: its feeds stay open, so the
+/// writer of a test's recording never ends by itself.
+#[test]
+fn a_buffer_without_threads_holds_the_feeds_until_the_recording_stops() {
+    let ring = Arc::new(SharedRing::new(ByteSize::from_mib(1), TimeSpan::from_secs(30)));
+    let mut live = Live::without_threads(ring, Arc::new(SessionSpecs::default()));
+    let (video, video_out) = feed(4_096);
+    let (audio, audio_out) = feed(4_096);
+    super::feeds::start(&mut live, Feeds { video, audio: vec![(AudioTrackKind::Game, audio)] });
+    assert!(!video_out.is_finished() && !audio_out.is_finished(), "the recording runs");
+    super::feeds::stop(&mut live);
+    assert!(video_out.is_finished() && audio_out.is_finished(), "the recording ends");
 }
 
 /// A buffer's parks and resumes keep its capture session (module doc, Park; `capture`, Why
@@ -130,18 +144,18 @@ fn parks_and_resumes_keep_the_capture_session_and_a_failed_resume_leaves_it_park
     };
     for _ in 0..20 {
         switch(&mut live);
-        assert!(live.follow_device(start).is_some(), "resumed");
+        assert!(live.follow_device(start), "resumed");
         assert_eq!(live.fake_capture_runs(), Some(true), "running again");
     }
     assert_eq!(log.counts(), (1, 20, 0), "one session, 20 resumes, no stop");
 
     let at = switch(&mut live);
     live.refuse_resumes(1);
-    assert_eq!(live.follow_device(start), None, "the first try, refused");
+    assert!(!live.follow_device(start), "the first try, refused");
     assert_eq!(live.parked_since(), Some(at));
     assert_eq!(live.fake_capture_runs(), Some(false), "a failed resume leaves it parked");
     manual.set(at + TimeSpan::from_millis(500));
-    assert!(live.follow_device(start).is_some(), "the second try resumes");
+    assert!(live.follow_device(start), "the second try resumes");
     assert_eq!(log.counts(), (1, 21, 0));
 
     live.stop(&counters);
@@ -181,13 +195,13 @@ fn a_recording_waiting_for_a_resume_whose_tries_are_spent_ends_as_the_capture_lo
     // A recording that starts while the buffer is parked waits for the resume.
     let (video, video_out) = feed(4_096);
     let (audio, audio_out) = feed(4_096);
-    super::feeds::start(&mut live, Feeds { video, audio });
-    assert!(live.feed.is_some() && live.audio_feed.is_some(), "both feeds wait");
+    super::feeds::start(&mut live, Feeds { video, audio: vec![(AudioTrackKind::Game, audio)] });
+    assert!(live.feed.is_some() && !live.audio_feeds.is_empty(), "both feeds wait");
 
     // Every try is refused; the last waits about two minutes after the first.
     for after in [0, 500, 1_500, 3_500, 7_500, 15_500, 31_500, 61_500, 91_500, 121_500] {
         manual.set(parked_at + TimeSpan::from_millis(after));
-        assert_eq!(live.follow_device(start), None, "refused at {after} ms");
+        assert!(!live.follow_device(start), "refused at {after} ms");
     }
     assert!(live.feed.is_some(), "the recording still waits");
 
@@ -196,7 +210,7 @@ fn a_recording_waiting_for_a_resume_whose_tries_are_spent_ends_as_the_capture_lo
     let spent = live.encoder_health().failure().unwrap();
     assert!(spent.contains("did not come back after 10 tries"), "{spent}");
     assert!(live.feed.is_none() && video_out.is_finished(), "the recording ends");
-    assert!(live.audio_feed.is_none() && audio_out.is_finished(), "its audio ends with it");
+    assert!(live.audio_feeds.is_empty() && audio_out.is_finished(), "its audio ends with it");
     let cut = video_out.cut().unwrap();
     assert_eq!(cut, Cut::CaptureLost);
 }

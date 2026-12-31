@@ -1,6 +1,6 @@
 [package]
 name = "bsp-games"
-description = "The registry of every game the app knows: one line per integration crate, plus the games known by name only."
+description = "The registry of every game the app knows: the games of the packages, plus the games known by name only."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,22 +10,45 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# The games as their crates declare them (module `crates`): for tests and `detect-eval` only, never
+# in a program that ships.
+from-crates = [
+    "dep:game-aimlab",
+    "dep:game-apex-legends",
+    "dep:game-battlefield-6",
+    "dep:game-cs2",
+    "dep:game-deadlock",
+    "dep:game-dota2",
+    "dep:game-kovaaks",
+    "dep:game-league",
+    "dep:game-overwatch",
+    "dep:game-the-finals",
+    "dep:game-valorant",
+]
+
 [dependencies]
-game-aimlab.workspace = true
-game-apex-legends.workspace = true
-game-battlefield-6.workspace = true
-game-cs2.workspace = true
-game-deadlock.workspace = true
-game-dota2.workspace = true
-game-kovaaks.workspace = true
-game-league.workspace = true
-game-overwatch.workspace = true
-game-the-finals.workspace = true
-game-valorant.workspace = true
+game-aimlab = { workspace = true, optional = true }
+game-apex-legends = { workspace = true, optional = true }
+game-battlefield-6 = { workspace = true, optional = true }
+game-cs2 = { workspace = true, optional = true }
+game-deadlock = { workspace = true, optional = true }
+game-dota2 = { workspace = true, optional = true }
+game-kovaaks = { workspace = true, optional = true }
+game-league = { workspace = true, optional = true }
+game-overwatch = { workspace = true, optional = true }
+game-the-finals = { workspace = true, optional = true }
+game-valorant = { workspace = true, optional = true }
+# What a package says of itself.
+backspin-contract.workspace = true
 bsp-i18n.workspace = true
 bsp-integration.workspace = true
 bsp-model.workspace = true
+# The packages of this PC and which of them are on.
+bsp-store.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
+bsp-games = { workspace = true, features = ["from-crates"] }
 # Every shipped HUD language loads through the detector's own loader.
 bsp-detect.workspace = true

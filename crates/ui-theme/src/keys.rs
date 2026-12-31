@@ -4,12 +4,13 @@
 //! [`consume_plain`] takes a key pressed with no modifier at all: egui's
 //! `consume_key(Modifiers::NONE, ..)` also matches it with Alt or Shift held, so a bare letter
 //! would swallow the Alt or Shift shortcut on the same key (UI-01). [`plain_key`] adds the typing
-//! gate: while a text field has the keyboard, a letter is text.
+//! gate: while a text field has the keyboard, a letter is text. [`consume_shortcut`] is the same for
+//! the key of an add-on: egui's takes Ctrl+Shift+A for Ctrl+A.
 
 use std::borrow::Cow;
 
 use bsp_i18n::t;
-use egui::{Context, Event, InputState, Key};
+use egui::{Context, Event, InputState, Key, KeyboardShortcut, WidgetRect};
 
 /// Consumes the presses of `key` made with no modifier held; with Alt, Shift, Ctrl or Win they
 /// stay for the shortcut that has them. True when there was one.
@@ -25,12 +26,37 @@ pub fn consume_plain(input: &mut InputState, key: Key) -> bool {
     input.events.len() != before
 }
 
+/// Consumes the presses of `shortcut` made with exactly its modifiers; with Shift or Alt beside them
+/// they stay for the shortcut that has those too. True when there was one.
+pub fn consume_shortcut(input: &mut InputState, shortcut: KeyboardShortcut) -> bool {
+    let before = input.events.len();
+    input.events.retain(|event| {
+        !matches!(
+            event,
+            Event::Key { key: pressed, modifiers: held, pressed: true, .. }
+                if *pressed == shortcut.logical_key && held.matches_exact(shortcut.modifiers)
+        )
+    });
+    input.events.len() != before
+}
+
 /// Whether a text field (or a custom editor that registered a text edit state) has the keyboard:
 /// single-key shortcuts rest then. A focused button, card or slider is not typing: egui's
 /// `egui_wants_keyboard_input` is true for any focused widget, which would mute every single-key
 /// shortcut while the user tabs through the controls.
 pub fn is_typing(ctx: &Context) -> bool {
     ctx.text_edit_focused()
+}
+
+/// What has the keyboard, where it was drawn last. Only to look at: `Context::read_response` of it, in a frame
+/// with a press beside it, takes the keyboard from what was given it in that very frame, such as the search
+/// field over a list in which the user ticked a line.
+pub fn focused(ctx: &Context) -> Option<WidgetRect> {
+    let id = ctx.memory(egui::Memory::focused)?;
+    ctx.viewport(|own| {
+        let drawn = own.this_pass.widgets.get(id).or_else(|| own.prev_pass.widgets.get(id));
+        drawn.copied()
+    })
 }
 
 /// A single-key shortcut (Space, J, K, L, I, O, Delete): `key` pressed with no modifier while no
@@ -151,9 +177,9 @@ pub fn virtual_key(key: Key) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use bsp_model::settings::vk_name;
-    use egui::{Event, InputState, Key, Modifiers, RawInput};
+    use egui::{Event, InputState, Key, KeyboardShortcut, Modifiers, RawInput};
 
-    use super::{consume_plain, plain_key, virtual_key};
+    use super::{consume_plain, consume_shortcut, plain_key, virtual_key};
 
     fn press(key: Key, modifiers: Modifiers) -> Event {
         Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
@@ -169,6 +195,20 @@ mod tests {
         input.events.push(press(Key::J, Modifiers::NONE));
         assert!(consume_plain(&mut input, Key::J));
         assert_eq!(input.events.len(), 2, "only the plain J was taken");
+    }
+
+    #[test]
+    fn a_shortcut_leaves_the_one_with_shift_beside_it_alone() {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let mut input = InputState::default();
+        input.events = vec![press(Key::A, ctrl | Modifiers::SHIFT)];
+        let short = KeyboardShortcut::new(Modifiers::COMMAND, Key::A);
+        assert!(!consume_shortcut(&mut input, short), "it is not Ctrl+A");
+        let both = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
+        assert!(consume_shortcut(&mut input, both));
+        input.events.push(press(Key::A, ctrl));
+        assert!(!consume_shortcut(&mut input, both), "nor the other way round");
+        assert!(consume_shortcut(&mut input, short));
     }
 
     /// Regression: the typing gate read any focused widget as a text field, so a single-key

@@ -22,19 +22,24 @@
 //! while a game the user switched off runs (`PipelineStatus::switched_off`), "Record `<name>`"
 //! turns it back on and its session starts with the next scan. The game that records comes
 //! first; the item has its own group after the recording commands, since it is no toggle of the
-//! session. When "Open Backspin" cannot start the app, a balloon of the icon says why
+//! session. What add-ons put there follows as one more part ([`added`]), each group of theirs with a
+//! page of its own in the menu's place. When "Open Backspin"
+//! cannot start the app, a balloon of the icon says why
 //! ([`open_app_balloon`]): the recorder has no window, so a log line alone would leave the click
 //! unanswered.
 
 use std::fmt::Write as _;
 use std::io;
 
+use backspin_contract::group::Known;
 use bsp_i18n::t;
 use bsp_model::control::PipelineStatus;
-use bsp_model::game::{DetectedGame, GameCatalog, GameId};
+use bsp_model::game::{DetectedGame, GameId};
+use bsp_model::ids::RecordingId;
 use bsp_model::settings::{Hotkey, HotkeyAction, Settings};
 use bsp_model::stats::{FullChromaBlock, HealthIssue, RecorderState};
 
+pub mod added;
 pub mod menu;
 
 /// What the icon shows, from most to least urgent.
@@ -66,6 +71,7 @@ pub fn is_error(issue: &HealthIssue) -> bool {
         | HealthIssue::EncoderFailed { .. } => true,
         HealthIssue::AudioDeviceLost { .. }
         | HealthIssue::DiskLow { .. }
+        | HealthIssue::BufferDriveBehind { .. }
         | HealthIssue::GsiPortInUse { .. }
         | HealthIssue::IntegrationSilent { .. }
         | HealthIssue::HotkeyTaken { .. }
@@ -92,8 +98,16 @@ pub fn icon_for(state: &RecorderState, health: &[HealthIssue]) -> TrayIcon {
     }
 }
 
-/// One plain sentence per issue, for the tooltip; `catalog` names the games.
-pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
+/// The display name of `game`: a listed game's, else that of a game in `detected`, else the id. It
+/// is asked with every status, once a second, so it copies no catalog.
+fn name_of<'a>(game: &'a GameId, detected: &'a [DetectedGame]) -> &'a str {
+    let listed = bsp_games::by_id(game).map(|game| game.name);
+    let detected = || detected.iter().find(|own| own.id == *game).map(|own| own.name.as_str());
+    listed.or_else(detected).unwrap_or(game.as_str())
+}
+
+/// One plain sentence per issue, for the tooltip; `detected` names the detected games.
+fn issue_text(issue: &HealthIssue, detected: &[DetectedGame]) -> String {
     match issue {
         HealthIssue::StuckCapture { for_span } => t!("issue.stuck", span = for_span.to_string()),
         HealthIssue::BlackCapture => t!("issue.black").to_owned(),
@@ -103,8 +117,13 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
         HealthIssue::AudioDeviceLost { track } => t!("issue.audio_device", track = track.label()),
         HealthIssue::GameAudioWholeSystem => t!("issue.whole_system").to_owned(),
         HealthIssue::DiskLow { free } => t!("issue.disk", free = free.to_string()),
+        HealthIssue::BufferDriveBehind { lost } => {
+            t!("issue.buffer_drive", lost = lost.to_string())
+        }
         HealthIssue::GsiPortInUse { port } => t!("issue.port", port = port.to_string()),
-        HealthIssue::IntegrationSilent { game } => t!("issue.silent", game = catalog.name_of(game)),
+        HealthIssue::IntegrationSilent { game } => {
+            t!("issue.silent", game = name_of(game, detected))
+        }
         HealthIssue::HotkeyTaken { action } => t!("issue.hotkey", action = action.label()),
         HealthIssue::CodecFallback { wanted, used, broken } => {
             let (wanted, used) = (wanted.label(), used.label());
@@ -117,7 +136,6 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
         HealthIssue::SharpRegionsOff { codec } => t!("issue.regions", codec = codec.label()),
         HealthIssue::FullChromaOff { why } => match why {
             FullChromaBlock::Codec(codec) => t!("issue.chroma.codec", codec = codec.label()),
-            FullChromaBlock::PlaybackUnknown => t!("issue.chroma.playback").to_owned(),
             FullChromaBlock::Conversion => t!("issue.chroma.conversion").to_owned(),
         },
         HealthIssue::ClipsFolderUnavailable { fallback, .. } => {
@@ -126,16 +144,32 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
     }
 }
 
+/// What choosing a line of the menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// Runs a command and closes the menu.
+    Runs(MenuCommand),
+    /// Shows this page in the menu's place ([`added::Pages`]).
+    Opens(usize),
+    /// Shows the page it was opened from again.
+    Back(usize),
+}
+
 /// A menu command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCommand {
     SaveClip,
     ToggleReplayBuffer,
-    ToggleRecording,
+    /// The recording entry says what the menu showed and never toggles: the recording may have
+    /// ended, or another one begun, while the menu was open.
+    StartRecording,
+    StopRecording(RecordingId),
     OpenApp,
     Quit,
     /// Switch the recording of a detected game ([`TrayView::game_switch`]).
     GameSwitch,
+    /// The entry of an add-on at this place of the list the menu was opened with ([`added`]).
+    Added(usize),
 }
 
 impl MenuCommand {
@@ -144,8 +178,8 @@ impl MenuCommand {
         match self {
             Self::SaveClip => Some(HotkeyAction::SaveClip),
             Self::ToggleReplayBuffer => Some(HotkeyAction::ToggleReplayBuffer),
-            Self::ToggleRecording => Some(HotkeyAction::ToggleRecording),
-            Self::OpenApp | Self::Quit | Self::GameSwitch => None,
+            Self::StartRecording | Self::StopRecording(_) => Some(HotkeyAction::ToggleRecording),
+            Self::OpenApp | Self::Quit | Self::GameSwitch | Self::Added(_) => None,
         }
     }
 }
@@ -157,10 +191,10 @@ pub enum MenuEntry {
     Separator,
 }
 
-/// A command line of the menu.
+/// A line of the menu that can be chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuItem {
-    pub command: MenuCommand,
+    pub does: Does,
     pub label: String,
     pub icon: MenuIcon,
     /// The hotkey from the settings, shown as a key cap; `None` when the command has none.
@@ -169,8 +203,14 @@ pub struct MenuItem {
     pub switch: Option<bool>,
     /// A command that cannot run now stays visible and dimmed (rule `ui`, UL-08).
     pub enabled: bool,
-    /// The menu's first line, set in semibold.
+    /// The first line of the menu and of each page, set in semibold.
     pub primary: bool,
+}
+
+impl MenuEntry {
+    fn is_quit(&self) -> bool {
+        matches!(self, Self::Item(MenuItem { does: Does::Runs(MenuCommand::Quit), .. }))
+    }
 }
 
 /// The app's icon of a menu line (`assets/ui-icons/`).
@@ -181,6 +221,15 @@ pub enum MenuIcon {
     Replay,
     Record,
     Prohibit,
+    /// What an add-on does.
+    Added,
+    /// A group of add-ons' entries: one Backspin knows has the icon it has in the app.
+    Group(Option<Known>),
+    /// The entries that have no room in the menu itself.
+    More,
+    /// At the end of a line that opens a page.
+    Opens,
+    Back,
     Quit,
 }
 
@@ -221,22 +270,21 @@ impl TrayView {
         settings: &Settings,
         detected: &[DetectedGame],
     ) -> Self {
-        let catalog = bsp_games::catalog().with_detected(detected);
         let icon =
             if failure.is_some() { TrayIcon::Error } else { icon_for(&status.state, health) };
         let mut tooltip = String::from("Backspin");
         if let Some(reason) = failure {
             let _infallible = write!(tooltip, "\n{}", t!("tray.not_recording", reason));
         } else {
-            let _infallible = write!(tooltip, "\n{}", state_text(&status.state, &catalog));
+            let _infallible = write!(tooltip, "\n{}", state_text(&status.state, detected));
             let first = health
                 .iter()
                 .find(|i| is_error(i))
                 .or_else(|| health.iter().find(|i| !i.is_note()));
             if let Some(issue) = first {
-                let _infallible = write!(tooltip, "\n{}", issue_text(issue, &catalog));
+                let _infallible = write!(tooltip, "\n{}", issue_text(issue, detected));
             }
-            if let Some(others) = others_text(status, &catalog) {
+            if let Some(others) = others_text(status, detected) {
                 let _infallible = write!(tooltip, "\n{others}");
             }
         }
@@ -251,7 +299,7 @@ impl TrayView {
                 (t!("tray.leave_game", game = name), MenuIcon::Prohibit)
             };
             let item = MenuEntry::Item(MenuItem {
-                command: MenuCommand::GameSwitch,
+                does: Does::Runs(MenuCommand::GameSwitch),
                 label,
                 icon,
                 key: None,
@@ -261,10 +309,7 @@ impl TrayView {
             });
             // Its own group after the recording commands, before Quit: it starts or ends a
             // session, it is no toggle of one.
-            let quit = |entry: &MenuEntry| {
-                matches!(entry, MenuEntry::Item(MenuItem { command: MenuCommand::Quit, .. }))
-            };
-            let at = menu.iter().position(quit).map_or(menu.len(), |quit| quit - 1);
+            let at = menu.iter().position(MenuEntry::is_quit).map_or(menu.len(), |quit| quit - 1);
             menu.splice(at..at, [MenuEntry::Separator, item]);
         }
         let game_switch = switch.map(|(game, record)| GameSwitch { game: game.id.clone(), record });
@@ -299,6 +344,8 @@ fn menu_name(name: &str) -> String {
 pub struct Balloon {
     pub title: String,
     pub text: String,
+    /// Something did not work; else it only tells.
+    pub is_warning: bool,
 }
 
 /// What the user sees after "Open Backspin": nothing when the app started, else a balloon
@@ -312,26 +359,27 @@ pub fn open_app_balloon(started: &io::Result<()>) -> Option<Balloon> {
         _ => t!("app.failed", app, error = error.to_string()),
     };
     let title = clip_utf16(t!("app.title"), MAX_BALLOON_TITLE_UNITS);
-    Some(Balloon { title, text: clip_utf16(&text, MAX_BALLOON_TEXT_UNITS) })
+    let text = clip_utf16(&text, MAX_BALLOON_TEXT_UNITS);
+    Some(Balloon { title, text, is_warning: true })
 }
 
-fn state_text(state: &RecorderState, catalog: &GameCatalog) -> String {
+fn state_text(state: &RecorderState, detected: &[DetectedGame]) -> String {
     match state {
         RecorderState::WaitingForGame => t!("state.waiting").to_owned(),
-        RecorderState::Idle { game } => t!("state.buffer_off", game = catalog.name_of(game)),
-        RecorderState::Buffering { game } => t!("state.buffer_on", game = catalog.name_of(game)),
+        RecorderState::Idle { game } => t!("state.buffer_off", game = name_of(game, detected)),
+        RecorderState::Buffering { game } => t!("state.buffer_on", game = name_of(game, detected)),
         RecorderState::Recording { game, .. } => {
-            t!("state.recording", game = catalog.name_of(game))
+            t!("state.recording", game = name_of(game, detected))
         }
     }
 }
 
 /// The tooltip's last line while other games run beside the one the state is about (module doc):
 /// "Also running: `<names>`", in the status's order; `None` while only that game runs.
-fn others_text(status: &PipelineStatus, catalog: &GameCatalog) -> Option<String> {
+fn others_text(status: &PipelineStatus, detected: &[DetectedGame]) -> Option<String> {
     let recorded = status.state.game();
     let others = status.running.iter().filter(|run| Some(&run.game) != recorded);
-    let names: Vec<_> = others.map(|run| catalog.name_of(&run.game)).collect();
+    let names: Vec<_> = others.map(|run| name_of(&run.game, detected)).collect();
     (!names.is_empty()).then(|| t!("tray.also_running", games = names.join(", ")))
 }
 
@@ -348,7 +396,8 @@ fn menu(status: &PipelineStatus, running: bool, settings: &Settings) -> Vec<Menu
     let item = |command: MenuCommand, label: &str, icon: MenuIcon| {
         let key = command.action().and_then(|a| settings.hotkeys.binding(a)).map(Hotkey::label);
         let (label, primary) = (label.to_owned(), command == MenuCommand::OpenApp);
-        MenuItem { command, label, icon, key, switch: None, enabled: true, primary }
+        let does = Does::Runs(command);
+        MenuItem { does, label, icon, key, switch: None, enabled: true, primary }
     };
     let save = MenuItem {
         enabled: game && buffering,
@@ -359,10 +408,12 @@ fn menu(status: &PipelineStatus, running: bool, settings: &Settings) -> Vec<Menu
         enabled: game,
         ..item(MenuCommand::ToggleReplayBuffer, t!("tray.buffer"), MenuIcon::Replay)
     };
+    let record = status.state.recording();
+    let record = record.map_or(MenuCommand::StartRecording, MenuCommand::StopRecording);
     let record = MenuItem {
         switch: Some(recording),
         enabled: game,
-        ..item(MenuCommand::ToggleRecording, t!("tray.recording"), MenuIcon::Record)
+        ..item(record, t!("tray.recording"), MenuIcon::Record)
     };
     vec![
         MenuEntry::Item(item(MenuCommand::OpenApp, t!("tray.open"), MenuIcon::Open)),
@@ -566,6 +617,7 @@ mod tests {
     #[test]
     fn the_icon_follows_state_and_health() {
         let recording = RecorderState::Recording {
+            id: RecordingId(7),
             game: cs2(),
             buffering: true,
             elapsed: TimeSpan::from_secs(5),
@@ -622,8 +674,12 @@ mod tests {
             parked,
         };
         let finals = || run("the-finals", true, true);
-        let recording =
-            RecorderState::Recording { game: cs2(), buffering: true, elapsed: TimeSpan::ZERO };
+        let recording = RecorderState::Recording {
+            game: cs2(),
+            id: RecordingId(7),
+            buffering: true,
+            elapsed: TimeSpan::ZERO,
+        };
         let disk = HealthIssue::DiskLow { free: ByteSize::from_bytes(820_000_000) };
         let cs2_line = "Backspin\nCounter-Strike 2 \u{b7} Replay buffer on";
         let cases: [(RecorderState, Vec<RunningGame>, Vec<HealthIssue>, String); 6] = [
@@ -699,11 +755,9 @@ mod tests {
         assert_eq!(view.icon, TrayIcon::Error);
         assert!(view.tooltip.starts_with("Backspin\nNot recording: no GPU"));
         assert!(view.tooltip.encode_utf16().count() <= MAX_TOOLTIP_UNITS);
-        let enabled: Vec<_> = items(&view)
-            .into_iter()
-            .filter_map(|item| item.enabled.then_some(item.command))
-            .collect();
-        assert_eq!(enabled, [MenuCommand::OpenApp, MenuCommand::Quit]);
+        let enabled: Vec<_> =
+            items(&view).into_iter().filter_map(|item| item.enabled.then_some(item.does)).collect();
+        assert_eq!(enabled, [MenuCommand::OpenApp, MenuCommand::Quit].map(Does::Runs));
         // Dimmed, not gone (UL-08): every command is still there.
         assert_eq!(
             texts(&view),
@@ -723,8 +777,12 @@ mod tests {
     /// as switches, the hotkeys from the settings as key caps.
     #[test]
     fn the_menu_opens_with_the_app_and_shows_the_modes_as_switches_with_their_hotkeys() {
-        let recording =
-            RecorderState::Recording { game: cs2(), buffering: true, elapsed: TimeSpan::ZERO };
+        let recording = RecorderState::Recording {
+            game: cs2(),
+            id: RecordingId(7),
+            buffering: true,
+            elapsed: TimeSpan::ZERO,
+        };
         let cases = [
             (RecorderState::Buffering { game: cs2() }, true, (Some(true), Some(false))),
             (recording, true, (Some(true), Some(true))),
@@ -793,7 +851,8 @@ mod tests {
             ]
         );
         let switch = items(&view)[4];
-        assert_eq!((switch.command, switch.icon), (MenuCommand::GameSwitch, MenuIcon::Prohibit));
+        let does = Does::Runs(MenuCommand::GameSwitch);
+        assert_eq!((switch.does, switch.icon), (does, MenuIcon::Prohibit));
         assert!(switch.enabled && switch.key.is_none() && switch.switch.is_none(), "{switch:?}");
         // A catalog game, no game and a pipeline that did not start offer nothing.
         for (state, failure) in [

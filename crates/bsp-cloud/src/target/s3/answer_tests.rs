@@ -27,9 +27,11 @@ fn every_failure_is_sorted_by_its_code_first_and_its_status_second() {
         (404, None, Problem::Missing, ErrorClass::Clip),
         (412, Some("PreconditionFailed"), Problem::Replaced, ErrorClass::Clip),
         (412, None, Problem::Replaced, ErrorClass::Clip),
+        (409, Some("ConditionalRequestConflict"), Problem::Replaced, ErrorClass::Clip),
+        (409, Some("OperationAborted"), Problem::Busy, ErrorClass::Later),
+        (400, Some("InvalidPart"), Problem::Busy, ErrorClass::Later),
         (416, Some("InvalidRange"), Problem::PastEnd, ErrorClass::Clip),
         (400, Some("EntityTooLarge"), Problem::Rejected, ErrorClass::Clip),
-        (400, Some("InvalidPart"), Problem::Rejected, ErrorClass::Clip),
         (400, None, Problem::Rejected, ErrorClass::Clip),
         (501, Some("NotImplemented"), Problem::Unsupported, ErrorClass::Unsupported),
         (405, None, Problem::Unsupported, ErrorClass::Unsupported),
@@ -113,9 +115,10 @@ fn the_list_of_parts_at_the_finish_names_each_etag_and_checksum() {
     let piece = |number: u32, etag: &str, crc64nvme| PieceDone {
         number,
         len: 5,
-        md5: crate::verify::Md5::of(b"x"),
+        md5: Some(crate::verify::Md5::of(b"x")),
         etag: etag.to_owned(),
         crc64nvme,
+        version: None,
     };
     let pieces = [piece(1, "\"a&b\"", Some(0xAE8B_1486_0A79_9888)), piece(2, "c", None)];
     let with = "<CompleteMultipartUpload>\
@@ -161,17 +164,29 @@ fn a_list_of_parts_is_read_whole_or_not_at_all() {
 fn a_list_of_unfinished_uploads_is_read_page_by_page() {
     let last = "<ListMultipartUploadsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
         <Bucket>b</Bucket><IsTruncated>false</IsTruncated>\
-        <Upload><Key>clips/cs2/a &amp; b.mp4</Key><UploadId>id-1</UploadId></Upload>\
-        <Upload><Key>clips/cs2/c.mp4</Key><UploadId>id-2</UploadId></Upload>\
+        <Upload><Key>clips/cs2/a &amp; b.mp4</Key><UploadId>id-1</UploadId>\
+        <Initiated>2026-12-30T04:35:08.000Z</Initiated></Upload>\
+        <Upload><Key>clips/cs2/c.mp4</Key><UploadId>id-2</UploadId>\
+        <Initiated>2028-02-29T23:59:59Z</Initiated></Upload>\
+        <Upload><Key>clips/cs2/d.mp4</Key><UploadId>id-3</UploadId>\
+        <Initiated>30 December 2026</Initiated></Upload>\
         <Upload><Key>no id</Key></Upload>\
         </ListMultipartUploadsResult>";
     let page = unfinished_page(last).unwrap();
-    let found: Vec<(&str, Option<&str>)> = page
+    let found: Vec<_> = page
         .uploads
         .iter()
-        .map(|upload| (upload.object.as_str(), upload.upload_id.as_deref()))
+        .map(|Unfinished { session, since }| {
+            let since = since.map(|since| since.as_unix_millis() / 1000);
+            (session.object.as_str(), session.upload_id.as_deref(), since)
+        })
         .collect();
-    assert_eq!(found, [("clips/cs2/a & b.mp4", Some("id-1")), ("clips/cs2/c.mp4", Some("id-2"))]);
+    let expected = [
+        ("clips/cs2/a & b.mp4", Some("id-1"), Some(1_798_605_308)),
+        ("clips/cs2/c.mp4", Some("id-2"), Some(1_835_481_599)),
+        ("clips/cs2/d.mp4", Some("id-3"), None),
+    ];
+    assert_eq!(found, expected);
     assert_eq!(page.next, None);
 
     let more = "<ListMultipartUploadsResult><IsTruncated>true</IsTruncated>\
@@ -185,34 +200,4 @@ fn a_list_of_unfinished_uploads_is_read_page_by_page() {
     let no_marker = "<ListMultipartUploadsResult><IsTruncated>true</IsTruncated>\
         </ListMultipartUploadsResult>";
     assert!(unfinished_page(no_marker).is_none(), "truncated without a marker would loop");
-}
-
-#[test]
-fn a_list_of_versions_gives_every_version_and_marker_with_its_id() {
-    let xml = "<ListVersionsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
-        <DeleteMarker><IsLatest>true</IsLatest><Key>a &amp; b.mp4</Key>\
-        <VersionId>4_z61_f40_d2022_m23_c004_v04_t0050</VersionId></DeleteMarker>\
-        <IsTruncated>true</IsTruncated><NextKeyMarker>a &amp; b.mp4</NextKeyMarker>\
-        <NextVersionIdMarker>v1</NextVersionIdMarker>\
-        <Version><ETag>\"85f3\"</ETag><Key>a &amp; b.mp4</Key><Size>7</Size>\
-        <VersionId> v1 </VersionId></Version></ListVersionsResult>";
-    let page = versions_page(xml).unwrap();
-    let name = "a & b.mp4".to_owned();
-    let marker = "4_z61_f40_d2022_m23_c004_v04_t0050".to_owned();
-    assert_eq!(page.versions, [(name.clone(), "v1".to_owned()), (name.clone(), marker)]);
-    assert_eq!(page.next, Some((name, "v1".to_owned())));
-
-    let last = versions_page(
-        "<ListVersionsResult><IsTruncated>false</IsTruncated>\
-        </ListVersionsResult>",
-    );
-    assert!(last.is_some_and(|page| page.versions.is_empty() && page.next.is_none()));
-    // A list of objects, which a service without versions may answer, is not one.
-    assert!(
-        versions_page("<ListBucketResult><Contents><Key>a</Key></Contents></ListBucketResult>")
-            .is_none()
-    );
-    // A version without its id would stay after a delete.
-    let no_id = "<ListVersionsResult><Version><Key>a</Key></Version></ListVersionsResult>";
-    assert!(versions_page(no_id).is_none());
 }

@@ -10,18 +10,19 @@
 //! Ctrl+F goes to the search; Escape in it clears it. The search and the filter narrow the wall
 //! (`crate::logic::filter`); with no clip at all they rest disabled.
 //!
-//! While the collections rail is closed, or the window leaves it no room, a button after the filter
-//! opens it (`super::collections`); with no room it closes the details panel for the rail. The
+//! While the add-ons' rail is closed, or the window leaves it no room, a button after the filter
+//! opens it (`super::added::rail`); with no room it closes the details panel for the rail. The
 //! filter and this button are the head's square buttons, as the gear is
 //! (`ui_widgets::controls::dropdown::HeadButton`).
 
 use bsp_i18n::t;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 use ui_theme::theme::{icons, tokens};
+use ui_view::Painter;
 use ui_widgets::controls::dropdown::HeadButton;
 use ui_widgets::controls::field::{self, SearchLook};
 
-use super::{Page, filters};
+use super::{Page, areas, filters};
 
 /// The search's outer width: 300 and 12 of padding at either side, 324 across.
 const SEARCH_WIDTH: f32 = tokens::SEARCH_WIDTH + 2.0 * SEARCH_PAD;
@@ -39,7 +40,7 @@ pub const HEAD_DRAG_ROOM: f32 = 220.0;
 /// Draws the controls into `ui` from its cursor, on its height's centre line, and moves the
 /// cursor past them: the app's head gives the rest of the row to the recorder's state. The
 /// selection bar takes the whole row.
-pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
+pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, painter: Option<Painter<'_>>) {
     let room = ui.available_rect_before_wrap();
     let height = tokens::HEAD_CONTROL;
     let row = Rect::from_min_size(
@@ -48,7 +49,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
     );
     if !page.state.selection.is_empty() {
         page.state.filters.close();
-        super::select::bar(ui, row, page);
+        areas::bar(ui, row, page, painter);
         ui.advance_cursor_after_rect(row);
         return;
     }
@@ -73,11 +74,13 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
     ui.advance_cursor_after_rect(used);
 }
 
-/// Opens the collections rail; without room for it beside the details panel, that closes.
+/// Opens the rail; without room for it beside the details panel, that closes.
 fn rail_button(ui: &mut Ui, page: &mut Page<'_>) {
-    let tip = t!("head.show_rail");
+    let words = page.state.added.lists.words().map(|(show, _)| show.to_owned());
+    let words = words.filter(|words| !words.is_empty());
+    let tip = words.as_deref().unwrap_or_else(|| t!("head.show_rail"));
     if HeadButton::new(icons::SIDEBAR_SIMPLE, (tip, tip)).show(ui).clicked() {
-        page.state.collections.is_closed = false;
+        page.state.added.is_rail_closed = false;
         if super::rail_is_hidden(ui, page.state) {
             super::set_details(page.state, false);
         }

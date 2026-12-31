@@ -17,11 +17,11 @@
   "payload": {
     "path": "Pfad {path} im Setup: {why}",
     "plain_names": "jeder Teil muss ein einfacher Datei- oder Ordnername sein",
-    "other_files": "nur Dateien von Backspin und aus addons/<id>/ dürfen darin stehen",
+    "other_files": "nur Dateien von Backspin und aus addons2/<id>/ dürfen darin stehen",
     "trailer_length": "die Längenangabe am Ende der Datei ist beschädigt",
     "trailer_too_long": "am Ende der Datei stehen mehr Bytes, als sie hat",
-    "no_manifest": "in addons/{id}/ fehlt {file}",
-    "manifest": "addons/{id}/{file}: {why}",
+    "no_manifest": "in addons2/{id}/ fehlt {file}",
+    "manifest": "addons2/{id}/{file}: {why}",
     "and": "{first} und {second}",
     "adds": "Erweitert Backspin um {name}.",
     "keeps": "Bewahrt Kopien deiner Clips auf: {places}."
@@ -56,8 +56,10 @@
     "apply": "Übernehmen",
     "install": "Installieren",
     "uninstall": "Deinstallieren",
-    "what": "Was installiert wird",
-    "base": "Der Recorder und die App. Immer dabei."
+    "counting": "Es wird nach Clips gesucht, die nur dort liegen…",
+    "some": "{on} von {all}",
+    "remove": "{name} weglassen?",
+    "remove_yes": "Weglassen"
   },
   "uninstall": {
     "title": "Backspin deinstallieren?",

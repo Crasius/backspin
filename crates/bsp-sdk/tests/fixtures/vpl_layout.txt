@@ -52,19 +52,6 @@ offset mfxFrameData A 72
 offset mfxFrameData MemId 80
 offset mfxFrameData Corrupted 88
 offset mfxFrameData DataFlag 90
-size mfxFrameSurfaceInterface 112
-offset mfxFrameSurfaceInterface Context 0
-offset mfxFrameSurfaceInterface Version 8
-offset mfxFrameSurfaceInterface AddRef 16
-offset mfxFrameSurfaceInterface Release 24
-offset mfxFrameSurfaceInterface GetRefCounter 32
-offset mfxFrameSurfaceInterface Map 40
-offset mfxFrameSurfaceInterface Unmap 48
-offset mfxFrameSurfaceInterface GetNativeHandle 56
-offset mfxFrameSurfaceInterface GetDeviceHandle 64
-offset mfxFrameSurfaceInterface Synchronize 72
-offset mfxFrameSurfaceInterface OnComplete 80
-offset mfxFrameSurfaceInterface QueryInterface 88
 size mfxFrameSurface1 184
 offset mfxFrameSurface1 FrameInterface 0
 offset mfxFrameSurface1 Version 8
@@ -211,8 +198,6 @@ const MFX_ACCEL_MODE_VIA_D3D11 768
 const MFX_HANDLE_D3D11_DEVICE 3
 const MFX_FOURCC_NV12 842094158
 const MFX_FOURCC_P010 808530000
-const MFX_FOURCC_AYUV 1448433985
-const MFX_FOURCC_Y410 808531033
 const MFX_CODEC_AVC 541283905
 const MFX_CODEC_HEVC 1129727304
 const MFX_CODEC_AV1 540104257
@@ -237,17 +222,7 @@ const MFX_CODINGOPTION_ON 16
 const MFX_CODINGOPTION_OFF 32
 const MFX_IOPATTERN_IN_VIDEO_MEMORY 1
 const MFX_PICSTRUCT_PROGRESSIVE 1
-const MFX_IOPATTERN_OUT_SYSTEM_MEMORY 32
 const MFX_CHROMAFORMAT_YUV420 1
-const MFX_CHROMAFORMAT_YUV444 3
-const MFX_BITSTREAM_COMPLETE_FRAME 1
-const MFX_MAP_READ 1
-const MFX_IMPL_SOFTWARE 1
-const MFX_IMPL_HARDWARE 2
-const MFX_IMPL_HARDWARE_ANY 4
-const MFX_IMPL_HARDWARE2 5
-const MFX_IMPL_HARDWARE3 6
-const MFX_IMPL_HARDWARE4 7
 const MFX_FRAMETYPE_I 1
 const MFX_FRAMETYPE_REF 64
 const MFX_FRAMETYPE_IDR 128
@@ -266,10 +241,3 @@ export MFXVideoENCODE_Reset
 export MFXVideoENCODE_Close
 export MFXVideoENCODE_GetVideoParam
 export MFXVideoENCODE_EncodeFrameAsync
-export MFXQueryIMPL
-export MFXVideoDECODE_DecodeHeader
-export MFXVideoDECODE_Query
-export MFXVideoDECODE_Init
-export MFXVideoDECODE_Reset
-export MFXVideoDECODE_Close
-export MFXVideoDECODE_DecodeFrameAsync

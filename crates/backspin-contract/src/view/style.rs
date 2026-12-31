@@ -1,0 +1,598 @@
+//! How a node looks beyond what it is.
+//!
+//! - [`Paint`] is what nobody around the node feels: colours, an edge, a turn. [`Room`] is what its
+//!   neighbours feel: sizes, spaces, whether it is there at all. Both hang on any node.
+//! - **The later one wins**, field by field: the theme, the node's own look, then each
+//!   [`super::When`] that holds, in the order they stand. Nothing else weighs.
+//! - **What the hand does moves nobody**: the room of a `when` that waits for the pointer or the
+//!   keyboard is left out, and the pointer finds a node where it stands without what such a `when`
+//!   does to it.
+//! - What the app itself needs to be seen comes last and cannot be taken away: the ring of the
+//!   keyboard, the look of what cannot be used.
+
+use serde::{Deserialize, Serialize};
+
+use super::lay::put;
+use super::{Align, Amount, Fill, Space};
+use crate::drawing::Color;
+use crate::is_default;
+
+/// What changes how a node is painted and nothing around it. What is not said stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Paint {
+    /// Its ground, one over the other: a picture, and a shade over it. An empty list takes the
+    /// ground away that it has by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Vec<Fill>>,
+    /// The colour of its words and icons, and of all below it that say none
+    /// ([`Hue::Ink`](crate::drawing::Hue::Ink)).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ink: Option<Color>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Edge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corners: Option<Corners>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shade: Option<Shade>,
+    /// From 0 to 1, for it and for each thing in it by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<Amount>,
+    /// In degrees, the way a clock runs, around its middle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Amount>,
+    /// 1 is its own size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<Amount>,
+    /// To the right and down, in points, from where it would stand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shift: Option<[Amount; 2]>,
+    /// Where it stands in the [`super::Kind::Stack`] it is in, across and down: 0 is at the start,
+    /// 1 at the end, 0.5 in the middle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<[Amount; 2]>,
+    /// Which point of itself stands there, in shares of itself; the same shares without a word, so
+    /// that it stays inside: at 1 its right edge is at the right edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<[f32; 2]>,
+    /// What stands over its edges is cut.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cuts: Option<bool>,
+    /// Only this part of it is seen, in shares of it: from the left and the top to the right and the
+    /// foot. Its place stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<[Amount; 4]>,
+    /// It is not seen, not read and takes no click, and its place stays. One that something the hand
+    /// does would show is reached with Tab all the same, and seen for as long as it has the keyboard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Cursor>,
+}
+
+impl Paint {
+    /// Lays `later` over it: what that says counts, the rest stays.
+    pub fn lay(&mut self, later: Self) {
+        let Self {
+            fill,
+            ink,
+            edge,
+            corners,
+            shade,
+            opacity,
+            turn,
+            scale,
+            shift,
+            at,
+            by,
+            cuts,
+            part,
+            is_hidden,
+            cursor,
+        } = later;
+        put(&mut self.fill, fill);
+        put(&mut self.ink, ink);
+        put(&mut self.edge, edge);
+        put(&mut self.corners, corners);
+        put(&mut self.shade, shade);
+        put(&mut self.opacity, opacity);
+        put(&mut self.turn, turn);
+        put(&mut self.scale, scale);
+        put(&mut self.shift, shift);
+        put(&mut self.at, at);
+        put(&mut self.by, by);
+        put(&mut self.cuts, cuts);
+        put(&mut self.part, part);
+        put(&mut self.is_hidden, is_hidden);
+        put(&mut self.cursor, cursor);
+    }
+}
+
+/// What changes where things stand. What is not said stays as it is; a length is in points.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Room {
+    /// Around its children.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pad: Option<Pads>,
+    /// Between its children: beside each other, and below each other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<[Dist; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<Length>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<Length>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub least_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub least_height: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most_width: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most_height: Option<f32>,
+    /// Its width by its height: `16.0 / 9.0`. The side that is not known follows the other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f32>,
+    /// Its share of the space left over, as [`super::Look::grow`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grow: Option<f32>,
+    /// The way the children of a [`super::Kind::Row`] or a [`super::Kind::Column`] run: a row that
+    /// is a column where it is narrow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs: Option<Axis>,
+    /// Where its children stand in the direction they run in, where none of them grows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spread: Option<Spread>,
+    /// Where it stands itself across the direction it runs in, whatever its parent says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stands: Option<Align>,
+    /// Where its children stand across the direction they run in, in place of [`super::Look::align`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align: Option<Align>,
+    /// The columns of a [`super::Kind::Grid`] or a [`super::Kind::Table`], in place of what these
+    /// say themselves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Vec<Column>>,
+    /// As many equal columns as have at least this width, for a grid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub least_cell: Option<f32>,
+    /// The columns of a grid it takes itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<u16>,
+    /// How a [`super::Kind::Scroll`] scrolls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scrolls: Option<Scrolls>,
+    /// It is not there: no place, no gap. One that eases folds and unfolds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_gone: Option<bool>,
+    /// It stays at the top of what scrolls while its part of it passes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sticks: Option<bool>,
+    /// In a row without room for all, those with the highest rank go first, whole. Without one it
+    /// stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank: Option<u16>,
+    /// The letters of its words, and of all below it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letters: Option<Letters>,
+}
+
+impl Room {
+    /// Lays `later` over it: what that says counts, the rest stays.
+    pub fn lay(&mut self, later: Self) {
+        let Self {
+            pad,
+            gap,
+            width,
+            height,
+            least_width,
+            least_height,
+            most_width,
+            most_height,
+            ratio,
+            grow,
+            runs,
+            spread,
+            stands,
+            align,
+            columns,
+            least_cell,
+            span,
+            scrolls,
+            is_gone,
+            sticks,
+            rank,
+            letters,
+        } = later;
+        put(&mut self.pad, pad);
+        put(&mut self.gap, gap);
+        put(&mut self.width, width);
+        put(&mut self.height, height);
+        put(&mut self.least_width, least_width);
+        put(&mut self.least_height, least_height);
+        put(&mut self.most_width, most_width);
+        put(&mut self.most_height, most_height);
+        put(&mut self.ratio, ratio);
+        put(&mut self.grow, grow);
+        put(&mut self.runs, runs);
+        put(&mut self.spread, spread);
+        put(&mut self.stands, stands);
+        put(&mut self.align, align);
+        put(&mut self.columns, columns);
+        put(&mut self.least_cell, least_cell);
+        put(&mut self.span, span);
+        put(&mut self.scrolls, scrolls);
+        put(&mut self.is_gone, is_gone);
+        put(&mut self.sticks, sticks);
+        put(&mut self.rank, rank);
+        if let Some(letters) = letters {
+            self.letters.get_or_insert_default().lay(letters);
+        }
+    }
+}
+
+/// A width or a height.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Length {
+    /// In points, or in shares of the room it is given.
+    pub to: Amount,
+    #[serde(skip_serializing_if = "is_default")]
+    pub is_share: bool,
+}
+
+impl From<f32> for Length {
+    fn from(points: f32) -> Self {
+        Self { to: points.into(), is_share: false }
+    }
+}
+
+/// How wide a column of a grid or a table is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Column {
+    Points(f32),
+    /// Its share of what the others leave, but never less than what stands in it needs.
+    Share(f32),
+    /// As wide as the widest part in it.
+    Fit,
+    /// As [`Column::Fit`], but at least and at most so wide.
+    Between(f32, f32),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Axis {
+    Across,
+    #[default]
+    Down,
+}
+
+/// How something scrolls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scrolls {
+    pub way: Axis,
+    /// It comes to rest where a child of what it scrolls begins.
+    #[serde(skip_serializing_if = "is_default")]
+    pub snaps: bool,
+    /// It stays at its end when something is added there, for as long as the user is at the end.
+    #[serde(skip_serializing_if = "is_default")]
+    pub follows_end: bool,
+}
+
+/// How words are set, beyond their [`super::TextStyle`]. What is not said is the style's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Letters {
+    /// In points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<f32>,
+    /// 400 is plain, 700 bold.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    /// Between two letters, in shares of their size: `-0.02` for a large head.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_slanted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face: Option<crate::drawing::Face>,
+    /// No more lines than these; the last one ends in an ellipsis.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most_lines: Option<u16>,
+    /// Where a line stands in its room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stands: Option<Align>,
+    /// The user can mark and copy them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_be_marked: Option<bool>,
+}
+
+impl Letters {
+    /// Lays `later` over it: what that says counts, the rest stays.
+    pub fn lay(&mut self, later: Self) {
+        let Self { size, weight, spacing, is_slanted, face, most_lines, stands, can_be_marked } =
+            later;
+        put(&mut self.size, size);
+        put(&mut self.weight, weight);
+        put(&mut self.spacing, spacing);
+        put(&mut self.is_slanted, is_slanted);
+        put(&mut self.face, face);
+        put(&mut self.most_lines, most_lines);
+        put(&mut self.stands, stands);
+        put(&mut self.can_be_marked, can_be_marked);
+    }
+
+    /// So large, in points.
+    #[must_use]
+    pub const fn size(mut self, points: f32) -> Self {
+        self.size = Some(points);
+        self
+    }
+
+    /// 400 is plain, 700 bold.
+    #[must_use]
+    pub const fn weight(mut self, weight: u16) -> Self {
+        self.weight = Some(weight);
+        self
+    }
+
+    /// Between two letters, in shares of their size.
+    #[must_use]
+    pub const fn spacing(mut self, spacing: f32) -> Self {
+        self.spacing = Some(spacing);
+        self
+    }
+
+    #[must_use]
+    pub const fn slanted(mut self) -> Self {
+        self.is_slanted = Some(true);
+        self
+    }
+
+    #[must_use]
+    pub const fn face(mut self, face: crate::drawing::Face) -> Self {
+        self.face = Some(face);
+        self
+    }
+
+    /// The last of so many lines ends in an ellipsis.
+    #[must_use]
+    pub const fn most_lines(mut self, count: u16) -> Self {
+        self.most_lines = Some(count);
+        self
+    }
+
+    /// Where a line stands in its room.
+    #[must_use]
+    pub const fn stands(mut self, align: Align) -> Self {
+        self.stands = Some(align);
+        self
+    }
+
+    /// The user can mark and copy them.
+    #[must_use]
+    pub const fn markable(mut self) -> Self {
+        self.can_be_marked = Some(true);
+        self
+    }
+}
+
+/// A distance: one the theme has a name for, or points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Dist {
+    Named(Space),
+    Points(f32),
+}
+
+impl Default for Dist {
+    fn default() -> Self {
+        Self::Points(0.0)
+    }
+}
+
+impl From<Space> for Dist {
+    fn from(own: Space) -> Self {
+        Self::Named(own)
+    }
+}
+
+impl From<f32> for Dist {
+    fn from(points: f32) -> Self {
+        Self::Points(points)
+    }
+}
+
+/// The space inside each of the four sides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pads {
+    #[serde(skip_serializing_if = "is_default")]
+    pub top: Dist,
+    #[serde(skip_serializing_if = "is_default")]
+    pub right: Dist,
+    #[serde(skip_serializing_if = "is_default")]
+    pub bottom: Dist,
+    #[serde(skip_serializing_if = "is_default")]
+    pub left: Dist,
+}
+
+impl<D: Into<Dist>> From<D> for Pads {
+    /// The same on all sides.
+    fn from(own: D) -> Self {
+        let own = own.into();
+        Self { top: own, right: own, bottom: own, left: own }
+    }
+}
+
+impl Scrolls {
+    /// Its children stand beside each other and go sideways. One that is `.width(share(2.0))` is
+    /// twice as wide as what is seen of them.
+    pub fn across() -> Self {
+        Self { way: Axis::Across, ..Self::default() }
+    }
+
+    /// Its children stand below each other, as without a word.
+    pub fn down() -> Self {
+        Self::default()
+    }
+
+    /// It comes to rest where a child of it begins.
+    #[must_use]
+    pub const fn snapping(mut self) -> Self {
+        self.snaps = true;
+        self
+    }
+
+    /// It stays at its end when something is added there, for as long as the user is at the end: a
+    /// chat, a log.
+    #[must_use]
+    pub const fn following(mut self) -> Self {
+        self.follows_end = true;
+        self
+    }
+}
+
+impl From<f32> for Letters {
+    /// So large, in points, and as they are else.
+    fn from(size: f32) -> Self {
+        Self { size: Some(size), ..Self::default() }
+    }
+}
+
+impl Pads {
+    /// At the top, the right, the foot and the left.
+    pub fn each<D: Into<Dist>>([top, right, bottom, left]: [D; 4]) -> Self {
+        Self { top: top.into(), right: right.into(), bottom: bottom.into(), left: left.into() }
+    }
+
+    /// Only above.
+    pub fn top(distance: impl Into<Dist>) -> Self {
+        Self { top: distance.into(), ..Self::default() }
+    }
+
+    /// Only at its foot.
+    pub fn bottom(distance: impl Into<Dist>) -> Self {
+        Self { bottom: distance.into(), ..Self::default() }
+    }
+
+    /// Only at its left.
+    pub fn left(distance: impl Into<Dist>) -> Self {
+        Self { left: distance.into(), ..Self::default() }
+    }
+
+    /// Only at its right.
+    pub fn right(distance: impl Into<Dist>) -> Self {
+        Self { right: distance.into(), ..Self::default() }
+    }
+
+    /// `across` at the left and the right, `down` at the top and the foot.
+    pub fn of(across: impl Into<Dist>, down: impl Into<Dist>) -> Self {
+        let (across, down) = (across.into(), down.into());
+        Self { top: down, right: across, bottom: down, left: across }
+    }
+}
+
+/// Four sides, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sides {
+    #[serde(skip_serializing_if = "is_default")]
+    pub top: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub right: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub bottom: f32,
+    #[serde(skip_serializing_if = "is_default")]
+    pub left: f32,
+}
+
+impl From<f32> for Sides {
+    /// The same on all of them.
+    fn from(own: f32) -> Self {
+        Self { top: own, right: own, bottom: own, left: own }
+    }
+}
+
+impl Sides {
+    pub const fn top(top: f32) -> Self {
+        Self { top, right: 0.0, bottom: 0.0, left: 0.0 }
+    }
+
+    pub const fn right(right: f32) -> Self {
+        Self { top: 0.0, right, bottom: 0.0, left: 0.0 }
+    }
+
+    pub const fn bottom(bottom: f32) -> Self {
+        Self { top: 0.0, right: 0.0, bottom, left: 0.0 }
+    }
+
+    pub const fn left(left: f32) -> Self {
+        Self { top: 0.0, right: 0.0, bottom: 0.0, left }
+    }
+}
+
+/// The line around a surface, inside it; of an outline in a drawing the line along it, as thick as
+/// its top.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edge {
+    /// How thick it is at each side.
+    pub width: Sides,
+    pub color: Color,
+}
+
+/// How round the corners are.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Corners {
+    /// The theme's, for something as large as a tile, a button or a card.
+    Tile,
+    Control,
+    Card,
+    /// As round as it can be.
+    Round,
+    /// In points: top left, top right, bottom right, bottom left.
+    Points([f32; 4]),
+}
+
+impl From<f32> for Corners {
+    /// All of them, in points.
+    fn from(own: f32) -> Self {
+        Self::Points([own; 4])
+    }
+}
+
+/// How far a surface stands over what is under it. The theme decides how that looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shade {
+    #[default]
+    Flat,
+    Raised,
+    Floating,
+}
+
+/// The pointer over it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Hand,
+    Grab,
+    Cross,
+    Text,
+    SizeAcross,
+    SizeDown,
+    Forbidden,
+}
+
+/// Where children stand in the direction they run in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Spread {
+    #[default]
+    Start,
+    Center,
+    End,
+    /// The first at the start, the last at the end, the same space between them.
+    Between,
+    /// The same space around each.
+    Around,
+}

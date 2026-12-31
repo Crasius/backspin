@@ -5,9 +5,9 @@
 //! [`bsp_model::control::Pipeline`], so it builds and tests against a fake. The binary's `main`
 //! calls [`run`](fn@run).
 //!
-//! The same binary is also the export worker: started with `--export <job file>` it runs one
-//! "Export with overlay" and ends, without any of the parts below ([`export`]). Started with
-//! `--check-codec` it tries one codec and ends ([`control::codecs::check`]).
+//! The same binary is also the export worker: started with `--worker` it makes the exports it is asked
+//! for and ends, without any of the parts below ([`worker`]). Started with `--check-codec` it tries one
+//! codec and ends ([`control::codecs::check`]).
 //!
 //! # Threads
 //! - **Control thread**, the thread that calls [`run`](fn@run): owns the pipeline, the settings and the
@@ -27,7 +27,7 @@
 //!   action has a key or its session records input, a 100 ms foreground poll (`WM_TIMER`) lets
 //!   the game hotkeys hold their keys, and the input log keep reports, only while the game is
 //!   in front.
-//! - **Analog thread** (`bsp-analog`, [`analog`]): reads the press depth of a keyboard with analog
+//! - **Analog thread** (`bsp-analog`, [`input::analog`]): reads the press depth of a keyboard with analog
 //!   keys from its own vendor-defined HID collection, opened for reading only (AC-03),
 //!   and pushes it into the input log's depth ring. It holds a keyboard handle only while a
 //!   session records the press depth and sleeps in a wait without a timeout otherwise; it wakes
@@ -35,6 +35,9 @@
 //!   come, when it is asked for its keyboards and when a device came or went.
 //! - **Codec test thread** (`bsp-codecs`, [`control`]): lives while the codecs of a graphics card
 //!   are tested, once per card and driver; it waits for one process per codec.
+//! - **Host link thread** (`bsp-host-link`, [`host`]): finds and starts the add-on host while an
+//!   add-on is on and sends it what the games say; the threads that hear a game wait for its
+//!   answers, nobody else does.
 //! - **IPC threads** (`bsp-ipc`): one per client slot and one dispatch thread. The dispatch thread
 //!   stamps each command with its arrival time and pushes it to the control queue.
 //! - **Sound thread** (`bsp-sound`, [`sound`]): started at the first clip sound; it calls
@@ -83,16 +86,15 @@
 
 bsp_i18n::catalog!("en", "de", "es");
 
-pub mod analog;
 pub mod autostart;
+mod beside;
 pub mod control;
 #[cfg(test)]
 mod control_tests;
-pub mod export;
+pub mod host;
 pub mod hotkeys;
 pub mod input;
 mod platform;
-pub mod process;
 pub mod queue;
 mod run;
 #[cfg(test)]
@@ -100,6 +102,7 @@ mod scratch;
 pub mod shell;
 pub mod sound;
 pub mod tray;
+pub mod worker;
 
 pub use control::{ListPrograms, PipelineStart, StartPipeline};
 pub use run::{Launch, run};

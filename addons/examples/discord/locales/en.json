@@ -1,0 +1,38 @@
+{
+  "addon": {
+    "name": "Discord",
+    "description": "Sends a clip to a Discord channel."
+  },
+  "settings": {
+    "webhook": {
+      "name": "Webhook address",
+      "hint": "In Discord: the channel's settings, Integrations, Webhooks, Copy address."
+    },
+    "with_title": "Write the clip's title into the message",
+    "largest": {
+      "name": "Largest file",
+      "hint": "A larger clip is sent as a smaller copy."
+    }
+  },
+  "choices": {
+    "largest": {
+      "any": "10 MB, for every server",
+      "level2": "50 MB, from boost level 2",
+      "level3": "100 MB, from boost level 3"
+    }
+  },
+  "send": "Send to Discord",
+  "sending": "Sending to Discord",
+  "sent": "The clip is in your channel",
+  "sent_on": "Sent to Discord on {day}",
+  "fail": {
+    "address": "Discord no longer knows this address. Set a new one in the settings",
+    "too_large": "The clip is too large for this server. Pick a smaller size in the settings",
+    "too_many": "Discord takes no more for now. Try again in a minute",
+    "other": "Discord did not take the clip (error {code})"
+  },
+  "may": {
+    "internet": "to send the clip",
+    "send_clips": "when you pick Send to Discord"
+  }
+}

@@ -5,7 +5,7 @@ use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
 use super::*;
-use crate::library::scan;
+use crate::library::{rename, scan};
 use crate::scratch::{Scratch, entry, marker, sidecar, write_clip};
 
 fn kill_at(secs: i64) -> ClipMarker {
@@ -58,11 +58,11 @@ fn a_picture_is_written_atomically_and_read_back_only_while_its_stamp_holds() {
     let scratch = Scratch::new("picture-write");
     let paths = scratch.paths();
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"video");
-    let clip = scan(&paths).entries.into_iter().next().unwrap();
+    let clip = scan(&Catalogue::of(&paths)).entries.into_iter().next().unwrap();
     let stamp = Stamp::of(&clip);
     assert_eq!(read_stored(&clip.video_path, stamp), None, "none yet");
-    let path =
-        write_picture(&clip.video_path, &encode(32, 18, &grey(32, 18), stamp).unwrap()).unwrap();
+    let jpeg = encode(32, 18, &grey(32, 18), stamp).unwrap();
+    let path = write_picture(&Catalogue::of(&paths), clip.id, &clip.video_path, &jpeg).unwrap();
     assert_eq!(path, clip.video_path.with_extension("jpg"));
     let names: Vec<String> = fs::read_dir(path.parent().unwrap())
         .unwrap()
@@ -75,4 +75,26 @@ fn a_picture_is_written_atomically_and_read_back_only_while_its_stamp_holds() {
     assert_eq!(read_stored(&clip.video_path, Stamp::of(&marked)), None, "another moment");
     let rewritten = Stamp::of(&entry(clip.sidecar.clone(), ByteSize::from_bytes(6)));
     assert_eq!(read_stored(&clip.video_path, rewritten), None, "a rewritten video");
+}
+
+/// Regression: a picture was made of a clip while the user renamed it and another one took its name, or
+/// while its video was cut, and lay beside the wrong video then.
+#[test]
+fn a_picture_is_written_only_for_the_clip_it_was_made_of() {
+    let scratch = Scratch::new("picture-whose");
+    let paths = scratch.paths();
+    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"video");
+    let library = Catalogue::of(&paths);
+    let clip = scan(&library).entries.remove(0);
+    let jpeg = encode(32, 18, &grey(32, 18), Stamp::of(&clip)).unwrap();
+    let renamed = rename(&library, &clip, "b").unwrap();
+    // As long as the one before, and with the same moment.
+    let taker = Sidecar { id: ClipId::from_u128(2), ..clip.sidecar.clone() };
+    fs::write(&clip.video_path, b"other").unwrap();
+    fs::write(&clip.sidecar_path, serde_json::to_vec(&taker).unwrap()).unwrap();
+    write_picture(&library, clip.id, &clip.video_path, &jpeg).unwrap_err();
+    assert!(!picture_path(&clip.video_path).exists(), "it is another clip's name now");
+    fs::write(&renamed.video_path, b"a cut one").unwrap();
+    write_picture(&library, clip.id, &renamed.video_path, &jpeg).unwrap_err();
+    assert!(!picture_path(&renamed.video_path).exists(), "it is of the video before");
 }

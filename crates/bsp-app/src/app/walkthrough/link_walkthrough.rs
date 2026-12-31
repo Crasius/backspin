@@ -1,113 +1,228 @@
-//! A clip's public link in the library, with the add-on in memory: "Share link" stands under Play and
-//! shares in the quality the add-on suggests, the others stand beside it, the clip's card names each
-//! step of the job, the menu stops it, and the address the job ends with is on the clipboard with
-//! the toast that says so and opens it. The card then carries the link's mark. On a selection the clicked clip
-//! alone is shared.
+//! A clip's public link in the library, with Backspin Cloud itself at the app's line to the host
+//! and its service in the test: "Share link" stands under Play and shares in the quality the
+//! add-on suggests, the others stand beside it, the clip's card names each step of the job, the
+//! menu stops it, and the address the job ends with is on the clipboard with the toast that says so
+//! and opens it. The card then carries the link's mark. On a selection the clicked clip alone is
+//! shared.
 
-use std::sync::Arc;
+use std::cell::Cell;
+use std::rc::Rc;
 
-use bsp_addon::message::action::{Action, COPY_LINK, Choice, Does, SHARE_LINK, STOP_SHARING};
-use bsp_addon::message::{ClipLink, Doing, FromAddon, Links, Outcome, Progress, Step, ToAddon};
+use backspin_contract::clip::{ClipId as Shared, Time};
+use backspin_contract::op::{HttpReply, HttpRequest, Op};
+use backspin_contract::storage::{
+    ComesTo, Making, MakingStep, Plays, Published, Quality, StorageOp,
+};
+use backspin_contract::{Blob, answer};
+use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
+use serde_json::json;
 use ui_base::platform::opened_links;
 use ui_theme::test_support::shots;
 use ui_theme::toasts::Severity;
 
-use super::addons_walkthrough::{ready_with, with_copy};
+use super::copies_walkthrough::{cloud, with_copy};
+use super::menu_walkthrough::dial;
+use super::organised::{self, Beside};
 use super::{Clip, Stage, World, shots_on};
-use crate::app::addons::fake::{self, FakeDial};
+use crate::app::addons::fake;
+use crate::app::addons::link::LinkState;
+use crate::app::host::HostParts;
+use crate::app::host::line::kept;
 
+/// The add-on's id, and the storage of the copy on clip 2.
+const CLOUD: &str = "backspin-cloud";
+const COPY_AT: &str = "cloud-s3";
 const SHARE: &str = "Share link";
-const LINK: &str = "https://example.com/s/abc";
-const NOTE: &str = "Original quality may not play on older devices.";
+const LINK: &str = "https://cloud.backspin-clips.com/s/abc";
+/// The link and the file it plays, as the service names both.
+const VIDEO: &str = "0d9a7f5e-0000-4000-8000-000000000001";
+/// Longer than what the add-on knows counts as new when a menu opens.
+const LATER: i64 = 60 * 60 * 1000;
 
-/// "Share link" with the qualities beside it, Balanced suggested.
-fn entry() -> Action {
-    let choice = |id: &str, label: &str, detail: &str| Choice {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        destructive: false,
-        suggested: id == "balanced",
-        detail: Some(detail.to_owned()),
+/// The service: a plan with links, and the links there are.
+#[derive(Clone, Default)]
+struct CloudWithLinks {
+    has_link: Rc<Cell<bool>>,
+    is_blocked: Rc<Cell<bool>>,
+}
+
+impl CloudWithLinks {
+    fn answer(&self, request: &HttpRequest) -> Blob {
+        let path = request.url.split("/api/v1/").nth(1).unwrap();
+        let body = match (request.method.as_str(), path) {
+            ("GET", "account") => json!({
+                "email": "ada@example.com",
+                "accountPage": "https://cloud.backspin-clips.com/account",
+                "plan": { "gigabytes": 250, "status": "Active", "canShare": true },
+            }),
+            ("GET", "storage") => {
+                json!({ "usedBytes": 0, "limitBytes": 250_000_000_000_u64, "deletionAt": null })
+            }
+            ("GET", "shares") if self.has_link.get() => json!({ "shares": [{
+                "id": VIDEO, "objectId": VIDEO, "url": LINK, "blocked": self.is_blocked.get(),
+            }] }),
+            ("GET", "shares") => json!({ "shares": [] }),
+            ("POST", "shares") => {
+                self.has_link.set(true);
+                json!({ "id": VIDEO, "url": LINK })
+            }
+            other => panic!("the service is not asked for {other:?}"),
+        };
+        let body = Blob(body.to_string().into_bytes());
+        answer::REPLY.write(&HttpReply { status: 200, headers: Vec::new(), body })
+    }
+}
+
+/// The app with the add-on, which is signed in to `service`.
+struct Shares {
+    app: Stage,
+    host: bsp_addon_stage::Stage,
+    service: CloudWithLinks,
+}
+
+/// The add-on at work beside the one for collections and tags, set up as the user had it in the
+/// program before it.
+fn host(world: &World, now: Time, service: &CloudWithLinks) -> bsp_addon_stage::Stage {
+    let paths = world.scratch.paths();
+    let folder = paths.addon_dir(&AddonId::new(CLOUD).unwrap());
+    std::fs::create_dir_all(&folder).unwrap();
+    let account = "account-b5fc85e55755f9e0d030a10ab4429b6b";
+    let before = json!({ "account": account, "link_quality": "balanced" });
+    std::fs::write(folder.join("settings.json"), before.to_string()).unwrap();
+    let host = bsp_addon_stage::Stage::new(paths, now);
+    host.sign_in_before("backspin-cloud.sign-in");
+    let service = service.clone();
+    host.outside(move |op| match op {
+        Op::Http(request) => Some(Ok(service.answer(request))),
+        _ => None,
+    });
+    let [original, high, balanced, small] =
+        ["1440p120 · 212 MB", "1440p120 · 101 MB", "1080p60 · 41 MB", "1080p60 · 21 MB"]
+            .map(str::to_owned);
+    let comes_to = ComesTo { original, high, balanced, small };
+    host.set_plays(Plays { is_reached: true, comes_to, ..Plays::default() });
+    host.with::<backspin_cloud::TheAddon>(CLOUD, "Backspin Cloud", "cloud")
+        .with::<organise::TheAddon>("organise", "Collections and tags", "stack")
+}
+
+fn started(world: World, service: CloudWithLinks) -> Shares {
+    let mut parts = world.parts();
+    let now = Time(parts.clock.wall_now().as_unix_millis());
+    let host = host(&world, now, &service);
+    let stage = host.clone();
+    // The storage of clip 2's copy lies beside it and has nothing to offer in a menu.
+    let s3 = fake::addon("s3-storage", "Private Cloud", ("Private Cloud", "cloud"));
+    let beside = Beside::new(vec![s3].into());
+    parts.host = HostParts {
+        line: Box::new(move |wake| organised::line_of(stage, beside, wake)),
+        kept: Box::new(kept::Nothing),
+        starts: true,
+        programs: None,
+        setup: None,
     };
-    Action {
-        id: SHARE_LINK.to_owned(),
-        label: SHARE.to_owned(),
-        icon: None,
-        disabled: None,
-        does: Does::Picks {
-            note: Some(NOTE.to_owned()),
-            choices: vec![
-                choice("original", "Original quality", "1440p120 · 212 MB"),
-                choice("high", "High", "1440p120 · 101 MB"),
-                choice("balanced", "Balanced", "1080p60 · 41 MB"),
-                choice("small", "Small", "1080p60 · 21 MB"),
-            ],
-        },
-    }
+    let dial = dial((COPY_AT, &[]));
+    parts.addons = cloud(&dial);
+    let mut app = world.start_with(parts);
+    dial.set_wake(app.wakes.wake());
+    app.until("the storage to be ready", |app| {
+        app.addons.link(COPY_AT).is_some_and(|link| link.state() == LinkState::Ready)
+    });
+    app.settle();
+    Shares { app, host, service }
 }
 
-/// The add-on in memory: every clip can be shared, in an app that copies a job's text.
-fn sharing_dial() -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest("cloud-s3")),
-        }],
-        ToAddon::ClipActions { ask, clips, copies_text: true, .. } => {
-            fake::offers(*ask, clips, |_| Some(vec![entry()]))
+impl Shares {
+    /// Draws what the host or the service changed.
+    fn settle(&mut self) {
+        self.app.wakes.wake()();
+        self.app.settle();
+    }
+
+    fn open_menu(&mut self) {
+        self.app.harness.get_by_label_contains("Round 2,").click_secondary();
+        self.app.settle();
+    }
+
+    /// The links the app was asked to make the files for since the last look.
+    fn asked(&self) -> Vec<(Shared, Quality)> {
+        let asked = self.host.asked_storages().into_iter().filter_map(|op| match op {
+            StorageOp::Publish { clip, quality } => Some((clip, quality)),
+            _ => None,
+        });
+        asked.collect()
+    }
+
+    /// Shares the clip as Small, or with a click on the entry itself.
+    fn share(&mut self, as_small: bool) {
+        self.open_menu();
+        if as_small {
+            self.item(Role::MenuItem, SHARE).hover();
+            self.app.settle();
+            self.item(Role::MenuItemCheckBox, "Balanced").hover();
+            self.app.settle();
+            self.shoot("share-menu");
+            self.item(Role::MenuItemCheckBox, "Small").click();
+        } else {
+            self.item(Role::MenuItem, SHARE).click();
         }
-        ToAddon::Watch { on: true } => {
-            vec![FromAddon::Links(Links { can_share: true, clips: Vec::new() })]
+        self.app.settle();
+    }
+
+    fn item<'a>(&'a self, role: Role, label: &'a str) -> egui_kittest::Node<'a> {
+        self.app.harness.get_by_role_and_label(role, label)
+    }
+
+    /// The app is at this step of the link's files, and 42 % of it is done.
+    fn goes(&mut self, does: MakingStep, at: u8) {
+        self.host.storage_goes(&answer::MAKING.write(&Making { does, at, of: 3, part: 0.42 }));
+        self.settle();
+    }
+
+    /// The files of the link lie at the storage.
+    fn files_are_there(&self) {
+        let files = Published { video: VIDEO.to_owned(), ..Published::default() };
+        self.host.end_storage(&Ok(answer::PUBLISHED.write(&files)));
+        self.app.wakes.wake()();
+    }
+
+    fn shoot(&mut self, name: &str) {
+        if !shots_on() {
+            return;
         }
-        ToAddon::Cancel { job } => {
-            vec![FromAddon::Failed { job: *job, sentence: "No link was made.".to_owned() }]
+        for (theme, suffix) in [(Theme::Light, "-light"), (Theme::Dark, "")] {
+            ui_theme::theme::activate(&self.app.harness.ctx, theme);
+            self.app.settle();
+            let path = shots::save(&self.app.harness, &format!("{name}{suffix}")).unwrap();
+            assert!(path.is_some_and(|path| path.is_file()));
         }
-        _ => Vec::new(),
-    }))
-}
-
-fn open_menu(stage: &mut Stage) {
-    stage.harness.get_by_label_contains("Round 2,").click_secondary();
-    stage.settle();
-}
-
-/// Shares the clip as Small, or with a click on the entry itself; the job's number once it runs.
-fn share(stage: &mut Stage, clip: &str, as_small: bool) -> u64 {
-    open_menu(stage);
-    if as_small {
-        stage.harness.get_by_role_and_label(Role::MenuItem, SHARE).hover();
-        stage.settle();
-        stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, "Balanced").hover();
-        stage.settle();
-        shoot(stage, "share-menu");
-        stage.harness.get_by_role_and_label(Role::MenuItemCheckBox, "Small").click();
-    } else {
-        stage.harness.get_by_role_and_label(Role::MenuItem, SHARE).click();
     }
-    stage.until("the job to run", |app| app.addons.job_on(clip).is_some());
-    stage.settle();
-    stage.harness.state().addons.job_on(clip).unwrap().1
-}
 
-fn shoot(stage: &mut Stage, name: &str) {
-    if !shots_on() {
-        return;
+    fn toasts(&self) -> Vec<(Severity, String)> {
+        let standing = self.app.harness.state().toasts.standing();
+        standing.map(|toast| (toast.severity(), toast.text().to_owned())).collect()
     }
-    for (theme, suffix) in [(Theme::Light, "-light"), (Theme::Dark, "")] {
-        ui_theme::theme::activate(&stage.harness.ctx, theme);
-        stage.settle();
-        let path = shots::save(&mut stage.harness, &format!("{name}{suffix}")).unwrap();
-        assert!(path.is_some_and(|path| path.is_file()));
+
+    /// What a screen reader hears of the card of clip 2.
+    fn card_says(&self) -> String {
+        let card = self.app.harness.get_by_label_contains("Round 2,");
+        card.accesskit_node().label().unwrap_or_default()
+    }
+
+    /// Where the entries of the open menu stand, and which of them rest.
+    fn tops<const N: usize>(&self, labels: [&str; N]) -> [(f32, bool); N] {
+        labels.map(|label| {
+            let item = self.item(Role::MenuItem, label);
+            (item.rect().top(), item.accesskit_node().is_disabled())
+        })
     }
 }
 
-fn toasts(stage: &Stage) -> Vec<(Severity, String)> {
-    let standing = stage.harness.state().toasts.standing();
-    standing.map(|toast| (toast.severity(), toast.text().to_owned())).collect()
+fn clip() -> Shared {
+    Shared(ClipId::from_u128(2).as_u128())
 }
 
 #[test]
@@ -115,63 +230,74 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
     let world = World::new("link-made");
     let _entry = with_copy(&world);
     let _other = Clip::new(3).write(&world.scratch.paths());
-    let dial = sharing_dial();
-    let mut stage = ready_with(world, &dial);
-    let clip = ClipId::from_u128(2).to_string();
-    stage.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    stage.settle();
-    let job = share(&mut stage, &clip, true);
-    let sent = dial.sent().into_iter().filter_map(|sent| match sent {
-        ToAddon::Invoke { action, clip, choice, .. } => Some((action, clip, choice)),
-        _ => None,
-    });
-    let wanted = (SHARE_LINK.to_owned(), Some(clip.clone()), Some("small".to_owned()));
-    assert_eq!(sent.collect::<Vec<_>>(), [wanted], "the clicked clip alone");
+    let mut own = started(world, CloudWithLinks::default());
+    own.app.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    own.app.settle();
+    own.share(true);
+    assert_eq!(own.asked(), [(clip(), Quality::Small)], "the clicked clip alone");
 
-    for (at, does, total, said) in [
-        (1, Doing::Encoding, 100, "re-encoding the video: 42 %"),
-        (2, Doing::Uploading, 100, "uploading: 42 %"),
-        (3, Doing::Linking, 0, "creating the link"),
+    for (at, does, said) in [
+        (1, MakingStep::Encoding, "re-encoding the video: 42 %"),
+        (2, MakingStep::Uploading, "uploading: 42 %"),
     ] {
-        let (progress, step) =
-            (Progress { done: total * 42 / 100, total }, Some(Step { does, at, of: 3 }));
-        dial.push(FromAddon::Progress { job, progress, step });
-        stage.settle();
+        own.goes(does, at);
         let wanted = format!(", sharing, step {at} of 3: {said}");
-        assert!(card_says(&stage).contains(&wanted), "{}", card_says(&stage));
-        shoot(&mut stage, &format!("share-step-{at}"));
+        assert!(own.card_says().contains(&wanted), "{}", own.card_says());
+        own.shoot(&format!("share-step-{at}"));
     }
+    let shared = "shared: anyone with the link can watch it";
+    assert!(!own.card_says().contains(shared));
 
-    let sentence = Some("Link copied.".to_owned());
-    let copies = Some(LINK.to_owned());
-    dial.push(FromAddon::Done { job, outcome: Outcome::Nothing, sentence, copies });
+    own.files_are_there();
     let mut clipboard = Vec::new();
-    while toasts(&stage).is_empty() {
-        stage.wakes.drain();
-        stage.harness.step();
-        let commands = &stage.harness.output().platform_output.commands;
+    while own.toasts().is_empty() {
+        own.app.wakes.drain();
+        own.app.harness.step();
+        let commands = &own.app.harness.output().platform_output.commands;
         clipboard.extend(commands.iter().filter_map(|command| match command {
             egui::OutputCommand::CopyText(text) => Some(text.clone()),
             _ => None,
         }));
     }
     assert_eq!(clipboard, [LINK], "the address is on the clipboard");
-    assert_eq!(toasts(&stage), [(Severity::Success, "Link copied.".to_owned())]);
-    stage.settle();
-    shoot(&mut stage, "share-toast");
-    stage.harness.get_by_role_and_label(Role::Button, "Open link").click();
-    stage.settle();
+    let said = "Link copied. Anyone with it can watch the clip.".to_owned();
+    assert_eq!(own.toasts(), [(Severity::Success, said)]);
+    own.app.settle();
+    own.shoot("share-toast");
+    own.item(Role::Button, "Open link").click();
+    own.app.settle();
     assert_eq!(opened_links(), [LINK], "the toast opens the link");
-    let shared = "shared: anyone with the link can watch it";
-    assert!(!card_says(&stage).contains(shared));
-    let link = |blocked| ClipLink { clip: clip.clone(), blocked };
-    dial.push(FromAddon::Links(Links { can_share: true, clips: vec![link(false)] }));
-    stage.settle();
-    assert!(card_says(&stage).contains(shared), "{}", card_says(&stage));
-    shoot(&mut stage, "share-copied");
-    dial.push(FromAddon::Links(Links { can_share: true, clips: vec![link(true)] }));
-    stage.settle();
-    assert!(card_says(&stage).contains("its link was blocked"), "{}", card_says(&stage));
+    assert!(own.card_says().contains(shared), "{}", own.card_says());
+    own.shoot("share-copied");
+
+    own.service.is_blocked.set(true);
+    let now = own.app.harness.state().sources.clock.wall_now().as_unix_millis();
+    own.host.set_now(Time(now + LATER));
+    own.open_menu();
+    own.settle();
+    assert!(own.card_says().contains("its link was blocked"), "{}", own.card_says());
+}
+
+/// While the service makes the link the card names the last of the steps.
+#[test]
+fn the_last_step_is_the_link_itself() {
+    let world = World::new("link-last-step");
+    let _entry = with_copy(&world);
+    let _other = Clip::new(3).write(&world.scratch.paths());
+    let mut own = started(world, CloudWithLinks::default());
+    own.app.harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    own.app.settle();
+    own.share(false);
+    own.goes(MakingStep::Uploading, 2);
+    // The service takes its time.
+    own.host.outside(|_| None);
+    own.files_are_there();
+    own.app.settle();
+    let wanted = ", sharing, step 3 of 3: creating the link";
+    assert!(own.card_says().contains(wanted), "{}", own.card_says());
+    own.app.harness.remove_cursor();
+    own.app.settle();
+    own.shoot("share-step-3");
 }
 
 /// The entries about the link stand under Play from the menu's first frame and can be picked:
@@ -180,54 +306,22 @@ fn a_link_is_asked_for_shown_on_the_card_and_copied_when_it_is_there() {
 fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
     let world = World::new("link-places");
     let _entry = with_copy(&world);
-    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest("cloud-s3")),
-        }],
-        ToAddon::Watch { on: true } => {
-            let clip = ClipId::from_u128(2).to_string();
-            let clips = vec![ClipLink { clip, blocked: false }];
-            vec![FromAddon::Links(Links { can_share: true, clips })]
-        }
-        _ => Vec::new(),
-    }));
-    let mut stage = ready_with(world, &dial);
-    stage.harness.get_by_label_contains("Round 2,").click_secondary();
-    stage.harness.run_steps(4);
-    let (ask, clips) = dial
-        .sent()
-        .into_iter()
-        .find_map(|sent| match sent {
-            ToAddon::ClipActions { ask, clips, .. } => Some((ask, clips)),
-            _ => None,
-        })
-        .unwrap();
-    let tops = |stage: &Stage| {
-        ["Play", "Copy link", "Stop sharing", "Select"].map(|label| {
-            let item = stage.harness.get_by_role_and_label(Role::MenuItem, label);
-            (item.rect().top(), item.accesskit_node().is_disabled())
-        })
-    };
-    let before = tops(&stage);
+    let service = CloudWithLinks::default();
+    service.has_link.set(true);
+    let mut own = started(world, service);
+    own.host.end_storage(&Ok(answer::CLIPS_OF.write(&vec![(VIDEO.to_owned(), clip())])));
+    own.settle();
+    own.app.harness.get_by_label_contains("Round 2,").click_secondary();
+    own.app.harness.run_steps(4);
+    let labels = ["Play", "Copy link", "Stop sharing", "Select"];
+    let before = own.tops(labels);
     assert!(before.is_sorted_by(|a, b| a.0 < b.0), "{before:?}");
     assert_eq!(before.map(|(_, rests)| rests), [false; 4]);
-    let entry = |id: &str, label: &str| Action {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        does: Does::Runs,
-        ..entry()
-    };
-    for message in fake::offers(ask, &clips, |_| {
-        Some(vec![entry(COPY_LINK, "Copy link"), entry(STOP_SHARING, "Stop sharing")])
-    }) {
-        dial.push(message);
-    }
-    stage.settle();
-    let after = tops(&stage);
+    own.app.settle();
+    let after = own.tops(labels);
     assert_eq!(after.map(|(top, _)| top), before.map(|(top, _)| top), "nothing moved");
     assert!(after.iter().all(|(_, rests)| !rests), "{after:?}");
-    shoot(&mut stage, "share-menu-linked");
+    own.shoot("share-menu-linked");
 }
 
 /// Regression ("One moment." on a resting entry): a click on "Share link" before the add-on
@@ -236,54 +330,26 @@ fn the_menus_share_entries_stand_under_play_before_the_add_on_answers() {
 fn a_clip_is_shared_before_the_add_on_answers() {
     let world = World::new("link-at-once");
     let _entry = with_copy(&world);
-    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest("cloud-s3")),
-        }],
-        ToAddon::Watch { on: true } => {
-            vec![FromAddon::Links(Links { can_share: true, clips: Vec::new() })]
-        }
-        _ => Vec::new(),
-    }));
-    let mut stage = ready_with(world, &dial);
-    let clip = ClipId::from_u128(2).to_string();
-    stage.harness.get_by_label_contains("Round 2,").click_secondary();
-    stage.harness.run_steps(4);
-    shoot(&mut stage, "share-at-once");
-    stage.harness.get_by_role_and_label(Role::MenuItem, SHARE).click();
-    stage.until("the job to run", |app| app.addons.job_on(&clip).is_some());
-    let sent = dial.sent();
-    let told = sent.iter().find_map(|sent| match sent {
-        ToAddon::ClipActions { video, .. } => Some(video.is_some()),
-        _ => None,
-    });
-    assert_eq!(told, Some(true), "the add-on is told where the clip lies");
-    let picked = sent.into_iter().find_map(|sent| match sent {
-        ToAddon::Invoke { action, clip, choice, .. } => Some((action, clip, choice)),
-        _ => None,
-    });
-    assert_eq!(picked, Some((SHARE_LINK.to_owned(), Some(clip), None)));
-}
-
-/// What a screen reader hears of the card of clip 2.
-fn card_says(stage: &Stage) -> String {
-    let card = stage.harness.get_by_label_contains("Round 2,");
-    card.accesskit_node().label().unwrap_or_default()
+    let mut own = started(world, CloudWithLinks::default());
+    own.app.harness.get_by_label_contains("Round 2,").click_secondary();
+    own.app.harness.run_steps(4);
+    own.shoot("share-at-once");
+    own.item(Role::MenuItem, SHARE).click();
+    own.app.settle();
+    assert_eq!(own.asked(), [(clip(), Quality::Balanced)]);
 }
 
 #[test]
 fn a_link_that_is_being_made_stops_from_the_clips_menu() {
     let world = World::new("link-stopped");
     let _entry = with_copy(&world);
-    let dial = sharing_dial();
-    let mut stage = ready_with(world, &dial);
-    let clip = ClipId::from_u128(2).to_string();
-    let job = share(&mut stage, &clip, false);
-    open_menu(&mut stage);
-    stage.harness.get_by_role_and_label(Role::MenuItem, "Stop making the link").click();
-    stage.until("the job to end", |app| app.addons.job_on(&clip).is_none());
-    assert!(dial.sent().contains(&ToAddon::Cancel { job }));
-    stage.settle();
-    assert_eq!(toasts(&stage), [(Severity::Info, "No link was made.".to_owned())]);
+    let mut own = started(world, CloudWithLinks::default());
+    own.share(false);
+    assert_eq!(own.asked(), [(clip(), Quality::Balanced)]);
+    assert!(own.host.is_at_storage(CLOUD));
+    own.open_menu();
+    own.item(Role::MenuItem, "Stop making the link").click();
+    own.app.settle();
+    assert!(!own.host.is_at_storage(CLOUD), "the app is told to stop");
+    assert_eq!(own.toasts(), [(Severity::Info, "No link was made.".to_owned())]);
 }

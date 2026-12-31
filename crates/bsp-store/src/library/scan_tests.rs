@@ -1,4 +1,5 @@
 use std::fs;
+use std::process::Stdio;
 
 use bsp_model::clip::ClipPlace;
 use bsp_model::clip::{ClipKind, ClipMarker, Label, Trim};
@@ -9,7 +10,8 @@ use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
 use super::*;
-use crate::library::update_sidecar;
+use crate::AppPaths;
+use crate::library::{ScanProblem, rename, update_sidecar};
 use crate::scratch::{
     Scratch, copy_of, fixture_text, marker, place_fixture, shown, sidecar, write_clip,
 };
@@ -35,7 +37,7 @@ fn sidecars_pair_with_their_videos_and_broken_files_become_notes() {
     fs::write(cs2.join(".b.json.77-0.tmp"), b"half").unwrap();
     fs::write(cs2.join("notes.txt"), b"not a sidecar").unwrap();
 
-    let scan = scan(&paths);
+    let scan = scan(&Catalogue::of(&paths));
     assert_eq!(ids(&scan), [2, 3, 1], "newest first");
     let first = scan.entries.iter().find(|e| e.id.as_u128() == 1).unwrap();
     assert_eq!(first.size, ByteSize::from_bytes(4));
@@ -58,41 +60,86 @@ fn sidecars_pair_with_their_videos_and_broken_files_become_notes() {
 fn a_rescan_parses_only_new_and_changed_sidecars() {
     let scratch = Scratch::new("scan-incremental");
     let paths = scratch.paths();
+    let library = Catalogue::of(&paths);
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"a");
     let gone = write_clip(&paths, "b", &sidecar(2, "cs2", ClipKind::Auto, 2_000), b"b");
     write_clip(&paths, "c", &sidecar(3, "cs2", ClipKind::Auto, 3_000), b"c");
-    assert_eq!(scan(&paths).parsed, 3);
-    let unchanged = scan(&paths);
+    assert_eq!(scan(&library).parsed, 3);
+    let unchanged = scan(&library);
     assert_eq!((unchanged.parsed, ids(&unchanged)), (0, vec![3, 2, 1]));
 
     let first = unchanged.entries.iter().find(|e| e.id.as_u128() == 1).unwrap();
-    update_sidecar(first, |s| s.favourite = true).unwrap();
+    update_sidecar(&library, first, |s| s.favourite = true).unwrap();
     write_clip(&paths, "d", &sidecar(4, "the-finals", ClipKind::Auto, 4_000), b"d");
     fs::remove_file(&gone).unwrap();
     fs::remove_file(gone.with_extension("json")).unwrap();
-    let changed = scan(&paths);
-    assert_eq!((changed.parsed, ids(&changed)), (2, vec![4, 3, 1]));
+    let changed = scan(&library);
+    assert_eq!((changed.parsed, ids(&changed)), (1, vec![4, 3, 1]), "a step said the star");
     assert!(changed.entries.iter().find(|e| e.id.as_u128() == 1).unwrap().sidecar.favourite);
-    assert_eq!(scan(&paths).parsed, 0, "the removal was written to the index too");
+    assert_eq!(scan(&library).parsed, 0, "the catalogue knows the removal too");
 }
 
+/// Regression: a clip called ".Ace" was hidden from the first look at its folder on, like a file of
+/// ours that is not whole yet. What a Mac writes beside a clip on a shared drive is no clip and no
+/// problem either.
 #[test]
-fn a_damaged_foreign_or_old_index_means_a_full_scan_not_a_failure() {
-    let scratch = Scratch::new("scan-index");
+fn a_clip_whose_name_begins_with_a_dot_is_listed() {
+    let scratch = Scratch::new("scan-dot");
     let paths = scratch.paths();
-    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"a");
-    assert_eq!(scan(&paths).parsed, 1, "the first scan writes a valid index");
-    let index = paths.library_index_file();
-    // The index just written, its clip cached, as if another clips folder had written it.
-    let written = fs::read(&index).unwrap();
-    let mut foreign: serde_json::Value = serde_json::from_slice(&written).unwrap();
-    foreign["clips_dir"] = "C:\\elsewhere".into();
-    let foreign = serde_json::to_vec(&foreign).unwrap();
-    for content in [&b"{ damaged"[..], br#"{"version":99,"clips_dir":"","entries":[]}"#, &foreign] {
-        fs::write(&index, content).unwrap();
-        let scan = scan(&paths);
-        assert_eq!((scan.parsed, scan.entries.len(), scan.notes.len()), (1, 1, 0));
+    write_clip(&paths, ".Ace", &sidecar(1, "cs2", ClipKind::Manual, 0), b"a");
+    let video = write_clip(&paths, "b", &sidecar(2, "cs2", ClipKind::Manual, 1_000), b"b");
+    for beside in ["._b.json", "._b.mp4"] {
+        fs::write(video.with_file_name(beside), b"\x00\x05\x16\x07").unwrap();
     }
+    let library = Catalogue::of(&paths);
+    let first = scan(&library);
+    assert_eq!((ids(&first), first.notes.len()), (vec![2, 1], 0), "{:?}", first.notes);
+
+    // A new name of its own is one that no system hides.
+    let renamed = rename(&library, &first.entries[0], "._Clutch").unwrap();
+    assert_eq!(renamed.video_path, video.with_file_name("_._Clutch.mp4"));
+    assert_eq!(renamed.sidecar.title.as_deref(), Some("._Clutch"));
+}
+
+/// Regression (Astra, 30 December): with a `\` at the end of the clips folder in the settings the library
+/// was empty.
+#[test]
+fn a_clips_folder_may_end_in_a_separator() {
+    let scratch = Scratch::new("scan-separator");
+    let paths = scratch.paths();
+    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"a");
+    let ends = PathBuf::from(format!("{}\\", paths.clips_dir().display()));
+    let local = paths.local_dir().to_owned();
+    let library = Catalogue::of(&AppPaths::new(scratch.path().join("config"), local, ends));
+    assert_eq!(ids(&scan(&library)), [1]);
+    assert_eq!(ids(&scan(&Catalogue::of(&paths))), [1], "it is the same one");
+}
+
+/// A game's folder may be a junction to one of another name, on this drive or on another. Its clips are
+/// listed where the clips folder has them, by a look and by a step.
+#[test]
+fn a_games_folder_may_lie_elsewhere() {
+    let scratch = Scratch::new("scan-junction");
+    let paths = scratch.paths();
+    let elsewhere = scratch.path().join("on another drive");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::create_dir_all(paths.clips_dir()).unwrap();
+    let own = paths.clips_dir().join("cs2");
+    let mut link = std::process::Command::new("cmd");
+    link.args(["/c", "mklink", "/J"]).arg(&own).arg(&elsewhere).stdout(Stdio::null());
+    assert!(link.spawn().unwrap().wait().unwrap().success());
+    let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"a");
+    assert!(elsewhere.join("a.mp4").exists());
+
+    let library = Catalogue::of(&paths);
+    let clips = scan(&library).entries;
+    assert_eq!(clips.iter().map(|own| &own.video_path).collect::<Vec<_>>(), [&video]);
+    update_sidecar(&library, &clips[0], |own| own.favourite = true).unwrap();
+    let told = library.read(None).clips;
+    assert_eq!(told.iter().map(|own| own.entry.sidecar.favourite).collect::<Vec<_>>(), [true]);
+    assert_eq!(told[0].entry.video_path, video);
+    // The folder behind it is no part of the test's own.
+    fs::remove_dir(own).unwrap();
 }
 
 #[test]
@@ -102,7 +149,7 @@ fn a_copied_clip_with_the_same_id_is_listed_once() {
     let original = sidecar(9, "cs2", ClipKind::Manual, 1_000);
     write_clip(&paths, "a", &original, b"a");
     write_clip(&paths, "a - Copy", &original, b"a");
-    let scan = scan(&paths);
+    let scan = scan(&Catalogue::of(&paths));
     assert_eq!(ids(&scan), [9]);
     assert_eq!(scan.notes.len(), 1);
     assert_eq!(scan.notes[0].problem, ScanProblem::DuplicateId(ClipId::from_u128(9)));
@@ -117,14 +164,18 @@ fn the_scan_lists_the_fallback_folders_clips_beside_the_clips_folders() {
     let saved = sidecar(2, "cs2", ClipKind::Auto, 2_000);
     fs::write(fallback.join("b.mp4"), b"bb").unwrap();
     fs::write(fallback.join("b.json"), serde_json::to_vec(&saved).unwrap()).unwrap();
-    let both = scan(&paths);
+    let both = scan(&Catalogue::of(&paths));
     assert_eq!((ids(&both), both.notes.len()), (vec![2, 1], 0));
     assert_eq!(both.entries[0].video_path, fallback.join("b.mp4"));
-    assert_eq!(scan(&paths).parsed, 0, "the index holds the sidecars of both folders");
+    assert_eq!(
+        scan(&Catalogue::of(&paths)).parsed,
+        0,
+        "the catalogue holds the sidecars of both folders"
+    );
     // A clips folder that is the fallback folder lists each clip once.
     let local = paths.local_dir().to_owned();
     let same = AppPaths::new(paths.config_dir().to_owned(), local, paths.fallback_clips_dir());
-    let once = scan(&same);
+    let once = scan(&Catalogue::of(&same));
     assert_eq!((ids(&once), once.notes.len()), (vec![2], 0));
 }
 
@@ -133,7 +184,7 @@ fn the_version_1_sidecar_fixture_loads() {
     let scratch = Scratch::new("scan-fixture");
     let paths = scratch.paths();
     place_fixture(&paths, "sidecar_v1.json");
-    let scan = scan(&paths);
+    let scan = scan(&Catalogue::of(&paths));
     assert_eq!(scan.notes, []);
     let s = &scan.entries[0].sidecar;
     assert_eq!(s.id, "0190f3c2a1b04c5e9d7a6b5c4d3e2f10".parse().unwrap());
@@ -154,7 +205,7 @@ fn the_version_5_sidecar_fixture_loads_with_its_title_and_marks() {
     let scratch = Scratch::new("scan-fixture-5");
     let paths = scratch.paths();
     place_fixture(&paths, "sidecar_v5.json");
-    let scan = scan(&paths);
+    let scan = scan(&Catalogue::of(&paths));
     assert_eq!(scan.notes, []);
     let s = &scan.entries[0].sidecar;
     assert_eq!((s.version, s.copies.len()), (5, 1));
@@ -182,7 +233,7 @@ fn the_version_6_sidecar_fixture_is_written_back_byte_for_byte() {
     let scratch = Scratch::new("scan-fixture-6");
     let paths = scratch.paths();
     let path = place_fixture(&paths, "sidecar_v6.json");
-    let scan = scan(&paths);
+    let scan = scan(&Catalogue::of(&paths));
     assert_eq!(scan.notes, []);
     let s = &scan.entries[0].sidecar;
     assert_eq!(s.version, 6, "read as the file states it; only a write raises it");
@@ -203,7 +254,11 @@ fn one_saved_clip_reads_as_the_scan_lists_it() {
     let paths = scratch.paths();
     let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"aaaa");
     let read = read_entry(&video).unwrap();
-    assert_eq!(scan(&paths).entries, std::slice::from_ref(&read), "the same entry a scan finds");
+    assert_eq!(
+        scan(&Catalogue::of(&paths)).entries,
+        std::slice::from_ref(&read),
+        "the same entry a scan finds"
+    );
     assert_eq!(read.size, ByteSize::from_bytes(4));
     fs::remove_file(&read.sidecar_path).unwrap();
     let missing = read_entry(&video).unwrap_err();
@@ -220,15 +275,15 @@ fn a_sidecar_without_its_video_is_only_on_a_copy_that_stands_for_it() {
     for (id, stem, created) in [(1, "kept", 1_000), (2, "up", 2_000), (3, "half", 3_000)] {
         write_clip(&paths, stem, &sidecar(id, "cs2", ClipKind::Auto, created), b"video");
     }
-    let first = scan(&paths);
+    let first = scan(&Catalogue::of(&paths));
     let entry = |id: u128| first.entries.iter().find(|e| e.id.as_u128() == id).unwrap();
     let (up, half) = (entry(2), entry(3));
-    update_sidecar(up, |s| s.copies.push(copy_of(up, true))).unwrap();
-    update_sidecar(half, |s| s.copies.push(copy_of(half, false))).unwrap();
+    update_sidecar(&Catalogue::of(&paths), up, |s| s.copies.push(copy_of(up, true))).unwrap();
+    update_sidecar(&Catalogue::of(&paths), half, |s| s.copies.push(copy_of(half, false))).unwrap();
     for gone in [up, half] {
         fs::remove_file(&gone.video_path).unwrap();
     }
-    let library = scan(&paths);
+    let library = scan(&Catalogue::of(&paths));
     assert_eq!(ids(&library), [1]);
     let remote = &library.remote_only;
     assert_eq!(remote.iter().map(|e| e.id.as_u128()).collect::<Vec<_>>(), [2]);
@@ -240,7 +295,11 @@ fn a_sidecar_without_its_video_is_only_on_a_copy_that_stands_for_it() {
         library.notes[0].path, half.sidecar_path,
         "a copy that does not stand proves nothing"
     );
-    assert_eq!(scan(&paths).remote_only, library.remote_only, "from the index alike");
+    assert_eq!(
+        scan(&Catalogue::of(&paths)).remote_only,
+        library.remote_only,
+        "from the catalogue alike"
+    );
     assert_eq!(library.entries[0].place(), ClipPlace::ThisPc);
 }
 
@@ -254,13 +313,18 @@ fn a_clip_only_on_a_copy_reads_by_its_video_path_as_the_scan_lists_it() {
     let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
     let here = read_listed(&video).unwrap();
     assert_eq!(here, read_entry(&video).unwrap(), "a clip here reads as read_entry reads it");
-    let up = update_sidecar(&here, |s| s.copies.push(copy_of(&here, true))).unwrap();
+    let up = update_sidecar(&Catalogue::of(&paths), &here, |s| s.copies.push(copy_of(&here, true)))
+        .unwrap();
     fs::remove_file(&video).unwrap();
     let away = read_listed(&video).unwrap();
-    assert_eq!(scan(&paths).remote_only, std::slice::from_ref(&away), "the entry a scan finds");
+    assert_eq!(
+        scan(&Catalogue::of(&paths)).remote_only,
+        std::slice::from_ref(&away),
+        "the entry a scan finds"
+    );
     assert_eq!((away.size, away.modified), (up.size, up.modified), "the copy's");
     assert_eq!(read_entry(&video).unwrap_err().kind(), std::io::ErrorKind::NotFound);
-    update_sidecar(&away, |s| s.copies.clear()).unwrap();
+    update_sidecar(&Catalogue::of(&paths), &away, |s| s.copies.clear()).unwrap();
     let nowhere = read_listed(&video).unwrap_err();
     assert_eq!(nowhere.kind(), std::io::ErrorKind::NotFound);
     assert!(nowhere.to_string().contains("a.mp4"), "names the video: {nowhere}");
@@ -274,33 +338,16 @@ fn a_clip_here_with_a_standing_copy_is_in_both_places_and_listed_once() {
     let scratch = Scratch::new("scan-both");
     let paths = scratch.paths();
     write_clip(&paths, "a", &sidecar(5, "cs2", ClipKind::Manual, 1_000), b"video");
-    let entry = scan(&paths).entries.remove(0);
-    let entry = update_sidecar(&entry, |s| s.copies.push(copy_of(&entry, true))).unwrap();
+    let entry = scan(&Catalogue::of(&paths)).entries.remove(0);
+    let entry =
+        update_sidecar(&Catalogue::of(&paths), &entry, |s| s.copies.push(copy_of(&entry, true)))
+            .unwrap();
     assert_eq!(entry.place(), ClipPlace::ThisPcAnd { label: "R2".to_owned() });
     assert_eq!(entry.standing_copy_of_video(), entry.sidecar.copies.first());
     let game = paths.game_dir(&GameId::new("cs2")).unwrap();
     fs::write(game.join("a - Copy.json"), serde_json::to_vec(&entry.sidecar).unwrap()).unwrap();
-    let library = scan(&paths);
+    let library = scan(&Catalogue::of(&paths));
     assert_eq!((ids(&library), library.remote_only.len()), (vec![5], 0));
     assert_eq!(library.notes[0].problem, ScanProblem::DuplicateId(ClipId::from_u128(5)));
     assert_eq!(library.notes[0].path, game.join("a - Copy.json"));
-}
-
-/// Regression: an index of the build before the move may hold a sidecar parsed without the places
-/// the clip was moved away from, and its add-on would upload the clip to one of them again.
-#[test]
-fn an_index_from_before_the_moves_is_rebuilt() {
-    let scratch = Scratch::new("scan-index-v7");
-    let paths = scratch.paths();
-    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
-    let entry = scan(&paths).entries.remove(0);
-    let left = copy_of(&entry, true).addon;
-    update_sidecar(&entry, |s| s.moved_from.push(left.clone())).unwrap();
-    scan(&paths);
-    let index = paths.library_index_file();
-    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
-    old["version"] = serde_json::json!(7);
-    old["entries"][0]["sidecar"].as_object_mut().unwrap().remove("moved_from");
-    fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
-    assert_eq!(scan(&paths).entries.remove(0).sidecar.moved_from, [left]);
 }

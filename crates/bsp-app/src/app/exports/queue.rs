@@ -6,8 +6,7 @@
 //!   order asked. An [`Event::Add`] while exports run or wait joins their batch; one after the
 //!   batch ended starts a new one, and the ended batch's card goes.
 //! - **One at a time.** At most one job is [`State::Running`]. The next one starts only after
-//!   the worker of the one before is gone ([`Told::Gone`]), so two worker processes never run
-//!   side by side.
+//!   the one before has ended ([`Told::Gone`]), so two exports of the queue never run side by side.
 //! - **A game in front** ([`Event::Front`]) starts nothing. The running worker hears
 //!   [`Word::Pause`] and, when the game leaves, [`Word::Resume`]; a job that has not started
 //!   waits. The app says which game is in front; the queue only keeps its name for the card.
@@ -24,21 +23,21 @@
 //!   began (or since the export went on after a game) against the time they took, once
 //!   [`MEASURED`] has passed. A pause, a new pass and a new step start the measure again.
 //!
-//! [`MEASURED`] and the bar's shares are our own numbers.
+//! [`MEASURED`] and the bar's end are our own numbers.
 
 use std::path::{Path, PathBuf};
 
 use bsp_ipc::{ExportFailure, ExportNotice, ExportStep, SoundAsk, VideoAsk};
-use bsp_model::clip::{InputOverlay, Trim};
+use bsp_model::clip::Trim;
 use bsp_model::settings::{Plan, PresetId};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
+use super::layers::ForClip;
+
 /// How long a pass must have run before the queue tells the time left (module doc).
 pub const MEASURED: TimeSpan = TimeSpan::from_secs(2);
 
-/// The bar's share for reading and mixing the sound, where a job mixes (module doc).
-const READING_SHARE: f32 = 0.05;
 /// Where the bar stands while the file is written: never full before the end.
 const WRITING_AT: f32 = 0.99;
 
@@ -72,7 +71,8 @@ pub struct Order {
 pub struct Make {
     pub video: VideoAsk,
     pub sound: SoundAsk,
-    pub overlay: Option<InputOverlay>,
+    /// What lies over the clip then and is burnt in.
+    pub over: Option<ForClip>,
 }
 
 /// Why a job did not finish.
@@ -99,9 +99,6 @@ impl Fault {
                 reason,
                 ExportFailure::NoEncoder
                     | ExportFailure::DiskFull
-                    | ExportFailure::NoInput
-                    | ExportFailure::NothingToDraw
-                    | ExportFailure::Job
                     | ExportFailure::Other
                     | ExportFailure::Cancelled
                     | ExportFailure::Undecodable(bsp_ipc::Undecodable::Failed)
@@ -161,10 +158,9 @@ pub struct Run {
 }
 
 impl Run {
-    /// How far the export is, 0 to 1, for the bar (module doc): the sound's share first where
-    /// the job `mixes`, then the frames, and just under full while the file is written.
-    pub fn fraction(&self, mixes: bool) -> f32 {
-        let lead = if mixes { READING_SHARE } else { 0.0 };
+    /// How far the export is, 0 to 1, for the bar: the frames, and just under full while the file
+    /// is written.
+    pub fn fraction(&self) -> f32 {
         #[expect(
             clippy::cast_precision_loss,
             clippy::cast_possible_truncation,
@@ -172,9 +168,8 @@ impl Run {
         )]
         let share = (self.done.min(self.total) as f64 / self.total.max(1) as f64) as f32;
         match self.step {
-            None => 0.0,
-            Some(ExportStep::Reading) => lead * share,
-            Some(ExportStep::Encoding) => lead + (WRITING_AT - lead) * share,
+            None | Some(ExportStep::Reading) => 0.0,
+            Some(ExportStep::Encoding) => WRITING_AT * share,
             Some(ExportStep::Writing) => WRITING_AT,
         }
     }
@@ -253,7 +248,7 @@ pub enum Told {
     NoWorker,
     /// Every name is taken.
     NoName,
-    /// The worker's process is gone, or never started.
+    /// The worker is done with it, or gone, or never started.
     Gone,
 }
 

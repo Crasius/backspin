@@ -106,7 +106,7 @@ struct Programs {
 /// The program file of each game the user added by it (module doc, Programs).
 pub fn programs(paths: &AppPaths) -> BTreeMap<GameId, PathBuf> {
     let bytes = std::fs::read(paths.game_programs_file()).unwrap_or_default();
-    serde_json::from_slice::<Programs>(&bytes).map(|file| file.programs).unwrap_or_default()
+    serde_json::from_slice::<Programs>(&bytes).map_or_default(|file| file.programs)
 }
 
 /// Remembers `exe` as the program file of `game` (module doc, Programs), atomically.

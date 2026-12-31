@@ -20,16 +20,20 @@
 //! WGC delivers twice or not at all depends on how busy the machine is, so the run prints them
 //! and asserts only that the counters rise.
 //!
+//! **When the first picture was taken.** A sidecar's `began` is a wall time worked out from the
+//! engine's clock. The run takes one moment on both clocks before it starts and holds each file
+//! against it: `began` with the place of the file's bookmark or kill is the wall time of that
+//! event, and the clip's end is the moment it was asked for ([`check_began`]).
+//!
 //! **Codec.** `BSP_E2E_CODEC=av1`, `hevc` or `h264` picks the codec the session asks for (AV1
 //! by default); every e2e check that reads its files back decodes them with the GPU's own
 //! decoder (`bsp_decode`) on the run's adapter (`crate::e2e_gpu::adapter`) for the
 //! codec of the file's own sample entry, and holds the sidecar's codec against the choice.
 //!
 //! **4:4:4.** `BSP_E2E_CHROMA=444` asks for 4:4:4 (with `BSP_E2E_CODEC=hevc`, the codec
-//! that has it). The run stands in for the app and states that every adapter's decoder plays
-//! HEVC 4:4:4 (`Settings::playback`); the encoder's own answer still decides. The GPU's decoder
-//! reads such a file back like any other (NVDEC takes HEVC 4:4:4), and the check holds the
-//! file's chroma format against the run.
+//! that has it); the engine asks the card whether it records and plays it, as for a user. The
+//! GPU's decoder reads such a file back like any other, and the check holds the file's chroma
+//! format against the run.
 //!
 //! **Sharper regions.** `BSP_E2E_REGIONS=1` marks the Centre region at the highest strength in
 //! the session's settings, for the counters of a run with a QP delta map against one
@@ -130,14 +134,11 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use bsp_decode::{Decoder, Gpu};
+use bsp_decode::{Decoder, Gpu, Room};
 use bsp_media::codec::av1::Chroma;
-use bsp_media::{Frame, Mp4File, Plane};
+use bsp_media::{Frame, FrameData, Mp4File, Plane};
 use bsp_model::clip::{ClipKind, Sidecar, VideoCodec};
-use bsp_model::control::{
-    CodecSupport, FullChroma, Pipeline, PipelineCommand, PipelineEvent, PipelineStatus,
-    PlaybackSupport,
-};
+use bsp_model::control::{Pipeline, PipelineCommand, PipelineEvent, PipelineStatus};
 use bsp_model::detect::{FrameView, PixelLayout};
 use bsp_model::event::{BOOKMARK, Confidence, Event, EventSource};
 use bsp_model::game::{GameId, GameProfile, GameSource};
@@ -150,6 +151,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, ByteSize, FrameRate};
 use bsp_store::AppPaths;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_testkit::cpu::{self, CpuLoad, HeldPlacement, Mark, ProcessorMask};
 use bsp_testkit::gpu::{GpuLoad, GpuLoadConfig, ProcessGpu};
 use bsp_testkit::pattern::{PatternWindow, Present, decode_counter};
@@ -326,9 +328,6 @@ pub(crate) fn settings() -> Settings {
     recording.buffer_storage = if ssd_ring() { BufferStorage::Ssd } else { BufferStorage::Memory };
     settings.audio.system = false;
     settings.audio.microphone = false;
-    if full_chroma() {
-        settings.playback = stated_playback();
-    }
     // Two kills make one auto clip from 4 s before the first to 1 s after the last (module doc);
     // the pattern itself shows no banner, so nothing else does. The fight span keeps the group
     // open until 4 s after the first kill, a second after the test hands both over: with 2 s the
@@ -362,21 +361,6 @@ pub(crate) fn full_chroma() -> bool {
         Some("444") => true,
         Some(other) => panic!("{CHROMA}={other}: 420 or 444"),
     }
-}
-
-/// The answer the app's player gives on a GPU that plays HEVC 4:4:4, stated for every adapter
-/// with its driver (module doc, 4:4:4).
-fn stated_playback() -> Vec<PlaybackSupport> {
-    let hevc = FullChroma { hevc: CodecSupport::TenBit, ..FullChroma::default() };
-    let adapters = bsp_gpu::list_adapters().expect("the adapters");
-    adapters
-        .into_iter()
-        .map(|adapter| PlaybackSupport {
-            gpu: adapter.name,
-            driver: adapter.driver,
-            full_chroma: hevc,
-        })
-        .collect()
 }
 
 /// The codec of the run (module doc, Codec).
@@ -486,25 +470,20 @@ pub(crate) fn read_back(path: &Path) -> ReadBack {
     let info = config.info();
     let is_full_chroma = matches!(info.chroma, Chroma::Yuv444);
     assert_eq!(is_full_chroma, full_chroma(), "{}: the file's chroma format", path.display());
-    let (mut counters, mut unreadable, mut rgb, mut buf) = (Vec::new(), 0, Vec::new(), Vec::new());
+    let (mut counters, mut unreadable, mut rgb) = (Vec::new(), 0, Vec::new());
     let gpu = Gpu::of(crate::e2e_gpu::adapter()).expect("the run's adapter decodes");
-    let mut decoder = Decoder::open(&gpu, config, 4).expect("the GPU decodes the run's file");
+    let room = Room { held: 1, is_reordered: false };
+    let mut decoder = Decoder::open(&gpu, config, room).expect("the GPU decodes the run's file");
     decoder.prime().unwrap();
-    let mut read = |frame: Frame| match counter_of(&frame, &mut rgb) {
-        Some(counter) => counters.push(counter),
-        None => unreadable += 1,
-    };
-    for (index, sample) in samples.iter().enumerate() {
-        file.read_sample(video, index, &mut buf).unwrap();
-        decoder.send(&mut buf, sample.pts).unwrap();
-        while let Some(decoded) = decoder.receive().unwrap() {
-            read(decoded.into_host().unwrap());
+    let mut data = FrameData::default();
+    for index in 0..samples.len() {
+        file.read_frame(video, index, &mut data).unwrap();
+        let frame = decoder.send(&data, true).unwrap().unwrap().into_host().unwrap();
+        match counter_of(&frame, &mut rgb) {
+            Some(counter) => counters.push(counter),
+            None => unreadable += 1,
         }
     }
-    while let Some(decoded) = decoder.drain().unwrap() {
-        read(decoded.into_host().unwrap());
-    }
-    assert_eq!(counters.len() + unreadable, samples.len(), "the GPU decoded every sample");
     let video_start = track.presentation_time(samples.first().unwrap().pts);
     let audio_offset = file.audio_tracks().next().and_then(|audio| {
         let first = file.samples(audio).first()?;
@@ -590,7 +569,7 @@ fn check_frames(name: &str, back: &ReadBack) {
 }
 
 fn sidecar_of(paths: &AppPaths, video: &Path) -> Sidecar {
-    let scan = library::scan(paths);
+    let scan = library::scan(&Catalogue::of(paths));
     scan.entries.into_iter().find(|e| e.video_path == video).unwrap().sidecar
 }
 
@@ -951,6 +930,7 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     let paths = root.paths();
     let trace_dir = start_trace();
     let luid = crate::e2e_gpu::luid_or(crate::e2e_gpu::default_luid());
+    let started = moment();
     let Children { window, load, mut gpu, placement } = start_children_and_place();
     let (sender, events) = mpsc::channel();
     gpu_load_phase(gpu.as_mut(), "starting");
@@ -975,8 +955,8 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     let span = Footprint::start(luid, &engine);
     gpu_load_phase(gpu.as_mut(), "recording");
     engine.command(PipelineCommand::ToggleRecording { at: start });
-    let at = metered(&mut recording, frames(8), seam::await_recorded);
-    engine.command(PipelineCommand::Bookmark { at });
+    let bookmark = metered(&mut recording, frames(8), seam::await_recorded);
+    engine.command(PipelineCommand::Bookmark { at: bookmark });
     let at = metered(&mut recording, frames(2), seam::await_recorded);
     let measured = span.end(&engine);
     gpu_load_phase(gpu.as_mut(), "saving");
@@ -1004,6 +984,7 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     );
     print_ring(&buffered, &status.stats);
     Box::new(engine).shutdown();
+    crate::ring::spill::seam::await_open(0);
     let ring_files = std::fs::read_dir(paths.replay_buffer_dir()).map_or(0, Iterator::count);
     let load_exit = load.map(ChildProcess::close);
     let gpu_exit = close_gpu_load(gpu);
@@ -1017,8 +998,67 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
         seen.iter().filter(|e| matches!(e, PipelineEvent::CommandFailed { .. })).collect();
     assert!(failures.is_empty(), "{failures:?}");
     check_files(&seen, &paths, trace_dir.as_deref());
+    check_began(&seen, &paths, started, &Asked { start, bookmark, end: at });
     check_input(input, &seen, &paths);
     check_counters(&status.stats, expected, ring_files);
+}
+
+/// One moment on the engine's clock and on the wall clock.
+fn moment() -> (Timestamp, WallTime) {
+    let clock = SharedClock::default();
+    (clock.now(), clock.wall_now())
+}
+
+/// When the run asked for its recording, its bookmark and its files, on the engine's clock.
+struct Asked {
+    start: Timestamp,
+    bookmark: Timestamp,
+    end: Timestamp,
+}
+
+/// Each file's `began` is the wall time of its first picture (module doc, When the first picture
+/// was taken), held against `started`, one moment on both clocks from before the run.
+fn check_began(
+    seen: &[PipelineEvent],
+    paths: &AppPaths,
+    started: (Timestamp, WallTime),
+    asked: &Asked,
+) {
+    // Far more than the two clocks drift apart in a run, far less than a clip is long.
+    let near = 100;
+    let wall = |at: Timestamp| started.1 + at.since(started.0);
+    let off = |found: WallTime, wanted: WallTime| found.as_unix_millis() - wanted.as_unix_millis();
+    let first_kill = asked.end - TimeSpan::from_secs(3);
+    let (engine, wall_clock) = (started.0.as_hns(), started.1.as_unix_millis());
+    println!("one moment: engine {engine} hns, wall {wall_clock} ms");
+    let mut files = vec![
+        (ClipKind::Manual, BOOKMARK.id, asked.bookmark),
+        (ClipKind::Recording, BOOKMARK.id, asked.bookmark),
+    ];
+    if detector_runs() {
+        files.push((ClipKind::Auto, "kill", first_kill));
+    }
+    for (kind, event, at) in files {
+        let sidecar = sidecar_of(paths, &saved(seen, kind));
+        let began = sidecar.began.expect("a new file knows when it began");
+        let marker = sidecar.markers.iter().find(|marker| marker.kind == event);
+        let marker = marker.unwrap_or_else(|| panic!("{kind:?}: {event} in {:?}", sidecar.markers));
+        let event_off = off(began + marker.at, wall(at));
+        println!(
+            "{kind:?}: began at {} ms, {} ms after the run's start and {} ms after the recording \
+             was asked for, {} ms long; its {event} is {event_off} ms off, its end {} ms off the save",
+            began.as_unix_millis(),
+            off(began, started.1),
+            off(began, wall(asked.start)),
+            sidecar.duration.as_millis(),
+            off(began + sidecar.duration, wall(asked.end)),
+        );
+        assert!(event_off.abs() <= near, "{kind:?}: its {event} by the wall clock: {event_off} ms");
+        if kind == ClipKind::Manual {
+            let end_off = off(began + sidecar.duration, wall(asked.end));
+            assert!(end_off.abs() <= near, "the clip ends when it was asked for: {end_off} ms");
+        }
+    }
 }
 
 /// The run's files have their input tracks while the run fed an input log, and none otherwise

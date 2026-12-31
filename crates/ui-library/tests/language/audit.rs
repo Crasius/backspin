@@ -2,12 +2,8 @@
 //! without its full wording on hover, nothing overlaps or leaves the window. Each frame also runs
 //! `ui_theme`'s accessibility check. With `BSP_SHOTS` set each screen is kept as a shot.
 
-use bsp_model::collection::filter::EventRule;
-use bsp_model::collection::{ClipFilter, Collections};
 use bsp_model::game::GameId;
-use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::AppPaths;
-use bsp_store::collections::{self as store, CollectionWrites};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
@@ -16,7 +12,8 @@ use ui_theme::test_support::clip_audit::{self, WINDOWS};
 use ui_theme::test_support::shots;
 
 use crate::German;
-use crate::support::{self, App, Clip, HeldWrites, NOW_MS, Scratch, WINDOW, settle};
+use crate::file::{ClipFilter, Collections, EventRule};
+use crate::support::{self, App, Clip, HeldWrites, Scratch, WINDOW, settle};
 
 /// The window a popup is opened in, at both densities: another size moves the button it hangs on.
 const OPENED_AT: [clip_audit::Window; 2] = [WINDOWS[2], WINDOWS[3]];
@@ -104,6 +101,15 @@ fn details(harness: &mut Harness<'static, App>) {
     settle(harness);
 }
 
+/// The details of one of two versions of a clip that both stayed.
+fn both_versions(harness: &mut Harness<'static, App>) {
+    harness.get_by_label_contains("Alte Fassung von \u{201e}Round 4\u{201c},").focus();
+    harness.run();
+    harness.key_press(Key::I);
+    settle(harness);
+    assert!(harness.query_by_label_contains("deshalb gibt es beide Fassungen").is_some());
+}
+
 fn filter(harness: &mut Harness<'static, App>) {
     click(harness, "Filter");
 }
@@ -115,7 +121,7 @@ fn menu(harness: &mut Harness<'static, App>) {
 }
 
 /// What stands at every window.
-const SCREENS: [(&str, Scene); 7] = [
+const SCREENS: [(&str, Scene); 8] = [
     ("wall", settle),
     ("no-match", no_match),
     ("collection", collection),
@@ -123,6 +129,7 @@ const SCREENS: [(&str, Scene); 7] = [
     ("empty-collection", empty_collection),
     ("selection", selection),
     ("details", details),
+    ("both-versions", both_versions),
 ];
 
 /// What opens over the page.
@@ -138,20 +145,20 @@ const OPENED: [(&str, Scene); 6] = [
 /// A collection with a rule under one filled by hand, an empty one, and clips of every kind of card: titled by the user
 /// and by their events, a favourite and one that cannot play.
 fn write_library(paths: &AppPaths) {
-    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
-    let mut held = Collections::default();
-    let highlights = held.create(&clock, "Highlights", None).unwrap();
-    let aces = held.create(&clock, "Aces", Some(highlights)).unwrap();
+    let mut held = Collections::new();
+    let highlights = held.create("Highlights", None);
+    let aces = held.create("Aces", Some(highlights));
     let rule = ClipFilter {
         games: vec![GameId::new("cs2")],
         events: vec![EventRule { kind: "headshot".to_owned(), at_least: 1 }],
         ..ClipFilter::default()
     };
-    held.set_filter(aces, Some(rule)).unwrap();
-    held.create(&clock, "Funny", None).unwrap();
-    store::DiskWrites::new(paths).save_definitions(&held).unwrap();
+    held.get_mut(aces).set_filter(rule);
+    held.create("Funny", None);
+    held.save(paths);
     for id in 1..=4 {
-        Clip::new(id).with(&["headshot"; 3]).in_collection(highlights.as_u128()).write(paths);
+        let clip = Clip::new(id).with(&["headshot"; 3]).in_collection(highlights.as_u128());
+        if id == 4 { clip.old_version() } else { clip }.write(paths);
     }
     Clip::new(5).titled(None).with(&["headshot"; 9]).favourite().write(paths);
     Clip::new(6).cut_short().write(paths);
@@ -179,7 +186,7 @@ fn every_screen_holds_in_german() {
     for (screens, windows) in [(&SCREENS[..], &WINDOWS[..]), (&OPENED[..], &OPENED_AT[..])] {
         for (name, scene) in screens {
             let (mut harness, _scratch) = staged(*scene);
-            shots::save(&mut harness, &format!("library-de-{name}")).unwrap();
+            shots::save(&harness, &format!("library-de-{name}")).unwrap();
             findings.extend(clip_audit::audit(&mut harness, name, windows));
         }
     }

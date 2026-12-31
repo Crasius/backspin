@@ -15,6 +15,11 @@
 //!   drops the closure, and the lease sends the feed home, so the next stream goes on with the same
 //!   rings, frame counts and fade.
 //!
+//! - **Rest.** A stream that runs asks for a buffer about a hundred times a second, also of silence,
+//!   and keeps the PC awake. While the clip is paused it is stopped ([`OutputStream::rest`]); a play
+//!   starts it again ([`OutputStream::wake`]) with what it had. A stream that does not take the word
+//!   has ended, with its device for one, and the decode thread opens another.
+//!
 //! Opening asks the system's audio service and may take tens of milliseconds: it runs on the decode
 //! thread, never on the UI thread (RS-DONT-06).
 //!
@@ -28,7 +33,9 @@
 //!   takes a playing mix only once the decode thread wrote it to the rings, as a decoder that
 //!   always keeps up would have: a test that moves the clock faster than the real time the decode
 //!   thread takes hears no silence it did not ask for, and the position follows the clock exactly.
-//!   A take of a new moment wakes the player.
+//!   A take of a new moment wakes the player, and so does one that took on a segment: the play it
+//!   belongs to waits for it, and the clock may stand. It rests like a device's stream: it takes nothing
+//!   until it is woken, and what the clock did meanwhile is not made up for.
 
 use std::sync::mpsc::Sender;
 use std::thread::Thread;
@@ -41,11 +48,29 @@ use cpal::{BufferSize, ErrorKind, OutputCallbackInfo, StreamConfig};
 use crate::audio::mixer::MixFeed;
 
 /// What plays the mix: the device's stream, or the tests' null output (module doc).
-#[expect(dead_code, reason = "held for its drop, which stops the output")]
 pub(crate) enum OutputStream {
     Device(cpal::Stream),
     #[cfg(feature = "test-support")]
     Null(NullOutput),
+}
+
+impl OutputStream {
+    /// Stops the stream until [`Self::wake`] (module doc, Rest).
+    pub(crate) fn rest(&self) -> Result<(), String> {
+        match self {
+            Self::Device(stream) => stream.pause().map_err(|error| error.to_string()),
+            #[cfg(feature = "test-support")]
+            Self::Null(null) => null.set_resting(true),
+        }
+    }
+
+    pub(crate) fn wake(&self) -> Result<(), String> {
+        match self {
+            Self::Device(stream) => stream.play().map_err(|error| error.to_string()),
+            #[cfg(feature = "test-support")]
+            Self::Null(null) => null.set_resting(false),
+        }
+    }
 }
 
 /// The feed lent to one stream; dropping it sends the feed home.
@@ -127,8 +152,28 @@ pub(crate) fn open(
 #[cfg(feature = "test-support")]
 pub(crate) struct NullOutput {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    resting: std::sync::Arc<std::sync::atomic::AtomicBool>,
     shared: std::sync::Arc<crate::audio::shared::Shared>,
+    /// Whether the device went while the stream stood: it takes no word any more.
+    pub(crate) gone: bool,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(feature = "test-support")]
+impl NullOutput {
+    fn set_resting(&self, resting: bool) -> Result<(), String> {
+        if self.gone {
+            return Err("the null output is gone".to_owned());
+        }
+        self.resting.store(resting, std::sync::atomic::Ordering::Release);
+        self.shared.null_notify();
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_resting(&self) -> bool {
+        self.resting.load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -154,21 +199,31 @@ pub(crate) fn open_null(
     use std::sync::atomic::{AtomicBool, Ordering};
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let ending = std::sync::Arc::clone(&stop);
+    let resting = std::sync::Arc::new(AtomicBool::new(false));
+    let rests = std::sync::Arc::clone(&resting);
     let looks = std::sync::Arc::clone(&shared);
     let mut lease = lease;
     let take = move || {
         let started = clock.now();
         let mut out = vec![0.0_f32; 2 * 4096];
-        let (mut handed, mut seen, mut taken_at) = (0_u64, 0_u64, None);
+        let (mut handed, mut seen, mut taken_at, mut rested) = (0_u64, 0_u64, None, false);
         while !ending.load(Ordering::Acquire) {
             seen = looks.null_wait(seen);
             let now = clock.now();
             let hns = u64::try_from(now.since(started).as_hns()).unwrap_or(0);
             let due =
                 u64::try_from(u128::from(hns) * u128::from(rate) / 10_000_000).unwrap_or(u64::MAX);
+            if std::mem::replace(&mut rested, rests.load(Ordering::Acquire)) || rested {
+                // A stream that stood goes on from here, not from where it was stopped.
+                handed = due;
+            }
+            if rested {
+                continue;
+            }
             // Only a new moment or a new segment is stamped: a take of nothing more while the
             // player reads the reading would only collide with its read.
-            if handed >= due && (taken_at != Some(now) || lease.new_segment()) {
+            let waits = lease.new_segment();
+            if handed >= due && (taken_at != Some(now) || waits) {
                 // An empty take adopts a new segment, also while the clock stands, and stamps the
                 // reading with the clock's moment.
                 lease.fill(&mut [], TimeSpan::ZERO);
@@ -183,7 +238,8 @@ pub(crate) fn open_null(
                 lease.fill(out.get_mut(..frames * 2).unwrap_or_default(), TimeSpan::ZERO);
                 handed += u64::try_from(frames).unwrap_or(0);
             }
-            if taken_at.replace(now) != Some(now) {
+            let has_adopted = waits && !lease.new_segment();
+            if taken_at.replace(now) != Some(now) || has_adopted {
                 looks.null_took();
             }
         }
@@ -192,7 +248,7 @@ pub(crate) fn open_null(
         .name("player-null-output".to_owned())
         .spawn(take)
         .map_err(|error| error.to_string())?;
-    Ok(OutputStream::Null(NullOutput { stop, shared, thread: Some(thread) }))
+    Ok(OutputStream::Null(NullOutput { stop, resting, shared, gone: false, thread: Some(thread) }))
 }
 
 /// Whether a stream error asks for a reopen (module doc).

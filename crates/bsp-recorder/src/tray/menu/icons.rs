@@ -10,6 +10,8 @@
 //! document of its own, and [`compose`] puts the coverages together: the body without the
 //! cut-outs, the base over it.
 
+use backspin_contract::group::Known;
+
 use crate::tray::MenuIcon;
 
 /// The grid every icon is drawn on.
@@ -116,7 +118,29 @@ fn svg(icon: MenuIcon) -> &'static [u8] {
         MenuIcon::Replay => include_bytes!("../../../../../assets/ui-icons/replay.svg"),
         MenuIcon::Record => include_bytes!("../../../../../assets/ui-icons/record.svg"),
         MenuIcon::Prohibit => include_bytes!("../../../../../assets/ui-icons/prohibit.svg"),
+        MenuIcon::Added => include_bytes!("../../../../../assets/ui-icons/lightning.svg"),
+        MenuIcon::Group(known) => group(known),
+        MenuIcon::More => include_bytes!("../../../../../assets/ui-icons/dots_three.svg"),
+        MenuIcon::Opens => include_bytes!("../../../../../assets/ui-icons/caret_right.svg"),
+        MenuIcon::Back => include_bytes!("../../../../../assets/ui-icons/arrow_left.svg"),
         MenuIcon::Quit => include_bytes!("../../../../../assets/ui-icons/x.svg"),
+    }
+}
+
+/// The SVG of a group: `bsp_groups::icon`'s for one Backspin knows, a folder for an add-on's own.
+fn group(known: Option<Known>) -> &'static [u8] {
+    match known {
+        Some(Known::Share) => {
+            include_bytes!("../../../../../assets/ui-icons/arrow_square_out.svg")
+        }
+        Some(Known::Make) => include_bytes!("../../../../../assets/ui-icons/film_strip.svg"),
+        Some(Known::About) => include_bytes!("../../../../../assets/ui-icons/info.svg"),
+        Some(Known::Uploads) => include_bytes!("../../../../../assets/ui-icons/cloud.svg"),
+        Some(Known::Export) => include_bytes!("../../../../../assets/ui-icons/export.svg"),
+        Some(Known::Matches) => include_bytes!("../../../../../assets/ui-icons/trophy.svg"),
+        Some(Known::Organise) | None => {
+            include_bytes!("../../../../../assets/ui-icons/folder_simple.svg")
+        }
     }
 }
 

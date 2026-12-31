@@ -16,6 +16,9 @@
 //!   even though no appropriate input is available": after a wake-up that found no message the
 //!   next wait asks without the flag, so it sleeps until something new comes. Such wake-ups are
 //!   counted in the session's line.
+//! - **The rest** (`crate::input`, submodule `drain`): after some ticks without a report the
+//!   timer stops and the wait listens for `QS_RAWINPUT` too. The report that ends it stays queued
+//!   for the first tick of the timer that starts again.
 //! - **The read**: every queued report through the [`RawQueue`] into the capture, which stamps
 //!   it; what the bindings hear goes into the inbox like an event of the window procedure.
 //!   Nothing here allocates: the batch and the queue's buffer were made when the first session
@@ -41,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::super::raw::binding_event;
 use super::super::timer::PeriodTimer;
 use super::{INPUT, now, queue_event};
-use crate::input::{RawBatch, RawQueue};
+use crate::input::{RawBatch, RawQueue, Rest};
 
 /// What a turn of the loop brought.
 pub(super) enum Turn {
@@ -67,17 +70,33 @@ pub(super) struct Drain {
     batch: RefCell<RawBatch>,
     /// The last wake-up for a message found none (module doc, Messages).
     stale: Cell<bool>,
+    /// The timer's period.
+    every: Cell<Duration>,
+    /// When the timer rests, and whether it does now (module doc, The rest).
+    rest: RefCell<Rest>,
+    resting: Cell<bool>,
 }
 
 impl Drain {
     pub(super) fn new(queue: Box<dyn RawQueue>) -> io::Result<Self> {
         let batch = RefCell::new(RawBatch::new(queue.capacity()));
         let timer = PeriodTimer::new()?;
-        Ok(Self { timer, queue: RefCell::new(queue), batch, stale: Cell::new(false) })
+        Ok(Self {
+            timer,
+            queue: RefCell::new(queue),
+            batch,
+            stale: Cell::new(false),
+            every: Cell::new(Duration::ZERO),
+            rest: RefCell::default(),
+            resting: Cell::new(false),
+        })
     }
 
     pub(super) fn start(&self, every: Duration) -> io::Result<()> {
         self.stale.set(false);
+        self.every.set(every);
+        self.resting.set(false);
+        self.rest.borrow_mut().over();
         self.timer.start(every)
     }
 
@@ -88,7 +107,10 @@ impl Drain {
     /// Waits, then reads the queue at a tick or dispatches one message.
     pub(super) fn turn(&self) -> Turn {
         match self.wait() {
-            Woke::Tick => self.read().map_or_else(Turn::Broken, |()| Turn::Go),
+            Woke::Tick => self.tick().map_or_else(Turn::Broken, |()| Turn::Go),
+            Woke::Messages if self.resting.get() && self.waits() => {
+                self.end_rest().map_or_else(Turn::Broken, |()| Turn::Go)
+            }
             Woke::Messages => {
                 let Some(msg) = next_message() else {
                     self.stale.set(true);
@@ -117,7 +139,8 @@ impl Drain {
         } else {
             MWMO_INPUTAVAILABLE
         };
-        let mask = QUEUE_STATUS_FLAGS(QS_ALLINPUT.0 & !QS_RAWINPUT.0);
+        let left_out = if self.resting.get() { 0 } else { QS_RAWINPUT.0 };
+        let mask = QUEUE_STATUS_FLAGS(QS_ALLINPUT.0 & !left_out);
         let handles = [self.timer.handle()];
         // SAFETY: the timer's handle lives as long as `self`; the array outlives the call.
         let woke = unsafe { MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, mask, flags) };
@@ -130,23 +153,54 @@ impl Drain {
         }
     }
 
-    /// Reads every queued report into the capture (module doc, The read).
-    fn read(&self) -> io::Result<()> {
+    /// Reads the queue, and rests once some reads in a row brought nothing.
+    fn tick(&self) -> io::Result<()> {
+        let brought = self.read()?;
+        if self.rest.borrow_mut().drained(brought) && !self.resting.replace(true) {
+            self.timer.stop()?;
+        }
+        Ok(())
+    }
+
+    /// The timer runs again for the report that waits (module doc, The rest).
+    fn end_rest(&self) -> io::Result<()> {
+        INPUT.with_borrow_mut(|input| {
+            if let Some(input) = input {
+                input.woke(now());
+            }
+        });
+        self.start(self.every.get())
+    }
+
+    #[cfg(test)]
+    pub(super) fn refuse_timer(&self) {
+        self.timer.refuse_start();
+    }
+
+    /// Whether a report waits to be read.
+    pub(super) fn waits(&self) -> bool {
+        self.queue.borrow_mut().waits()
+    }
+
+    /// Reads every queued report into the capture (module doc, The read); how many there were.
+    fn read(&self) -> io::Result<usize> {
         let (mut queue, mut batch) = (self.queue.borrow_mut(), self.batch.borrow_mut());
+        let mut brought = 0;
         loop {
             batch.clear();
             let more = queue.read(&mut batch)?;
             let at = now();
+            brought += batch.reports().len();
             INPUT.with_borrow_mut(|input| {
                 let Some(input) = input else { return };
-                input.drained(at, batch.reports(), |at, report| {
+                input.drained(at, (batch.reports(), more), |at, report| {
                     if let Some(event) = binding_event(at, report) {
                         queue_event(event);
                     }
                 });
             });
             if !more {
-                return Ok(());
+                return Ok(brought);
             }
         }
     }

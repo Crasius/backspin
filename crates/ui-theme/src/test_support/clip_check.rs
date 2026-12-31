@@ -11,7 +11,7 @@
 //!   other.
 //! - **Off-window**: a control or a popup frame running past the window's edge.
 //! - **Elided without a tooltip** ([`untold_elisions`]): a text cut with "…" whose full wording
-//!   does not show on hover.
+//!   does not show on hover. What a modal layer covers has no pointer and is checked without it.
 
 use egui::accesskit::Role;
 use egui::{Order, Pos2, Rect};
@@ -69,11 +69,14 @@ fn elisions<S>(harness: &mut Harness<'_, S>, captured: &Captured) -> Vec<String>
     if captured.texts.iter().any(|text| is_popup(text.layer)) {
         return Vec::new();
     }
+    let has_pointer =
+        |text: &PaintedText| harness.ctx.memory(|memory| memory.allows_interaction(text.layer));
     let mut elided: Vec<PaintedText> = captured
         .texts
         .iter()
         .filter(|text| {
             text.is_elided
+                && has_pointer(text)
                 && text.visible().is_positive()
                 && !captured.exempt.iter().any(|region| region.intersects(text.visible()))
         })
@@ -237,8 +240,7 @@ fn widened_widgets(captured: &Captured, is_exempt: &dyn Fn(Rect) -> bool) -> Vec
                 rect.expand(TOLERANCE).contains_rect(text.ink)
                     || rect.intersects(text.ink) && text.ink.width() <= rect.width()
             })
-            .map(|text| short(&text.text))
-            .unwrap_or_default();
+            .map_or_default(|text| short(&text.text));
         findings
             .push(format!("widget {inside:?} {} is wider than its room of {room}", show(*rect)));
     }

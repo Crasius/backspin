@@ -49,6 +49,10 @@ pub struct Recorder {
     /// Starts it without waiting (`platform::start_recorder` in the app); `NotFound` when the
     /// file is not there.
     pub start: Box<dyn FnMut() -> io::Result<()> + Send>,
+    /// Whether the first look starts it. Not under a profile (`bsp_model::profile`): the
+    /// installed recorder may run, and two would record and listen to the same game. The user
+    /// can still start it.
+    pub starts_with_app: bool,
     pub pause: Pause,
 }
 
@@ -141,6 +145,8 @@ pub struct Link {
     status: Option<Status>,
     /// Counts the changes of `state` and `status`, so the shell rebuilds its words only then.
     revision: u64,
+    /// The number of the last connection.
+    connection: u64,
     /// The recorder was asked to stop: its disconnect starts a restart.
     restart_after_stop: bool,
     reports: Receiver<Report>,
@@ -150,7 +156,8 @@ pub struct Link {
 }
 
 impl Link {
-    /// Starts looking for `recorder`; the first look that finds no pipe starts it.
+    /// Starts looking for `recorder`; the first look that finds no pipe starts it
+    /// ([`Recorder::starts_with_app`]).
     pub fn start(recorder: Recorder, ctx: &egui::Context) -> Self {
         let (report, reports) = mpsc::channel();
         let (control, controls) = mpsc::channel();
@@ -178,6 +185,7 @@ impl Link {
             state,
             status: None,
             revision: 0,
+            connection: 0,
             restart_after_stop: false,
             reports,
             latest,
@@ -205,6 +213,7 @@ impl Link {
                     // after the connect, so it cannot be full.
                     let _gone = client.send(&Command::QueryStatus);
                     self.client = Some(client);
+                    self.connection += 1;
                     self.set_state(LinkState::Connected);
                     on(Event::Connected);
                 }
@@ -236,6 +245,11 @@ impl Link {
 
     pub fn status(&self) -> Option<&Status> {
         self.status.as_ref()
+    }
+
+    /// The number of the connection there is, or was last: no recorder after it has the same.
+    pub fn connection(&self) -> u64 {
+        self.connection
     }
 
     /// Changes whenever [`Self::state`] or [`Self::status`] does.

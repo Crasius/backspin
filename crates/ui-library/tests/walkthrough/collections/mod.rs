@@ -12,22 +12,22 @@
 //! - [`shots`]: every collection state in both themes at 1440 by 900 and the smallest window, and
 //!   the layout audit with the rail open.
 
+mod file;
 mod quick;
 mod rail;
 mod rules;
 mod shots;
 
-use bsp_model::collection::filter::EventRule;
-use bsp_model::collection::{ClipFilter, CollectionId, Collections};
+use bsp_model::collection::CollectionId;
 use bsp_model::game::GameId;
-use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_model::time::WallTime;
 use bsp_store::AppPaths;
-use bsp_store::collections::{self as store, CollectionWrites};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
+use self::file::{ClipFilter, Collections, EventRule};
 use crate::support::{self, App, Clip, HeldWrites, NOW_MS, Scratch, settle};
 
 /// The shots' window.
@@ -55,22 +55,21 @@ pub struct Shelf {
 /// Writes the shelf's file and its twelve clips (the [`Shelf`] doc): 1 to 6 and 9 to 12 of
 /// Counter-Strike 2, 7 and 8 of THE FINALS.
 pub fn write_shelf(paths: &AppPaths) -> Shelf {
-    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
-    let mut held = Collections::default();
-    let highlights = held.create(&clock, "Highlights", None).unwrap();
-    let aces = held.create(&clock, "Aces", Some(highlights)).unwrap();
+    let mut held = Collections::new();
+    let highlights = held.create("Highlights", None);
+    let aces = held.create("Aces", Some(highlights));
     let rule = ClipFilter {
         games: vec![GameId::new("cs2")],
         events: vec![EventRule { kind: "headshot".to_owned(), at_least: 1 }],
         ..ClipFilter::default()
     };
-    held.set_filter(aces, Some(rule)).unwrap();
-    let clutches = held.create(&clock, "Clutches", Some(highlights)).unwrap();
-    let for_video = held.create(&clock, "For video", None).unwrap();
-    let raw = held.create(&clock, "Raw", Some(for_video)).unwrap();
-    let funny = held.create(&clock, "Funny", None).unwrap();
-    held.mark_used(funny, WallTime::from_unix_millis(NOW_MS - 60_000)).unwrap();
-    store::DiskWrites::new(paths).save_definitions(&held).unwrap();
+    held.get_mut(aces).set_filter(rule);
+    let clutches = held.create("Clutches", Some(highlights));
+    let for_video = held.create("For video", None);
+    let raw = held.create("Raw", Some(for_video));
+    let funny = held.create("Funny", None);
+    held.get_mut(funny).mark_used(WallTime::from_unix_millis(NOW_MS - 60_000));
+    held.save(paths);
     let shelf = Shelf { highlights, aces, clutches, for_video, raw, funny };
     for id in 1..=12 {
         let clip = match id {
@@ -127,12 +126,20 @@ pub fn wall(harness: &Harness<'_, App>) -> Vec<u128> {
 
 /// The collection the wall shows.
 pub fn picked(harness: &Harness<'_, App>) -> Option<CollectionId> {
-    harness.state().library.filter().collection
+    let own = harness.state().library.filter().own.as_ref()?;
+    Some(own.key.parse().unwrap())
+}
+
+/// Whether the rail stands open, and the collections whose switch is off.
+pub fn rail_state(harness: &Harness<'_, App>) -> (bool, Vec<CollectionId>) {
+    let (app, name) = (harness.state(), "Alone");
+    let without_subs = app.staged.as_ref().and_then(|staged| staged.saved(name));
+    (app.library.is_rail_open(), without_subs.unwrap_or_default())
 }
 
 /// The collections file as it is on the disk now.
 pub fn on_disk(scratch: &Scratch) -> Collections {
-    store::load(&scratch.paths()).value
+    Collections::load(&scratch.paths())
 }
 
 /// The collections clip `id` is in by hand, as the page holds it.

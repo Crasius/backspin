@@ -1,0 +1,70 @@
+{
+  "areas": {
+    "nothing": "Nothing here",
+    "more": "More",
+    "more_hint": "What other add-ons show here",
+    "player": "Player",
+    "picture": "Picture",
+    "timeline": "Timeline",
+    "controls": "Controls",
+    "details": "Details",
+    "actions": "Buttons",
+    "trim": "Trim",
+    "clips": "Clips",
+    "rail": "List",
+    "empty": "Empty library",
+    "filters": "Filters",
+    "selection": "Selection"
+  },
+  "board": {
+    "size": "Size {part}",
+    "taken": "That room is taken"
+  },
+  "menu": {
+    "nothing": "Nothing here for this one",
+    "gone": "The menu had changed. Open it again to pick.",
+    "why": {
+      "not_here": "The video is not on this PC.",
+      "not_all_here": "A selected clip's video is not on this PC.",
+      "no_track": "The clip has no such sound track.",
+      "saving": "A change to a selected clip is still being saved."
+    }
+  },
+  "number": {
+    "less": "Lower {name}",
+    "more": "Raise {name}"
+  },
+  "item": {
+    "fold": "Fold",
+    "unfold": "Unfold",
+    "name": "Name",
+    "name_hint": "Name"
+  },
+  "sheet": {
+    "close": "Close",
+    "close_key": "Close (Esc)",
+    "others": "Previous and next"
+  },
+  "split": {
+    "name": "Width of the left part"
+  },
+  "picker": {
+    "search": "Search"
+  },
+  "player": {
+    "play": "Play",
+    "pause": "Pause",
+    "back": "One picture back",
+    "on": "One picture on",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "volume": "Volume",
+    "strip": "Position in the clip"
+  },
+  "progress": "Progress",
+  "qr": "QR code",
+  "refused": {
+    "large": "{name}: this view is too large to show",
+    "broken": "{name}: this view cannot be shown"
+  }
+}

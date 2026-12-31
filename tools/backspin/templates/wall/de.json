@@ -1,0 +1,8 @@
+{
+  "addon": {
+    "name": "My addon",
+    "description": "Wozu es gut ist, in einem Satz."
+  },
+  "by_day": "Nach Tag",
+  "line": "{clips, plural, one {# Clip} other {# Clips}} mit {moments, plural, one {# Moment} other {# Momenten}}"
+}

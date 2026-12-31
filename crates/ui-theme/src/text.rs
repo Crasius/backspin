@@ -32,8 +32,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use egui::epaint::FontsView;
 use egui::epaint::util::hash;
-use egui::text::{LayoutJob, TextFormat, TextWrapping};
+use egui::text::{LayoutJob, LayoutSection, TextFormat, TextWrapping};
 use egui::{Align, Color32, Context, FontId, Galley, Id, Ui};
 
 /// Notices that egui rebuilt its font atlas, for every cache that keeps galleys across frames.
@@ -102,6 +103,13 @@ pub fn wrapped(
     })
 }
 
+/// Words of several fonts, on one baseline; `job` says where they are cut. Cached as
+/// [`line`](fn@line) is.
+pub fn pieces(ui: &Ui, job: LayoutJob) -> Arc<Galley> {
+    let key = hash(&job);
+    cached_as(ui.ctx(), key, || job, on_one_baseline)
+}
+
 /// `font` in `color` with the glyphs at the row's top: the browser's baseline (module doc).
 pub fn top_aligned(font: FontId, color: Color32) -> TextFormat {
     TextFormat { valign: Align::TOP, ..TextFormat::simple(font, color) }
@@ -115,14 +123,41 @@ pub fn normal_line_height(ctx: &Context, font: &FontId) -> f32 {
 }
 
 /// [`normal_line_height`] inside a lock on egui's fonts.
-fn browser_line(fonts: &mut egui::epaint::FontsView<'_>, font: &FontId, scale: f32) -> f32 {
+fn browser_line(fonts: &mut FontsView<'_>, font: &FontId, scale: f32) -> f32 {
+    let [ascent, descent] = browser_ends(fonts, font, scale);
+    ascent + descent
+}
+
+/// How far a line of `font` reaches over its baseline and below it.
+fn browser_ends(fonts: &mut FontsView<'_>, font: &FontId, scale: f32) -> [f32; 2] {
     let probe = fonts.layout_no_wrap("H".to_owned(), font.clone(), Color32::PLACEHOLDER);
     let Some(glyph) = probe.rows.first().and_then(|placed| placed.row.glyphs.first()) else {
-        return probe.size().y;
+        return [probe.size().y, 0.0];
     };
     let ascent = (glyph.font_ascent * scale).round();
     let descent = ((glyph.font_height - glyph.font_ascent) * scale).round();
-    (ascent + descent) / scale
+    [ascent / scale, descent / scale]
+}
+
+/// Each section as high as the browser has it.
+fn as_high(job: &mut LayoutJob, fonts: &mut FontsView<'_>, scale: f32) {
+    for section in &mut job.sections {
+        let height = browser_line(fonts, &section.format.font_id, scale);
+        section.format.line_height = Some(height);
+    }
+}
+
+/// Sections of several fonts, each so high that all of them have the same room below their
+/// baseline: egui puts the feet of a row on one line, and what is in a section in its middle.
+fn on_one_baseline(job: &mut LayoutJob, fonts: &mut FontsView<'_>, scale: f32) {
+    let ends = |section: &LayoutSection| section.format.font_id.clone();
+    let ends: Vec<[f32; 2]> =
+        job.sections.iter().map(ends).map(|font| browser_ends(fonts, &font, scale)).collect();
+    let lowest = ends.iter().map(|[_, descent]| *descent).fold(0.0, f32::max);
+    for (section, [ascent, descent]) in job.sections.iter_mut().zip(ends) {
+        section.format.line_height = Some(2.0 * lowest + ascent - descent);
+        section.format.valign = Align::BOTTOM;
+    }
 }
 
 /// The room above a line of `galley` in a box `line_height` high (CSS `line-height`): half of
@@ -142,6 +177,16 @@ pub fn baseline(galley: &Galley) -> f32 {
 
 /// The galley under `key`, laid out from `job` only when the last two passes did not draw it.
 fn cached(ctx: &Context, key: u64, job: impl FnOnce() -> LayoutJob) -> Arc<Galley> {
+    cached_as(ctx, key, job, as_high)
+}
+
+/// [`cached`], with the heights of its sections from `high`.
+fn cached_as(
+    ctx: &Context,
+    key: u64,
+    job: impl FnOnce() -> LayoutJob,
+    high: impl FnOnce(&mut LayoutJob, &mut FontsView<'_>, f32),
+) -> Arc<Galley> {
     let pass = ctx.cumulative_pass_nr();
     // The probe lays out through the context, which `data_mut` holds locked: the watch leaves
     // the cache for the look.
@@ -177,10 +222,7 @@ fn cached(ctx: &Context, key: u64, job: impl FnOnce() -> LayoutJob) -> Arc<Galle
     let pixels_per_point = ctx.pixels_per_point();
     let galley = ctx.fonts_mut(|fonts| {
         let mut job = job();
-        for section in &mut job.sections {
-            let height = browser_line(fonts, &section.format.font_id, pixels_per_point);
-            section.format.line_height = Some(height);
-        }
+        high(&mut job, fonts, pixels_per_point);
         fonts.layout_job(job)
     });
     ctx.data_mut(|data| {

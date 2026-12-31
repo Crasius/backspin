@@ -13,8 +13,10 @@
 //! - **The cut** runs on a thread of its own below normal priority (`split`): the recording is
 //!   opened once and each part written lossless through the editor's [`ClipFiles`], with its
 //!   sidecar, input track and picture. It takes as long as copying the parts' bytes, so it never
-//!   holds one of the app's two workers. Each clip joins the library as it lands, so the wall
-//!   shows the progress; the end toasts how many were made, or why it stopped.
+//!   holds one of the app's two workers. While a game runs the thread works in background mode, so
+//!   its reads and writes wait for the game's; it looks before each part. Each clip joins the
+//!   library as it lands, so the wall shows the progress; the end toasts how many were made, or why
+//!   it stopped.
 //! - **The recording stays.** Nothing of it is changed or deleted; the user deletes it when they
 //!   want the clips only.
 //! - **One split per recording at a time**: a second ask for a recording whose split runs is
@@ -25,6 +27,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_i18n::{Kept, t};
@@ -32,7 +35,7 @@ use bsp_model::clip::Sidecar;
 use bsp_model::event::{Event, EventDef};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
-use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{Clock, Timestamp};
 use bsp_policy::split::{self, Recording};
 use bsp_store::library::ClipEntry;
 use ui_editor::ClipFiles;
@@ -60,11 +63,13 @@ struct Run {
 pub struct Splits {
     files: Arc<dyn ClipFiles>,
     runs: Vec<Run>,
+    /// Whether a game runs, for the splits' threads.
+    is_beside_game: Arc<AtomicBool>,
 }
 
 impl Splits {
     pub fn new(files: Arc<dyn ClipFiles>) -> Self {
-        Self { files, runs: Vec::new() }
+        Self { files, runs: Vec::new(), is_beside_game: Arc::default() }
     }
 
     /// No split runs.
@@ -116,7 +121,7 @@ pub fn plans(
         return Err(if off { Nothing::Off } else { Nothing::NoMoment });
     }
     let plans = split.pieces.iter().map(|piece| {
-        let moment = later(sidecar.created, piece.start);
+        let moment = sidecar.created + piece.start;
         let made = Made {
             id: ClipId::new(clock),
             created: clock.wall_now(),
@@ -141,11 +146,6 @@ fn events_of(sidecar: &Sidecar, kinds: &[&'static EventDef]) -> Vec<Event> {
             Some(event)
         })
         .collect()
-}
-
-/// `wall` moved on by `span`.
-fn later(wall: WallTime, span: TimeSpan) -> WallTime {
-    WallTime::from_unix_millis(wall.as_unix_millis() + span.as_millis())
 }
 
 /// Split into clips on `clip` (module doc).
@@ -180,7 +180,9 @@ pub fn start(app: &mut App, ctx: &egui::Context, clip: ClipId) {
     let (to, from) = mpsc::channel();
     let files = Arc::clone(&app.splits.files);
     let source = entry.video_path;
-    if let Err(error) = spawn(files, (plans, source), (to, ctx.clone())) {
+    look_for_game(app);
+    let is_beside_game = Arc::clone(&app.splits.is_beside_game);
+    if let Err(error) = spawn((files, is_beside_game), (plans, source), (to, ctx.clone())) {
         tracing::warn!(%error, "split: no thread for the split");
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), error.to_string()));
         app.toasts.error(now, t!("split.no_start").to_owned(), ways);
@@ -202,15 +204,30 @@ fn open_games() -> WaysOut {
 struct OpenGames;
 const OPEN_GAMES: &str = "split-open-games";
 
+/// Tells the splits' threads whether a game runs (module doc, The cut).
+fn look_for_game(app: &App) {
+    let runs = app.link.status().is_some_and(|status| !status.running.is_empty());
+    app.splits.is_beside_game.store(runs, Ordering::Relaxed);
+}
+
 /// Runs the cut of `plans` from `source` on a thread of its own (module doc, The cut).
 fn spawn(
-    files: Arc<dyn ClipFiles>,
+    (files, is_beside_game): (Arc<dyn ClipFiles>, Arc<AtomicBool>),
     (plans, source): (Vec<ExportPlan>, PathBuf),
     (to, wake): (Sender<Heard>, egui::Context),
 ) -> std::io::Result<()> {
     let work = move || {
         ui_base::platform::lower_thread_priority();
+        let mut is_behind = false;
+        let mut give_way = || {
+            let is_beside_game = is_beside_game.load(Ordering::Relaxed);
+            if std::mem::replace(&mut is_behind, is_beside_game) != is_beside_game {
+                ui_base::platform::work_in_background(is_beside_game);
+            }
+        };
+        give_way();
         let ended = files.save_parts(plans, &source, &mut |entry| {
+            give_way();
             // The app is gone when nobody listens; the clips are on disk and the next scan
             // finds them.
             let _app_gone = to.send(Heard::Made(Box::new(entry)));
@@ -226,6 +243,7 @@ fn spawn(
 /// toast's "Open Games".
 pub fn follow(app: &mut App, ctx: &egui::Context) {
     let now = ctx.input(|input| input.time);
+    look_for_game(app);
     let id = egui::Id::unique(OPEN_GAMES);
     if ctx.data_mut(|data| data.remove_temp::<OpenGames>(id)).is_some() {
         super::actions::open_settings(app, Section::Games);

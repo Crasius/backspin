@@ -109,7 +109,7 @@ fn the_runs_game_takes_a_live_change_and_keeps_its_pipeline_and_its_ring() {
 }
 
 /// NVENC refuses a bitrate above the level of its stream (`live::changes`, Rate control): the
-/// live change is on its way, the encoder thread reports the refusal, and the next wake restarts
+/// live change is on its way, the video thread reports the refusal, and the next wake restarts
 /// the pipeline on the run's settings (`Run::settings`).
 #[test]
 fn a_rate_control_the_encoder_refused_restarts_the_pipeline_at_the_next_wake() {
@@ -365,7 +365,7 @@ const VERSION_2: [Version2; 8] = [
 
 /// The step from version 2 changes no rule (`auto_clips::file`, The step from version 2): each
 /// game of the fixture, with an entry or on the file's global level, resolves to the rule set
-/// version 2 gave it, over the kinds the game declares.
+/// version 2 gave it, over the kinds the game declares. A kind that came later has its own.
 #[test]
 fn every_game_of_a_version_2_file_resolves_to_the_rules_version_2_gave_it() {
     let (settings, _) = load_fixture("v2", "settings_v2.json");
@@ -374,6 +374,11 @@ fn every_game_of_a_version_2_file_resolves_to_the_rules_version_2_gave_it() {
         assert_eq!(table.targets().len(), registered(game).events.len(), "{game}: targets");
         for target in table.targets() {
             let id = target.def.id;
+            // Version 2 listed it and no source sent one: the game's own values hold.
+            if id == "clutch" {
+                assert_eq!(target.enabled, target.def.clip.enabled, "{game}: {id} is new");
+                continue;
+            }
             let named = row.rules.iter().find(|rule| rule.0 == id);
             let before = match named {
                 Some(&(_, on, pre_secs, post_secs)) => ClipDefault::new(on, pre_secs, post_secs),
@@ -410,7 +415,7 @@ fn a_version_2_file_without_games_gives_its_global_rule_to_the_games_that_follow
     let auto = &settings.auto_clips;
     let entries: Vec<&str> = auto.games.keys().map(GameId::as_str).collect();
     assert_eq!(entries, VERSION_2_GAMES, "an entry per game that followed the global level");
-    for game in bsp_games::GAMES {
+    for game in bsp_games::games() {
         let mut before = RuleTable::shipped(game.events);
         let followed = VERSION_2_GAMES.contains(&game.id);
         if let Some(kill) = before.target_mut("kill").filter(|_| followed) {
@@ -433,7 +438,7 @@ fn the_version_1_fixture_still_loads_with_its_deaths_and_its_auto_clips_per_day(
         let table = table_of(&settings, game);
         table.targets().iter().filter(|target| target.enabled).map(|target| target.def.id).collect()
     };
-    assert_eq!(on("cs2"), ["death"], "cs2: deaths alone, as the file had them");
+    assert_eq!(on("cs2"), ["clutch", "death"], "cs2: its deaths, and a target added since");
     assert_eq!(on("league-of-legends"), ["death"], "league-of-legends");
     assert_eq!(on("the-finals"), [""; 0], "the-finals declares no death");
     assert_eq!(on("kovaaks"), ["highscore"], "kovaaks: a target added after version 1");

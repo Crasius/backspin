@@ -1,0 +1,10 @@
+{
+  "addon": {
+    "name": "Gallery",
+    "description": "An example: every building block for add-ons, each with the shortest code that makes it."
+  },
+  "settings": {
+    "posts_aces": "Post every ace",
+    "channel": "Name of the channel"
+  }
+}

@@ -23,8 +23,16 @@
 //!      `Retry-After`, 401 and 403 refuse the session; anything else fails the attempt.
 //! - **Credentials.** The lockfile's password, the Basic credentials and both tokens go into a
 //!   `Secret` the moment they are read and into a request header and nowhere else. The player's
-//!   id is held for the parse and dropped with the attempt. No error text names any of
-//!   them, nor the host, the id or a body.
+//!   id is held for the parse. No error text names any of them, nor the host, the id or a body.
+//! - **Where they are.** This code runs in the VALORANT add-on's sandbox, the requests are the
+//!   recorder's. So during one attempt the lockfile's text, the token answer and the headers are
+//!   in the recorder's memory, in the add-on host's and in the sandbox's, and pass between them
+//!   over the recorder's line to the host, a pipe only this user's programs can open
+//!   (`bsp_ipc`). The attempt's end drops them all (Riot answered, or a time limit of
+//!   `bsp_events::report` passed), and the next attempt reads them anew. The freed memory is not
+//!   overwritten: it goes with the process or the sandbox. No message of the line prints what it carries (`backspin_contract::Blob`,
+//!   `bsp_integration::GameAsk`, `GameAnswer`), no part of it is written to a file, a log or the
+//!   settings, and the add-on may read no file and reach no host.
 //! - **The hosts** ([`HOSTS`]): one `pd` host per shard the docs list, `na` (which also serves
 //!   LATAM and BR), `pbe`, `eu`, `ap` and `kr` \[docs, community, "GET Match Details", URL
 //!   Parameters\].
@@ -50,8 +58,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::{Text, t, text};
 use bsp_integration::{
-    HeaderValue, MatchReport, ReportDef, ReportError, ReportFetch, ReportFetchDef, ReportIo,
-    ReportRoot, Secret,
+    HeaderValue, MatchReport, ReportDef, ReportError, ReportFetch, ReportIo, ReportRoot, Secret,
 };
 use bsp_model::time::TimeSpan;
 use serde::Deserialize;
@@ -69,7 +76,7 @@ pub const HOSTS: &[&str] = &[
 ];
 
 /// Riot's root for the game client's local API (module doc, The loopback root).
-pub const RIOT_ROOT: &[u8] = include_bytes!("riotgames.pem");
+pub const RIOT_ROOT: &str = include_str!("riotgames.pem");
 
 /// The match length the replay buffer holds while the report runs: our own, above a long
 /// competitive match with overtime.
@@ -93,12 +100,12 @@ const TOKEN_PATH: &str = "/entitlements/v1/token";
 pub const REPORT: ReportDef = ReportDef {
     provider: "Riot",
     hosts: HOSTS,
+    file: LOCKFILE,
     loopback_root: Some(RIOT_ROOT),
     // Off: VALORANT's auto clips come live from the screen.
     on_by_default: false,
     holds: HOLDS,
     anchor_lag: TimeSpan::ZERO,
-    fetch: ReportFetchDef::of::<RiotFetch>(),
 };
 
 const NOT_RUNNING: Text = text!("riot.not_running");

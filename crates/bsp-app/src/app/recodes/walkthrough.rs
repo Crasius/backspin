@@ -32,6 +32,8 @@ const GAME_PID: u32 = 40;
 struct Asked {
     started: Vec<(PathBuf, Recode, Tell)>,
     said: Vec<Word>,
+    /// How often nothing followed the last run.
+    rests: usize,
 }
 
 /// Runs that start nothing: the walkthrough tells what each one would.
@@ -42,6 +44,10 @@ impl Runs for FakeRuns {
     fn start(&mut self, video: PathBuf, recode: Recode, tell: Tell) -> Arc<dyn Say> {
         self.0.lock().unwrap().started.push((video, recode, tell));
         Arc::new(self.clone())
+    }
+
+    fn rest(&mut self) {
+        self.0.lock().unwrap().rests += 1;
     }
 }
 
@@ -59,6 +65,10 @@ impl FakeRuns {
 
     fn said(&self) -> Vec<Word> {
         self.0.lock().unwrap().said.clone()
+    }
+
+    fn rests(&self) -> usize {
+        self.0.lock().unwrap().rests
     }
 
     fn tell(&self, run: usize, told: Told) {
@@ -116,7 +126,7 @@ impl Scene {
     }
 
     fn shot(&mut self, name: &str) {
-        if let Some(path) = shots::save(&mut self.stage.harness, name).unwrap() {
+        if let Some(path) = shots::save(&self.stage.harness, name).unwrap() {
             println!("shot: {}", path.display());
         }
     }
@@ -180,8 +190,10 @@ fn a_selection_is_asked_once_and_each_clip_is_replaced_or_kept() {
     scene.runs.tell(0, Told::Replaced(Box::new(first), before));
     scene.stage.settle();
     assert_eq!(scene.runs.started().len(), 2, "the next clip once the first is in its place");
+    assert_eq!(scene.runs.rests(), 0, "its worker takes the next");
     scene.runs.tell(1, Told::NotSmaller);
     scene.stage.settle();
+    assert_eq!(scene.runs.rests(), 1, "no clip waits for the worker");
     scene.assert_shows(&[
         "1 of 2 clips re-encoded",
         "1.0\u{a0}GB freed",

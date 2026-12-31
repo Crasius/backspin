@@ -13,9 +13,18 @@
 //!   ([`QueueStats::lost_frames`], an alarm the engine shows). The consumer sees the hole in
 //!   the positions and hands out silence for it on the right time, so a stall costs sound but
 //!   never shifts the track against the video.
+//! - **Wake.** The consumer registers its thread ([`AudioConsumer::wake_this_thread`]) and parks
+//!   without a timeout while nothing waits; the producer unparks it once [`WAKE_CHUNKS`] chunks
+//!   came since the last wake, when one was lost, and at the end of the capture. So the encoder
+//!   thread wakes about 23 times a second a track instead of looking 100 times, and a packet
+//!   reaches the replay ring at most one chunk (21 ms) later. While something waits for the
+//!   next chunk ([`AudioConsumer::wake_for_each`]: a clip that is cut), each one wakes it. An
+//!   unpark takes no lock and allocates nothing, and one that comes before the park makes it
+//!   return at once.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread::Thread;
 
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -27,6 +36,8 @@ use crate::{AudioBlock, AudioSink, CHANNELS, SAMPLE_RATE};
 pub const CHUNK_FRAMES: usize = 1024;
 /// Chunks per queue: 5.46 s at 48 kHz.
 pub const QUEUE_CHUNKS: usize = 256;
+/// The chunks that wake the consumer (module doc, Wake). Our own number.
+const WAKE_CHUNKS: usize = 2;
 
 #[derive(Clone, Copy)]
 struct Chunk {
@@ -41,6 +52,10 @@ struct Counters {
     lost_chunks: AtomicU64,
     lost_frames: AtomicU64,
     max_depth: AtomicUsize,
+    /// The consumer's thread, once it registered (module doc, Wake).
+    consumer: OnceLock<Thread>,
+    /// The next chunk wakes the consumer, however few came.
+    urgent: AtomicBool,
     /// Rung after each push, for the device tests' wait ([`AudioConsumer::await_chunk`]).
     #[cfg(any(test, feature = "test-support"))]
     pushed: (std::sync::Mutex<()>, std::sync::Condvar),
@@ -56,6 +71,23 @@ pub struct QueueStats {
     pub max_depth: usize,
 }
 
+/// Wakes the consumer (module doc, Wake), when dropped too: the capture ended.
+struct Waker(Arc<Counters>);
+
+impl Waker {
+    fn wake(&self) {
+        if let Some(thread) = self.0.consumer.get() {
+            thread.unpark();
+        }
+    }
+}
+
+impl Drop for Waker {
+    fn drop(&mut self) {
+        self.wake();
+    }
+}
+
 /// The capture thread's end; it is the [`AudioSink`] of the capture.
 pub struct AudioProducer {
     ring: rtrb::Producer<Chunk>,
@@ -64,6 +96,10 @@ pub struct AudioProducer {
     base: TimeBase,
     capacity: usize,
     counters: Arc<Counters>,
+    /// The chunks sent since the consumer was woken.
+    unannounced: usize,
+    /// Last, so it drops after `ring`: the consumer it wakes sees the capture gone.
+    waker: Waker,
 }
 
 /// The encoder thread's end.
@@ -94,6 +130,8 @@ pub fn audio_queue(track: AudioTrackKind, chunks: usize) -> (AudioProducer, Audi
         base,
         capacity: chunks,
         counters: Arc::clone(&counters),
+        unannounced: 0,
+        waker: Waker(Arc::clone(&counters)),
     };
     let consumer = AudioConsumer {
         ring: consumer,
@@ -116,12 +154,18 @@ impl AudioProducer {
         let offset = i64::try_from(self.staging.position).unwrap_or(i64::MAX);
         self.staging.time = origin + self.base.span_of(offset).unwrap_or(TimeSpan::ZERO);
         let frames = self.staging.frames;
+        self.unannounced += 1;
         if self.ring.push(*self.staging).is_ok() {
             let depth = self.capacity.saturating_sub(self.ring.slots());
             self.counters.max_depth.fetch_max(depth, Ordering::Relaxed);
         } else {
             self.counters.lost_chunks.fetch_add(1, Ordering::Relaxed);
             self.counters.lost_frames.fetch_add(frames as u64, Ordering::Relaxed);
+            self.unannounced = WAKE_CHUNKS;
+        }
+        if self.unannounced >= WAKE_CHUNKS || self.counters.urgent.load(Ordering::Acquire) {
+            self.unannounced = 0;
+            self.waker.wake();
         }
         self.staging.position += frames as u64;
         self.staging.frames = 0;
@@ -155,10 +199,24 @@ impl AudioSink for AudioProducer {
         if self.staging.frames > 0 {
             self.send();
         }
+        self.waker.wake();
     }
 }
 
 impl AudioConsumer {
+    /// Makes the calling thread the one the producer wakes (module doc, Wake); called before its
+    /// first look at the queue.
+    pub fn wake_this_thread(&self) {
+        // Each queue has one consumer thread, which registers once; a second call keeps it.
+        let _registered = self.counters.consumer.set(std::thread::current());
+    }
+
+    /// Whether each chunk wakes this end from now on (module doc, Wake). A look at the queue after
+    /// the call finds what came before it.
+    pub fn wake_for_each(&self, each: bool) {
+        self.counters.urgent.store(each, Ordering::Release);
+    }
+
     /// Calls `f` with the next block and returns `true`, or returns `false` when nothing waits.
     /// Chunks lost to overflow come out as silence at their time, so blocks stay contiguous.
     pub fn pop(&mut self, f: impl FnOnce(AudioBlock<'_>)) -> bool {
@@ -269,6 +327,53 @@ mod tests {
         drop(producer);
         assert!(consumer.is_finished());
         assert_eq!(consumer.stats().max_depth, 2);
+    }
+
+    /// The consumer parks without a timeout, so what it needs has to wake it: a batch, a chunk
+    /// more than a batch at the end, and an end without one.
+    #[test]
+    fn a_parked_consumer_takes_every_chunk_and_the_end() {
+        for frames in [0, CHUNK_FRAMES, 2 * CHUNK_FRAMES, 5 * CHUNK_FRAMES + 7] {
+            let (mut producer, mut consumer) = audio_queue(AudioTrackKind::Game, 8);
+            let (parks, parked) = std::sync::mpsc::channel();
+            let reader = std::thread::spawn(move || {
+                consumer.wake_this_thread();
+                let mut taken = 0;
+                loop {
+                    taken += drain(&mut consumer).iter().map(|(_, s)| s.len() / 2).sum::<usize>();
+                    if consumer.is_finished() {
+                        return taken;
+                    }
+                    // The test ends with the channel; the reader goes on to its own end.
+                    let _gone = parks.send(());
+                    std::thread::park();
+                }
+            });
+            parked.recv().unwrap();
+            feed(&mut producer, 0, frames, 480);
+            producer.finish();
+            drop(producer);
+            assert_eq!(reader.join().unwrap(), frames);
+        }
+    }
+
+    /// A cut waits for the next chunk, whichever it is: one wakes the consumer then, where two are
+    /// needed otherwise.
+    #[test]
+    fn a_single_chunk_wakes_a_consumer_that_asked_for_each() {
+        let (mut producer, mut consumer) = audio_queue(AudioTrackKind::Game, 8);
+        let (parks, parked) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            consumer.wake_this_thread();
+            consumer.wake_for_each(true);
+            parks.send(()).unwrap();
+            while drain(&mut consumer).is_empty() {
+                std::thread::park();
+            }
+        });
+        parked.recv().unwrap();
+        feed(&mut producer, 0, CHUNK_FRAMES, 480);
+        reader.join().unwrap();
     }
 
     #[test]

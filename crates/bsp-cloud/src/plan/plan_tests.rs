@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
-use crate::CloudCopy;
 use crate::settings::{AgeUnit, UploadAge, UploadKinds};
+use crate::{CloudCopy, Objects};
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::units::ByteSize;
+use bsp_store::library::ClipFiles;
 
 use super::*;
 
@@ -38,6 +39,7 @@ fn clip(id: u128, kind: ClipKind, age_days: i64) -> ClipEntry {
         sidecar_path: PathBuf::from(format!("clips/cs2/{id}.json")),
         size: ByteSize::from_mib(100),
         modified: days_ago(age_days),
+        files: ClipFiles::default(),
     }
 }
 
@@ -50,6 +52,7 @@ fn copy_of(entry: &ClipEntry, on: &TargetId, verified: bool) -> CloudCopy {
     CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: on.clone(),
         object: format!("backspin/cs2/{}.mp4", entry.id),
         size: entry.size,
@@ -58,6 +61,7 @@ fn copy_of(entry: &ClipEntry, on: &TargetId, verified: bool) -> CloudCopy {
         crc64nvme: None,
         uploaded: NOW,
         verified,
+        left: Vec::new(),
     }
 }
 
@@ -194,11 +198,14 @@ fn a_copy_of_the_video_as_it_is_ends_the_clips_turn_and_a_replaced_video_is_due_
     let mut rewritten = clip(5, ClipKind::Auto, 5);
     rewritten.sidecar.copies = vec![copy_of(&rewritten, &target(), true).into_copy("R2")];
     rewritten.modified = days_ago(1);
-    let entries = [verified, unverified, elsewhere, trimmed, rewritten];
+    let mut lost = clip(6, ClipKind::Auto, 4);
+    lost.sidecar.copies = vec![copy_of(&lost, &target(), true).lost().into_copy("R2")];
+    let entries = [verified, unverified, elsewhere, trimmed, rewritten, lost];
     assert_eq!(
         Case::of(&entries).due(),
-        [3, 4, 5],
-        "a copy on another target is none here; another size or time is another video"
+        [3, 4, 5, 6],
+        "a copy on another target or one the target lost is none here; another size or time is another \
+         video"
     );
 }
 

@@ -2,17 +2,22 @@
 //! their own (crate doc, Seams): [`Parts::for_user`] builds the shipped app's.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bsp_i18n::Language;
+use bsp_model::profile::named;
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
-use bsp_store::collections::CollectionWrites;
 use bsp_store::json_file::{self, JsonLoad};
+use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::picture::Moment;
+use bsp_store::packages::{self, Missing};
 use bsp_store::settings_file::{self, SettingsLoad};
-use ui_base::platform::{PickExe, PickFolder, PickPicture};
-use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier};
+use ui_base::platform::{PickExe, PickFolder, PickPackage, PickPicture};
+use ui_base::runtime::{COLD_BUDGET_BYTES, ColdTier, EXIT_WAIT};
 use ui_editor::{ClipFiles, DiskFiles};
 use ui_library::{PictureSource, Sources, Unplayable, Writes};
 use ui_player::Sound;
@@ -20,69 +25,68 @@ use ui_player::stills::{RgbaImage, StillError};
 
 use super::addons::dial::PipeDial;
 use super::addons::link::Dial;
+use super::addons::{self, Storage};
+use super::exports::layers::Layers;
+use super::host::HostParts;
 use super::link::{Pause, Recorder};
 use super::retention::{self, Delete};
 use super::ui_state::UiState;
 use crate::platform;
 use crate::second_start::WindowUp;
 
-/// The pipe name when Windows does not give the user's name. A recorder that cannot get it
-/// either opens no pipe, so the link reports the recorder as not running.
-const FALLBACK_PIPE: &str = r"\.\pipe\Backspin";
 /// The format of the editor's strip pixels on disk; a new layout takes the next number.
 const STRIP_FORMAT: u32 = 1;
 
-/// The add-ons the app found and how it reaches them (`super::addons`).
+/// The storages the app starts with and how it reaches them (`super::addons`).
 pub struct AddonParts {
-    pub found: Vec<bsp_store::addons::Discovered>,
+    pub storages: Vec<Storage>,
+    /// The add-ons that are on and are not installed any more (`addons::ui::places`).
+    pub missing: Vec<Missing>,
     pub dial: Arc<dyn Dial>,
 }
 
 impl AddonParts {
-    /// The packages in `addons\` beside the running app, reached over their pipes; their programs
-    /// start from their folders as the recorder does (`platform::start_addon`).
-    pub fn beside_app() -> Self {
-        let found = std::env::current_exe()
-            .ok()
-            .and_then(|exe| {
-                let folder = exe.parent()?;
-                // What is left of an add-on the user uninstalled (`addons::ui::uninstall`).
-                bsp_store::addons::sweep(folder);
-                Some(bsp_store::addons::discover(folder))
-            })
-            .unwrap_or_default();
-        Self { found, dial: Arc::new(PipeDial::new(Box::new(platform::start_addon))) }
+    /// The storages on the disk, reached over their pipes.
+    fn on_disk(paths: &AppPaths) -> Self {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let programs = exe.parent().unwrap_or(Path::new(""));
+        let missing = packages::missing(paths, programs);
+        Self { storages: addons::on_disk(paths, programs), missing, ..Self::none() }
     }
 
-    /// No add-on: nothing is found and nothing dials.
+    /// No storage.
     pub fn none() -> Self {
-        Self { found: Vec::new(), dial: Arc::new(PipeDial::new(Box::new(|_| Ok(())))) }
+        Self { storages: Vec::new(), missing: Vec::new(), dial: Arc::new(PipeDial) }
     }
 }
 
 pub struct Parts {
     /// The data folders without the settings' clips folder (the pages apply it).
     pub paths: AppPaths,
+    /// The app's one hold of the library, for all in it that read or change clips.
+    pub library: Arc<Catalogue>,
     pub settings: SettingsLoad,
     pub ui_state: JsonLoad<UiState>,
     pub clock: Arc<dyn Clock>,
     pub utc_offset_minutes: fn() -> i32,
     /// The library's thumbnails.
     pub pictures: PictureSource,
-    /// The library's writes next to a clip (favourite, tags, rename, delete, its picture).
+    /// The library's writes next to a clip (favourite, rename, delete, its picture).
     pub writes: Arc<dyn Writes>,
-    /// The collections' definitions file and a clip's membership.
-    pub collections: Arc<dyn CollectionWrites>,
     /// The editor's writes next to a clip (the trimmed save, the export with the overlay, the
     /// kept points, favourite, rename, labels, delete).
     pub editor_files: Arc<dyn ClipFiles>,
     /// Retention's delete.
     pub delete: Delete,
-    /// The add-ons beside the app and how they are reached: their pipes in the app; none in a
-    /// shot start and the walkthroughs, which pass the in-memory add-on where they need one.
+    /// The storages and how they are reached: their pipes in the app; none in a shot start and the
+    /// walkthroughs, which pass one in memory where they need it.
     pub addons: AddonParts,
+    /// The way to the add-on host and what its views showed last (`super::host`).
+    pub host: HostParts,
     pub recorder: Recorder,
-    /// The editor's sound: the default output device in the app, none in the walkthroughs.
+    /// How the threads of exports get what add-ons draw over a clip.
+    pub layers: Layers,
+    /// Where the editor's sound goes: the default output device in the app. The walkthroughs have none.
     pub editor_sound: Sound,
     /// The disk tier of the editor's timeline strips; `None` keeps them in memory only.
     pub strips: Option<Arc<ColdTier>>,
@@ -99,6 +103,9 @@ pub struct Parts {
     /// A game's own picture's picker, as the folder picker: the walkthroughs answer Cancel or the
     /// picture a walkthrough chose.
     pub pick_picture: PickPicture,
+    /// The picker for an add-on in a file, as the folder picker: the walkthroughs answer Cancel or
+    /// the file a walkthrough chose.
+    pub pick_package: PickPackage,
     /// The Steam client's folder, whose pictures of a game the settings' Games pages show; the
     /// walkthroughs pass none or a temp folder, never the user's.
     pub steam: Option<PathBuf>,
@@ -117,6 +124,9 @@ pub struct Parts {
     /// Tells a second start that the window is up ([`crate::second_start`]); only the user's
     /// app has one.
     pub window_up: Option<WindowUp>,
+    /// How long the app's end waits for the last writes; the walkthroughs wait until every job ended,
+    /// whose files are in their folder.
+    pub exit_wait: Option<Duration>,
 }
 
 impl Parts {
@@ -125,15 +135,27 @@ impl Parts {
     pub fn for_user(paths: AppPaths) -> Self {
         let exe =
             platform::recorder_path().unwrap_or_else(|_| PathBuf::from(bsp_model::exe::RECORDER));
-        let pipe = bsp_ipc::default_pipe_name().unwrap_or_else(|_| FALLBACK_PIPE.to_owned());
+        // Without the user's name a name nobody serves: a recorder that cannot get it either
+        // opens no pipe, so the link reports the recorder as not running.
+        let pipe =
+            bsp_ipc::default_pipe_name().unwrap_or_else(|_| format!(r"\\.\pipe\{}", named()));
         let start = exe.clone();
         let recorder = Recorder {
             pipe,
             exe,
             start: Box::new(move || platform::start_recorder(&start)),
+            starts_with_app: bsp_model::profile::profile().is_none(),
             pause: Pause::default(),
         };
-        Self { language: bsp_i18n::system_language(), ..Self::on_disk(paths, recorder) }
+        let is_new = !paths.ui_state_file().exists();
+        let mut parts = Self::on_disk(paths, recorder);
+        if is_new {
+            parts.ui_state.value.begin();
+        }
+        parts.addons = AddonParts::on_disk(&parts.paths);
+        parts.host = HostParts::beside_app(&parts.paths);
+        parts.language = bsp_i18n::system_language();
+        parts
     }
 
     /// A shot start's ([`crate::shot`]): its own folders on the disk as [`Self::for_user`] reads
@@ -143,15 +165,15 @@ impl Parts {
     }
 
     /// These parts with every write next to a clip refused ([`crate::shot`]): the library's, the
-    /// collections', the editor's, and retention's delete; and no add-on is found.
+    /// editor's, and retention's delete; and there is no add-on.
     pub fn without_clip_writes(self) -> Self {
         let refused = Arc::new(crate::shot::NoWrites);
         Self {
             writes: Arc::clone(&refused) as Arc<dyn Writes>,
-            collections: Arc::clone(&refused) as Arc<dyn CollectionWrites>,
             editor_files: refused,
             delete: crate::shot::no_delete,
             addons: AddonParts::none(),
+            host: HostParts::none(),
             ..self
         }
     }
@@ -170,19 +192,24 @@ impl Parts {
             })
             .ok()
             .map(Arc::new);
-        let export = super::exports::overlay::exporter(paths.local_dir().to_path_buf());
+        let layers = Layers::default();
+        let shelf = Shelf::of(&paths);
+        let export =
+            super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
             paths,
+            library: Arc::clone(&disk.library),
             settings,
             ui_state,
             clock,
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            collections: disk.collections,
-            editor_files: Arc::new(DiskFiles { export }),
+            editor_files: Arc::new(DiskFiles { library: disk.library, shelf, export }),
+            layers,
             delete: retention::delete_for_good,
-            addons: AddonParts::beside_app(),
+            addons: AddonParts::none(),
+            host: HostParts::none(),
             recorder,
             editor_sound: Sound::Device,
             strips,
@@ -190,13 +217,15 @@ impl Parts {
             text_scale: ui_base::platform::text_scale(),
             pick_folder: Box::new(ui_base::platform::pick_folder),
             pick_exe: Box::new(ui_base::platform::pick_exe),
-            pick_picture: Box::new(ui_base::platform::pick_picture),
+            pick_picture: Rc::new(ui_base::platform::pick_picture),
+            pick_package: Box::new(ui_base::platform::pick_package),
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,
             buffer_drive: AppPaths::check_replay_buffer_drive,
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
+            exit_wait: Some(EXIT_WAIT),
         }
     }
 }
@@ -239,7 +268,7 @@ pub const NOTICES: &str = include_str!("../../../../assets/notices/THIRD-PARTY-N
 #[cfg(test)]
 mod tests {
     use bsp_decode::test_support::refusing;
-    use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
+    use bsp_decode::{DecodeError, Refusal};
     use bsp_media::test_support::{TempDir, write_full_chroma_clip};
     use bsp_model::clip::VideoCodec;
     use bsp_model::time::TimeSpan;
@@ -261,9 +290,8 @@ mod tests {
                 bit_depth: 8,
                 why: Refusal::FullChroma,
             },
-            DecodeError::Runtime(RuntimeState::Missing),
-            DecodeError::NoBackend { vendor: 0x1414 },
-            DecodeError::Failed { backend: Backend::Nvdec, call: "cuvidDecodePicture", code: 1 },
+            DecodeError::Driver { version: 1 },
+            DecodeError::Failed { call: "DecoderBeginFrame", code: 1 },
         ];
         for error in refusals {
             let gpu = refusing(error);

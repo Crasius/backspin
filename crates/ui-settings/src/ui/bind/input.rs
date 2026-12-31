@@ -10,23 +10,22 @@
 //!   beside the dialog close it.
 //! - **Record press depth** is off, with its reason in the hint's place, while input is not
 //!   recorded. Its hint is what the recorder found (`crate::page::SettingsPage::keyboards`).
-//! - **Input overlay**: the layer's switch and each part's look and switch, of the default for all
-//!   games; on a game's page of that game's overlay, which is its own from the first change there
-//!   or from "Own look for this game" and follows the default again when that switch goes off. A
-//!   look of the user's own values reads "Custom". Places, sizes, single values and the own caps
-//!   are set in the overlay editor (`super::overlay`), or on a clip in the editor, whose "Look of"
-//!   writes the same overlays.
+//! - **Input overlay**: the overlay's switch and the look and switch of each layer add-ons draw, of
+//!   the default for all games; on a game's page of that game's overlay, which is its own from the
+//!   first change there or from "Own look for this game" and follows the default again when that
+//!   switch goes off. A look of the user's own values reads "Custom". Places, sizes, single values
+//!   and the shown pieces are set in the overlay editor (`super::overlay`), or on a clip in the
+//!   editor, whose "Look of" writes the same overlays.
 //! - On a game's page the three recording rows are the game's own rows like every other
 //!   (`super`), and the board edits the game's keys.
 
 use bsp_i18n::{Text, t, text};
-use bsp_input::keys::{self, KeyNames, Layout};
+use bsp_input::keys::{self, Layout};
 use bsp_model::clip::InputOverlay;
-use bsp_model::clip::overlay::{
-    Cap, CapKey, KeySet, KeysPreset, KeysStyle, MousePreset, MouseStyle,
-};
+use bsp_model::clip::overlay::{KeySet, Style};
 use bsp_model::game::GameId;
 use egui::{Id, Ui};
+use ui_overlay::layers::LayerOf;
 use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::keyboard::{self, BoardKey};
@@ -120,12 +119,23 @@ fn change(page: &mut SettingsPage, change: impl FnOnce(&mut InputOverlay)) -> Wh
     When::Now
 }
 
-/// A part's presets as a list, with "Custom" as its words while the look is the user's own.
-fn looks(labels: [&str; 3], preset: Option<usize>) -> Choices {
-    let current = preset.and_then(|index| labels.get(index)).copied().unwrap_or(CUSTOM.get());
+/// What the row of the layer at `PLACE` is called: the add-on's word for it.
+pub(crate) fn layer_name<const PLACE: usize>(page: &SettingsPage) -> String {
+    page.layers.iter().nth(PLACE).map_or_else(String::new, |own| own.title().to_owned())
+}
+
+/// What the search finds the row of the layer at `place` by beside its name.
+pub(crate) fn layer_words(page: &SettingsPage, place: usize) -> &str {
+    page.layers.iter().nth(place).map_or("", |own| own.layer().words.search.as_str())
+}
+
+/// The looks of `layer` as a list, with "Custom" as its words while the look is the user's own.
+fn looks(layer: &LayerOf, style: &Style) -> Choices {
+    let (looks, preset) = (&layer.layer().looks, layer.preset(style));
+    let current = preset.and_then(|index| looks.get(index));
     Choices {
-        current: current.to_owned(),
-        entries: labels.iter().map(|label| ((*label).to_owned(), "")).collect(),
+        current: current.map_or(CUSTOM.get(), |look| look.label.as_str()).to_owned(),
+        entries: looks.iter().map(|look| (look.label.clone(), "")).collect(),
         selected: preset,
     }
 }
@@ -137,7 +147,6 @@ fn overlay(
     id: RowId,
     (name, label): (&str, Id),
 ) -> Option<When> {
-    let width = tokens::PANEL_DROPDOWN_WIDTH;
     match id {
         RowId::OverlayOwn => {
             let game = page.scope()?.clone();
@@ -158,33 +167,18 @@ fn overlay(
             let flipped = controls::switch(ui, &mut is_on, (name, label));
             flipped.then(|| change(page, |overlay| overlay.on = is_on))
         }
-        RowId::OverlayMouse => {
-            let part = shown(page).mouse;
-            let mut is_on = part.on;
+        RowId::OverlayLayer(place) => {
+            let layer = page.layers.iter().nth(place)?.clone();
+            let own = layer.look(shown(page));
+            let mut is_on = own.on;
             let flipped = controls::switch(ui, &mut is_on, (name, label));
-            let presets = MousePreset::ALL;
-            let at = presets.iter().position(|preset| MouseStyle::Preset(*preset) == part.style);
-            let list = looks(presets.map(MousePreset::label), at);
-            let picked = controls::dropdown(ui, &list, (name, label), width);
-            if let Some(preset) = picked.and_then(|index| presets.get(index)) {
-                let look = MouseStyle::Preset(*preset);
-                return Some(change(page, |overlay| overlay.mouse.style = look));
+            let list = looks(&layer, &own.style);
+            let picked = controls::dropdown(ui, &list, (name, label), tokens::PANEL_DROPDOWN_WIDTH);
+            if let Some(look) = picked.and_then(|index| layer.layer().looks.get(index)) {
+                let style = Style::Preset(look.id.clone());
+                return Some(change(page, |overlay| layer.look_mut(overlay).style = style));
             }
-            flipped.then(|| change(page, |overlay| overlay.mouse.on = is_on))
-        }
-        RowId::OverlayKeys => {
-            let part = &shown(page).keys;
-            let (mut is_on, style) = (part.on, part.style);
-            let flipped = controls::switch(ui, &mut is_on, (name, label));
-            let presets = KeysPreset::ALL;
-            let at = presets.iter().position(|preset| KeysStyle::Preset(*preset) == style);
-            let list = looks(presets.map(KeysPreset::label), at);
-            let picked = controls::dropdown(ui, &list, (name, label), width);
-            if let Some(preset) = picked.and_then(|index| presets.get(index)) {
-                let look = KeysStyle::Preset(*preset);
-                return Some(change(page, |overlay| overlay.keys.style = look));
-            }
-            flipped.then(|| change(page, |overlay| overlay.keys.on = is_on))
+            flipped.then(|| change(page, |overlay| layer.look_mut(overlay).on = is_on))
         }
         _ => None,
     }
@@ -211,8 +205,7 @@ pub(crate) fn show(ui: &Ui, page: &mut SettingsPage, which: Page, now: f64) {
 /// The board's keys in their places: the keys the recorder can place on a cap
 /// (`keyboard::board_keys`), named as on a US board.
 fn drawing() -> Layout {
-    let caps: Vec<Cap> = keyboard::board_keys().map(|key| Cap::of(CapKey::Key(key))).collect();
-    keys::arrange(&caps, &[], &KeyNames::default())
+    keys::arrange(keyboard::board_keys())
 }
 
 /// The line under the drawing: how many keys are recorded.
@@ -231,22 +224,22 @@ fn draw(ui: &Ui, page: &mut SettingsPage, now: f64) -> bool {
         let mut set = before;
         let layout = page.view.input_keys.drawing.get_or_insert_with(drawing);
         let board: Vec<BoardKey<'_>> = layout
-            .caps
+            .keys
             .iter()
             .map(|cap| BoardKey {
                 cell: [cap.cell.x, cap.cell.y, u16::from(cap.cell.w), u16::from(cap.cell.h)],
                 label: &cap.label,
                 // Space is a bar without a word.
                 name: if cap.label.is_empty() { t!("key.play_cap") } else { &cap.label },
-                is_on: matches!(cap.key, CapKey::Key(key) if set.contains(key)),
+                is_on: set.contains(cap.key),
                 is_marked: false,
             })
             .collect();
         let grid = (layout.width, layout.height);
         let switched = keyboard::board(ui, &board, grid, t!("input.board"))
-            .and_then(|index| layout.caps.get(index))
+            .and_then(|index| layout.keys.get(index))
             .map(|cap| cap.key);
-        if let Some(CapKey::Key(key)) = switched {
+        if let Some(key) = switched {
             if set.contains(key) {
                 set.remove(key);
             } else {

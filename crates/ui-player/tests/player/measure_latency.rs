@@ -1,10 +1,11 @@
 //! Open and seek latency of the player on a generated clip, for performance reports ("Open to the
 //! first frame", "Exact seek to a GOP's last frame"). The clip is the fixture's three GOPs
 //! repeated, so the run needs no recorded clip and compares two builds on the same bytes, on the
-//! real adapter's decoder. Run it in release, alone: `cargo test --release -p ui-player --test
-//! player -- --ignored latency --nocapture`.
+//! real adapter's decoder. `BSP_PLAYER_CLIP` names a recorded clip whose opening is measured in its
+//! place, one after the other as "Next" opens them. Run it in release, alone: `cargo test --release -p
+//! ui-player --test player -- --ignored latency --nocapture`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bsp_media::test_support::{FRAMES, TempDir, fixture, frames};
 use bsp_media::{ClipTrack, ClipWriter, Sample};
@@ -56,14 +57,18 @@ fn summary(spans: &mut [TimeSpan]) -> String {
 #[ignore = "measure: open and seek latency of a generated clip on the real clock, for a performance report"]
 fn open_and_seek_latency_of_a_generated_clip() {
     let dir = TempDir::new("latency");
-    let path = dir.join("long.mp4");
-    write_long_clip(&path);
+    let recorded = std::env::var_os("BSP_PLAYER_CLIP").map(PathBuf::from);
+    let path = recorded.clone().unwrap_or_else(|| {
+        let path = dir.join("long.mp4");
+        write_long_clip(&path);
+        path
+    });
     let (mut opens, mut seeks) = (Vec::new(), Vec::new());
     for _ in 0..ROUNDS {
         let started = QpcClock.now();
         let mut rig = Rig::open_for_measuring(&path);
         opens.push(QpcClock.now().since(started));
-        for gop in SEEK_GOPS {
+        for gop in SEEK_GOPS.into_iter().filter(|_| recorded.is_none()) {
             let target = gop * GOP + GOP - 1;
             let at = frames(i64::try_from(target).unwrap());
             let started = QpcClock.now();
@@ -73,5 +78,7 @@ fn open_and_seek_latency_of_a_generated_clip() {
         }
     }
     eprintln!("open to the first frame: {}", summary(&mut opens));
-    eprintln!("exact seek to a GOP's last frame ({GOP} frames): {}", summary(&mut seeks));
+    if !seeks.is_empty() {
+        eprintln!("exact seek to a GOP's last frame ({GOP} frames): {}", summary(&mut seeks));
+    }
 }

@@ -66,6 +66,11 @@ pub fn ssd_check(dir: &Path) -> io::Result<()> {
     classify(penalty.first().is_some_and(|&byte| byte != 0), bus)
 }
 
+/// Whether `path` lies on an SSD; a drive that does not say what it is counts as none.
+pub fn is_on_ssd(path: &Path) -> bool {
+    ssd_check(path).is_ok()
+}
+
 /// The decision of [`ssd_check`] from the disk's answers.
 fn classify(seek_penalty: bool, bus: i32) -> io::Result<()> {
     let not_ssd = |why: &str| Err(io::Error::new(io::ErrorKind::Unsupported, why.to_owned()));

@@ -1,10 +1,11 @@
 //! The keys sheet's rows (the full-screen player's, opened by "?"): three groups of what a key does
 //! and the keys that do it. Each row names its presses, not only their caps, and the test below
 //! sends every press through the stage's own key maps (`super::keys`), so a row cannot promise a
-//! key the stage does not answer, and every command has its row.
+//! key the stage does not answer, and every command has its row. The keys of add-ons
+//! (`stage::viewer::added`) stand among the clip's, before Delete ([`ADDED_TO`]).
 //!
 //! Beside the common keys the rows hold these: E opens Trim, F2 renames, T shows or hides the input
-//! overlay, C adds the clip to collections, X opens the Export list.
+//! overlay, X opens the Export list.
 
 use bsp_i18n::{Text, t, text};
 use egui::Key;
@@ -64,6 +65,9 @@ const fn row(label: Text, presses: &'static [Press]) -> Row {
     Row { label, presses }
 }
 
+/// The group of [`SHEET`] the add-ons' keys stand in, before its last row.
+pub const ADDED_TO: usize = 1;
+
 /// The sheet, column by column (module doc).
 pub const SHEET: [Group; 3] = [
     Group {
@@ -87,7 +91,6 @@ pub const SHEET: [Group; 3] = [
             row(text!("sheet.clip"), &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)]),
             row(text!("sheet.favourite"), &[Press::Key(Key::F)]),
             row(text!("sheet.rename"), &[Press::Key(Key::F2)]),
-            row(text!("sheet.collection"), &[Press::Key(Key::C)]),
             row(text!("sheet.delete"), &[Press::Key(Key::Delete)]),
         ],
     },
@@ -167,7 +170,6 @@ mod tests {
             Command::Slower,
             Command::Keys,
             Command::Overlay,
-            Command::Collect,
             Command::Export,
         ];
         for command in every {
@@ -194,7 +196,6 @@ mod tests {
                 | Command::Slower
                 | Command::Keys
                 | Command::Overlay
-                | Command::Collect
                 | Command::Export => {}
             }
             assert!(on_sheet.contains(&command), "{command:?} has no row");

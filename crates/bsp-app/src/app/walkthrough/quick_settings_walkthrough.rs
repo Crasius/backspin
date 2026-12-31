@@ -1,7 +1,7 @@
 //! The quick settings (`app::quick`), the way the user uses them: a pointer click on the recorder's
 //! state in the library head opens them; they show the running games the status names (one, two,
 //! none); the switch sends `ToggleReplayBuffer` and follows the recorder, or goes back with a toast
-//! on a refusal; the Recording card beside it sends `ToggleRecording`, turns into Stop with the
+//! on a refusal; the Recording card beside it sends `StartRecording`, turns into Stop with the
 //! recording's time once the status says it records, goes back with a toast on a refusal and rests
 //! disabled with the switch's card without a game; every row edits its setting in place, written to
 //! the settings file and sent to the recorder; "Applies to" starts at the picked game's own values
@@ -10,12 +10,17 @@
 //! rows show; All settings and Add a game land on their pages; a press outside, a press on the
 //! head's drag area and Escape close them, Escape giving the focus back to the state. A game the
 //! user switched off that runs shows as its own tile, and the switch records it again
-//! (`SetGameRecording`). With `BSP_SHOTS` set, the shots of one, two and no games in both palettes,
+//! (`SetGameRecording`). An add-on's row stands once it has something to show. With `BSP_SHOTS` set, the shots of one, two and no games in both palettes,
 //! and one with the Apply bar.
 
+use backspin_contract::link::AddonState;
+use backspin_contract::package::{Package, Setup};
+use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::view::Kind;
 use bsp_ipc::Command;
 use bsp_model::control::{DeviceInfo, RunningGame};
 use bsp_model::game::{DetectedGame, Discovery, GameId};
+use bsp_model::ids::RecordingId;
 use bsp_model::settings::{
     CaptureSource, GameField, OutputResolution, RateControl, Settings, Theme,
 };
@@ -29,8 +34,10 @@ use ui_base::platform::hit_test::Hit;
 use ui_settings::Section;
 use ui_theme::test_support::shots;
 
+use super::host_walkthrough::words;
 use super::{Stage, World};
 use crate::app::frame::QUICK_SETTINGS;
+use crate::app::host::fake::FakeHost;
 use crate::app::nav::Page;
 use crate::app::quick::WAITS;
 use crate::app::quick::popover::{
@@ -350,7 +357,7 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     assert!(stage.harness.query_by_label(&kept).is_some(), "the buffer's card says what it keeps");
     click_on(&mut stage, Role::Button, START_RECORDING.get());
     stage.until_recorder("the toggle", |recorder| {
-        recorder.commands().contains(&Command::ToggleRecording)
+        recorder.commands().contains(&Command::StartRecording)
     });
     stage.until("the recording's status", |app| {
         let shown = app.link.status().map(|status| &status.state);
@@ -358,6 +365,7 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     });
     let recording = RecorderState::Recording {
         game: GameId::new("cs2"),
+        id: RecordingId(7),
         buffering: true,
         elapsed: TimeSpan::from_secs(754),
     };
@@ -373,10 +381,13 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     assert_eq!(record_card(&stage, STOP_RECORDING.get()), running, "the running card says so");
     assert!(stage.harness.query_by_role_and_label(Role::Button, START_RECORDING.get()).is_none());
     assert!(is_open(&stage), "the card keeps the popover open");
-    shots::save(&mut stage.harness, "quick-settings-recording").unwrap();
+    shots::save(&stage.harness, "quick-settings-recording").unwrap();
     stage.check_frame();
     stage.world.recorder.refuse_toggle("the disk is full");
     click_on(&mut stage, Role::Button, STOP_RECORDING.get());
+    stage.until_recorder("the stop", |recorder| {
+        recorder.commands().contains(&Command::StopRecording { id: RecordingId(7) })
+    });
     stage.until("the refusal", |app| app.quick.pending.is_none());
     stage.settle();
     let (_, toggled) = record_card(&stage, STOP_RECORDING.get());
@@ -564,6 +575,42 @@ fn all_settings_and_add_a_game_land_on_their_pages() {
     );
 }
 
+/// An add-on's row stands once it has something to show, at its end as the app's own controls, and
+/// one that shows nothing leaves no gap.
+#[test]
+fn an_add_on_has_its_control_at_the_end_of_its_row_and_no_row_without_one() {
+    let row = |id: &str, name: &str| {
+        let contributions = vec![Contribution::new("row", Place::Quick, name)];
+        let setup = Setup { contributions, ..Setup::default() };
+        let (id, name) = (id.to_owned(), name.to_owned());
+        let package = Package { id, name, has_code: true, setup, ..Package::default() };
+        AddonState { package, is_on: true, is_ours: true, ..AddonState::default() }
+    };
+    let world = World::new("quick-added");
+    world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
+    world.recorder.serve();
+    let own = vec![row("silent", "Silent"), row("goal", "Goal"), row("team", "Team chat")];
+    let toggle = Kind::Toggle { label: String::new(), is_on: true }.into();
+    let host = FakeHost::new(own)
+        .with_content("silent/row", Content::Nothing)
+        .with_view("team/row", toggle)
+        .with_view("goal/row", words("Three kills"));
+    let mut parts = world.parts();
+    parts.host = host.parts();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    open(&mut stage);
+    let says = |words: &str| stage.harness.query_by_label(words).is_some();
+    assert!(says("Goal") && says("Three kills"));
+    assert!(!says("Silent"));
+    let own = stage.harness.get_by_label("Three kills").rect();
+    let apps = stage.harness.get_by_role_and_label(Role::Switch, "Other apps' sound").rect();
+    assert!((own.right() - apps.right()).abs() <= 1.0, "{own:?} ends where {apps:?} ends");
+    // A screen reader says the row's name for a control that has none.
+    let team = stage.harness.get_by_role_and_label(Role::Switch, "Team chat").rect();
+    assert!((team.right() - apps.right()).abs() <= 1.0, "{team:?} ends where {apps:?} ends");
+}
+
 #[test]
 fn a_press_outside_on_the_drag_area_and_escape_close_it() {
     let mut stage = started("quick-close", Some(&[]));
@@ -617,7 +664,7 @@ fn the_quick_settings_shots() {
             open(&mut stage);
             stage.harness.hover_at(Pos2::new(40.0, 700.0));
             stage.settle();
-            shots::save(&mut stage.harness, &format!("quick-settings-{look}-{count}")).unwrap();
+            shots::save(&stage.harness, &format!("quick-settings-{look}-{count}")).unwrap();
         }
         let mut stage = started(&format!("quick-shot-{look}-held"), Some(&[]));
         ui_theme::theme::activate(&stage.harness.ctx, theme);
@@ -625,6 +672,6 @@ fn the_quick_settings_shots() {
         click_on(&mut stage, Role::RadioButton, "60");
         stage.harness.hover_at(Pos2::new(40.0, 700.0));
         stage.settle();
-        shots::save(&mut stage.harness, &format!("quick-settings-{look}-apply-bar")).unwrap();
+        shots::save(&stage.harness, &format!("quick-settings-{look}-apply-bar")).unwrap();
     }
 }

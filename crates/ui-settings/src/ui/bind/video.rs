@@ -104,7 +104,7 @@ fn codec_list(
         return None;
     }
     let encoder = encoder::encoder(page);
-    let tests = encoder.map(|encoder| encoder.tests).unwrap_or_default();
+    let tests = encoder.map_or_default(|encoder| encoder.tests);
     let mut entries: Vec<Entry<'_>> = codecs
         .iter()
         .map(|codec| {
@@ -120,13 +120,16 @@ fn codec_list(
                     }
                 })
             };
-            state.map_or(entry, |state| entry.state(state))
+            match state {
+                Some(state) => entry.state(state),
+                None => entry,
+            }
         })
         .collect();
     entries.push(Entry::Separator);
     let test = Entry::item(t!("codec_test.start")).with_icon(icons::ARROW_CLOCKWISE).stays_open();
     entries.push(test.enabled(encoder.is_some() && tests.running.is_none()));
-    let picked = menu::context_menu(ui, &owner, &entries)?;
+    let picked = menu::context_menu(ui, &owner, entries)?;
     if picked > codecs.len() {
         encoder::test_codecs(ui.ctx(), page);
     }

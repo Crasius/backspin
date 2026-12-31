@@ -19,9 +19,6 @@
 //!   its own error toast with its name and reason.
 //! - The selection lives while the page shows: a frame without the page (another page, the
 //!   editor) clears it.
-//! - The user's collections live in the page's [`Shelf`]: read with the first scan, saved after
-//!   each change; a hand add or remove is one more of the clip's writes (`Change::Membership`),
-//!   shown at once and taken back with its toast when it fails.
 
 mod batch;
 
@@ -31,29 +28,29 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use bsp_i18n::t;
-use bsp_model::clip::tags::TagIndex;
-use bsp_model::collection::{CollectionId, Collections};
+use bsp_i18n::{Kept, t};
 use bsp_model::ids::ClipId;
-use bsp_store::library::view::tag_index;
-use bsp_store::library::{self, ClipEntry, KeptReason, LibraryScan, ScanNote, Trigger};
+use bsp_store::library::{self, ClipEntry, KeptReason, Trigger};
 use egui::{Context, Id, Ui};
 use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
 use ui_theme::toasts::{MAX_VISIBLE, ToastAction, Toasts, WaysOut, take_retry};
+use ui_view::places::Taken;
+use ui_view::{Painter, Places};
 
 use self::batch::Batch;
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
 use crate::logic::words::{self, Day};
-use crate::logic::{Change, Epoch, Failure, Model, Notice, WriteJob, Written};
-use crate::shelf::Shelf;
-use crate::sources::Sources;
+use crate::logic::{Change, Epoch, Failure, Found, Model, Notice, WriteJob, Written};
+use crate::sources::{Sources, Writes};
 use crate::thumbs::ThumbStore;
 use crate::ui::{self, Action, DrawnCard, Page, View, ViewState};
 
 /// The Retry of a scan that stopped.
 const SCAN_RETRY: &str = "library scan retry";
+/// The most clips read again one by one ([`Library::read_again`]).
+const MOST_READS: usize = 32;
 
 /// The library page.
 pub struct Library {
@@ -79,16 +76,12 @@ pub struct Library {
     batch: Batch,
     /// The last pass the page showed in.
     shown_in: Option<u64>,
-    /// The library's tags by use, and the model version they were counted at.
-    tags: (Option<u64>, Arc<TagIndex>),
     /// The changes the head asked for (the selection bar), issued with the page's next frame.
     head_changes: Vec<(ClipId, Change)>,
-    /// The user's collections (module doc).
-    shelf: Shelf,
 }
 
 struct Scan {
-    task: Task<LibraryScan>,
+    task: Task<Found>,
     started: u64,
 }
 
@@ -129,9 +122,7 @@ impl Library {
             offset_minutes,
             batch: Batch::default(),
             shown_in: None,
-            tags: (None, Arc::default()),
             head_changes: Vec::new(),
-            shelf: Shelf::default(),
         }
     }
 
@@ -139,15 +130,15 @@ impl Library {
     /// the front. A refresh asked for while a scan runs follows it.
     pub fn refresh(&mut self, background: &Background) {
         self.has_started = true;
-        self.shelf.load(&self.sources.paths, background);
         self.offset_minutes = (self.sources.utc_offset_minutes)();
         if self.scan.is_some() {
             self.scan_again = true;
             return;
         }
         let started = self.model.scan_started();
-        let paths = self.sources.paths.clone();
-        self.scan = Some(Scan { task: background.spawn(move || library::scan(&paths)), started });
+        let (own, known) = (Arc::clone(&self.sources.library), self.model.known());
+        let task = background.spawn(move || Found::of(library::scan(&own), &known));
+        self.scan = Some(Scan { task, started });
     }
 
     /// A clip the recorder saved after the last scan (`ClipSaved`): read on a worker, it joins
@@ -160,10 +151,25 @@ impl Library {
         self.reads.push(background.spawn(move || library::read_entry(&video_path)));
     }
 
+    /// These clips changed on the disk: each is read again. The whole library is when one of them is
+    /// new, when there are many, and for none named, which means any may have changed.
+    pub fn read_again(&mut self, clips: &[ClipId], background: &Background) {
+        let known = |id: &ClipId| self.model.entry(*id).map(|entry| entry.video_path.clone());
+        match clips.iter().map(known).collect::<Option<Vec<PathBuf>>>() {
+            Some(videos) if (1..=MOST_READS).contains(&videos.len()) => {
+                for video in videos {
+                    self.reads.push(background.spawn(move || library::read_listed(&video)));
+                }
+            }
+            _ => self.refresh(background),
+        }
+    }
+
     /// A clip another part of the app wrote (the editor's trimmed copy, its changes to a clip):
     /// it shows as written at once.
     pub fn put(&mut self, entry: ClipEntry) {
         self.model.landed(entry.id, Written::Entry(Box::new(entry)));
+        self.thumbs.look_for_missing();
     }
 
     /// A clip another part of the app deleted (the editor): it leaves at once.
@@ -171,10 +177,11 @@ impl Library {
         self.model.landed(id, Written::Deleted);
     }
 
-    /// Deletes `id` here as the user's delete does, with the next frame: the delete dialog's "also
-    /// there" once the add-on deleted the copy ([`crate::AddonAsk::then_delete`]).
-    pub fn delete_here(&mut self, id: ClipId) {
-        self.head_changes.push((id, Change::Delete));
+    /// Deletes the clip here as the user's delete does, with the next frame, by the files `seen` had when
+    /// they were asked: the delete dialog's "also there" once the add-on deleted the copy
+    /// ([`crate::AddonAsk::then_delete`]).
+    pub fn delete_here(&mut self, seen: Arc<ClipEntry>) {
+        self.head_changes.push((seen.id, Change::Delete(seen)));
     }
 
     /// The clip `id` stays although a delete asked for it: its copy could not be deleted, and the
@@ -190,7 +197,7 @@ impl Library {
 
     /// The clips whose video is on this PC, newest first: what retention plans with and the
     /// storage figures count (a clip only on a copy is neither).
-    pub fn entries_here(&self) -> Vec<ClipEntry> {
+    pub fn entries_here(&self) -> Vec<Arc<ClipEntry>> {
         let model = &self.model;
         model.shown().iter().filter(|entry| model.is_here(entry.id)).cloned().collect()
     }
@@ -198,6 +205,11 @@ impl Library {
     /// The pixels of the picture `id`'s card shows; `None` while it has none.
     pub fn picture_size(&self, id: ClipId) -> Option<[usize; 2]> {
         self.thumbs.picture_size(id)
+    }
+
+    /// Lets the cards' textures go; those that are drawn next are read anew.
+    pub fn forget_pictures(&mut self) {
+        self.thumbs.forget();
     }
 
     /// Whether the video of `id` is on this PC; false for a clip only on a copy.
@@ -212,7 +224,7 @@ impl Library {
     }
 
     /// The clips as shown, the user's waiting edits included, newest first.
-    pub fn entries(&self) -> &[ClipEntry] {
+    pub fn entries(&self) -> &[Arc<ClipEntry>] {
         self.model.shown()
     }
 
@@ -220,23 +232,26 @@ impl Library {
         self.model.entry(id)
     }
 
+    /// The entry of the clip `id` for whoever keeps it as it is now, such as a question about it.
+    pub fn shared(&self, id: ClipId) -> Option<&Arc<ClipEntry>> {
+        self.model.shared(id)
+    }
+
     /// The clips before and after `id` in the page's order: the editor's previous and next.
     pub fn neighbours(&self, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
-        self.derived.neighbours(&self.model, id)
+        self.derived.neighbours(id)
     }
 
     /// Where `id` stands in the page's order and filter, from 1, and how many clips the page
     /// shows: the viewer's "3 of 42". `None` for a clip the page does not show.
     pub fn position(&self, id: ClipId) -> Option<(usize, usize)> {
-        let shown = self.model.shown();
-        let order = self.derived.order();
-        let place = order.iter().position(|&index| shown.get(index).is_some_and(|e| e.id == id))?;
-        Some((place + 1, order.len()))
+        Some((self.derived.place(id)? + 1, self.derived.order().len()))
     }
 
-    /// The files the last scan skipped, for the app's activity log.
-    pub fn notes(&self) -> &[ScanNote] {
-        self.model.notes()
+    /// The files the scans left out since the last call, for the app's activity log: a sentence for each
+    /// folder, with the folder.
+    pub fn take_left_out(&mut self) -> Vec<(Kept, PathBuf)> {
+        words::left_out(&self.model.take_left_out())
     }
 
     /// Whether the first scan is still running.
@@ -244,103 +259,82 @@ impl Library {
         !self.model.is_scanned()
     }
 
+    /// Opens the panel with the clip's details; whether the page holds the clip.
+    pub fn open_details(&mut self, id: ClipId) -> bool {
+        let Some(entry) = self.model.entry(id) else { return false };
+        ui::open_details(&mut self.state, entry);
+        true
+    }
+
     /// Whether a write of the clip still runs: the editor keeps its edits off meanwhile.
     pub fn is_pending(&self, id: ClipId) -> bool {
         self.model.is_pending(id)
     }
 
-    /// Whether a scan, a write or a picture still runs or waits.
+    /// Whether a scan, a write or a card's picture still runs or waits.
     pub fn is_busy(&self) -> bool {
         self.scan.is_some()
             || !self.reads.is_empty()
             || self.write.is_some()
             || !self.queue.is_empty()
             || self.thumbs.is_busy()
-            || self.shelf.is_busy()
     }
 
-    /// The user's collections as the page holds them.
-    pub fn collections(&self) -> &Collections {
-        self.shelf.collections()
+    /// Whether the user left the rail with the add-ons' sections open; the app keeps it across
+    /// starts.
+    pub fn is_rail_open(&self) -> bool {
+        !self.state.added.is_rail_closed
     }
 
-    /// The collections `id` is in by the user's hand, by path ("Highlights / Aces"), for the
-    /// Viewer's details; empty for a clip the page does not hold.
-    pub fn collections_of(&self, id: ClipId) -> Vec<(CollectionId, String)> {
-        let collections = self.shelf.collections();
-        let Some(entry) = self.model.entry(id) else {
-            return Vec::new();
-        };
-        let held = bsp_model::collection::member::cleaned(&entry.sidecar.collections, collections);
-        held.into_iter().map(|held| (held, collections.path_name(held))).collect()
-    }
-
-    /// Shared snapshots for the open clip. New allocations only follow library edits.
-    pub fn viewer_tags(&self) -> Arc<TagIndex> {
-        Arc::clone(&self.tags.1)
-    }
-
-    pub fn viewer_collections(&self) -> Option<Arc<Collections>> {
-        self.shelf.known()
-    }
-
-    /// The viewer uses the same membership queue and definition writer as the wall.
-    pub fn collect_clip(
-        &mut self,
-        clip: ClipId,
-        edit: bsp_model::collection::Edit,
-    ) -> Result<(), String> {
-        if let bsp_model::collection::Edit::Add(id) = edit {
-            let at = self.sources.clock.wall_now();
-            self.shelf.change(|tree| tree.mark_used(id, at)).map_err(|why| why.to_string())?;
-        }
-        self.head_changes.push((clip, Change::Membership(edit)));
-        Ok(())
-    }
-
-    /// Resolve a typed path against the current tree, then add only after creation succeeds.
-    pub fn collect_new(&mut self, clip: ClipId, path: &str) -> Result<(), String> {
-        let target =
-            crate::logic::collections::quick::create_target(self.shelf.collections(), path);
-        let Some((parent, name)) = target else {
-            return Err(t!("collect.no_target").to_owned());
-        };
-        if parent.is_none() && path.contains('/') {
-            return Err(t!("collect.no_parent").to_owned());
-        }
-        let clock = self.sources.clock.as_ref();
-        let id = self
-            .shelf
-            .change(|tree| tree.create(clock, &name, parent))
-            .map_err(|why| why.to_string())?;
-        self.collect_clip(clip, bsp_model::collection::Edit::Add(id))
-    }
-
-    /// Whether the collections rail stands open, and the collections whose wall leaves out
-    /// their sub-collections: the app keeps both across starts.
-    pub fn rail_state(&self) -> (bool, Vec<CollectionId>) {
-        ui::rail_state(&self.state)
-    }
-
-    /// The page with the rail and the collections' switches as the app kept them.
+    /// The page with the rail open or closed as the app kept it.
     #[must_use]
-    pub fn with_rail(mut self, is_open: bool, without_subs: Vec<CollectionId>) -> Self {
-        ui::set_rail(&mut self.state, is_open, without_subs);
+    pub fn with_rail(mut self, is_open: bool) -> Self {
+        self.state.added.is_rail_closed = !is_open;
         self
     }
 
-    /// Draws what the page shows over another view (the quick-add popover over the Viewer):
-    /// the app calls it after that view, in each frame the page itself is not drawn.
-    pub fn show_over(&mut self, ui: &mut Ui, view: &mut View<'_>) {
-        let ctx = ui.ctx().clone();
+    /// How the user wants each game's clips grouped; the app keeps it across starts.
+    pub fn grouping(&self) -> &ui::Choices {
+        &self.state.added.walls.choices
+    }
+
+    /// The page with the games grouped as the app kept them.
+    #[must_use]
+    pub fn with_grouping(mut self, choices: ui::Choices) -> Self {
+        self.state.added.walls.choices = choices;
+        self
+    }
+
+    /// Puts the clips `addon` names in `shows` alone on the wall: a node on another page of the app
+    /// was clicked.
+    pub fn show_of(&mut self, addon: &str, shows: &backspin_contract::view::Shows) {
+        ui::show_of(&mut self.page(), addon, shows);
+    }
+
+    /// The add-on whose clips stand on the wall in place of all, and its key for them.
+    pub fn shown_of(&self) -> Option<(&str, &str)> {
+        self.filter.own.as_ref().map(|own| (own.addon.as_str(), own.key.as_str()))
+    }
+
+    /// Takes what was read, settles the writes and starts the next one in a frame that does not
+    /// draw the page.
+    pub fn poll(&mut self, ctx: &Context, view: &mut View<'_>) {
         let now = ctx.input(|input| input.time);
+        self.take_news((view.background, view.toasts), now);
         self.poll_write(view, now);
-        self.shelf.poll(view.toasts, now);
-        let mut changes = std::mem::take(&mut self.head_changes);
-        let mut page = self.page();
-        ui::show_over(ui, &mut page, view);
-        changes.append(&mut page.changes);
-        self.issue(changes, view, now, &ctx);
+        let changes = std::mem::take(&mut self.head_changes);
+        self.issue(changes, view, now, ctx);
+        self.out_of_sight(view.background);
+    }
+
+    /// The page does not show: no picture of a clip off screen is made meanwhile.
+    pub fn out_of_sight(&self, background: &Background) {
+        self.thumbs.fill(false, &background.spawner());
+    }
+
+    /// The app shows another page: what add-ons have open in this one is closed.
+    pub fn left(&mut self, places: &Places) {
+        ui::left(&mut self.state, places);
     }
 
     /// The cards the last frame drew, in drawing order, with their rects.
@@ -349,36 +343,42 @@ impl Library {
     }
 
     /// Draws the head's controls (the search and the filter, or the selection bar) into `ui`
-    /// from its cursor: the app's head calls it between its name and its status.
-    pub fn show_head(&mut self, ui: &mut Ui) {
-        self.count_tags();
-        let mut page = self.page();
-        ui::show_head(ui, &mut page);
+    /// from its cursor: the app's head calls it between its name and its status. `painter` draws what
+    /// the add-ons have for the selection.
+    pub fn show_head(&mut self, ui: &mut Ui, painter: Option<Painter<'_>>) {
+        let mut page = self.page().with_places(painter.as_ref().map(|painter| painter.places));
+        ui::show_head(ui, &mut page, painter);
         let mut changes = std::mem::take(&mut page.changes);
         self.head_changes.append(&mut changes);
     }
 
-    /// One frame's [`Page`] over the page's parts; the collections' index is brought up to
-    /// date first (`crate::logic::collections::Index::update`, once per change).
+    /// The day it is where the user is.
+    pub fn today(&self) -> Day {
+        Day::of(self.sources.clock.wall_now(), self.offset_minutes)
+    }
+
+    /// One frame's [`Page`] over the page's parts.
     fn page(&mut self) -> Page<'_> {
-        let now = self.sources.clock.wall_now();
-        let today = Day::of(now, self.offset_minutes);
-        self.shelf.update_index(&self.model, today, now);
+        let today = self.today();
         Page {
             model: &self.model,
             derived: &mut self.derived,
             filter: &mut self.filter,
             thumbs: &mut self.thumbs,
             state: &mut self.state,
-            tags: &self.tags.1,
             clips_dir: self.sources.paths.clips_dir(),
             today,
             offset_minutes: self.offset_minutes,
             changes: Vec::new(),
             batch: Vec::new(),
-            shelf: &mut self.shelf,
-            clock: self.sources.clock.as_ref(),
-            now,
+            places: None,
+            taken: Taken::default(),
+            hand: ui::Hand::Free,
+            hovered: None,
+            has_wall: false,
+            rows: Vec::new(),
+            lines: Vec::new(),
+            is_covered: false,
         }
     }
 
@@ -415,13 +415,6 @@ impl Library {
         ui::overlay(&self.state)
     }
 
-    fn count_tags(&mut self) {
-        let version = self.model.version();
-        if self.tags.0 != Some(version) {
-            self.tags = (Some(version), Arc::new(tag_index(self.model.shown())));
-        }
-    }
-
     /// Draws the page into the rest of `ui`.
     pub fn show(&mut self, ui: &mut Ui, view: &mut View<'_>) {
         let ctx = ui.ctx().clone();
@@ -437,9 +430,9 @@ impl Library {
         self.poll_write(view, now);
         let mut changes = self.take_retries(&ctx, view.background);
         changes.append(&mut self.head_changes);
-        self.count_tags();
         self.thumbs.receive(pass, now);
-        let mut page = self.page();
+        let places = view.painter.as_ref().map(|painter| painter.places);
+        let mut page = self.page().with_places(places);
         ui::show(ui, &mut page, view);
         changes.append(&mut page.changes);
         let batch = std::mem::take(&mut page.batch);
@@ -449,13 +442,11 @@ impl Library {
         }
         let spawner = view.background.spawner();
         self.thumbs.dispatch(&spawner, &ctx, pass, now);
-        let model = &self.model;
-        self.thumbs.backfill(&spawner, model.shown(), |id| model.is_here(id));
+        self.thumbs.fill(view.may_fill, &spawner);
         self.issue(changes, view, now, &ctx);
     }
 
-    /// Issues a frame's changes, starts the next write and saves the collections after a
-    /// change of them.
+    /// Issues a frame's changes and starts the next write.
     fn issue(
         &mut self,
         changes: Vec<(ClipId, Change)>,
@@ -463,7 +454,6 @@ impl Library {
         now: f64,
         ctx: &Context,
     ) {
-        self.shelf.save(&self.sources.collections, view.background);
         if !changes.is_empty() {
             for (clip, change) in changes {
                 match self.model.issue(clip, change) {
@@ -480,7 +470,6 @@ impl Library {
     /// Takes what the workers read: the page as it shows, the app for a page that counts clips.
     pub fn take_news(&mut self, (background, toasts): (&Background, &mut Toasts), now: f64) {
         self.poll_reads(background);
-        self.shelf.poll(toasts, now);
         let Some(scan) = self.scan.as_mut() else {
             return;
         };
@@ -490,6 +479,7 @@ impl Library {
                 let started = scan.started;
                 self.scan = None;
                 self.model.apply_scan(found, started);
+                self.thumbs.look_for_missing();
             }
             TaskPoll::Lost => {
                 self.scan = None;
@@ -506,11 +496,12 @@ impl Library {
     /// Takes the saved clips that were read; one that could not be read asks for a scan.
     fn poll_reads(&mut self, background: &Background) {
         let mut unread = false;
-        let model = &mut self.model;
+        let (model, thumbs) = (&mut self.model, &mut self.thumbs);
         self.reads.retain_mut(|read| match read.poll() {
             TaskPoll::Pending => true,
             TaskPoll::Done(Ok(entry)) => {
                 model.landed(entry.id, Written::Entry(Box::new(entry)));
+                thumbs.look_for_missing();
                 false
             }
             TaskPoll::Done(Err(_)) | TaskPoll::Lost => {
@@ -552,12 +543,9 @@ impl Library {
             return;
         };
         let title = self.model.entry(clip).map(|entry| words::title(&entry.sidecar));
-        let is_batched = change == Change::Delete && self.batch.holds(clip);
+        let is_batched = matches!(change, Change::Delete(_)) && self.batch.holds(clip);
         let done = match (&result, change) {
-            (Err(_), _)
-            | (Ok(Written::Entry(_)), Change::Delete | Change::Tags(_) | Change::Membership(_)) => {
-                None
-            }
+            (Err(_), _) | (Ok(Written::Entry(_)), Change::Delete(_)) => None,
             (Ok(Written::Deleted), _) => Some(Action::Delete(clip)),
             (Ok(Written::Entry(_)), Change::Favourite(is_favourite)) => {
                 Some(Action::Favourite(clip, is_favourite))
@@ -566,6 +554,10 @@ impl Library {
                 Some(Action::Rename(clip, renamed.trim().to_owned()))
             }
         };
+        if result == Err(Failure::Kept(KeptReason::Changed)) {
+            // The next yes is for the clip as it is now.
+            self.refresh(view.background);
+        }
         if let Some(notice) = self.model.settle(epoch, result) {
             self.fail(view, now, notice);
         }
@@ -597,13 +589,13 @@ impl Library {
                 continue;
             };
             let (sender, result) = mpsc::sync_channel(1);
-            let writes = Seams { sources: self.sources.clone(), known: self.shelf.known() };
+            let writes = Arc::clone(&self.sources.writes);
             let (clip, change) = (job.entry.id, job.change.clone());
             let trigger =
                 if self.batch.holds(clip) { Trigger::OwnerSelection } else { Trigger::Owner };
             view.background.spawner().spawn_kept(move || {
                 // Fails only when the page closed; the write itself has landed then.
-                let _page_closed = sender.try_send(run(&writes, &job, trigger));
+                let _page_closed = sender.try_send(run(writes.as_ref(), &job, trigger));
             });
             self.write = Some(Writing { epoch, clip, change, result });
         }
@@ -630,40 +622,24 @@ impl Library {
     }
 }
 
-/// What a write on a worker writes through: the page's seams and the collections as they were
-/// when it started (`Shelf::known`).
-struct Seams {
-    sources: Sources,
-    known: Option<Arc<Collections>>,
-}
-
 /// One write on a worker.
-fn run(seams: &Seams, job: &WriteJob, trigger: Trigger<'_>) -> Result<Written, Failure> {
+fn run(writes: &dyn Writes, job: &WriteJob, trigger: Trigger<'_>) -> Result<Written, Failure> {
     let entry = &job.entry;
     let failure = |error: std::io::Error| Failure::of(&error);
     let written = |entry: ClipEntry| Written::Entry(Box::new(entry));
-    let (writes, known) = (seams.sources.writes.as_ref(), seams.known.as_deref());
     match &job.change {
         Change::Favourite(is_favourite) => {
-            writes.set_favourite(entry, *is_favourite, known).map(written).map_err(failure)
+            writes.set_favourite(entry, *is_favourite).map(written).map_err(failure)
         }
-        Change::Title(title) => writes.rename(entry, title, known).map(written).map_err(failure),
-        Change::Tags(tags) => writes.set_tags(entry, tags, known).map(written).map_err(failure),
-        Change::Membership(edit) => {
-            let Some(known) = known else {
-                return Err(Failure::Other(t!("why.not_read").to_owned()));
-            };
-            let collections = seams.sources.collections.as_ref();
-            collections.edit_membership(entry, *edit, known).map(written).map_err(failure)
-        }
-        Change::Delete => match writes.delete(entry, trigger) {
-            Ok(outcome) if outcome.deleted.contains(&entry.id) => Ok(Written::Deleted),
-            Ok(outcome) => {
-                let reason = outcome.kept_reason(entry.id).cloned();
-                let unsaid = || KeptReason::Failed("the clip was not deleted".to_owned());
-                Err(Failure::Kept(reason.unwrap_or_else(unsaid)))
+        Change::Title(title) => writes.rename(entry, title).map(written).map_err(failure),
+        Change::Delete(_) => {
+            let outcome = writes.delete(entry, trigger).map_err(failure)?;
+            if outcome.deleted.contains(&entry.id) {
+                return Ok(Written::Deleted);
             }
-            Err(error) => Err(failure(error)),
-        },
+            let reason = outcome.kept_reason(entry.id).cloned();
+            let unsaid = || KeptReason::Failed("the clip was not deleted".to_owned());
+            Err(Failure::Kept(reason.unwrap_or_else(unsaid)))
+        }
     }
 }

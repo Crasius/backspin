@@ -60,7 +60,7 @@ fn stepped() -> (Exporter, Sender<Step>) {
             match told.recv().map_err(|_| ExportFailure::Other)? {
                 Step::Frames(done) => watch.tell(done, 90),
                 Step::Finish => {
-                    std::fs::copy(&job.source, &job.destination).unwrap();
+                    std::fs::copy(&job.source, job.name.video()).unwrap();
                     return Ok(ExportDone { duration: LENGTH });
                 }
                 Step::Cancelled => return Err(ExportFailure::Cancelled),
@@ -101,7 +101,7 @@ fn is_disabled(rig: &Rig, name: &str) -> bool {
 /// The Overlay section's height: from its head to the first tag row below it.
 fn section_height(rig: &Rig) -> f32 {
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
-    rig.harness.get_by_role_and_label(Role::Label, "Tags").rect().top() - head.top()
+    rig.harness.get_by_role_and_label(Role::Heading, "Tags").rect().top() - head.top()
 }
 
 /// Whether "Export" shows `reason` as its tooltip.
@@ -178,7 +178,8 @@ fn the_export_shows_its_progress_and_the_new_clip_joins_the_library() {
     assert!(rig.took(|action| matches!(action, EditorAction::Saved(entry) if entry.id == new.id)));
     assert_eq!(new.sidecar.kind, ClipKind::Export);
     assert_eq!(new.sidecar.source_clip, Some(rig.entry.id));
-    assert_eq!(new.sidecar.overlay, None, "burnt in: no layer to switch");
+    let layers = new.sidecar.overlay.as_ref().map(|own| own.on);
+    assert_eq!(layers, Some(false), "burnt in: they are off, whatever the game's are");
     assert_eq!(new.sidecar.duration, LENGTH);
     assert_eq!(read_entry(&new.video_path).unwrap().sidecar, new.sidecar, "its sidecar on disk");
     assert!(!input_path(&new.video_path).exists(), "no companion");
@@ -222,8 +223,10 @@ fn a_failed_export_says_why_and_leaves_no_file() {
     rig.settle("the failed export", |shell| !shell.editor().is_exporting());
     rig.harness.run_steps(3);
     assert!(has_label(&rig, "The clip was not saved."));
-    let reason =
-        format!("The clip was not saved with the overlay. {}", ExportFailure::NoWorker.sentence());
+    let reason = format!(
+        "The clip was not saved with the overlay. {}",
+        ExportFailure::NoWorker.sentence("")
+    );
     assert!(rig.harness.query_by_label_contains(&reason).is_some(), "the toast names the reason");
     assert!(
         rig.harness.query_by_role_and_label(Role::Button, "Open folder").is_some(),

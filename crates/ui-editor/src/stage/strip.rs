@@ -27,15 +27,16 @@
 
 use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
-use egui::{Id, Painter, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
-use ui_theme::theme::{self, tokens};
-use ui_widgets::controls::filmstrip::preview::preview_card;
+use egui::{Id, Painter, Rangef, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use ui_theme::theme::{self, Palette, tokens};
+use ui_widgets::controls::filmstrip::preview::{UNDER_CARD, UNDER_POPUP, preview_card};
 use ui_widgets::controls::filmstrip::{self, Look, Strip, Tick};
 
-use super::act::Intent;
+use super::act::{self, Intent};
+use super::marks::Playhead;
 use super::session::Grab;
-use super::{Mode, Stage};
-use crate::logic::moments;
+use super::{Mode, Stage, details};
+use crate::logic::moments::{self, Detail};
 use crate::strips::StripKey;
 
 /// The strip's id: the stage's keys stay its own while it has the focus.
@@ -57,6 +58,13 @@ const NEAR_CARD: TimeSpan = TimeSpan::from_millis(2_500);
 const BAND: f32 = 4.0;
 /// The hairline above the band: black at this share (module doc; our own).
 const BAND_EDGE: f32 = 0.45;
+
+fn palette_of(ui: &Ui, look: Look) -> Palette {
+    match look {
+        Look::Picture => theme::on_picture(ui.ctx()),
+        Look::Panel => theme::palette(ui.ctx()),
+    }
+}
 
 pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
@@ -86,6 +94,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     let held = stage.strips.drawn(&key, (stage.tick.pass, stage.tick.now));
     let (cells, aspect) =
         held.map_or((&[][..], 16.0 / 9.0), |strip| (&strip.cells[..], strip.aspect));
+    let line = Playhead::of(stage.player, stage.session);
     let shown = Strip {
         frames: cells,
         frame_aspect: aspect,
@@ -93,15 +102,14 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
         ticks: &ticks,
         kept: is_trim.then_some(kept_at),
         playhead: Some(playhead),
+        follow: Some(&|painter, rect, shapes| line.paint(painter, rect, shapes)),
         hover,
         look,
     };
-    let palette = if look == Look::Picture { theme::DARK } else { theme::palette(ui.ctx()) };
+    let palette = palette_of(ui, look);
     shown.paint(ui.painter(), rect, &palette);
     if let Some(buffered) = &stage.buffered {
-        // Above the kept part's border where the strip draws one (module doc).
-        let raised = if is_trim && look == Look::Panel { tokens::KEPT_BORDER } else { 0.0 };
-        band(ui.painter(), rect, (&buffered.spans, raised), palette.accent);
+        band(ui.painter(), rect, (&buffered.spans, is_trim && look == Look::Panel), palette.accent);
     }
 
     let Some((at, edge, time)) = popup else { return };
@@ -114,42 +122,58 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     };
     let x = filmstrip::x_at(rect, at);
     let id = Id::unique("stage strip popup");
+    // On a picture the moment's group names every moment at its time ("Kill, round won"), and both
+    // show what add-ons say about each.
+    let group = near.and_then(|index| {
+        let group = session.groups.get(moments::group_of(&session.groups, index)?)?;
+        Some((group.words.as_str(), session.moments.get(group.moments.clone())?))
+    });
+    let told: Vec<&Detail> =
+        group.iter().flat_map(|(_, moments)| *moments).flat_map(|own| &own.details).collect();
+    let about = super::adds::about(session.entry.id);
+    let painter = stage.painter.as_mut();
     match look {
         Look::Panel => {
-            let moment = near
-                .and_then(|index| session.moments.get(index))
-                .map_or("", |moment| moment.label.as_str());
+            let moment = near.and_then(|index| session.moments.get(index));
+            let words = (time_text, moment.map_or("", |moment| moment.label.as_str()));
             let top = if stage.mode == Mode::Viewer {
                 rect.top() - tokens::ROW_CONTROL - tokens::SPACE_XS
             } else {
                 rect.top()
             };
-            filmstrip::preview_popup(ui.ctx(), id, (x, top), frame, (time_text, moment));
+            details::under(ui, painter, (&told, &about), UNDER_POPUP, |under| {
+                filmstrip::preview_popup(ui.ctx(), id, (x, top), frame, words, under)
+            });
         }
         Look::Picture => {
-            // The moment's group names every moment at its time ("Kill, round won").
-            let moment = near.and_then(|index| {
-                let group = session.groups.get(moments::group_of(&session.groups, index)?)?;
-                let first = session.moments.get(group.moments.start)?;
-                Some((first.mark, group.words.as_str()))
+            let moment = group.and_then(|(words, moments)| Some((moments.first()?.sign, words)));
+            details::under(ui, painter, (&told, &about), UNDER_CARD, |under| {
+                preview_card(ui.ctx(), id, (x, rect), frame, (time_text, moment), under)
             });
-            preview_card(ui.ctx(), id, (x, rect), frame, (time_text, moment));
         }
     }
 }
 
 fn event_ticks(stage: &Stage<'_>) -> Vec<Tick> {
-    stage
-        .session
-        .moments
-        .iter()
-        .map(|moment| Tick::of(stage.session.fraction(moment.at), moment.mark))
-        .collect()
+    let session = &*stage.session;
+    let ticks = session.moments.iter().map(|moment| Tick {
+        at: session.fraction(moment.at),
+        sign: moment.sign,
+        until: moment.until.map(|until| session.fraction(until)),
+        weight: moment.weight,
+    });
+    ticks.collect()
 }
 
-/// Paints the buffered band along the foot of the strip at `rect`, `raised` points above it
-/// (module doc).
-fn band(painter: &Painter, rect: Rect, (spans, raised): (&[(f32, f32)], f32), ink: egui::Color32) {
+/// Paints the buffered band along the foot of the strip at `rect`, above the kept part's border when the
+/// strip has one there (module doc).
+fn band(
+    painter: &Painter,
+    rect: Rect,
+    (spans, has_border): (&[(f32, f32)], bool),
+    ink: egui::Color32,
+) {
+    let raised = if has_border { tokens::KEPT_BORDER } else { 0.0 };
     let edge = egui::Color32::BLACK.gamma_multiply(BAND_EDGE);
     let bottom = rect.bottom() - raised;
     let top = bottom - BAND;
@@ -203,6 +227,14 @@ fn press(
             Grab::Scrub
         }
     };
+    let is_elsewhere =
+        |own: Rangef| (own.min - rect.left()).abs() > 0.5 || (own.max - rect.right()).abs() > 0.5;
+    let is_lost = |across| is_elsewhere(across) || !response.enabled();
+    if stage.session.drag.is_some_and(|drag| is_lost(drag.across)) {
+        // At once: a command that waits for the end of the frame finds all as it was before.
+        act::drag_back(stage.session, stage.player, stage.mode);
+        return;
+    }
     let held = stage.session.drag.map(|drag| drag.grab);
     if held.or_else(|| response.hover_pos().map(hit)).is_some_and(|g| g != Grab::Scrub) {
         response.ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -224,7 +256,7 @@ fn press(
     let at =
         if response.ctx.input(|i| i.modifiers.alt) { at } else { snapped(stage, grab, at, rect) };
     if response.drag_started() {
-        stage.intents.push(Intent::Grab(grab, at, offset));
+        stage.intents.push(Intent::Grab(grab, at, offset, rect.x_range()));
     } else if response.drag_stopped() && held.is_some() {
         stage.intents.push(Intent::DragEnd(at));
     } else if response.dragged() && held.is_some() {

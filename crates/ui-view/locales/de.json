@@ -1,0 +1,70 @@
+{
+  "areas": {
+    "nothing": "Hier ist nichts",
+    "more": "Mehr",
+    "more_hint": "Was andere Add-ons hier zeigen",
+    "player": "Player",
+    "picture": "Bild",
+    "timeline": "Zeitleiste",
+    "controls": "Steuerung",
+    "details": "Details",
+    "actions": "Knöpfe",
+    "trim": "Zuschneiden",
+    "clips": "Clips",
+    "rail": "Liste",
+    "empty": "Leere Bibliothek",
+    "filters": "Filter",
+    "selection": "Auswahl"
+  },
+  "board": {
+    "size": "Größe von {part}",
+    "taken": "Dieser Platz ist belegt"
+  },
+  "menu": {
+    "nothing": "Hier gibt es dafür nichts",
+    "gone": "Das Menü hatte sich geändert. Öffne es noch einmal.",
+    "why": {
+      "not_here": "Das Video ist nicht auf diesem PC.",
+      "not_all_here": "Das Video eines ausgewählten Clips ist nicht auf diesem PC.",
+      "no_track": "Der Clip hat diese Tonspur nicht.",
+      "saving": "Eine Änderung an einem ausgewählten Clip wird noch gespeichert."
+    }
+  },
+  "number": {
+    "less": "{name} verringern",
+    "more": "{name} erhöhen"
+  },
+  "item": {
+    "fold": "Einklappen",
+    "unfold": "Ausklappen",
+    "name": "Name",
+    "name_hint": "Name"
+  },
+  "sheet": {
+    "close": "Schließen",
+    "close_key": "Schließen (Esc)",
+    "others": "Zurück und weiter"
+  },
+  "split": {
+    "name": "Breite des linken Teils"
+  },
+  "picker": {
+    "search": "Suchen"
+  },
+  "player": {
+    "play": "Abspielen",
+    "pause": "Pausieren",
+    "back": "Ein Bild zurück",
+    "on": "Ein Bild vor",
+    "mute": "Stummschalten",
+    "unmute": "Ton einschalten",
+    "volume": "Lautstärke",
+    "strip": "Position im Clip"
+  },
+  "progress": "Fortschritt",
+  "qr": "QR-Code",
+  "refused": {
+    "large": "{name}: Diese Ansicht ist zu groß",
+    "broken": "{name}: Diese Ansicht lässt sich nicht zeigen"
+  }
+}

@@ -3,10 +3,10 @@
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use bsp_model::collection::Collections;
 use bsp_model::ids::ClipId;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
 use ui_library::{DiskWrites, Writes};
 
@@ -19,11 +19,22 @@ pub struct HeldWrites {
     fails: AtomicBool,
     /// Clips whose delete fails as a held file, the others' going on.
     held_clips: Mutex<Vec<ClipId>>,
+    /// Those behind the gate, of the page that has these.
+    disk: OnceLock<DiskWrites>,
 }
 
 impl HeldWrites {
     pub fn open() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// They write to the clips of `library` from now on.
+    pub fn write_into(&self, library: &Arc<Catalogue>) {
+        self.disk.get_or_init(|| DiskWrites { library: Arc::clone(library) });
+    }
+
+    fn disk(&self) -> &DiskWrites {
+        self.disk.get().expect("a page has them")
     }
 
     pub fn set_failing(&self, fails: bool) {
@@ -38,6 +49,11 @@ impl HeldWrites {
             .push(ClipId::from_u128(clip));
     }
 
+    /// Nobody holds a file any more.
+    pub fn let_go(&self) {
+        self.held_clips.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
     fn pass(&self) -> io::Result<()> {
         self.gate.pass();
         if self.fails.load(Ordering::SeqCst) {
@@ -48,34 +64,14 @@ impl HeldWrites {
 }
 
 impl Writes for HeldWrites {
-    fn set_favourite(
-        &self,
-        entry: &ClipEntry,
-        is_favourite: bool,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
+    fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry> {
         self.pass()?;
-        DiskWrites.set_favourite(entry, is_favourite, known)
+        self.disk().set_favourite(entry, is_favourite)
     }
 
-    fn set_tags(
-        &self,
-        entry: &ClipEntry,
-        tags: &[String],
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
+    fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
         self.pass()?;
-        DiskWrites.set_tags(entry, tags, known)
-    }
-
-    fn rename(
-        &self,
-        entry: &ClipEntry,
-        title: &str,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
-        self.pass()?;
-        DiskWrites.rename(entry, title, known)
+        self.disk().rename(entry, title)
     }
 
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
@@ -83,11 +79,11 @@ impl Writes for HeldWrites {
         if self.held_clips.lock().unwrap_or_else(PoisonError::into_inner).contains(&entry.id) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
-        DiskWrites.delete(entry, trigger)
+        self.disk().delete(entry, trigger)
     }
 
     /// Never held: a held write stands for the user's, and a picture is no choice of theirs.
-    fn write_picture(&self, video: &Path, jpeg: &[u8]) -> io::Result<()> {
-        DiskWrites.write_picture(video, jpeg)
+    fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()> {
+        self.disk().write_picture(clip, video, jpeg)
     }
 }

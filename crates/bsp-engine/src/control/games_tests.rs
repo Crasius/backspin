@@ -12,6 +12,7 @@ use bsp_model::game::{Detection, Discovery, GameProfile, GameStore};
 use bsp_model::time::{ManualClock, WallTime};
 
 use super::*;
+use crate::test_kinds::no_host;
 
 const AIM_EXE: &str = "FPSAimTrainer-Win64-Shipping.exe";
 const WALL_MS: i64 = 1_762_500_000_000;
@@ -34,15 +35,14 @@ impl Harness {
         let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
         let clock = ManualClock::new(Timestamp::default(), WallTime::from_unix_millis(WALL_MS));
         let (sender, messages) = mpsc::sync_channel(CONTROL_MESSAGES);
-        // No test here writes a clip, so no disk report comes.
-        let disk = DiskThread::spawn(|_report| {}).unwrap();
         let (publish, published) = mpsc::channel();
         let sink = Box::new(move |event| {
             let _gone = publish.send(event);
         });
-        let shared = Arc::new(Shared::new());
+        let shared = Arc::new(Shared::new(Devices::default()));
         let clock_handle = SharedClock::new(Arc::new(clock.clone()));
-        let mut control = Control::new(paths, clock_handle, sink, shared, sender, disk);
+        // No test here writes a clip, so nobody listens to the writes.
+        let mut control = Control::new(paths, clock_handle, sink, shared, sender, no_host());
         let mut settings = Settings::default();
         settings.recording.buffer_with_game = false;
         super::settings::set_sent(&mut control, settings);
@@ -86,8 +86,7 @@ impl Harness {
 
     fn end(self) {
         let Self { control, root, .. } = self;
-        let Control { disk, .. } = control;
-        disk.join();
+        drop(control);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

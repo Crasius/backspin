@@ -1,25 +1,47 @@
 # Games
 
-One entry per supported game: its anti-cheat, where its events come from and why no other source serves, what the recorder reads, how reliable the result is and what it cannot do (rule `anticheat`, AC-08; rule `detect`, DT-01 and DT-06). How a tracker, a line reader or a HUD profile works is in the crate doc of `crates/game-<id>/src/lib.rs` and its modules; the event kinds with their defaults are in its `src/events.rs`.
+One entry per supported game: its anti-cheat, where its events come from and why no other source serves, what the recorder reads, how reliable the result is and what it cannot do (rule `anticheat`, AC-08; rule `detect`, DT-01 and DT-06). How a tracker, a line reader or a HUD profile works is in the crate doc of `crates/game-<id>/src/lib.rs` and its modules; the event kinds with their defaults are in its `src/events.rs`; the HUD profiles are in the game's add-on, `addons/<id>/game/hud/`.
 
 **The same for every game:**
 
+- It is an add-on the user can switch off. The game is then still recorded and clipped by hotkey, without auto clips.
+- The recorder makes every read and request itself. Where a game has code, it runs in the add-on's sandbox and gets only what the recorder heard (`docs/architecture.md`, Game integrations).
 - It is captured with Windows.Graphics.Capture of its window, or of the whole monitor when the user chose that or the window cannot be captured (AC-01). No process is opened beyond the watcher's image-path lookup, no memory, module or input is touched, and nothing is drawn over the game (AC-05).
 - Event providers that run inside the game's process (overlay frameworks) are ruled out by rule `anticheat`, whatever they would offer.
-- A HUD game's detector looks at a few regions of the captured frames, at up to 10 Hz. It reads no game file and no memory. The page of a game whose HUD must be in one language reads that language from Steam's app manifest of the game, or from the game's own settings file (`HUD_NEEDS` in its crate).
+- A HUD game's detector looks at a few regions of the captured frames, at up to 10 Hz. It reads no game file and no memory. The page of a game whose HUD must be in one language reads that language from Steam's app manifest of the game, or from the game's own settings file (`HudDef::needs` in its crate).
 - A push game makes auto clips after the user installed its integration; every other source runs until the user switches the game off, except VALORANT's match report, which is off until switched on.
 
 **Reliability** of a HUD game is precision and recall as `tools/detect-eval` measured them at 10 Hz, events matched within 1.5 s, on public videos the profile was not tuned on. The targets of DT-06 are 90 % precision and 95 % recall. Multi-kills are counted by the trigger policy from the kills and are not measured. The other sources state each event themselves.
 
 ## Counter-Strike 2
 - Anti-cheat: VAC (Valve). `cs2.exe`, Steam app 730.
-- Events: Valve's Game State Integration, for the components `provider`, `map`, `round`, `player_id`, `player_state` and `player_weapons`. CS2 reads the config file at its next start.
-- AC review: the recorder reads only what CS2 posts to the listener on `127.0.0.1`, after the user pressed Install. It writes one text file into the game's `cfg` folder and deletes it on Remove (AC-04).
-- Clips: one per round. The round's kills and its win form one group.
+- Events: Valve's Game State Integration, for the components `provider`, `map`, `round`, `player_id`, `player_state` and `player_weapons`. CS2 reads the config file at its next start. A clutch also needs how many players are alive, which only the picture tells (Who is alive).
+- AC review: the recorder reads what CS2 posts to the listener on `127.0.0.1`, after the user pressed Install, and one region at the top middle of the frames. It writes one text file into the game's `cfg` folder and deletes it on Remove (AC-04).
+- Clips: one per round. The round's kills, its win and a clutch form one group.
+- Clutch: the player is the last one alive of their side with an enemy alive, their side wins, and as the last one they made a kill or defused the bomb. What does not count, and why, is in `crates/game-cs2/src/clutch.rs`.
 - One-tap: Valve's GSI page names the `player_weapons` component without its fields; field names and weapon types follow the open-source `csgo-gsi` crate.
 - Modes: the values of `map.mode` are the internal names of Valve's "Game mode" page (<https://developer.valvesoftware.com/wiki/Game_mode>). No field tells Premier from Competitive or a community server from Valve's, so they share a switch. Retakes may come as `casual`, because Valve runs it as a skirmish on Casual.
 - Facets: mode and map, from the match's first payload on.
-- Limit: no clutch, because the player's own feed has no `allplayers` data.
+- Who is alive: no other source states it to a player.
+
+  | Source | Why not |
+  |---|---|
+  | Game State Integration, `allplayers_*` | The game sends it only to observers and GOTV |
+  | The game's console log | Nothing we found shows that it states kills or deaths of a match on the player's side |
+  | Match demos through Steam's share codes | They need an access key the user would have to fetch, and a Steam login or a bot account |
+  | `backup_round*.txt` | Files of the computer that hosts the match |
+  | Demos in the `replays` folder | Only there after the user downloaded the match by hand |
+
+  The detector reads two numbers, how many of each side are alive, and no avatar. It looks only while a payload says that the player lives in a round that is played, in a mode whose auto clips are on. It finds the row by itself, whatever the player set in the game: avatars shown or hidden, Large Player Count, HUD scale from 0.9 to 1.1, HUD edges, HUD colour (`bsp_detect::counts`).
+- Limits of the clutch: the row is found after about 15 s of play. Pictures of 16:9, 16:10, 4:3, 5:4, 3:2 and 21:9 are read, stretched ones too, 32:9 is not. Without a sure number there is no clutch: a flash or a bright wall behind the digits reads as nothing. The recorder logs one line per decided round, so a missed clutch can be traced.
+- Reliability: Valve's integration states every other kind. The clutch was measured on 80 own recordings (2560 by 1440, 16:9, HUD scale 1), held out from the 58 the rule was made on. Both clutches in them were found and none was said wrongly, but two are too few for a rate. So every labelled moment was also played as if the player's side won there with a kill of theirs:
+
+  | Moment | Said to be a clutch | 95 % range |
+  |---|---|---|
+  | The last one alive | 52 of 55 (94.5 %) | 85 to 99 % |
+  | Not the last one alive | 0 of 594 | 0 to 0.6 % |
+
+  Moments of one round look alike, so the true ranges are wider. On 0.5 % of the labelled frames one number was read wrong, which changes nothing here: only a 1 on the player's side makes a clutch. The three missed ones lay within 0.3 s after the last teammate fell, before a number holds. On 4 public videos in 4:3 stretched to 16:9 no number was read wrong. The large digits were read on 70 % of the frames and the small ones on 0 to 6 %, because the video's compression takes their few pixels.
 
 ## Dota 2
 - Anti-cheat: VAC (Valve). `dota2.exe`, Steam app 570.
@@ -63,8 +85,8 @@ One entry per supported game: its anti-cheat, where its events come from and why
   - **The game's log** `%LOCALAPPDATA%\VALORANT\Saved\Logs\ShooterGame.log` states the match, its mode and map, its rounds and its end, but no kills. It has no line for a round's start; we take 7 s after the last round's end (our own). An event passes only inside a match whose mode the user keeps on. A log that stops opens that gate again.
   - **The kill feed on the HUD** states the player's kills and deaths live. The profile reads no word, so one serves every language.
   - **The match report** of Riot's `pd` service states kills, round results and ceremonies after the match. It is off by default, and while it is on the detector rests, so no round is clipped twice. A report that fails leaves that match without auto clips.
-- The match report is a reviewed exception to AC-04: its endpoints are not documented by Riot for third-party use and are called with the player's own session. The steps follow the community documentation (<https://valapidocs.techchrism.me/endpoint/entitlements-token>, <https://valapidocs.techchrism.me/endpoint/match-details>). While it is off, nothing of Riot is read. Only the five `pd` hosts in `game_valorant::riot` are ever asked. No other player's id, name or moment leaves the parser, and tokens, password and player id live for one attempt only.
-- AC review: the HUD regions are the kill feed, the kill banner's ring and the spectator prompt. Of the game's files the recorder reads its log alone, shared and read only; no line of it is copied anywhere. With the match report on, after a match it reads the Riot Client's lockfile, asks the client's local API on `127.0.0.1` for the session's tokens and Riot's host for the finished match, all from its own process.
+- The match report is a reviewed exception to AC-04: its endpoints are not documented by Riot for third-party use and are called with the player's own session. The steps follow the community documentation (<https://valapidocs.techchrism.me/endpoint/entitlements-token>, <https://valapidocs.techchrism.me/endpoint/match-details>). While it is off, nothing of Riot is read. Only the five `pd` hosts in `game_valorant::riot::HOSTS` are ever asked. No other player's id, name or moment leaves the parser. Password, tokens and player id live for one attempt only: in the recorder's memory, which makes every request, and in the sandbox of the VALORANT add-on, which works out the next one and can neither read files nor reach the internet. Between the two they pass over a pipe that only programs of the same Windows user can open. Nothing of the session is written to a file, a log or the settings.
+- AC review: the HUD regions are the kill feed, the kill banner's ring and the spectator prompt. Of the game's files the recorder reads its log alone, shared and read only; no line of it is copied anywhere. With the match report on, after a match it reads the Riot Client's lockfile, asks the client's local API on `127.0.0.1` for the session's tokens and Riot's host for the finished match. It opens no other file and asks no other host than the game's package names.
 - Not checked: whether the Riot Client's local API chains to the pinned root (League's). If it does not, the report fails with a sentence that says so.
 - Facets: mode and map. Competitive, Unrated and Premier share one path in the log and so one switch.
 - Limits: a native 16:9 picture only, not 4:3 stretched to 16:9; the default colour mode only. A stream overlay over the feed's right end hides tiles, a tile wider than the region is not read, nor is a death by the player's own ability. Match details state a kill's finishing damage and not where it hit, so there is no headshot.
@@ -132,7 +154,7 @@ One entry per supported game: its anti-cheat, where its events come from and why
 
 ## Recorded input (every game)
 - What: relative mouse movement, mouse buttons and wheel, and the presses of the keys in the capture set, for the input overlay. They come from the Raw Input reports of the recorder's own hidden window, the registration the mouse hotkeys use. No cursor position, no key state poll, no text.
-- When: only while a session records input for its game and a window of that game is in front. That is polled every 100 ms, so up to 100 ms after a switch away can still be kept. A key outside the capture set is never stored, and nothing is stored while the typing guard holds. The guard has limits, stated in `bsp_input::guard`: a chat opened with another key than Enter is noticed only from the second foreign key on.
+- When: only while a session records input for its game, and only what came in while a window of that game was in front all the time. The recorder looks after every read of its queue and every 100 ms; two looks more than 250 ms apart prove nothing about the time between them, so what came then is dropped (`crates/bsp-recorder/src/input/front.rs`). So nothing typed into another program is kept, and up to 100 ms after a switch back are lost. A key outside the capture set is never stored, and nothing is stored while the typing guard holds. The guard has limits, stated in `bsp_input::guard`: a chat opened with another key than Enter is noticed only from the second foreign key on.
 - Where it goes: into memory, then into `<stem>.bspinput` beside the clip, never into the video. It leaves this PC only with its clip, to the storage the user chose; a shared link never holds it. The log gets counts and times only.
 - Anti-cheat (AC-03): Raw Input is the operating system's own delivery of the user's devices to any program that registers, and takes nothing from the game. No hook, no synthesised input, no handle to the game. repo-lint RL016 checks the recorder for the banned calls.
 
@@ -143,9 +165,9 @@ One entry per supported game: its anti-cheat, where its events come from and why
 - Anti-cheat (AC-01 to AC-03): reading a vendor's HID collection is no hook and no injection, and the handle is to a device interface, never to the game.
 
 ## Steam artwork
-A game's picture is looked up in this order (`crates/ui-settings/src/ui/art.rs`): the user's own, the Steam client's from `<Steam>\appcache\librarycache\`, the art its crate ships, the icon of its program file, none. All are files on this disk. Nothing is fetched, no Steam API is called and no process is touched.
+A game's picture is looked up in this order (`crates/ui-settings/src/ui/art.rs`): the user's own, the Steam client's from `<Steam>\appcache\librarycache\`, the art its add-on brings, the icon of its program file, none. All are files on this disk. Nothing is fetched, no Steam API is called and no process is touched.
 
-A crate ships art only for a game that also installs without Steam. The files were fetched once and resized; each crate's `ART_CREDIT` is the notice shown with them. Their sources:
+An add-on brings art only for a game that also installs without Steam (`addons/<id>/game/header.jpg`, `hero.jpg`). The files were fetched once and resized; the game's `Game::art_credit` is the notice shown with them. Their sources:
 
 - League of Legends: Riot's splash art of Ahri (classic skin), <https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Ahri_0.jpg>, under Riot's "Legal Jibber Jabber" policy.
 - VALORANT: Riot's loading-screen art of the map Ascent, under the same policy.

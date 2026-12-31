@@ -6,7 +6,7 @@ use bsp_model::units::FrameSize;
 /// What went wrong on the GPU side.
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
-    /// A D3D11, DXGI or compiler call returned a failure `HRESULT`.
+    /// A D3D11 or DXGI call returned a failure `HRESULT`.
     #[error("{call} failed: {source}")]
     Call {
         call: &'static str,
@@ -18,6 +18,8 @@ pub enum GpuError {
     Missing(&'static str),
     #[error("no adapter has the LUID {0:#018x}")]
     AdapterNotFound(u64),
+    #[error("the PC has no graphics card")]
+    NoCard,
     /// The chosen adapter is a software rasteriser (Microsoft Basic Render Driver).
     #[error("adapter '{0}' is a software adapter")]
     SoftwareAdapter(String),
@@ -26,8 +28,6 @@ pub enum GpuError {
     FeatureLevel(i32),
     #[error("format {format} lacks {missing}")]
     FormatUnsupported { format: &'static str, missing: &'static str },
-    #[error("shader {name} failed to compile: {log}")]
-    ShaderCompile { name: &'static str, log: String },
     /// A call this build does not serve (a conversion into another format than the converter's).
     #[error("not supported yet: {0}")]
     Unsupported(&'static str),

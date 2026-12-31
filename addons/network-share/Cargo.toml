@@ -1,0 +1,21 @@
+[package]
+name = "network-share"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+icon = "hard_drives"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+kit-storage = { path = "../kit-storage" }
+serde.workspace = true

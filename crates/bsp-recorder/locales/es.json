@@ -5,6 +5,7 @@
     "buffer": "Replay buffer",
     "recording": "Grabación",
     "quit": "Salir",
+    "more": "Más",
     "record_game": "Grabar {game}",
     "leave_game": "No grabar {game}",
     "not_recording": "No se graba: {reason}",
@@ -25,6 +26,7 @@
     "audio_device": "Dispositivo de audio perdido: {track}",
     "whole_system": "La pista Juego tiene todo el sonido de tu PC",
     "disk": "Disco casi lleno ({free} libres)",
+    "buffer_drive": "La unidad del replay buffer va demasiado lenta: faltan {lost}",
     "port": "El puerto {port} de integración de juegos está en uso",
     "silent": "{game} no envía eventos; reinícialo",
     "hotkey": "Otro programa usa el atajo de {action}",
@@ -33,7 +35,6 @@
     "regions": "Esta GPU no da más nitidez a regiones en {codec}; se graba de forma uniforme",
     "chroma": {
       "codec": "Se graba en 4:2:0, no en 4:4:4: {codec} no tiene un 4:4:4 que esta GPU también reproduzca",
-      "playback": "Se graba en 4:2:0, no en 4:4:4: abre Backspin una vez para verificar su reproducción",
       "conversion": "Se graba en 4:2:0, no en 4:4:4: esta GPU no puede convertir a ese formato"
     },
     "clips_folder": "Carpeta de clips no disponible; los clips van a {folder}"
@@ -55,6 +56,8 @@
     "missing": "No se encontró {path}. Elige el archivo .exe del propio juego en su carpeta de instalación.",
     "own": "{name} es el propio Backspin. Elige el archivo .exe del propio juego en su carpeta de instalación.",
     "unnamed": "Juego",
+    "new_rules": "Leer las reglas nuevas de {game}",
+    "old_rules": "{why}. Backspin sigue con las anteriores.",
     "not_written": "No se escribió games.json ({error}); el cambio dura hasta que se cierre el grabador"
   },
   "codecs": {

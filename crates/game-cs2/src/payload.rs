@@ -34,7 +34,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use bsp_model::event::RoundState;
 
@@ -136,7 +136,7 @@ pub struct Cs2Round {
     pub win_team: Option<Team>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RoundPhase {
     Freezetime,
@@ -146,7 +146,7 @@ pub enum RoundPhase {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Team {
     #[serde(rename = "CT")]
     CounterTerrorists,

@@ -25,12 +25,14 @@ use ui_overlay::canvas::Stage;
 use ui_theme::test_support::{repaint_sources, shots};
 
 use super::Settle as _;
+use super::overlay::showing;
 use super::own::{cs2, open_tab, settings as with_cs2};
-use super::{Scratch, State, harness, press, saved, settle, writes_end};
+use super::{Scratch, State, filed, harness, press, saved, settle, writes_end};
 use crate::Frames;
 use crate::logic::backdrop::{self, FRAME, LibraryClip, NEWEST, SCENE, Shown};
 use crate::ui::bind::backdrop::{picker, strip};
-use crate::ui::bind::overlay::{EDIT, OVERLAY_FOR, PICTURE};
+use crate::ui::bind::overlay::head::OVERLAY_FOR;
+use crate::ui::bind::overlay::{EDIT, PICTURE};
 
 const AREA: Vec2 = vec2(1440.0, 900.0);
 const CS2: &str = "Counter-Strike 2";
@@ -385,15 +387,16 @@ fn drag(harness: &mut Harness<'_, State>, from: Pos2, to: Pos2) {
 #[test]
 fn undo_takes_back_a_key_move_and_a_background() {
     let scratch = Scratch::new("overlay-backdrop-undo");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     harness.state_mut().page_mut().set_clips(library());
     open_editor(&mut harness);
-    let before = saved(&scratch).overlay.defaults.keys.place;
+    let place = || filed(&saved(&scratch).overlay.defaults).keys.place;
+    let before = place();
     let keys = harness.get_by_label(KEYBOARD).rect();
     drag(&mut harness, keys.center(), keys.center() + vec2(90.0, -50.0));
     settle(&mut harness);
-    let moved = saved(&scratch).overlay.defaults.keys.place;
+    let moved = place();
     assert_ne!(moved, before, "the keys moved");
 
     background(&mut harness);
@@ -409,12 +412,12 @@ fn undo_takes_back_a_key_move_and_a_background() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run_settled();
     settle(&mut harness);
-    assert_eq!(saved(&scratch).overlay.defaults.keys.place, before, "the move is taken back");
+    assert_eq!(place(), before, "the move is taken back");
 
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Y);
     harness.run_settled();
     settle(&mut harness);
-    assert_eq!(saved(&scratch).overlay.defaults.keys.place, moved, "Ctrl+Y does it again");
+    assert_eq!(place(), moved, "Ctrl+Y does it again");
     harness.get_by_role_and_label(Role::Button, "Redo").click();
     harness.run_settled();
     assert_eq!(kept(&harness, None).map(|(clip, _)| clip), Some(id), "Redo: the frame again");

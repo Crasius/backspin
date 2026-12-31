@@ -8,9 +8,9 @@ paths:
 The window, data root and instance rules of rule `desktop` apply too. This rule covers the egui code.
 
 ## Crate and window
-- eframe without default features, with the glow renderer, AccessKit, the default fonts and the clipboard; egui
-  with the default fonts; `egui_kittest` as a dev-dependency. The app is
-  Windows only.
+- The app's window is `ui-shell`: a window and a painter of our own on Direct3D 11, straight to Windows' composition
+  (its module doc says why). The setup and `tools/backspin` open theirs through eframe without default features, with
+  the glow renderer, AccessKit, the default fonts and the clipboard. `egui_kittest` is a dev-dependency. The app is Windows only.
 - `main` only opens the window. State and drawing live in an app type whose drawing function takes `&mut Ui`,
   so kittest drives it without a window. The window has a minimum size; outside tests the Windows build opens
   no console window.
@@ -55,7 +55,7 @@ The window, data root and instance rules of rule `desktop` apply too. This rule 
 
 ## Look proof: screenshots
 - A new screen or redesign starts from a design the maintainer accepted and matches it in offscreen screenshots of
-  the kittest harness (a renderer feature of `egui_kittest`, written to `tmp/`) at the smallest and a large window
+  the kittest harness (`ui_theme::test_support::shots`, written to `tmp/`) at the smallest and a large window
   size, in both palettes.
 - Any change to layout, alignment or size: offscreen screenshots of the touched screen in `tmp/` were looked at before the report. They prove the look only; the kittest assertions stay the proof of behaviour.
 - Never capture the maintainer's screen or windows. The maintainer judges the shipped build; the report says what changed and where.

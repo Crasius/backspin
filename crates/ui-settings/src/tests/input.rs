@@ -15,7 +15,7 @@ use ui_theme::test_support::shots;
 
 use super::Settle as _;
 use super::own::{cs2, open_tab, second, set, settings as with_cs2};
-use super::{Scratch, State, choose, harness, press, saved, settle, show_page, shows};
+use super::{Scratch, State, choose, filed, harness, press, saved, settle, show_page, shows};
 use crate::Page;
 use crate::ui::bind::input::{DEPTH_OFF, DONE, EDIT, LEFT_HAND, NONE, TITLE};
 use crate::ui::game::note;
@@ -227,9 +227,10 @@ fn the_overlay_rows_set_the_default_for_all_games_and_a_games_own_look() {
     set(&mut harness, Role::Switch, "Keys");
     settle(&mut harness);
     let default = saved(&scratch).overlay.defaults;
-    assert!(default.on && default.mouse.on && !default.keys.on);
-    assert_eq!(default.mouse.style, MouseStyle::Preset(MousePreset::Ink));
-    assert_eq!(default.keys.style, KeysStyle::Preset(KeysPreset::Rail));
+    let parts = filed(&default);
+    assert!(parts.on && parts.mouse.on && !parts.keys.on);
+    assert_eq!(parts.mouse.style, MouseStyle::Preset(MousePreset::Ink));
+    assert_eq!(parts.keys.style, KeysStyle::Preset(KeysPreset::Rail));
     assert!(saved(&scratch).overlay.games.is_empty(), "no game has a look of its own");
     shot(&mut harness, "settings-input-overlay");
 
@@ -244,7 +245,8 @@ fn the_overlay_rows_set_the_default_for_all_games_and_a_games_own_look() {
     choose(&mut harness, "Mouse", "Heat");
     settle(&mut harness);
     let file = saved(&scratch);
-    assert_eq!(file.overlay.for_game(&cs2()).mouse.style, MouseStyle::Preset(MousePreset::Heat));
+    let own = filed(file.overlay.for_game(&cs2()));
+    assert_eq!(own.mouse.style, MouseStyle::Preset(MousePreset::Heat));
     assert_eq!(file.overlay.defaults, default, "the default stays");
 
     // The switch off: the game follows the default again.
@@ -258,12 +260,15 @@ fn the_overlay_rows_set_the_default_for_all_games_and_a_games_own_look() {
     settle(&mut harness);
     let file = saved(&scratch);
     assert!(file.overlay.game_has_own(&cs2()));
-    assert_eq!(file.overlay.for_game(&cs2()).keys.style, KeysStyle::Preset(KeysPreset::Edge));
+    let own = filed(file.overlay.for_game(&cs2()));
+    assert_eq!(own.keys.style, KeysStyle::Preset(KeysPreset::Edge));
     assert_eq!(file.overlay.defaults, default);
 
     // The editor's "Applies to" writes the same overlays; a look of single values is "Custom".
     let mut overlay = file.overlay;
-    overlay.defaults.keys.style = KeysStyle::Custom(KeysPreset::Fill.look());
+    let mut parts = filed(&overlay.defaults);
+    parts.keys.style = KeysStyle::Custom(KeysPreset::Fill.look());
+    overlay.defaults = parts.into();
     harness.state_mut().page_mut().set_overlay(overlay.clone(), 0.0);
     settle(&mut harness);
     assert_eq!(saved(&scratch).overlay, overlay);

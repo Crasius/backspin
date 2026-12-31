@@ -3,7 +3,7 @@
 //!
 //! Both pages are one grid from the window's top: a 56 px header, the picture panel and the side
 //! panel side by side, and the bottom panel with the 16-frame filmstrip and the control row. The
-//! Viewer's side panel holds the Name, the Tags, the Moments, the Sound per track and the Details;
+//! Viewer's side panel holds the Name, the Sound per track and the Details;
 //! Trim's holds the Start and End steppers, the keep switches of the tracks, "Snap to moments" and
 //! the new clip's size. Trim's Save keeps the start and end in the clip's sidecar and the Viewer
 //! plays that part from then on; "Save as new clip" writes the kept part to a new file, losslessly
@@ -31,7 +31,7 @@
 //!   the stage's jobs and send each result on the stage's channel before they end, so the frame the
 //!   worker wakes finds it (UR-05): the frame count of the open clip (`bsp_media::probe`), one
 //!   filmstrip per clip ([`strips`]), the new clip of "Save as new clip" (`bsp_media::trim`, then
-//!   the new sidecar) and the writes to a clip's own files (rename, the tags, the kept start and
+//!   the new sidecar) and the writes to a clip's own files (rename, the kept start and
 //!   end, labels, the delete), one at a time in the order the user made them. Saves and writes are
 //!   kept jobs: an app that exits right after waits for them.
 //!
@@ -51,9 +51,8 @@
 //! # Closing
 //!
 //! [`Editor::close`] keeps the user's unsaved start and end in the clip's sidecar (UW-07), closes
-//! the player (its decode thread ends and drops the file, the decoders and the sound) and lets go
-//! of every strip texture; the player's GL objects go at the next [`Editor::show`] or
-//! [`Editor::poll`] (UM-02). Opening another clip does the same for the clip it replaces.
+//! the player (its threads end and drop the file, the decoder, the pictures and the sound) and lets
+//! go of every strip texture (UM-02). Opening another clip does the same for the clip it replaces.
 #![forbid(unsafe_code)]
 
 bsp_i18n::catalog!("en", "de", "es");
@@ -70,7 +69,8 @@ pub mod test_support;
 pub use logic::export::Labels;
 pub use stage::layout::{self, Places};
 pub use stage::{
-    Buffered, ClipFiles, CopyJob, CopyLine, CopySave, DiskFiles, Editor, EditorAction, EditorEnv,
-    Fare, JobState, Mode, Neighbour, OpenClip, Opened, Opener, OverlayShown, Playback, RemoteClip,
-    RemoteStream, Shown, Shows, TrackLevel, TrackShown, open_on_thread, play_disc_id,
+    ADDED, Buffered, ClipFiles, CopyJob, CopyLine, CopySave, DiskFiles, Editor, EditorAction,
+    EditorEnv, Fare, JobState, Mode, Neighbour, OpenClip, Opened, Opener, OverlayShown, PAGES,
+    Playback, Remote, RemoteClip, RemoteStream, Says, Shown, Shows, TrackLevel, TrackShown,
+    open_on_thread, play_disc_id,
 };

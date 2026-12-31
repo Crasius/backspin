@@ -8,6 +8,9 @@
 //! - **The roots.** `AppData\Local` is the parent of the app's local folder, which comes from the
 //!   shell's known folder (`bsp_store::paths`); the Steam folder is the one the games' pictures
 //!   use (`Setup::steam`). A test gives both as its own temp folders.
+//! - **Below the roots.** What lies below them stands in a game's description, which only a game of
+//!   Backspin's own may say, in plain names (`bsp_integration::Description`): no path leads
+//!   elsewhere.
 //! - **One read per file.** A job reads each file once, and both settings that live in one file
 //!   come from that one text.
 //! - **The badges** are made once per read (UR-02), not per frame ([`GameSettings::badges`]).
@@ -131,7 +134,11 @@ impl GameSettings {
             let mut texts = Texts { roots: &roots, app, read: HashMap::new() };
             let found = Found {
                 language: needs.language.and_then(|setting| texts.value(setting)),
-                colours: needs.colours.setting().and_then(|setting| texts.value(setting)),
+                colours: needs
+                    .colours
+                    .setting()
+                    .and_then(|setting| texts.value(setting))
+                    .map(ColourMode::named),
             };
             // The page went away when nobody receives; nothing waits for the read then.
             let _gone = send.send((game, found));
@@ -162,13 +169,13 @@ struct Texts<'a> {
 
 impl Texts<'_> {
     /// The value of `setting` from its file's text, the file read once per job.
-    fn value<T>(&mut self, setting: Setting<T>) -> Option<T> {
+    fn value(&mut self, setting: Setting) -> Option<String> {
         let (roots, app) = (self.roots, self.app);
         let text = self
             .read
             .entry(setting.file)
             .or_insert_with(|| file_of(setting.file, roots, app).and_then(|file| text_of(&file)));
-        text.as_deref().and_then(setting.read)
+        text.as_deref().and_then(|text| setting.value(text))
     }
 }
 
@@ -189,8 +196,7 @@ fn file_of(file: SettingFile, roots: &Roots, app: Option<u32>) -> Option<PathBuf
 /// then those `libraryfolders.vdf` lists.
 fn steam_manifest(steam: &Path, app: u32) -> Option<PathBuf> {
     let listed = text_of(&steam.join("steamapps").join("libraryfolders.vdf"))
-        .map(|text| bsp_integration::language::steam_library_paths(&text))
-        .unwrap_or_default();
+        .map_or_default(|text| bsp_integration::language::steam_library_paths(&text));
     let libraries =
         std::iter::once(steam.to_path_buf()).chain(listed.into_iter().map(PathBuf::from));
     let name = format!("appmanifest_{app}.acf");

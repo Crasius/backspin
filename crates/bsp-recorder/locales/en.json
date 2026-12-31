@@ -5,6 +5,7 @@
     "buffer": "Replay buffer",
     "recording": "Recording",
     "quit": "Quit",
+    "more": "More",
     "record_game": "Record {game}",
     "leave_game": "Don't record {game}",
     "not_recording": "Not recording: {reason}",
@@ -25,6 +26,7 @@
     "audio_device": "Audio device lost: {track}",
     "whole_system": "The Game track has all of your PC's sound",
     "disk": "Disk almost full ({free} free)",
+    "buffer_drive": "The replay buffer's drive is too slow: {lost} missing",
     "port": "Game integration port {port} is in use",
     "silent": "{game} sends no events; restart it",
     "hotkey": "The {action} hotkey is used by another program",
@@ -33,7 +35,6 @@
     "regions": "This GPU sharpens no regions in {codec}; recording evenly",
     "chroma": {
       "codec": "Recording 4:2:0, not 4:4:4: {codec} has no 4:4:4 this GPU also plays",
-      "playback": "Recording 4:2:0, not 4:4:4: open Backspin once to check its playback",
       "conversion": "Recording 4:2:0, not 4:4:4: this GPU cannot convert to it"
     },
     "clips_folder": "Clips folder unavailable; clips go to {folder}"
@@ -55,6 +56,8 @@
     "missing": "{path} was not found. Pick the game's own .exe file in its install folder.",
     "own": "{name} is Backspin itself. Pick the game's own .exe file in its install folder.",
     "unnamed": "Game",
+    "new_rules": "Reading the new rules of {game}",
+    "old_rules": "{why}. Backspin goes on with the ones before.",
     "not_written": "games.json was not written ({error}); the change holds until the recorder exits"
   },
   "codecs": {

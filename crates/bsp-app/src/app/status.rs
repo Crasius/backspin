@@ -56,6 +56,7 @@ fn state_line(status: &Status, games: &GameCatalog) -> StatusLine {
 #[cfg(test)]
 mod tests {
     use bsp_model::game::GameId;
+    use bsp_model::ids::RecordingId;
     use bsp_model::stats::{HealthIssue, RecorderState};
     use bsp_model::time::TimeSpan;
     use ui_widgets::feedback::status_line::Dot;
@@ -97,6 +98,7 @@ mod tests {
             (
                 RecorderState::Recording {
                     game: cs2(),
+                    id: RecordingId(1),
                     buffering: true,
                     elapsed: TimeSpan::from_secs(3_725),
                 },

@@ -16,7 +16,7 @@ The recording path runs next to a game at up to 240 frames per second. Its first
 
 ## Threads and queues
 
-**PL-01 Pipeline threads never block.** The capture callback, the conversion submit, the encoder thread, the audio threads and the ring writer never sleep, wait on a lock another thread holds for longer than a copy, do file or pipe I/O, or call into the UI. Disk writes (long recording sink, clip save) run on their own writer threads fed by bounded queues.
+**PL-01 Pipeline threads never block.** The capture callback, the video thread (pacer, conversion, encoder), the audio threads and the ring writer never sleep, wait on a lock another thread holds for longer than a copy, do file or pipe I/O, or call into the UI. Disk writes (long recording sink, clip save) run on their own writer threads fed by bounded queues.
 - Why: a 144 Hz frame has 6.9 ms; one blocked wait drops frames, and a blocked audio thread glitches the track.
 - Enforced by: `disallowed-methods` in `clippy.toml`, RL013, review.
 

@@ -1,35 +1,105 @@
-//! Stand-ins for the tests: an add-on in memory behind [`FakeDial`] (the link without a pipe), a
-//! data pipe server over bytes in memory ([`serve_track`]), and a view runner that answers
-//! frame-ins with a paint list of one mesh per anchor ([`FakeView`]). The cloud walkthroughs use
-//! them instead of a real add-on.
+//! Stand-ins for the tests: a storage in memory behind [`FakeDial`] (the link without a pipe) and
+//! the clips it plays, in files of a test's own ([`Shelf`]). The storage walkthroughs use them
+//! instead of a real one.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ui_theme::test_support::wait::Wake;
 
-use bsp_addon::block::{BLOCK, BLOCK_LEN, BlockStatus};
-use bsp_addon::frame::{self, FrameIn};
-use bsp_addon::manifest::Manifest;
-use bsp_addon::message::{Action, ClipOffer, FromAddon, ToAddon};
-use bsp_addon::paint::{self, FLOATING, Next, Texture, Writer};
-use bsp_addon::section::{self, Local};
-use bsp_ipc::data;
-use bsp_ipc::held::HeldMap;
+use backspin_contract::drawing::Drawing;
+use backspin_contract::link::AddonState;
+use backspin_contract::place::Place;
+use backspin_contract::view::{Icon, Kind, Look, Node, Space, TextStyle, Weight};
+use bsp_ipc::storage::VERSION;
+use bsp_ipc::storage::message::{Action, ClipOffer, FromStorage, ToStorage, Track, Want};
+use bsp_media::held::{self, HeldMap, PIECE, STRETCH};
 
-use super::link::{Addon, Deliver, Dial, Incoming, Wire};
-use super::view::Transport;
+use super::link::{Deliver, Dial, Incoming, Wire};
+use super::{Standing, Storage};
+use crate::app::host;
 
 /// What the add-on in memory answers to a message.
-pub type Answer = Arc<dyn Fn(&ToAddon) -> Vec<FromAddon> + Send + Sync>;
+pub type Answer = Arc<dyn Fn(&ToStorage) -> Vec<FromStorage> + Send + Sync>;
 
-/// The answers of a plain add-on: `Welcome` with the given contract and its own id, and nothing
-/// else.
-pub fn welcome(contract: u32) -> Answer {
+/// The storage `id`, which is on and has a place.
+pub fn storage(id: &str, name: &str) -> Storage {
+    Storage::of(&addon(id, name, (name, "cloud")).package, Standing::On).unwrap()
+}
+
+/// [`storage`] as the host tells it, its page in the settings with a title and an icon.
+pub fn addon(id: &str, name: &str, (title, icon): (&str, &str)) -> AddonState {
+    let mut addon = host::fake::storage(id, name, true);
+    for own in &mut addon.package.setup.contributions {
+        if own.place == Place::Settings {
+            title.clone_into(&mut own.title);
+            own.icon = Some(Icon(icon.to_owned().into()));
+        }
+    }
+    addon
+}
+
+/// The network share as `id`, its page named as the shipped one's in every language.
+pub fn share(id: &str) -> AddonState {
+    let mut share = addon(id, "Network share (NAS)", ("Network (NAS)", "hard_drives"));
+    for (tag, title) in [("de", "Netzwerk (NAS)"), ("es", "Red (NAS)")] {
+        let words = [("contributions.settings.title".to_owned(), title.to_owned())];
+        share.package.translations.insert(tag.to_owned(), words.into());
+    }
+    share
+}
+
+/// What stands on the page of a storage in memory: a stand-in, not a storage's own form.
+pub fn stand_in() -> Node {
+    let node = |kind| Node { kind, ..Node::default() };
+    let with = |kind, children| Node { kind, children, ..Node::default() };
+    let field = |placeholder: &str, is_secret| Node {
+        look: Box::new(Look { width: Some(300.0), ..Look::default() }),
+        ..node(Kind::Field {
+            text: String::new(),
+            placeholder: placeholder.to_owned(),
+            is_secret,
+            lines: 1,
+            suggestions: Vec::new(),
+            takes_focus: false,
+            icon: None,
+        })
+    };
+    let button = |label: &str, icon: Option<&str>, weight| {
+        let icon = icon.map(|icon| Icon(icon.to_owned().into()));
+        node(Kind::Button { label: label.to_owned(), icon, weight, is_busy: false })
+    };
+    let setting = |label: &str, children| with(Kind::Setting { label: label.to_owned() }, children);
+    let upload = button("Upload", Some("export"), Weight::Primary);
+    let rows = vec![
+        setting("Title", vec![field("The video's title", false)]),
+        setting("Secret key", vec![field("The key", true)]),
+        setting("Upload this clip", vec![button("Cancel", None, Weight::Normal), upload]),
+    ];
+    let (text, style) = ("Upload a copy (stand-in)".to_owned(), TextStyle::Lead);
+    // The title stands on the very line main's stand-in had it on, for the pictures: a section's
+    // tool, whose middle is the head's.
+    let title = Node {
+        look: Box::new(Look { width: Some(192.0), ..Look::default() }),
+        tools: vec![node(Kind::text(text, style))],
+        ..node(Kind::Section { title: String::new() })
+    };
+    let below = node(Kind::Drawing(Drawing::new(1.0, 9.0)));
+    let page = with(Kind::Column, [title, below].into_iter().chain(rows).collect());
+    Node { look: Box::new(Look { gap: Some(Space::None), ..Look::default() }), ..page }
+}
+
+/// The answer of the storage `id` to the greeting.
+pub fn hello(id: &str) -> Vec<FromStorage> {
+    vec![FromStorage::Welcome { version: VERSION, id: id.to_owned() }]
+}
+
+/// The answers of a plain storage `cloud-s3` of `version`: the greeting, and nothing else.
+pub fn welcome(version: u32) -> Answer {
     Arc::new(move |message| match message {
-        ToAddon::Hello { .. } => {
-            vec![FromAddon::Welcome { contract, manifest: Box::new(manifest("cloud-s3")) }]
+        ToStorage::Hello { .. } => {
+            vec![FromStorage::Welcome { version, id: "cloud-s3".to_owned() }]
         }
         _ => Vec::new(),
     })
@@ -42,19 +112,9 @@ pub fn offers(
     ask: u64,
     clips: &[String],
     offered: impl Fn(&str) -> Option<Vec<Action>>,
-) -> Vec<FromAddon> {
+) -> Vec<FromStorage> {
     let offer = |clip: &String| Some(ClipOffer { clip: clip.clone(), actions: offered(clip)? });
-    vec![FromAddon::Actions { ask, offers: clips.iter().filter_map(offer).collect() }]
-}
-
-/// A manifest of `id` with a settings page `settings`.
-pub fn manifest(id: &str) -> Manifest {
-    serde_json::from_str(&format!(
-        r#"{{"id":"{id}","name":"Cloud S3","version":"1.0.0","contract":2,
-            "exe":"Backspin S3 Storage.exe","background":true,
-            "views":[{{"id":"settings","kind":"page","title":"Cloud S3"}}]}}"#
-    ))
-    .unwrap()
+    vec![FromStorage::Actions { ask, offers: clips.iter().filter_map(offer).collect() }]
 }
 
 /// The add-on in memory (module doc). Every dial counts; a dial while `down` fails. An
@@ -66,7 +126,7 @@ pub struct FakeDial {
     /// The deliver of the last connection, to end it from the test.
     deliver: Mutex<Option<Arc<Mutex<Deliver>>>>,
     /// Every message the app sent, as its label.
-    pub sent: Arc<Mutex<Vec<ToAddon>>>,
+    pub sent: Arc<Mutex<Vec<ToStorage>>>,
     /// The test's wake, told after each dial and each message the app sent (from a link's thread).
     woken: Arc<Mutex<Option<Wake>>>,
 }
@@ -104,14 +164,14 @@ impl FakeDial {
     }
 
     /// Pushes `message` as the add-on would.
-    pub fn push(&self, message: FromAddon) {
+    pub fn push(&self, message: FromStorage) {
         let deliver = self.deliver.lock().unwrap().clone();
         if let Some(deliver) = deliver {
             (deliver.lock().unwrap())(Incoming::Message(message));
         }
     }
 
-    pub fn sent(&self) -> Vec<ToAddon> {
+    pub fn sent(&self) -> Vec<ToStorage> {
         self.sent.lock().unwrap().clone()
     }
 }
@@ -119,19 +179,19 @@ impl FakeDial {
 struct FakeWire {
     answer: Answer,
     deliver: Arc<Mutex<Deliver>>,
-    sent: Arc<Mutex<Vec<ToAddon>>>,
+    sent: Arc<Mutex<Vec<ToStorage>>>,
     woken: Arc<Mutex<Option<Wake>>>,
 }
 
 impl Wire for FakeWire {
-    fn send(&self, message: &ToAddon) -> Result<(), String> {
+    fn send(&self, message: &ToStorage) -> Result<(), String> {
         self.sent.lock().unwrap_or_else(PoisonError::into_inner).push(message.clone());
         let mut replies = (self.answer)(message);
-        if let (ToAddon::OpenStream { stream, .. }, true) = (message, replies.is_empty()) {
+        if let (ToStorage::OpenStream { stream, .. }, true) = (message, replies.is_empty()) {
             // As every add-on does: a silent one would leave the opener waiting on a clock that
             // stands.
             let sentence = "This stand-in serves no clip.".to_owned();
-            replies.push(FromAddon::StreamFailed { stream: *stream, sentence, retry: false });
+            replies.push(FromStorage::StreamFailed { stream: *stream, sentence, retry: false });
         }
         for reply in replies {
             (self.deliver.lock().unwrap_or_else(PoisonError::into_inner))(Incoming::Message(reply));
@@ -145,7 +205,7 @@ impl Wire for FakeWire {
 }
 
 impl Dial for FakeDial {
-    fn dial(&self, _addon: &Addon, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
+    fn dial(&self, _storage: &Storage, deliver: Deliver) -> Result<Box<dyn Wire>, bsp_i18n::Kept> {
         self.dials.fetch_add(1, Ordering::SeqCst);
         self.woke();
         if self.down.load(Ordering::SeqCst) {
@@ -162,188 +222,78 @@ impl Dial for FakeDial {
     }
 }
 
-/// How a test's data pipe answers.
+/// How the parts of a track come once its reader asks.
 #[derive(Clone)]
 pub enum Serve {
-    Blocks,
-    /// Answers each request once this returned, called on the pipe's thread, as a block fetched
-    /// from far away.
-    After(Arc<dyn Fn() + Send + Sync>),
-    /// Reads the first request, calls this and never answers.
-    Hang(Arc<dyn Fn() + Send + Sync>),
+    /// All of it is here.
+    Held,
+    /// Only what a read waits for, at once.
+    Asked,
+    /// What a read waits for, from far away: this gets the message that says it is here, and the
+    /// test hands it on ([`FakeDial::push`]).
+    Late(Arc<dyn Fn(FromStorage) + Send + Sync>),
 }
 
-static PIPES: AtomicU64 = AtomicU64::new(0);
-
-/// A fresh data pipe name for this process.
-pub fn pipe_name(tag: &str) -> String {
-    let n = PIPES.fetch_add(1, Ordering::Relaxed);
-    format!(r"\\.\pipe\Backspin-AddonTest.{tag}.{}.{n}", std::process::id())
+/// One track of a clip as a storage brings it: its bytes lie in files in a folder of its own, and
+/// what the reader is told is here follows [`Serve`].
+pub struct Shelf {
+    track: Track,
+    serve: Serve,
+    held: Mutex<HeldMap>,
 }
 
-/// Serves `bytes` in blocks on the new data pipe `name` from a thread of its own, until the app
-/// closes its end.
-pub fn serve_track(name: &str, bytes: Arc<[u8]>, serve: Serve) {
-    let pipe = data::listen(name).unwrap();
-    std::thread::spawn(move || {
-        if data::accept(&pipe).is_err() {
-            return;
+impl Shelf {
+    /// `bytes` and their stored layout, in `folder`.
+    pub fn new(folder: &Path, bytes: &[u8], layout: Option<&[u8]>, serve: Serve) -> Self {
+        std::fs::create_dir_all(folder).unwrap();
+        let mut held = HeldMap::none((u64::try_from(bytes.len()).unwrap(), PIECE, STRETCH));
+        for (stretch, part) in (0_u64..).zip(bytes.chunks(usize::try_from(STRETCH).unwrap())) {
+            std::fs::write(folder.join(held::file_name(stretch, 1)), part).unwrap();
         }
-        let mut pipe = pipe;
-        while let Ok(request) = data::read_request(&mut pipe) {
-            if let Serve::Hang(asked) = &serve {
-                asked();
-                // Holds the pipe open and never answers, until the app cancels and closes.
-                let mut rest = [0_u8; 1];
-                let _closed = std::io::Read::read(&mut pipe, &mut rest);
-                return;
-            }
-            if let Serve::After(come) = &serve {
-                come();
-            }
-            let start = usize::try_from(request.block * BLOCK).unwrap_or(usize::MAX);
-            let block = bytes.get(start..).map(|rest| &rest[..rest.len().min(BLOCK_LEN)]);
-            let written = match block {
-                Some(block) if !block.is_empty() => {
-                    data::write_answer(&mut pipe, BlockStatus::Ok, block)
-                }
-                _ => data::write_answer(&mut pipe, BlockStatus::Refused, b""),
-            };
-            if written.is_err() {
-                return;
-            }
-        }
-    });
-}
-
-/// Serves the map of what the add-on holds on the new data pipe `name` from a thread of its own:
-/// each request's version goes to `asked`, and the next of `maps` answers it. Ends with either.
-pub fn serve_maps(name: &str, asked: Sender<u64>, maps: Receiver<HeldMap>) {
-    let mut pipe = data::listen(name).unwrap();
-    std::thread::spawn(move || {
-        if data::accept(&pipe).is_err() {
-            return;
-        }
-        while let Ok(request) = data::read_request(&mut pipe) {
-            if asked.send(request.block).is_err() {
-                return;
-            }
-            let Ok(map) = maps.recv() else { return };
-            if data::write_answer(&mut pipe, BlockStatus::Ok, &map.encode()).is_err() {
-                return;
-            }
-        }
-    });
-}
-
-/// The in-memory transport: the section's two hand-overs in this process.
-pub struct InMemory(pub Arc<Local>);
-
-impl Transport for InMemory {
-    fn send(&mut self, frame_in: &[u8]) {
-        section::write_frame(&*self.0, frame_in);
-    }
-
-    fn newest(&self) -> u64 {
-        section::newest_paint(&*self.0)
-    }
-
-    fn take(&mut self, holds: u64, out: &mut Vec<u8>) -> Option<u64> {
-        section::read_paint(&*self.0, holds, out)
-    }
-}
-
-/// A view that draws one filled rectangle per anchor, counts the button presses it got, keeps
-/// the Tab arrivals (`Focus`, forward or not) and hands the keyboard back when told to.
-#[derive(Default)]
-pub struct FakeView {
-    last: u64,
-    serial: u64,
-    pub presses: u32,
-    pub focus: Vec<bool>,
-    /// The next list says the focus left, forward or not.
-    pub leave: Option<bool>,
-    frame: Vec<u8>,
-    list: Vec<u8>,
-}
-
-impl FakeView {
-    /// Answers `frame_in` with a list; `None` when the bytes are no frame-in.
-    pub fn answer(&mut self, frame_in: &[u8]) -> Option<&[u8]> {
-        let parsed = FrameIn::parse(frame_in).ok()?;
-        let answers = parsed.head.number;
-        let mut anchors = Vec::new();
-        let (presses, focus) = (&mut self.presses, &mut self.focus);
-        parsed
-            .read(
-                |anchor| anchors.push(anchor),
-                |_, event| match event {
-                    frame::Event::Button { pressed: true, .. } => *presses += 1,
-                    frame::Event::Focus { forward } => focus.push(forward),
-                    _ => {}
-                },
-            )
-            .ok()?;
-        self.serial += 1;
-        let flags = match self.leave.take() {
-            Some(true) => paint::FOCUS_LEFT_FORWARD,
-            Some(false) => paint::FOCUS_LEFT_BACK,
-            None => 0,
-        };
-        let head =
-            paint::Head { serial: self.serial, answers, next: Next::Input, cursor: 0, flags };
-        self.list.resize(1 << 20, 0);
-        let mut writer = Writer::new(&mut self.list, &head, &[]).ok()?;
-        if self.serial == 1 {
-            let white = [255_u8; 4];
-            let texture = Texture {
-                serial: 1,
-                id: 0,
-                kind: Texture::WHOLE,
-                at: [0, 0],
-                size: [1, 1],
-                rgba: &white,
-            };
-            writer.texture(&texture).ok()?;
-        }
-        writer.groups().ok()?;
-        for anchor in &anchors {
-            let size = [anchor.rect[2] - anchor.rect[0], anchor.rect[3] - anchor.rect[1]];
-            writer.group(anchor.id, size).ok()?;
-            let clip = [0.0, 0.0, size[0], size[1]];
-            let bytes = writer.mesh(clip, 0, 4, 6).ok()?;
-            let corners = [[0.0, 0.0], [size[0], 0.0], [size[0], size[1]], [0.0, size[1]]];
-            let (points, indices) = bytes.split_at_mut(4 * paint::VERTEX);
-            for (slot, corner) in
-                points.as_chunks_mut::<{ paint::VERTEX }>().0.iter_mut().zip(corners)
-            {
-                slot[..4].copy_from_slice(&f32::to_le_bytes(corner[0]));
-                slot[4..8].copy_from_slice(&f32::to_le_bytes(corner[1]));
-                slot[8..16].fill(0);
-                slot[16..].copy_from_slice(&[200, 120, 40, 255]);
-            }
-            for (slot, index) in
-                indices.as_chunks_mut::<4>().0.iter_mut().zip([0_u32, 1, 2, 0, 2, 3])
-            {
-                slot.copy_from_slice(&index.to_le_bytes());
-            }
-        }
-        writer.group(FLOATING, [0.0, 0.0]).ok()?;
-        let len = writer.finish("").ok()?;
-        self.list.truncate(len);
-        Some(&self.list)
-    }
-
-    /// Answers the newest frame-in of `local`, if one came since the last; whether it did.
-    pub fn run_once(&mut self, local: &Local) -> bool {
-        let mut frame = std::mem::take(&mut self.frame);
-        let fresh = section::read_frame(local, self.last, &mut frame);
-        let answered = fresh.is_some_and(|number| {
-            self.last = number;
-            let serial = self.serial + 1;
-            self.answer(&frame).is_some_and(|list| section::write_paint(local, serial, list))
+        held.files.fill(1);
+        let layout = layout.map(|layout| {
+            let path = folder.join("layout");
+            std::fs::write(&path, layout).unwrap();
+            path.to_string_lossy().into_owned()
         });
-        self.frame = frame;
-        answered
+        let (len, identity) = (held.len, "\"etag\"".to_owned());
+        let folder = folder.to_string_lossy().into_owned();
+        Self { track: Track { len, identity, folder, layout }, serve, held: Mutex::new(held) }
+    }
+
+    pub fn track(&self) -> Track {
+        self.track.clone()
+    }
+
+    /// The map of the track with its first `pieces` pieces.
+    pub fn map(&self, pieces: u64) -> Vec<u8> {
+        let mut map = self.held.lock().unwrap().clone();
+        for piece in 0..pieces.min(map.len.div_ceil(map.piece)) {
+            held::set(&mut map.bits, piece);
+        }
+        map.shown.clone_from(&map.bits);
+        map.encode()
+    }
+
+    /// What the storage says to the reader of track `track` of `stream`, who wants `want`.
+    pub fn told(&self, (stream, track): (u32, u32), want: Want) -> Option<FromStorage> {
+        let Want::Waits { offset, len } = want else { return None };
+        if matches!(self.serve, Serve::Held) {
+            return Some(FromStorage::Held { stream, track, map: self.map(u64::MAX) });
+        }
+        let mut held = self.held.lock().unwrap();
+        for piece in offset / PIECE..=(offset + len - 1).min(held.len - 1) / PIECE {
+            held::set(&mut held.bits, piece);
+        }
+        held.version += 1;
+        drop(held);
+        let told = FromStorage::Held { stream, track, map: self.map(0) };
+        match &self.serve {
+            Serve::Late(far) => {
+                far(told);
+                None
+            }
+            _ => Some(told),
+        }
     }
 }

@@ -3,11 +3,10 @@
 //! saved while that folder could not be written, under the fallback folder in the same shape
 //! (`crate::AppPaths`, The fallback folder).
 //!
-//! - [`scan`](fn@scan): finds every sidecar of both folders, pairs it with its `.mp4` and caches the
-//!   parsed sidecars in `library-index.json` keyed by path, length and modified time, so a
-//!   rescan parses only new or changed sidecars. The index is a cache: a missing, damaged or
-//!   foreign one means a full scan, never an error. A broken sidecar is skipped with a
-//!   [`ScanNote`], never fatal. A sidecar without its video but with a copy that stands for it
+//! - [`catalogue`]: what every program of Backspin knows of the clips, kept in one file and brought
+//!   up to date by a step per change, so nobody reads the folders to know the library.
+//! - [`scan`](fn@scan): the whole library after a look at both folders. A broken sidecar is skipped
+//!   with a [`ScanNote`], never fatal. A sidecar without its video but with a copy that stands for it
 //!   on an add-on's target is a clip only there ([`LibraryScan::remote_only`]).
 //! - Operations on entries ([`update_sidecar`], [`rename`], [`set_tags`], [`write_new`],
 //!   [`new_clip_path`], [`new_clip_path_or_fallback`]): every sidecar write is atomic; the id
@@ -20,9 +19,13 @@
 //! - [`add_remote`]: a clip found whole on an add-on's target joins the library as one only there.
 //! - `lock`: every writer of an existing sidecar takes the clip's lock across processes and
 //!   changes the file as it is now, never the copy its caller holds.
+//! - [`HeldFile`] and [`HeldClip`]: a file that nobody changes or replaces while it is held, and gets
+//!   its name or goes through that hold, and the proof that the files under a name are a clip's. Who
+//!   deletes, replaces or installs a file of the library does it through these.
 //! - [`input::remove_input`]: the clip's input track deleted for good, also on its copies.
-//! - [`replace_video`]: a shorter video in the place of a clip's own, with the cut input track
+//! - [`cut_video`]: a shorter video in the place of a clip's own, with the cut input track
 //!   and the sidecar that go with it, all of it or nothing (the trim that cuts the clip's file).
+//!   [`replace_video`]: the same for the clip's video encoded again, whose input track stays.
 //! - [`delete_clips`]: both files of a clip deleted for good without a dialog, never through the
 //!   Recycle Bin, or the clip stays whole with its reason ([`KeptReason`]). Its picture
 //!   and its input track go with it. A clip with a copy that stands for its video as it is now
@@ -37,6 +40,8 @@
 //!   the library instead of a decode of the video.
 //! - [`input`]: the clip's input track `<stem>.bspinput` beside the pair, which the
 //!   operations above carry and the library never reads.
+//! - [`films`]: the pictures and videos the user laid over a clip, `<stem>.film-<id>` beside the pair, which
+//!   follow the clip as the input track does.
 //! - [`clip_move`]: which clips the app moves from one storage place to another now, for the
 //!   add-ons, whose own rules leave them alone, and a clip's checked copy in any folder.
 //! - [`view`]: pure sorting and grouping for the UI (newest first, by game, by local day), the
@@ -44,6 +49,7 @@
 //!
 //! Scans and operations touch the disk: callers run them on a background thread (RS-DONT-06).
 
+pub mod catalogue;
 pub mod clip_move;
 mod delete;
 pub mod input;
@@ -51,7 +57,7 @@ mod lock;
 mod ops;
 mod patch;
 pub mod picture;
-mod remote;
+mod proven;
 mod replace;
 mod scan;
 pub mod strip;
@@ -70,14 +76,17 @@ pub use delete::{
     DeleteOutcome, DeletedFiles, KeptClip, KeptReason, Removes, Trigger, delete_clips,
     delete_clips_if, delete_files, log_delete_summary,
 };
+pub use lock::of_today;
 pub use ops::{
-    FellBack, NewClipPath, new_clip_path, new_clip_path_or_fallback, rename, set_tags,
-    update_sidecar, write_new,
+    Beside, ClipName, FellBack, NewClipPath, add_remote, films, new_clip_path,
+    new_clip_path_or_fallback, rename, set_tags, update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
-pub use remote::{Beside, add_remote};
-pub use replace::{VideoChanged, replace_video};
-pub use scan::{read_entry, read_listed, scan, wall_time};
+pub use proven::{
+    ClipFiles, FileIdentity, HeldClip, HeldFile, KnownFile, NotProven, end_nameless, while_it_stays,
+};
+pub use replace::{VideoChanged, cut_video, replace_video};
+pub use scan::{is_anothers, read_entry, read_listed, scan, wall_time};
 
 /// Puts `videos` on the clipboard as files, in place of what it held ("Copy file", module doc).
 /// `owner` is the calling window's `HWND`, which the clipboard needs as its owner. Fails when
@@ -106,6 +115,8 @@ pub struct ClipEntry {
     pub size: ByteSize,
     /// The video file's last write (a recording grows until it stops).
     pub modified: WallTime,
+    /// The files it was read with ([`delete_clips`]).
+    pub files: ClipFiles,
 }
 
 impl ClipEntry {
@@ -135,11 +146,11 @@ pub struct LibraryScan {
     /// elsewhere).
     pub remote_only: Vec<ClipEntry>,
     pub notes: Vec<ScanNote>,
-    /// Sidecars this scan parsed; the others came from the index.
+    /// Sidecars this scan parsed; the others the catalogue knew.
     pub parsed: usize,
 }
 
-/// A file the scan skipped, or the index it could not save.
+/// A file the scan skipped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanNote {
     pub path: PathBuf,
@@ -157,6 +168,7 @@ pub enum ScanProblem {
     VideoMissing,
     /// A second sidecar with an id seen before (a copied clip); the first one by path wins.
     DuplicateId(ClipId),
-    /// The index could not be written; the next scan parses everything again.
-    IndexNotSaved(String),
+    /// Another file has its name in another case, in a folder that tells the two apart. The library shows
+    /// that one.
+    SameName,
 }

@@ -25,9 +25,7 @@ use std::sync::Arc;
 
 use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
-use bsp_model::control::{
-    DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime, PlaybackSupport,
-};
+use bsp_model::control::{DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime};
 use bsp_model::game::GameId;
 use bsp_model::settings::{GpuChoice, Hotkey, HotkeyAction, Settings};
 use bsp_model::stats::{FullChromaBlock, HealthIssue};
@@ -414,6 +412,10 @@ pub fn health_message(issue: &HealthIssue, settings: &Settings) -> Option<(Field
         HealthIssue::GameAudioWholeSystem => {
             Some((Field::SystemAudio, FieldMessage::warning(issue_sentence(issue))))
         }
+        // A warning: the buffer runs on, with the hole in it.
+        HealthIssue::BufferDriveBehind { .. } => {
+            Some((Field::BufferStorage, FieldMessage::warning(issue_sentence(issue))))
+        }
         // A warning: the integration is in place, the game only has to read it.
         HealthIssue::IntegrationSilent { game } => integration_field(game)
             .map(|field| (field, FieldMessage::warning(silent_words(game).said()))),
@@ -493,14 +495,11 @@ pub fn regions_block(encoder: Option<EncodeSupport>) -> Option<String> {
     Some(t!("gpu.no_regions", encoder = encoder.backend.label()))
 }
 
-/// The 4:4:4 the page offers: per codec, what the GPU that records both encodes and plays back in
-/// hardware, going by the player's answers in the settings (`PlaybackSupport::offered`). Nothing
-/// while the app does not know the GPU or its decoder: unlike a codec, 4:4:4 is never offered on a
-/// guess.
-pub fn full_chroma_offer(settings: &Settings, gpus: Option<&[GpuInfo]>) -> FullChroma {
-    gpus.and_then(|gpus| gpu_of(settings, gpus)).map_or_else(FullChroma::default, |gpu| {
-        PlaybackSupport::offered(&settings.playback, &gpu.name, gpu.driver, gpu.encode)
-    })
+/// The 4:4:4 the page offers: per codec, what the GPU that records both encodes and plays, as the
+/// recorder asked it. Nothing while the app does not know the GPU: unlike a codec, 4:4:4 is never
+/// offered on a guess.
+pub fn full_chroma_offer(encoder: Option<EncodeSupport>) -> FullChroma {
+    encoder.map_or_else(FullChroma::default, |encoder| encoder.full_chroma)
 }
 
 /// Why the 4:4:4 switch is off for a recording in `codec`, if it is: `offer` has 4:4:4, but
@@ -525,7 +524,7 @@ pub fn full_chroma_block(
 /// The codecs the Codec row offers: the ones `encoder` has, and all three while the app does not
 /// know the GPU (no recorder answered yet), so a choice is never locked away.
 pub fn codec_choices(encoder: Option<EncodeSupport>) -> Vec<VideoCodec> {
-    let offered: Vec<VideoCodec> = encoder.map(|e| e.offered().collect()).unwrap_or_default();
+    let offered: Vec<VideoCodec> = encoder.map_or_default(|e| e.offered().collect());
     if offered.is_empty() { EncodeSupport::PREFERENCE.to_vec() } else { offered }
 }
 
@@ -548,7 +547,6 @@ fn regions_off_words(codec: VideoCodec) -> Kept {
 fn full_chroma_off_words(why: FullChromaBlock) -> Kept {
     match why {
         FullChromaBlock::Codec(codec) => kept!("gpu.full_chroma_codec", codec = codec.label()),
-        FullChromaBlock::PlaybackUnknown => kept!("gpu.full_chroma_unchecked"),
         FullChromaBlock::Conversion => kept!("gpu.full_chroma_conversion"),
     }
 }
@@ -571,6 +569,9 @@ fn issue_words(issue: &HealthIssue) -> Kept {
         HealthIssue::AudioDeviceLost { track } => kept!("issue.device_lost", track = track.label()),
         HealthIssue::GameAudioWholeSystem => kept!("issue.whole_system"),
         HealthIssue::DiskLow { free } => kept!("issue.disk_low", free = size(*free)),
+        HealthIssue::BufferDriveBehind { lost } => {
+            kept!("issue.buffer_drive", lost = span_words(*lost))
+        }
         HealthIssue::GsiPortInUse { port } => {
             kept!("issue.port_in_use", port = port.to_string())
         }
@@ -710,7 +711,6 @@ mod tests {
             luid: 7,
             name: "Old GPU".to_owned(),
             dedicated_memory: ByteSize::from_gib(4),
-            driver: 0,
             encode: EncodeSupport::default(),
             is_default: false,
         }];
@@ -747,7 +747,6 @@ mod tests {
             luid,
             name: "GPU".to_owned(),
             dedicated_memory: ByteSize::from_gib(8),
-            driver: 0,
             encode,
             is_default: luid == 2,
         };
@@ -827,7 +826,6 @@ mod tests {
             luid,
             name: "GPU".to_owned(),
             dedicated_memory: ByteSize::from_gib(8),
-            driver: 0,
             encode,
             is_default,
         };

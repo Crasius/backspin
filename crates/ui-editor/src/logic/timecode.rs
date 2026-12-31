@@ -5,7 +5,7 @@
 //!   moments and the preview popup.
 //! - **Hundredths** (`m:ss.hh`, [`Form::Hundredths`]): Trim's Start, End and Length, the handle
 //!   popup.
-//! - **Tenths** (`m:ss.t`, [`tenths`]): the full-screen trim bar.
+//! - **Tenths** (`m:ss.t`, `ui_widgets::time_text`): the full-screen trim bar.
 //! - **Milliseconds** (`m:ss.mmm`, [`millis`]): the full-screen pill of a frame step.
 //!
 //! Both are `m:ss` below an hour and `h:mm:ss` from an hour on ([`TimeSpan`]'s own form), in
@@ -72,13 +72,6 @@ pub fn hundredths(span: TimeSpan) -> String {
     text
 }
 
-/// `span` as `m:ss.t`: the full-screen trim bar's kept part, a glance rather than a frame.
-pub fn tenths(span: TimeSpan) -> String {
-    let tenths = span.as_millis().max(0) / 100;
-    let whole = TimeSpan::from_secs(tenths / 10);
-    format!("{whole}{}{}", language().decimal, tenths % 10)
-}
-
 /// `span` as `m:ss.mmm`: a frame step's pill (`feedback`), where hundredths would hide a frame of
 /// a 240 fps clip.
 pub fn millis(span: TimeSpan) -> String {
@@ -126,8 +119,6 @@ mod tests {
         assert_eq!(millis(ms(57_008)), "0:57.008");
         assert_eq!(millis(ms(3_725_300)), "1:02:05.300");
         assert_eq!(millis(ms(-5)), "0:00.000");
-        assert_eq!(tenths(ms(51_290)), "0:51.2", "cut, not rounded");
-        assert_eq!(tenths(ms(62_000)), "1:02.0");
     }
 
     #[test]

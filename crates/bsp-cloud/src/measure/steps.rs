@@ -3,7 +3,7 @@
 //! began and how many bytes the upload had handed the target by then ([`Steps::now`]), and works
 //! out the time left ([`Step::length`]) and the upload's rate so far from them.
 //!
-//! One lock around three numbers, taken three times per test by the writer and once a
+//! One lock around three numbers, taken twice per test by the writer and once a
 //! round by the reader: no torn reading of a step with another step's start, and nothing on a
 //! hot path.
 
@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use bsp_model::time::{TimeSpan, Timestamp};
 
-use super::run::{DOWNLOAD_FOR, UPLOAD_FOR};
+use super::run::UPLOAD_FOR;
 
 /// A step of a measurement (`super::run`, module doc, The steps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,8 +21,6 @@ pub enum Step {
     Starting,
     /// Made-up bytes go up.
     Uploading,
-    /// A verified copy is read back.
-    Reading,
 }
 
 impl Step {
@@ -31,7 +29,6 @@ impl Step {
         match self {
             Self::Starting => None,
             Self::Uploading => Some(UPLOAD_FOR),
-            Self::Reading => Some(DOWNLOAD_FOR),
         }
     }
 }

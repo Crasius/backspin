@@ -1,9 +1,9 @@
 #!/bin/sh
 # Cross-builds the release programs on the Linux runner into dist/windows-x64/, one folder per
 # portable download that ci/publish-creative-downloads.sh publishes: `BackspinPortable` holds the
-# base with the add-ons in `addons\<id>\`, as scripts/ship.ps1 places them, but without the paid
-# Backspin Cloud, and `BackspinPortableWithCloud` is the same with every add-on. docs/release.md
-# says why it is built this way.
+# programs with the add-ons in `addons2\<id>\`, as scripts/ship.ps1 places them, but without the
+# paid Backspin Cloud, and `BackspinPortableWithCloud` is the same with every add-on.
+# docs/release.md says why it is built this way.
 # `SetupProgram` holds the setup without a payload. The publish appends the portable folders to
 # it: packed here, each setup would carry its folder a second time, and the job's artifact would
 # be too large for GitLab.
@@ -17,9 +17,12 @@
 # Usage: build-release.sh <part>...             builds these parts, one after the other
 #        build-release.sh --compile <part>...   only compiles them (ci/release-image.sh)
 #        build-release.sh assemble [<tag>]      dist/windows-x64/ from the parts
-#   app          Backspin.exe, and the base's notices
+#   app          Backspin.exe, and the notices of everything that ships
 #   recorder     Backspin Recorder.exe
-#   addon-<id>   the add-on crates/addon-<id>
+#   host         Backspin Host.exe
+#   compiler     Backspin Add-on Compiler.exe
+#   addons       a package of every add-on in addons/, without its machine code: that is this
+#                runner's, so the user's PC makes its own with the compiler
 #   setup        the setup's program
 #   store        Backspin.exe for the store channel; `assemble` takes it when it is there
 # A tag vX.Y.Z must match the version of Cargo.toml.
@@ -34,7 +37,7 @@ if [ "${1:-}" = assemble ]; then
         echo "The tag $tag does not match the version $version in Cargo.toml." >&2
         exit 1
     fi
-    for part in app recorder setup; do
+    for part in app recorder host compiler addons setup; do
         [ -d "$parts/$part" ] || { echo "$parts/$part is missing: the part was not built." >&2; exit 1; }
     done
     output=dist/windows-x64
@@ -42,19 +45,10 @@ if [ "${1:-}" = assemble ]; then
     base="$output/BackspinPortable"
     with_cloud="$output/BackspinPortableWithCloud"
     mkdir -p "$base"
-    cp -R "$parts/app/." "$parts/recorder/." "$base/"
+    cp -R "$parts/app/." "$parts/recorder/." "$parts/host/." "$parts/compiler/." "$base/"
+    cp -R "$parts/addons" "$base/addons2"
     cp -R "$base" "$with_cloud"
-    mkdir -p "$base/addons" "$with_cloud/addons"
-    for dir in crates/addon-*/; do
-        crate="$(basename "$dir")"
-        id="${crate#addon-}"
-        [ -d "$parts/$crate" ] || {
-            echo "$crate has no build: add it to the parts of release-part in .gitlab-ci.yml." >&2
-            exit 1
-        }
-        cp -R "$parts/$crate" "$with_cloud/addons/$id"
-        [ "$id" = backspin-cloud ] || cp -R "$parts/$crate" "$base/addons/$id"
-    done
+    rm -r "$base/addons2/backspin-cloud"
     # The setup's program, still without a payload (header).
     cp -R "$parts/setup" "$output/SetupProgram"
     # The store folder: only Backspin.exe differs from the portable folder (docs/release.md). Not
@@ -72,7 +66,7 @@ if [ "${1:-}" = --compile ]; then
     compile_only=true
     shift
 fi
-[ $# -gt 0 ] || { echo "build-release: name parts (app, recorder, addon-<id>, setup, store) or assemble." >&2; exit 2; }
+[ $# -gt 0 ] || { echo "build-release: name parts (app, recorder, host, compiler, addons, setup, store) or assemble." >&2; exit 2; }
 
 # Sets $target and the release flags.
 . ci/release-env.sh
@@ -80,16 +74,6 @@ release="${CARGO_TARGET_DIR:-target}/$target/release"
 
 rustup show active-toolchain || rustup toolchain install
 rustup target add "$target"
-
-# Each add-on's manifest names the version its program reports; scripts/set-version.ps1
-# sets both. Checked before anything builds.
-for manifest in crates/addon-*/addon.json; do
-    manifest_version="$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$manifest" | head -n 1)"
-    [ "$manifest_version" = "$version" ] || {
-        echo "$manifest names version '$manifest_version', Cargo.toml $version: run scripts/set-version.ps1 (docs/release.md)." >&2
-        exit 1
-    }
-done
 
 # The settings' About names the build's commit and day (crates/bsp-app/build.rs). The day is the
 # one the pipeline started on, in UTC, so that parts built around midnight agree.
@@ -103,42 +87,21 @@ compile() {
     cargo xwin build --locked --release -p "$1" --target "$target"
 }
 
-# Reads a text field of an add-on's manifest.
-# Usage: field <manifest> <name>
-field() {
-    sed -n 's/^ *"'"$2"'": *"\([^"]*\)".*/\1/p' "$1" | head -n 1
-}
-
-# crates/addon-<id>/addon.json names the program (scripts/ship.ps1, header).
-build_addon() {
-    id="${part#addon-}"
-    manifest="crates/$part/addon.json"
-    [ -f "$manifest" ] || { echo "$part has no addon.json." >&2; exit 1; }
-    manifest_id="$(field "$manifest" id)"
-    exe="$(field "$manifest" exe)"
-    [ "$manifest_id" = "$id" ] || {
-        echo "$manifest names id '$manifest_id', the folder says '$id'." >&2
-        exit 1
-    }
-    case "$exe" in
-        */* | *\\*) echo "$manifest: exe '$exe' must be a file name." >&2; exit 1 ;;
-        'Backspin '*.exe) ;;
-        *) echo "$manifest: exe '$exe' must be a file name starting with 'Backspin '." >&2; exit 1 ;;
-    esac
-    # The notices need only the manifests, so they are written while the add-on compiles.
-    sh scripts/notices.sh --addon "$part" "$exe" "$out/THIRD-PARTY-NOTICES.txt" &
-    notices=$!
-    compile "$part"
-    wait "$notices"
-    cp "$manifest" "$out/addon.json"
-    cp "$release/backspin-$part.exe" "$out/$exe"
+# Every add-on's package, made by the tool that runs here.
+pack_addons() {
+    rustup target add wasm32-wasip1
+    cargo build --locked --release -p backspin-tool
+    tool="$(cd "${CARGO_TARGET_DIR:-target}/release" && pwd)/cargo-backspin"
+    to="$(cd "$out" && pwd)"
+    (cd addons && CARGO_TARGET_DIR=target "$tool" pack --all --folders --to "$to")
 }
 
 for part in "$@"; do
     echo "== $part ($(date -u +%T))"
     if [ -n "$compile_only" ]; then
         case "$part" in
-            addon-*) compile "$part" ;;
+            compiler) compile bsp-addon-compile ;;
+            addons) cargo build --locked --release -p backspin-tool ;;
             *) compile "bsp-$part" ;;
         esac
         continue
@@ -150,16 +113,24 @@ for part in "$@"; do
         app)
             compile bsp-app
             cp "$release/backspin.exe" "$out/Backspin.exe"
-            # The base's notices are the committed file the app embeds (scripts/notices.sh), which
-            # the check job holds current. They cover the setup too, whose copy stays beside the
-            # base for Apps & Features.
+            # The notices are the committed file the app embeds (scripts/notices.sh), which the
+            # check job holds current. They cover every program and add-on, and the setup too,
+            # whose copy stays beside them for Apps & Features.
             cp assets/notices/THIRD-PARTY-NOTICES.txt "$out/THIRD-PARTY-NOTICES.txt"
             ;;
         recorder)
             compile bsp-recorder
             cp "$release/backspin-recorder.exe" "$out/Backspin Recorder.exe"
             ;;
-        addon-*) build_addon ;;
+        host)
+            compile bsp-host
+            cp "$release/backspin-host.exe" "$out/Backspin Host.exe"
+            ;;
+        compiler)
+            compile bsp-addon-compile
+            cp "$release/backspin-addon-compile.exe" "$out/Backspin Add-on Compiler.exe"
+            ;;
+        addons) pack_addons ;;
         setup)
             compile bsp-setup
             cp "$release/backspin-setup.exe" "$out/backspin-setup.exe"

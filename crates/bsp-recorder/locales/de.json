@@ -5,6 +5,7 @@
     "buffer": "Replay-Puffer",
     "recording": "Aufnahme",
     "quit": "Beenden",
+    "more": "Mehr",
     "record_game": "{game} aufnehmen",
     "leave_game": "{game} nicht aufnehmen",
     "not_recording": "Keine Aufnahme: {reason}",
@@ -25,6 +26,7 @@
     "audio_device": "Audiogerät weg: {track}",
     "whole_system": "Die Tonspur „Spiel“ enthält den ganzen Ton deines PCs",
     "disk": "Laufwerk fast voll ({free} frei)",
+    "buffer_drive": "Das Laufwerk des Replay-Puffers ist zu langsam: {lost} fehlen",
     "port": "Port {port} der Spiel-Integration ist belegt",
     "silent": "{game} sendet keine Ereignisse; starte es neu",
     "hotkey": "Ein anderes Programm nutzt das Tastenkürzel für „{action}“",
@@ -33,7 +35,6 @@
     "regions": "Diese Grafikkarte schärft in {codec} keine Bereiche; Aufnahme gleichmäßig",
     "chroma": {
       "codec": "Aufnahme in 4:2:0 statt 4:4:4: {codec} hat kein 4:4:4, das diese Grafikkarte auch abspielt",
-      "playback": "Aufnahme in 4:2:0 statt 4:4:4: öffne Backspin einmal, um die Wiedergabe zu prüfen",
       "conversion": "Aufnahme in 4:2:0 statt 4:4:4: diese Grafikkarte kann nicht umwandeln"
     },
     "clips_folder": "Clip-Ordner nicht erreichbar; Clips landen in {folder}"
@@ -55,6 +56,8 @@
     "missing": "{path} wurde nicht gefunden. Wähle die .exe-Datei des Spiels in seinem Installationsordner.",
     "own": "{name} ist Backspin selbst. Wähle die .exe-Datei des Spiels in seinem Installationsordner.",
     "unnamed": "Spiel",
+    "new_rules": "Lesen der neuen Regeln für {game}",
+    "old_rules": "{why}. Backspin arbeitet mit den bisherigen weiter.",
     "not_written": "games.json wurde nicht geschrieben ({error}); die Änderung gilt, bis der Recorder beendet wird"
   },
   "codecs": {

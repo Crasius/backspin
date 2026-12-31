@@ -36,7 +36,9 @@
     "detection": "Detección",
     "detection_head": "Para todos los juegos",
     "presets": "Presets",
-    "export_done": "Al terminar una exportación"
+    "export_done": "Al terminar una exportación",
+    "addon_keys": "Complementos",
+    "addon_keys_head": "Funcionan mientras Backspin está al frente."
   },
   "row": {
     "codec": "Codec",
@@ -80,9 +82,6 @@
     "overlay_on": "Mostrar en los clips",
     "overlay_on_hint": "T lo cambia para un solo clip.",
     "overlay_on_also": "mouse teclas teclado rastro",
-    "overlay_mouse": "Mouse",
-    "overlay_mouse_also": "aspecto placa tinta calor rastro",
-    "overlay_keys_also": "aspecto relleno borde riel teclas teclado",
     "overlay_edit": "Editor de overlay",
     "overlay_edit_also": "editar overlay organizar mover tamaño diseño teclas posición",
     "game_sound": "Sonido del juego",
@@ -175,7 +174,9 @@
     "own_licence": "Backspin",
     "language": "Idioma",
     "language_hint": "Cambia al instante, sin reiniciar.",
-    "language_also": "english deutsch español inglés alemán traducción language"
+    "language_also": "english deutsch español inglés alemán traducción language",
+    "look": "Colores",
+    "look_also": "aspecto diseño"
   },
   "page": {
     "keys": "Teclas",
@@ -223,6 +224,7 @@
     "by": "Por"
   },
   "activity": {
+    "open_folder": "Abrir carpeta",
     "info": "Información",
     "warning": "Advertencia",
     "error": "Error",
@@ -341,7 +343,6 @@
     "codec_fallback": "Esta GPU no tiene encoder {wanted}, así que Backspin graba en {used}. Elige un codec de la lista.",
     "regions_off": "Esta GPU no da más nitidez a zonas en {codec}, así que la imagen se graba pareja. Elige otro codec.",
     "full_chroma_codec": "{codec} no tiene un 4:4:4 que esta GPU grabe y reproduzca, así que la imagen se graba en 4:2:0.",
-    "full_chroma_unchecked": "Backspin aún no comprobó la reproducción 4:4:4 de esta GPU con este driver, así que la imagen se graba en 4:2:0. La próxima vez que inicies un juego se grabará en 4:4:4.",
     "full_chroma_conversion": "Esta GPU no puede convertir la imagen a 4:4:4, así que se graba en 4:2:0."
   },
   "issue": {
@@ -353,6 +354,7 @@
     "device_lost": "La pista {track} perdió su dispositivo.",
     "whole_system": "Este Windows no puede grabar solo el juego, así que la pista del juego tiene todo el sonido de tu PC.",
     "disk_low": "Solo quedan {free} libres en la unidad de clips.",
+    "buffer_drive": "La unidad del replay buffer no dio abasto, así que le faltan {lost}.",
     "port_in_use": "Otro programa usa el puerto {port}, al que informan las integraciones de los juegos.",
     "key_held": "Otro programa ocupa el atajo de {action}.",
     "folder_gone": "No se puede escribir en la carpeta de clips {folder}, así que los clips nuevos van a {fallback}."
@@ -411,7 +413,7 @@
     "colour_blind_on": "Modo daltónico activado"
   },
   "report": {
-    "on_ssd": "Guarda la partida en el SSD: hasta {gb}\u00a0GB para {min}\u00a0min.",
+    "on_ssd": "Guarda la partida en el SSD: hasta {gb} GB para {min} min.",
     "in_memory": "Buffer en la RAM: solo sus últimos {length} pueden ser clips.",
     "row": "Datos de la partida de {provider}",
     "hint": "Activado: los clips llegan de {provider} después de cada partida, mediante tu cliente de {provider}. Desactivado: {live, select, true {los clips llegan en vivo} other {sin clips automáticos}}.",
@@ -514,7 +516,7 @@
     "setup": "Un paso en Steam: {step}"
   },
   "size": {
-    "gb": "{gb, number}\u00a0GB"
+    "gb": "{gb, number} GB"
   },
   "button": {
     "close": "Cerrar",
@@ -585,6 +587,7 @@
   },
   "overlay": {
     "edit": "Abrir el editor de overlay",
+    "back_clip": "Clip",
     "picture": "Vista previa del overlay",
     "for": "Overlay para",
     "all_games": "Todos los juegos",

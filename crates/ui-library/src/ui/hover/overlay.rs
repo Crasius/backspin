@@ -45,6 +45,8 @@ pub const SIZE: Vec2 = vec2(390.0, 219.0);
 /// The least room between the overlay and the wall's top (72 under a 56 head).
 pub const TOP_MARGIN: f32 = 16.0;
 const RADIUS: u8 = 8;
+/// The corners of the picture, for what a [`HoverPreview`] paints there.
+pub const CORNERS: CornerRadius = CornerRadius::same(RADIUS);
 /// The muted sign: a 28 px circle of black at .55 10 in from the top right, its glyph 12 px (a
 /// 14 px SVG speaker draws 11 by 10; the app's at 12 px is as large).
 const MUTED: f32 = 28.0;

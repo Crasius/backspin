@@ -2,8 +2,9 @@
 //!
 //! It sleeps on the [`ControlQueue`] and handles one message at a time:
 //! - App commands (`bsp_ipc::Command`): recording commands go to the pipeline with the moment the
-//!   command arrived; `QueryStatus`, `ListAudioDevices` and `ListGpus` are answered to the asking
-//!   app; `ReloadSettings` reads `settings.json` again ([`bsp_store::settings_file::load`]) and
+//!   command arrived; `QueryStatus` and `ListAudioDevices` are answered to the asking app;
+//!   `ListGpus` starts a listing of the graphics cards on a thread of its own (submodule `cards`);
+//!   `ReloadSettings` reads `settings.json` again ([`bsp_store::settings_file::load`]) and
 //!   applies it (the games' push integrations included: they follow the settings only) and
 //!   starts the background add-ons that are switched on;
 //!   `ListDetectedGames` is answered with the detected games, `AddGame` adds a game by its
@@ -20,6 +21,8 @@
 //!   length of the game that runs, its own where the user set one; "Don't record `<name>`"
 //!   switches the detected
 //!   game that records off, "Record `<name>`" the switched-off game that runs back on.
+//! - The add-ons that the host put back after the PC went down in an installation
+//!   ([`ControlMsg::AddonsBack`]) are read again, as with `ReloadSettings`.
 //! - Pipeline events: `ClipSaved` plays the clip sound and goes to every app, `CommandFailed`
 //!   goes to every app, `StatusChanged` reads the status and sends it to every app,
 //!   `GameRemembered` updates `games.json` (submodule `games`, the file's only writer),
@@ -43,7 +46,7 @@
 //! once, for the longest replay buffer the settings held at the recorder's start; settings
 //! that ask for a longer one afterwards are named in the log file ([`input_log_covers`]).
 //!
-//! Keyboards with analog keys (`crate::analog`): the `bsp-analog` thread sends its list
+//! Keyboards with analog keys (`crate::input::analog`): the `bsp-analog` thread sends its list
 //! whenever it changed ([`ControlMsg::AnalogKeyboards`]); the control thread keeps the last one
 //! and sends it to every app (`Notice::AnalogKeyboards`). `ListAnalogKeyboards` is answered
 //! with the kept list and makes the thread look again ([`Desktop::find_keyboards`]), as does
@@ -66,14 +69,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use backspin_contract::link::ToHost;
 use bsp_i18n::{Language, t};
 use bsp_input::{Capture, LogReader};
 use bsp_ipc::{ClientId, Command, Notice, NoticeSender};
-use bsp_model::addon::AddonSettings;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{AnalogKeyboard, Pipeline, PipelineCommand, PipelineEvent, PipelineSink};
 use bsp_model::game::{DetectedGame, GameIntegration};
+use bsp_model::ids::RecordingId;
 use bsp_model::settings::{HotkeyAction, HotkeySettings, RecordingSettings, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -82,9 +86,12 @@ use bsp_store::json_file::LoadNote;
 use bsp_store::settings_file;
 use tracing::{debug, error, info, warn};
 
+use crate::beside;
+use crate::host::HostLink;
 use crate::queue::{ControlMsg, ControlQueue};
-use crate::tray::TrayView;
+use crate::tray::{Balloon, TrayView};
 
+mod cards;
 pub mod codecs;
 mod games;
 mod presence;
@@ -113,6 +120,8 @@ pub struct PipelineStart<'a> {
     /// The reader of the input log the window thread writes; `None` when the recorder
     /// keeps no input (no window thread). The pipeline writes the input tracks from it.
     pub input: Option<LogReader>,
+    /// The line to the add-ons, whose code reads the games; `None` when it did not start.
+    pub host: Option<&'a HostLink>,
 }
 
 /// Starts the pipeline: at the start of the loop, and again on a settings reload while the last
@@ -124,6 +133,8 @@ pub type StartPipeline =
 /// recorder, a fake in tests.
 pub trait Desktop: Send {
     fn show_tray(&mut self, view: &TrayView);
+    /// A line of an add-on at the tray icon (`crate::tray::added`).
+    fn show_balloon(&mut self, balloon: Balloon);
     fn bind_hotkeys(&mut self, hotkeys: &HotkeySettings);
     /// The process of the game the pipeline runs for changed (`None`: no game runs); the game
     /// hotkeys act only while it is in front.
@@ -137,12 +148,11 @@ pub trait Desktop: Send {
     fn set_efficiency_mode(&mut self, on: bool);
     fn set_autostart(&mut self, on: bool);
     fn play_clip_sound(&mut self);
-    /// Add-ons are switched on: the background ones among them should run beside the
-    /// recorder. Starts each add-on that discovery finds beside the recorder, that runs here,
-    /// works in the background and is switched on in `switches`, unless the one started before
-    /// still runs. Called at the start and on every settings reload while an add-on is on; a
-    /// switched-off add-on ends itself.
-    fn start_addons(&mut self, switches: &AddonSettings);
+    /// An add-on may have been switched on or off, or replaced: the games are read anew from the
+    /// packages (`bsp_games::load`), the tray menu has the entries of those that are on, and the
+    /// add-on host runs if one of them works in the background (`crate::host`). Gives the games whose
+    /// new rules do not count, each with the reason. Called on every settings reload.
+    fn load_addons(&mut self) -> Vec<(&'static str, String)>;
 }
 
 /// Everything the control loop owns.
@@ -162,6 +172,8 @@ pub struct ControlSetup {
     pub start: StartPipeline,
     /// The reader of the input log the desktop's window thread writes; `None` without one.
     pub input: Option<LogReader>,
+    /// The line to the add-ons (`crate::host`).
+    pub host: Option<HostLink>,
     /// Lists the programs that draw with the GPU now (submodule `programs`).
     pub programs: ListPrograms,
     /// Tries the codecs of a graphics card (submodule `codecs`).
@@ -200,6 +212,15 @@ pub fn action_command(
     }
 }
 
+/// What the app's switch and the tray's entry mean: start a recording, or `stop` the one they
+/// showed. Only the key toggles.
+const fn record_command(stop: Option<RecordingId>, at: Timestamp) -> PipelineCommand {
+    match stop {
+        Some(id) => PipelineCommand::StopRecording { id, at },
+        None => PipelineCommand::StartRecording { at },
+    }
+}
+
 enum Flow {
     Continue,
     Stop,
@@ -218,9 +239,12 @@ pub struct ControlLoop {
     desktop: Box<dyn Desktop>,
     start: StartPipeline,
     input: Option<LogReader>,
+    host: Option<HostLink>,
     programs: ListPrograms,
     /// The running-programs listing that runs, with the apps that asked.
     listing: programs::Listing,
+    /// The listing of the graphics cards that runs, with the apps that asked.
+    cards: cards::Cards,
     codecs: codecs::Codecs,
     pipeline: Option<Box<dyn Pipeline>>,
     /// The pipeline's last integration status; `None` until it sent one.
@@ -245,8 +269,10 @@ impl ControlLoop {
             desktop: setup.desktop,
             start: setup.start,
             input: setup.input,
+            host: setup.host,
             programs: setup.programs,
             listing: programs::Listing::default(),
+            cards: cards::Cards::default(),
             codecs: codecs::Codecs::new(setup.codecs, setup.tested),
             pipeline: None,
             integrations: None,
@@ -258,14 +284,13 @@ impl ControlLoop {
     }
 
     /// Starts the pipeline, then handles messages until `Shutdown` or Quit, then shuts the
-    /// pipeline down, ends a codec test, joins a running-programs
-    /// listing and only then lets the desktop go: the window thread's session end waits
-    /// for exactly that (`crate::shell`).
+    /// pipeline down, ends the line that heard of its last clips, ends a codec test, joins a listing
+    /// of the running programs or the graphics cards and only then lets the desktop go: the window
+    /// thread's session end waits for exactly that (`crate::shell`).
     pub fn run(mut self) {
         self.start_pipeline();
         self.desktop.bind_hotkeys(&self.settings.hotkeys);
         self.desktop.set_autostart(self.settings.general.start_with_windows);
-        self.start_addons();
         self.refresh_status(true);
         loop {
             let msg = self.queue.recv(self.wait());
@@ -281,8 +306,12 @@ impl ControlLoop {
             info!("stopping the recording pipeline");
             pipeline.shutdown();
         }
+        if let Some(host) = &self.host {
+            host.close();
+        }
         self.codecs.shut_down();
         self.listing.join();
+        self.cards.join();
         drop(self.desktop);
     }
 
@@ -294,6 +323,7 @@ impl ControlLoop {
             clock: &self.clock,
             sink: self.queue.pipeline_sink(),
             input: self.input.clone(),
+            host: self.host.as_ref(),
         };
         match (self.start)(start) {
             Ok(mut pipeline) => {
@@ -322,11 +352,23 @@ impl ControlLoop {
                 let command = action_command(action, &self.recording_in_force(), at);
                 self.run_command(command, None);
             }
+            ControlMsg::Record { stop, at } => {
+                info!("{} recording (Tray)", if stop.is_some() { "stop" } else { "start" });
+                self.run_command(record_command(stop, at), None);
+            }
             ControlMsg::SetGameRecording { game, record } => {
                 let verb = if record { "Record" } else { "Don't record" };
                 info!("{verb} {} (Tray)", game.as_str());
                 games::set_recording(self, None, &game, record);
             }
+            ControlMsg::Added(whose) => {
+                info!("`{}` of the add-on {} (Tray)", whose.contribution, whose.addon);
+                if let Some(host) = &self.host {
+                    host.tell(ToHost::Run(*whose));
+                }
+            }
+            ControlMsg::Said(balloon) => self.desktop.show_balloon(balloon),
+            ControlMsg::AddonsBack => self.apply(self.settings.clone()),
             ControlMsg::Quit => {
                 info!("quit");
                 return Flow::Stop;
@@ -347,6 +389,7 @@ impl ControlLoop {
                 }
             }
             ControlMsg::RunningPrograms(list) => programs::on_listed(self, list),
+            ControlMsg::Gpus(gpus) => cards::on_listed(self, gpus),
             ControlMsg::CodecTest(step) => codecs::on_step(self, step),
         }
         Flow::Continue
@@ -405,8 +448,9 @@ impl ControlLoop {
             Command::ToggleReplayBuffer => {
                 self.run_command(PipelineCommand::ToggleReplayBuffer, Some(client));
             }
-            Command::ToggleRecording => {
-                self.run_command(PipelineCommand::ToggleRecording { at }, Some(client));
+            Command::StartRecording => self.run_command(record_command(None, at), Some(client)),
+            Command::StopRecording { id } => {
+                self.run_command(record_command(Some(id), at), Some(client));
             }
             Command::Bookmark => self.run_command(PipelineCommand::Bookmark { at }, Some(client)),
             Command::ReloadSettings => {
@@ -425,13 +469,7 @@ impl ControlLoop {
                 }
                 None => self.fail(Some(client), what, &self.report.not_running()),
             },
-            Command::ListGpus => match &self.pipeline {
-                Some(pipeline) => {
-                    self.send(client, &Notice::Gpus(pipeline.gpus()));
-                    codecs::on_listed(self);
-                }
-                None => self.fail(Some(client), what, &self.report.not_running()),
-            },
+            Command::ListGpus => cards::ask(self, client),
             Command::ListDetectedGames => {
                 self.send(client, &Notice::DetectedGames(self.detected.clone()));
             }
@@ -460,6 +498,8 @@ impl ControlLoop {
                 }
                 self.desktop.find_keyboards();
             }
+            // The line to the host heard of it where it came in (`crate::queue`).
+            Command::HostRuns => {}
             Command::Shutdown => {
                 info!("shutdown requested by {client}");
                 return Flow::Stop;
@@ -499,7 +539,7 @@ impl ControlLoop {
     /// Reads `settings.json`; `None` (answered to `client`) when it could not be read, in which
     /// case the settings in use stay.
     fn load_settings(&self, client: ClientId, what: &str) -> Option<Settings> {
-        let loaded = settings_file::load(&self.paths);
+        let mut loaded = settings_file::load(&self.paths);
         match &loaded.note {
             None => {}
             Some(LoadNote::Unreadable { error, .. }) => {
@@ -522,6 +562,7 @@ impl ControlLoop {
                 );
             }
         }
+        beside::keep_apart(&mut loaded.settings);
         Some(loaded.settings)
     }
 
@@ -536,7 +577,9 @@ impl ControlLoop {
             self.desktop.bind_hotkeys(&self.settings.hotkeys);
         }
         self.desktop.set_autostart(self.settings.general.start_with_windows);
-        self.start_addons();
+        for (game, why) in self.desktop.load_addons() {
+            self.fail(None, &t!("game.new_rules", game), &t!("game.old_rules", why));
+        }
         match &mut self.pipeline {
             Some(pipeline) => pipeline.apply_settings(&self.settings),
             // While the user is away the settings wait for their return.
@@ -546,16 +589,6 @@ impl ControlLoop {
         self.refresh_status(true);
         if gpu_changed {
             codecs::look(self);
-        }
-    }
-
-    /// The recorder's whole part in the add-ons besides answering their status questions: it
-    /// starts the background ones while one is switched on. It links none of an
-    /// add-on's code (its own network calls are a game's match report) and reads
-    /// nothing of an add-on's own settings.
-    fn start_addons(&mut self) {
-        if self.settings.addons.switched_on().next().is_some() {
-            self.desktop.start_addons(&self.settings.addons);
         }
     }
 
@@ -578,7 +611,8 @@ impl ControlLoop {
         if let Some(capture) = self.report.input_change(self.input_in_force()) {
             self.desktop.record_input(capture);
         }
-        if broadcast {
+        // The notice is a copy of the whole status: made only while an app is connected.
+        if broadcast && self.notices.as_ref().is_some_and(NoticeSender::is_heard) {
             self.broadcast(&self.report.notice());
         }
         if let Some(state) = state {

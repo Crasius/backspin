@@ -19,8 +19,16 @@ path = "src/main.rs"
 bsp-model.workspace = true
 bsp-store.workspace = true
 bsp-ipc.workspace = true
+# The process's priority, CPU sets and EcoQoS beside a game.
+bsp-process.workspace = true
+# What the recorder and the add-on host say to each other, and the door to a game's code there
+# (src/host.rs).
+backspin-contract.workspace = true
+bsp-integration.workspace = true
 # The catalog of every game, for the tray's game names.
 bsp-games.workspace = true
+# What several add-ons put into the tray's menu, merged by the groups they name.
+bsp-groups.workspace = true
 # The tray's and the answers' words in the language in use.
 bsp-i18n.workspace = true
 # Only `main.rs` starts the engine; the library drives it through `bsp_model::control::Pipeline`.
@@ -31,7 +39,7 @@ bsp-input.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 # The hidden window with hotkeys, Raw Input, the tray icon and the session's lock notifications;
-# the clip sound; process priority, CPU sets and EcoQoS; the per-user Run value; the version
+# the clip sound; the end of a child process; the per-user Run value; the version
 # resource of a program file the user adds as a game; the window thread's cycle count for the
 # input session's summary; the HID collection of a keyboard with analog keys, listed through the
 # configuration manager and read with an overlapped `ReadFile` (src/platform/hid.rs;
@@ -70,13 +78,21 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # The synthetic Wooting report of the bsp-analog tests.
 bsp-input = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
-# The manifests of the add-ons the recorder starts (src/run.rs).
-bsp-addon.workspace = true
+# A real host with the games' packages at the other end of the line (tests/games.rs).
+bsp-cloud = { workspace = true, features = ["test-support"] }
+bsp-host.workspace = true
+bsp-wasm = { workspace = true, features = ["compile"] }
+# The export worker as the host's studio uses it, on generated clips (tests/studio.rs).
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-studio.workspace = true
+# No test gets the folders of the user's own Backspin (`AppPaths::for_user`).
+bsp-store = { workspace = true, features = ["test-support"] }
 # The tray menu's offscreen shots through WIC
 # (src/platform/menu/shot_tests.rs).
 windows = { workspace = true, features = [

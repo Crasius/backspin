@@ -10,5 +10,30 @@
   },
   "picture": {
     "no_picture": "el archivo no es JPEG ni PNG"
+  },
+  "package": {
+    "damaged": "Su descripción está dañada: descárgalo de nuevo e instálalo",
+    "folder": "Su carpeta no se llama `{name}`: cambia el nombre de la carpeta o instala el add-on de nuevo",
+    "newer": "Necesita un Backspin más nuevo: actualiza Backspin",
+    "older": "Se hizo para un Backspin más antiguo: busca una versión más nueva",
+    "too_large": "Su código ocupa más de 16 MB: busca una versión más nueva",
+    "wrong": "Su autor tiene que arreglar su descripción: {problem}"
+  },
+  "group": {
+    "games": "Juegos",
+    "overlays": "Overlays",
+    "storages": "Almacenamiento",
+    "library": "Biblioteca",
+    "more": "Más",
+    "only_there": "{count, plural, one {{count} clip está solo ahí. Se queda ahí, pero Backspin no puede reproducirlo sin el add-on.} many {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.} other {{count} clips están solo ahí. Se quedan ahí, pero Backspin no puede reproducirlos sin el add-on.}}"
+  },
+  "rests": {
+    "circle": "{is_itself, select, true {este complemento} other {{own}}} y {other} se necesitan mutuamente",
+    "line": "En reposo: {lack}",
+    "missing": "{is_itself, select, true {{other} no está instalado} other {{own} necesita {other}, que no está instalado}}",
+    "new": "{other} {has} es demasiado nuevo, {is_itself, select, true {se hizo} other {{own} se hizo}} para la {from}",
+    "nobody": "{is_itself, select, true {necesita} other {{own} necesita}} un complemento que ofrezca `{interface}`",
+    "off": "{is_itself, select, true {{other} está desactivado} other {{own} necesita {other}, que está desactivado}}",
+    "old": "{other} {has} es demasiado antiguo, {is_itself, select, true {necesita} other {{own} necesita}} la {from}"
   }
 }

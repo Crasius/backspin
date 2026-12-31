@@ -1,20 +1,15 @@
-use std::path::PathBuf;
-
+use bsp_model::scratch::Folder;
 use bsp_model::units::ByteSize;
 
 use super::*;
+use crate::target::RemoteStat;
 use crate::verify::Md5;
 
 const STARTED: i64 = 1_794_500_000_000;
 const NAME: &str = "cs2/clip.mp4";
 
-fn folder(name: &str) -> PathBuf {
-    let unique = format!("journal-{name}-{}", std::process::id());
-    let dir = std::env::temp_dir().join("bsp-cloud-tests").join(unique);
-    // A run before may have left it.
-    let _absent = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn folder(name: &str) -> Folder {
+    Folder::new(&format!("bsp-cloud-journal-{name}"))
 }
 
 fn stamp() -> FileStamp {
@@ -32,19 +27,24 @@ fn journal() -> Journal {
     Journal::open(Opening {
         clip: ClipId::from_u128(7),
         target: target(),
+        place: None,
         name: NAME.to_owned(),
         object: "clips/cs2/clip.mp4".to_owned(),
+        is_once: false,
         upload_id: Some("upload-1".to_owned()),
         part_size: 1000,
         file: stamp(),
+        like: None,
         started: WallTime::from_unix_millis(STARTED),
         checksum: true,
+        proof: Proof::Ahead,
     })
 }
 
 fn part(number: u32) -> PieceDone {
     let md5 = Md5::of(&number.to_le_bytes());
-    PieceDone { number, len: 1000, md5, etag: format!("\"{md5}\""), crc64nvme: None }
+    let etag = format!("\"{md5}\"");
+    PieceDone { number, len: 1000, md5: Some(md5), etag, crc64nvme: None, version: None }
 }
 
 fn held(number: u32) -> HeldPiece {
@@ -65,7 +65,6 @@ fn a_journal_is_found_by_its_upload_id_until_it_is_removed() {
     remove(&path).unwrap();
     remove(&path).unwrap();
     assert_eq!(Journal::load(&path), None);
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -78,8 +77,8 @@ fn a_damaged_journal_and_one_of_another_version_are_no_journal() {
     let json = serde_json::to_string(&whole).unwrap();
     for (name, text) in [
         ("cut off", json.get(..json.len() / 2).unwrap().to_owned()),
-        ("a newer version", json.replacen("\"version\":2", "\"version\":3", 1)),
-        ("the version before", json.replacen("\"version\":2", "\"version\":1", 1)),
+        ("a newer version", json.replacen("\"version\":3", "\"version\":4", 1)),
+        ("the first version", json.replacen("\"version\":3", "\"version\":1", 1)),
         ("a part twice", json.replacen("\"number\":1", "\"number\":2", 1)),
         ("a part 0", json.replacen("\"number\":1", "\"number\":0", 1)),
         ("no part size", json.replacen("\"part_size\":1000", "\"part_size\":0", 1)),
@@ -92,7 +91,9 @@ fn a_damaged_journal_and_one_of_another_version_are_no_journal() {
     fs::write(&path, &json).unwrap();
     assert_eq!(Journal::load(&path), Some(whole));
     assert!(upload_ids(&dir).contains("upload-1"));
-    fs::remove_dir_all(&dir).unwrap();
+    // 0.7.3 reads this one alone.
+    fs::write(&path, json.replacen("\"version\":3", "\"version\":2", 1)).unwrap();
+    assert!(Journal::load(&path).is_some(), "the version before");
 }
 
 #[test]
@@ -142,10 +143,12 @@ fn a_journal_holds_no_field_a_secret_could_sit_in() {
         "clip",
         "file_modified",
         "file_size",
+        "is_once",
         "name",
         "object",
         "part_size",
         "parts",
+        "proof",
         "stalled",
         "started",
         "target",
@@ -177,5 +180,49 @@ fn parts_recorded_in_any_order_are_kept_by_number_with_their_gaps() {
     let again_held = HeldPiece { number: 2, len: again.len, etag: again.etag };
     assert!(journal.agrees_with(&[held(9), held(5), held(3), again_held]));
     assert!(!journal.agrees_with(&[held(2), held(3), held(5)]), "part 9 is missing there");
-    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a move deletes a copy on: this PC made the very object the clip's files name, and made it of the
+/// very video that is to go.
+#[test]
+fn a_journal_is_the_receipt_for_the_copy_it_made_of_the_video_it_read() {
+    let video = |object: &str, etag: &str| Recorded {
+        object: object.to_owned(),
+        stat: RemoteStat { etag: etag.to_owned(), ..RemoteStat::default() },
+    };
+    let read = video("x.mp4", "1");
+    let mut own = Journal { like: Some(read.clone()), ..journal() };
+    let object = |version: &str| RemoteRef {
+        etag: Some("\"2\"".to_owned()),
+        version: Some(version.to_owned()),
+        ..RemoteRef::named(own.object.clone())
+    };
+    let copy = |object: &str, version: &str| CloudCopy {
+        target: target(),
+        object: object.to_owned(),
+        beside: BTreeMap::new(),
+        sent: BTreeMap::new(),
+        objects: crate::Objects { version: Some(version.to_owned()), ..crate::Objects::default() },
+        size: ByteSize::from_bytes(3500),
+        file_modified: stamp().modified,
+        etag: "2".to_owned(),
+        crc64nvme: None,
+        uploaded: WallTime::from_unix_millis(STARTED),
+        verified: true,
+        left: Vec::new(),
+    };
+    let (made, mine) = (object("v1"), copy(&own.object, "v1"));
+    assert!(!own.is_receipt(&mine, &read), "the share did not say which file it made");
+    let once = Journal { is_once: true, ..own.clone() };
+    assert!(once.is_receipt(&copy(&own.object, "v2"), &read), "nobody else had the name");
+    assert!(!once.is_receipt(&copy("clips/cs2/other.mp4", "v1"), &read));
+    own.made(&made);
+    assert!(own.is_receipt(&mine, &read));
+    assert!(!own.is_receipt(&mine, &video("x.mp4", "3")), "another video lies there since");
+    assert!(!own.is_receipt(&copy(&own.object, "v2"), &read), "somebody else's under the name");
+    assert!(!own.is_receipt(&copy("clips/cs2/other.mp4", "v1"), &read));
+    let elsewhere = CloudCopy { target: TargetId::new("r2").unwrap(), ..mine.clone() };
+    assert!(!own.is_receipt(&elsewhere, &read), "the user set up another place");
+    own.like = None;
+    assert!(!own.is_receipt(&mine, &read), "an upload that nobody held against it");
 }

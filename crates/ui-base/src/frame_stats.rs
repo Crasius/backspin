@@ -1,6 +1,6 @@
 //! The frame stats overlay (Ctrl+Shift+F): frame rate, CPU frame and UI build time as percentiles
 //! of the last [`HISTORY`] frames and a sparkline against the 240 Hz and 165 Hz budgets, the
-//! monitor's refresh rate, the renderer, the zoom and font atlas, and the memory: the heap's live
+//! monitor's refresh rate, what draws, the zoom and font atlas, and the memory: the heap's live
 //! bytes and the largest caches ([`crate::runtime::holders`]). Samples are recorded every frame,
 //! shown or not, so the numbers are there the moment the overlay opens; recording costs three
 //! ring-buffer pushes.
@@ -10,11 +10,14 @@
 //! comes from the app's [`bsp_model::time::Clock`] (RS-ENG-01), measured around its `ui()`.
 
 use std::collections::VecDeque;
+use std::fmt::Display;
+use std::time::Duration;
 
 use bsp_model::time::TimeSpan;
 use egui::{Align2, Key, Modifiers, Order, Rect, Sense, Stroke, Ui, pos2, vec2};
+use raw_window_handle::HasWindowHandle;
 
-use crate::platform::{self, gl::Renderer};
+use crate::platform;
 use crate::runtime;
 use ui_theme::narrow;
 use ui_theme::theme::{self, Palette, tokens};
@@ -70,12 +73,11 @@ fn nearest_rank(last: usize, quantile: f32) -> usize {
     reason = "the suggested method path does not satisfy the closure's higher-ranked lifetime"
 )]
 pub fn atlas_size(ctx: &egui::Context) -> [usize; 2] {
-    ctx.fonts(|fonts| fonts.font_image_size())
+    ctx.fonts(|fonts| fonts.font_image_resolution())
 }
 
 pub struct FrameStats {
-    renderer: Renderer,
-    /// eframe's CPU time per frame (UI, tessellation and paint, not the vsync wait), in ms.
+    /// The CPU time per frame (UI, tessellation and paint, not the wait for the display), in ms.
     frame_ms: VecDeque<f32>,
     /// Time spent in the app's `ui()`, in ms.
     ui_ms: VecDeque<f32>,
@@ -85,11 +87,9 @@ pub struct FrameStats {
     refresh_checked_at: Option<f64>,
 }
 
-impl FrameStats {
-    /// `renderer` from [`platform::gl::renderer`] on the creation context's GL context.
-    pub fn new(renderer: Renderer) -> Self {
+impl Default for FrameStats {
+    fn default() -> Self {
         Self {
-            renderer,
             frame_ms: VecDeque::with_capacity(HISTORY),
             ui_ms: VecDeque::with_capacity(HISTORY),
             times: VecDeque::with_capacity(HISTORY),
@@ -97,52 +97,52 @@ impl FrameStats {
             refresh_checked_at: None,
         }
     }
+}
 
-    /// Records this frame (its UI build took `ui_build`), toggles the overlay on Ctrl+Shift+F and
-    /// paints it while `shown`. True when the toggle changed `shown`, so the app saves its
-    /// settings. Call at the very end of the app's `ui()`.
+impl FrameStats {
+    /// Records this frame (its UI build took `ui_build`, the whole frame before it `cpu`, `card` draws
+    /// them), toggles the overlay on Ctrl+Shift+F and paints it while `shown`. True when the toggle
+    /// changed `shown`, so the app saves its settings. Call at the very end of the app's `ui()`.
     pub fn finish(
         &mut self,
         ui: &Ui,
-        frame: &eframe::Frame,
-        ui_build: TimeSpan,
+        window: &impl HasWindowHandle,
+        (ui_build, cpu, card): (TimeSpan, Option<Duration>, Option<&dyn Display>),
         shown: &mut bool,
     ) -> bool {
         let ctx = ui.ctx();
         let now = ctx.input(|input| input.time);
-        self.record(now, ui_build, frame.info().cpu_usage);
+        self.record(now, ui_build, cpu);
         let toggled = toggle(ctx, shown);
         if *shown {
             let is_due =
                 self.refresh_checked_at.is_none_or(|checked| now - checked >= MONITOR_POLL_SECONDS);
             if is_due {
-                self.refresh_hz = platform::monitor_refresh_hz(frame);
+                self.refresh_hz = platform::monitor_refresh_hz(window);
                 self.refresh_checked_at = Some(now);
             }
-            self.show(ctx, now);
+            self.show(ctx, now, card);
             ctx.request_repaint_after_secs(IDLE_REFRESH_SECONDS);
         }
         toggled
     }
 
-    /// One frame's samples: its input time, the UI build and eframe's CPU time of the previous
-    /// frame.
-    pub fn record(&mut self, now: f64, ui_build: TimeSpan, cpu_seconds: Option<f32>) {
+    /// One frame's samples: its input time, the UI build and the CPU time of the frame before.
+    pub fn record(&mut self, now: f64, ui_build: TimeSpan, cpu: Option<Duration>) {
         push(&mut self.ui_ms, narrow(ui_build.as_secs_f64() * 1000.0));
         push(&mut self.times, now);
-        if let Some(seconds) = cpu_seconds {
-            push(&mut self.frame_ms, seconds * 1000.0);
+        if let Some(cpu) = cpu {
+            push(&mut self.frame_ms, cpu.as_secs_f32() * 1000.0);
         }
     }
 
     /// The overlay's text lines for this frame.
-    pub fn lines(&self, ctx: &egui::Context, now: f64) -> Vec<String> {
+    pub fn lines(&self, ctx: &egui::Context, now: f64, card: Option<&dyn Display>) -> Vec<String> {
         let fps = self.times.iter().filter(|time| now - **time <= 1.0).count();
         let frame = Percentiles::of(self.frame_ms.iter().copied());
         let ui = Percentiles::of(self.ui_ms.iter().copied());
         let atlas = atlas_size(ctx);
         let refresh = self.refresh_hz.map_or("unknown".to_owned(), |hz| format!("{hz} Hz"));
-        let software = if self.renderer.is_software { " (software)" } else { "" };
         vec![
             format!("{fps:>3} fps   dt {:.2} ms", ctx.input(|input| input.unstable_dt) * 1000.0),
             format!(
@@ -157,21 +157,21 @@ impl FrameStats {
                 atlas[0],
                 atlas[1]
             ),
-            format!("{}, {}{software}", self.renderer.api, self.renderer.device),
+            card.map_or_else(|| "no graphics card".to_owned(), ToString::to_string),
             format!("heap {} live", megabytes(platform::heap::live_bytes())),
             memory_line(&runtime::holders()),
         ]
     }
 
-    fn show(&self, ctx: &egui::Context, now: f64) {
+    fn show(&self, ctx: &egui::Context, now: f64, card: Option<&dyn Display>) {
         let palette = theme::palette(ctx);
-        let lines = self.lines(ctx, now);
+        let lines = self.lines(ctx, now, card);
         egui::Area::new(egui::Id::unique("ui-base frame stats"))
             .order(Order::Debug)
             .anchor(Align2::RIGHT_TOP, vec2(-tokens::SPACE_M, 52.0))
             .interactable(false)
             .show(ctx, |ui| {
-                theme::style::popup_frame(&palette).show(ui, |ui| {
+                theme::style::words_frame(&palette).show(ui, |ui| {
                     let font = tokens::TypeRole::Small.font();
                     for line in &lines {
                         ui.label(
@@ -254,11 +254,11 @@ fn narrow_count(count: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::time::Duration;
 
     use bsp_model::time::TimeSpan;
 
     use super::{FrameStats, HISTORY, Percentiles, memory_line, push};
-    use crate::platform::gl::Renderer;
 
     #[test]
     fn percentiles_pick_nearest_ranks() {
@@ -283,14 +283,15 @@ mod tests {
         // The atlas line reads the fonts, which exist after the first pass.
         let mut first = ctx.run_ui(egui::RawInput::default(), |_| {});
         first.textures_delta.clear();
-        let mut stats =
-            FrameStats::new(Renderer { api: "OpenGL 4.6".to_owned(), ..Renderer::default() });
+        let mut stats = FrameStats::default();
+        let cpu = Some(Duration::from_millis(3));
         for frame in 0..10_u8 {
-            stats.record(f64::from(frame) * 0.2, TimeSpan::from_millis(2), Some(0.003));
+            stats.record(f64::from(frame) * 0.2, TimeSpan::from_millis(2), cpu);
         }
-        let lines = stats.lines(&ctx, 1.85);
+        let lines = stats.lines(&ctx, 1.85, Some(&"Direct3D 11, a card"));
         assert!(lines.first().is_some_and(|line| line.starts_with("  5 fps")), "{lines:?}");
         assert!(lines.iter().any(|line| line.contains("UI build   p50 2.00")), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "Direct3D 11, a card"), "{lines:?}");
         assert_eq!(
             memory_line(&[("thumbnails", 3 << 20), ("galleys", 1 << 19)]),
             "thumbnails 3.0 MB, galleys 0.5 MB"

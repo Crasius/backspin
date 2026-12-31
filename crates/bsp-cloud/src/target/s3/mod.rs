@@ -18,8 +18,10 @@
 //! | `unfinished` | `ListMultipartUploads` under the prefix, or with an object's whole name as the prefix |
 //! | `stat` | `HeadObject` |
 //! | `read` | `GetObject` with `Range` and `If-Match` |
+//! | `free_name` | nothing: the name is one that is given once (`super`) |
 //! | `S3Target::objects` | `ListObjectsV2` under the prefix (`list`) |
-//! | `delete` | `DeleteObject` of every version (`versions`) |
+//! | `delete` | `DeleteObject` of the recorded version (`versions`) |
+//! | `delete_many` | `DeleteObjects` of the recorded versions (`versions`) |
 //! | `check` | the probe of `check` |
 //!
 //! `rusty-s3` has no `ListMultipartUploads`, and its `ListObjectsV2` asks for an encoding of the
@@ -41,8 +43,8 @@
 //! # A replaced object
 //! A read sends the copy's `ETag` as `If-Match`. B2's page for `GetObject` does not name the
 //! header \[docs, absence: <https://www.backblaze.com/apidocs/s3-get-object>\], so the `ETag` of
-//! the answer is held against the copy's as well: a service that ignores the condition still
-//! cannot hand out bytes of another object unseen.
+//! the answer is held against the copy's as well (`crate::http`, An answer proves itself): a service that
+//! ignores the condition still cannot hand out bytes of another object unseen.
 //!
 //! # Limits of the services
 //! B2 takes parts of 5 MB to 5 GB, 10,000 at most \[docs:
@@ -59,11 +61,13 @@ mod answer;
 mod check;
 pub mod endpoint;
 pub mod list;
+mod over;
 mod place;
 mod versions;
 mod wire;
 
 use std::fmt;
+use std::io::Read;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -76,17 +80,28 @@ use bsp_model::units::ByteSize;
 
 use self::wire::{Answer, Call, Payload, Wire};
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, Cut, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    names,
 };
-use crate::http::{Line, Timeouts};
+use crate::http::Lines;
+use crate::limit::Limits;
 use crate::secret::S3Keys;
-use crate::verify::{bare_etag, crc64_from_base64, crc64_to_base64};
+use crate::target::word::Word;
+use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64, md5_kind};
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
 
+/// Connections kept for a bucket at most (our own): as many as its jobs have parts on their way, and some
+/// for the small calls between them.
+pub const LINES: usize = 112;
+
 const CHECKSUM_HEADER: &str = "x-amz-checksum-crc64nvme";
+/// The header a bucket that keeps versions names an object's version in.
+const VERSION_HEADER: &str = "x-amz-version-id";
+/// The id of the one version an object has in a bucket that keeps none.
+const NO_VERSION: &str = "null";
 
 /// An S3 bucket as a target (module doc).
 pub struct S3Target {
@@ -96,7 +111,15 @@ pub struct S3Target {
     /// The connection test showed a stored full-object CRC64NVME, and no upload in parts was
     /// refused with it since (module doc, Checksums).
     checksum: AtomicBool,
+    proof: Proof,
+    /// Many objects go with one call (`versions`, Many at once).
+    takes_many: bool,
+    /// The service documents conditions for a write (`over`).
+    takes_conditions: bool,
 }
+
+/// A header that makes a write only where it holds (`over`).
+type Condition<'a> = (&'static str, &'a str);
 
 /// No key: the bucket and the prefix only.
 impl fmt::Debug for S3Target {
@@ -118,12 +141,39 @@ impl S3Target {
     ) -> Result<Self, TargetError> {
         let bucket = place::bucket_of(place)?;
         let https_only = bucket.base_url().scheme() == "https";
+        let server = bucket.base_url().authority().to_owned();
         Ok(Self {
+            takes_many: versions::is_proven(&bucket),
+            takes_conditions: over::is_documented(&bucket),
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
-            wire: Wire::new(keys, Line::new(https_only, Timeouts::PRODUCT)),
+            wire: Wire::new(keys, server, &Lines::new(https_only, LINES, &Limits::default())),
             checksum: AtomicBool::new(stores_crc64nvme),
+            proof: Proof::Ahead,
         })
+    }
+
+    /// The same target, whose parts are proven by `proof` as its connection test found.
+    #[must_use]
+    pub fn proving(mut self, proof: Proof) -> Self {
+        self.proof = proof;
+        self
+    }
+
+    /// The same target, which deletes many objects with one call though nobody proved its service
+    /// (tests, and the live check that proves one).
+    #[must_use]
+    pub fn deleting_many(mut self) -> Self {
+        self.takes_many = true;
+        self
+    }
+
+    /// The same target as one whose service documents conditions for a write.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_conditions(mut self) -> Self {
+        self.takes_conditions = true;
+        self
     }
 
     /// The configured target `target`, with what its last passing connection test found.
@@ -138,7 +188,15 @@ impl S3Target {
         list::all(self)
     }
 
-    fn sends_checksums(&self) -> bool {
+    /// The same bucket over connections that are kept for its other jobs too. [`Target::hang_up`]
+    /// ends the calls of this one alone.
+    #[must_use]
+    pub fn over(mut self, lines: &Lines) -> Self {
+        self.wire = self.wire.over(lines);
+        self
+    }
+
+    pub fn keeps_checksums(&self) -> bool {
         self.checksum.load(Ordering::Relaxed)
     }
 
@@ -154,7 +212,6 @@ impl S3Target {
         self.call(WHAT, action, headers, Payload::Bytes(&[]))?.text(WHAT)
     }
 
-    /// Signs `action` with `headers` and sends it.
     /// One address of the target's host, for the route the quiet-line rule watches
     /// (`crate::LineCounters::to`). A name is asked of the system's resolver, so the call may
     /// take long and belongs on a thread that may wait; it is the uploader's first step past
@@ -163,6 +220,7 @@ impl S3Target {
         place::address_of(&self.bucket)
     }
 
+    /// Signs `action` with `headers` and sends it.
     fn call<'a, A: S3Action<'a>>(
         &self,
         what: Text,
@@ -177,23 +235,23 @@ impl S3Target {
         self.wire.send(Call { what, method: method_of(A::METHOD), url, headers, payload })
     }
 
-    /// `PutObject` or `UploadPart` of one piece; the `ETag` the target answers.
+    /// `PutObject` or `UploadPart` of one piece; the `ETag` the target answers, the checksum of what
+    /// it got when it says one, and the version an object became.
     fn put(
         &self,
         object: &str,
         part: Option<(&str, u16)>,
         piece: Piece<'_>,
-        checksum: bool,
-    ) -> Result<String, TargetError> {
-        let Piece { len, md5, crc64nvme, body, .. } = piece;
-        let md5 = md5.to_base64();
+        (checksum, condition): (bool, Option<Condition<'_>>),
+    ) -> Result<Put, TargetError> {
+        let Piece { len, md5, crc64nvme, body, cut, .. } = piece;
+        let md5 = md5.map(Md5::to_base64);
         let crc = crc64nvme.filter(|_| checksum).map(crc64_to_base64);
-        let mut headers = vec![("content-md5", md5.as_str())];
-        if let Some(crc) = &crc {
-            headers.push((CHECKSUM_HEADER, crc.as_str()));
-        }
+        let sums = [("content-md5", md5.as_deref()), (CHECKSUM_HEADER, crc.as_deref())];
+        let sums = sums.iter().filter_map(|(name, sum)| sum.map(|sum| (*name, sum)));
+        let headers: Vec<_> = sums.chain(condition).collect();
         let credentials = Some(self.wire.credentials());
-        let payload = Payload::Stream(body, len);
+        let payload = Payload::Stream(body, len, cut);
         let answer = if let Some((upload_id, number)) = part {
             let action = self.bucket.upload_part(credentials, object, number, upload_id);
             self.call(text!("call.part"), action, &headers, payload)?
@@ -201,8 +259,18 @@ impl S3Target {
             let action = self.bucket.put_object(credentials, object);
             self.call(text!("call.object"), action, &headers, payload)?
         };
-        let etag = answer.header("etag").map(str::to_owned);
-        etag.ok_or_else(|| odd(text!("call.part"), text!("odd.no_etag")))
+        let etag = answer.header("etag").filter(|own| !bare_etag(own).is_empty());
+        let Some(etag) = etag.map(str::to_owned) else {
+            // It may answer 200 and name a failure in the body. Whoever answered without either, a proxy as it
+            // may be, did not say that the bytes arrived.
+            const WHAT: Text = text!("call.part");
+            let error = answer::error_in(WHAT, 200, &answer.text(WHAT)?);
+            let nobody =
+                || TargetError { problem: Problem::Busy, ..odd(WHAT, text!("odd.no_etag")) };
+            return Err(error.unwrap_or_else(nobody));
+        };
+        let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
+        Ok(Put { etag, crc64nvme, version: version_in(&answer) })
     }
 
     /// `ListParts`, every page.
@@ -227,8 +295,28 @@ impl S3Target {
         }
     }
 
+    /// What lies under `object` now, and whether that can be held against its bytes: the checksum the bucket
+    /// keeps of it, or an `ETag` that is a sum of them.
+    pub fn looks_at(&self, object: &str) -> Result<Option<(RemoteStat, bool)>, TargetError> {
+        match self.asks(object, self.keeps_checksums()) {
+            Ok((stat, is_sealed)) => {
+                let is_sum = !is_sealed && md5_kind(&bare_etag(&stat.etag));
+                let proves = stat.crc64nvme.is_some() || is_sum;
+                Ok(Some((stat, proves)))
+            }
+            Err(error) if error.is(Problem::Missing) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// `HeadObject`, asking for the stored checksum when `with_checksum`.
     fn head(&self, object: &str, with_checksum: bool) -> Result<RemoteStat, TargetError> {
+        self.asks(object, with_checksum).map(|(stat, _)| stat)
+    }
+
+    /// The same with whether the object is under a KMS key: then its `ETag` has the form of a sum and is none
+    /// \[docs: <https://docs.aws.amazon.com/AmazonS3/latest/API/API_Object.html>\].
+    fn asks(&self, object: &str, with_checksum: bool) -> Result<(RemoteStat, bool), TargetError> {
         const WHAT: Text = text!("call.ask");
         let headers: &[(&str, &str)] =
             if with_checksum { &[("x-amz-checksum-mode", "ENABLED")] } else { &[] };
@@ -240,7 +328,10 @@ impl S3Target {
             return Err(odd(WHAT, text!("odd.no_length")));
         };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
-        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme })
+        let version = version_in(&answer);
+        let key = answer.header("x-amz-server-side-encryption");
+        let is_sealed = key.is_some_and(|own| own.starts_with("aws:kms"));
+        Ok((RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version }, is_sealed))
     }
 
     /// `GetObject` of a range into `into`.
@@ -250,35 +341,55 @@ impl S3Target {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError> {
-        const WHAT: Text = text!("call.read");
         let len = range.len.min(u64::try_from(into.len()).unwrap_or(u64::MAX));
-        let Some(last) = range.start.checked_add(len).and_then(|end| end.checked_sub(1)) else {
+        if len == 0 {
             return Ok(0);
+        }
+        let answer = match self.range_of(remote, ByteRange { len, ..range }, None) {
+            Ok(answer) => answer,
+            // A range that starts at or past the object's end: nothing to read.
+            Err(error) if error.is(Problem::PastEnd) => return Ok(0),
+            Err(error) => return Err(error),
         };
+        let wanted = usize::try_from(len).unwrap_or(usize::MAX);
+        let into = into.get_mut(..wanted).unwrap_or_default();
+        answer.read_range(text!("call.read"), (remote, range.start), into)
+    }
+
+    /// The answer to a request for `range`, which is not empty; `cut` ends the call.
+    fn range_of(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        cut: Option<&Cut>,
+    ) -> Result<Answer, TargetError> {
+        const WHAT: Text = text!("call.read");
+        let last = range.start.saturating_add(range.len).saturating_sub(1);
         let bytes = format!("bytes={}-{last}", range.start);
         let mut headers = vec![("range", bytes.as_str())];
         if let Some(etag) = &remote.etag {
             headers.push(("if-match", etag.as_str()));
         }
         let action = self.bucket.get_object(Some(self.wire.credentials()), &remote.object);
-        let answer = match self.call(WHAT, action, &headers, Payload::None) {
-            Ok(answer) => answer,
-            // A range that starts at or past the object's end: nothing to read.
-            Err(error) if error.is(Problem::PastEnd) => return Ok(0),
-            Err(error) => return Err(error),
-        };
-        if answer.status != 206 && range.start > 0 {
-            return Err(TargetError::of_call(Problem::Unsupported, WHAT, text!("s3.no_ranges")));
-        }
-        // Module doc, A replaced object.
-        if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
-            && bare_etag(stored) != bare_etag(found)
-        {
-            return Err(TargetError::of_call(Problem::Replaced, WHAT, text!("s3.replaced")));
-        }
-        let wanted = usize::try_from(len).unwrap_or(usize::MAX);
-        answer.read_into(WHAT, into.get_mut(..wanted).unwrap_or_default())
+        self.call(WHAT, action, &headers, cut.map_or(Payload::None, Payload::Until))
     }
+}
+
+/// What a `PutObject` or an `UploadPart` made.
+struct Put {
+    etag: String,
+    crc64nvme: Option<u64>,
+    version: Option<String>,
+}
+
+/// The version of the object an answer is of, in a bucket that keeps them.
+fn version_in(answer: &Answer) -> Option<String> {
+    answer.header(VERSION_HEADER).filter(|own| *own != NO_VERSION).map(str::to_owned)
+}
+
+/// Another object took the place of the one that is meant.
+fn replaced(what: Text) -> TargetError {
+    TargetError::of_call(Problem::Replaced, what, text!("s3.replaced"))
 }
 
 fn method_of(method: rusty_s3::Method) -> &'static str {
@@ -312,13 +423,20 @@ impl Target for S3Target {
         check::probe(self)
     }
 
+    fn proof(&self) -> Proof {
+        self.proof
+    }
+
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
         const WHAT: Text = text!("call.begin");
         let prefix = if object.is_full_name { "" } else { &self.prefix };
         let name = place::full_name(prefix, &object.name)?;
-        let (checksum, clip) = (object.checksum && self.sends_checksums(), object.clip);
+        // Where the target's own checksum is the proof, none is sent.
+        let is_sent = object.is_single() || self.proof == Proof::Ahead;
+        let checksum = object.checksum && is_sent && self.keeps_checksums();
+        let over = object.over.clone();
         let session =
-            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
+            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, over };
         if let Some(resume) = resume {
             let held = self.held(&name, &resume.upload_id)?;
             return Ok(session(Some(resume.upload_id.clone()), held));
@@ -326,6 +444,8 @@ impl Target for S3Target {
         if object.is_single() {
             return Ok(session(None, Vec::new()));
         }
+        // Before all its parts went.
+        object.over.as_ref().map(|over| over::condition(self, WHAT, (&name, over))).transpose()?;
         let (text, checksum) = match self.create(&name, checksum) {
             Err(error) if checksum && takes_no_header(&error) => {
                 tracing::warn!(
@@ -337,26 +457,31 @@ impl Target for S3Target {
             }
             other => (other?, checksum),
         };
-        let session =
-            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
+        let over = object.over.clone();
         let upload_id = answer::field(&text, "UploadId").filter(|id| !id.is_empty());
         let upload_id = upload_id.ok_or_else(|| odd(WHAT, text!("odd.no_upload_id")))?;
-        Ok(session(Some(upload_id), Vec::new()))
+        Ok(Session { object: name, upload_id: Some(upload_id), held: Vec::new(), checksum, over })
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
+        const WHAT: Text = text!("call.object");
         let (number, len, md5) = (piece.number, piece.len, piece.md5);
         let crc64nvme = piece.crc64nvme.filter(|_| session.checksum);
-        let part = match &session.upload_id {
+        let (part, over) = match &session.upload_id {
             Some(upload_id) => {
                 let number = u16::try_from(number)
                     .map_err(|_| TargetError::new(Problem::Rejected, text!("s3.too_many_parts")))?;
-                Some((upload_id.as_str(), number))
+                (Some((upload_id.as_str(), number)), None)
             }
-            None => None,
+            None => (None, session.over.as_ref()),
         };
-        let etag = self.put(&session.object, part, piece, session.checksum)?;
-        Ok(PieceDone { number, len, md5, etag, crc64nvme })
+        let condition = over.map(|over| over::condition(self, WHAT, (&session.object, over)));
+        let condition = condition.transpose()?.flatten();
+        let put = self
+            .put(&session.object, part, piece, (session.checksum, condition))
+            .map_err(over::refused(WHAT))?;
+        let crc64nvme = crc64nvme.or(put.crc64nvme);
+        Ok(PieceDone { number, len, md5, etag: put.etag, crc64nvme, version: put.version })
     }
 
     fn finish(
@@ -367,29 +492,35 @@ impl Target for S3Target {
     ) -> Result<RemoteRef, TargetError> {
         const WHAT: Text = text!("call.finish");
         let Some(upload_id) = &session.upload_id else {
-            let etag = pieces.first().map(|piece| piece.etag.clone());
-            return Ok(RemoteRef { object: session.object.clone(), etag });
+            let only = pieces.first();
+            let etag = only.map(|piece| piece.etag.clone());
+            let version = only.and_then(|piece| piece.version.clone());
+            return Ok(RemoteRef { etag, version, ..RemoteRef::named(session.object.clone()) });
         };
+        let over = session.over.as_ref();
+        let condition = over.map(|over| over::condition(self, WHAT, (&session.object, over)));
         let crc = crc64nvme.filter(|_| session.checksum).map(crc64_to_base64);
-        let headers: Vec<(&str, &str)> = match &crc {
-            Some(crc) => {
-                vec![(CHECKSUM_HEADER, crc.as_str()), ("x-amz-checksum-type", "FULL_OBJECT")]
-            }
-            None => Vec::new(),
-        };
+        let mut headers: Vec<(&str, &str)> = condition.transpose()?.flatten().into_iter().collect();
+        if let Some(crc) = &crc {
+            headers.extend([(CHECKSUM_HEADER, &**crc), ("x-amz-checksum-type", "FULL_OBJECT")]);
+        }
         let etags = pieces.iter().map(|piece| piece.etag.as_str());
         let credentials = Some(self.wire.credentials());
         let action =
             self.bucket.complete_multipart_upload(credentials, &session.object, upload_id, etags);
         let body = answer::complete_body(pieces, session.checksum);
-        let text =
-            self.call(WHAT, action, &headers, Payload::Bytes(body.as_bytes()))?.text(WHAT)?;
+        let answer = self
+            .call(WHAT, action, &headers, Payload::Bytes(body.as_bytes()))
+            .map_err(over::refused(WHAT))?;
+        let version = version_in(&answer);
+        let text = answer.text(WHAT)?;
         // The service may answer 200 and name a failure in the body.
         if let Some(error) = answer::error_in(WHAT, 200, &text) {
-            return Err(error);
+            return Err(over::refused(WHAT)(error));
         }
         let etag = answer::field(&text, "ETag").ok_or_else(|| odd(WHAT, text!("odd.no_etag")))?;
-        Ok(RemoteRef { object: session.object.clone(), etag: Some(etag) })
+        let object = session.object.clone();
+        Ok(RemoteRef { etag: Some(etag), version, ..RemoteRef::named(object) })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
@@ -401,7 +532,7 @@ impl Target for S3Target {
         self.call(text!("call.abort"), action, &[], Payload::None).map(|_| ())
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         const WHAT: Text = text!("call.unfinished");
         let prefix = match object {
             Some(name) => place::full_name(&self.prefix, name)?,
@@ -424,7 +555,8 @@ impl Target for S3Target {
             let page = answer::unfinished_page(&text)
                 .ok_or_else(|| odd(WHAT, text!("odd.no_upload_list")))?;
             // A prefix also matches longer names; an object's uploads are the ones of its name.
-            let of_object = |upload: &Session| object.is_none() || upload.object == prefix;
+            let of_object =
+                |upload: &Unfinished| object.is_none() || upload.session.object == prefix;
             uploads.extend(page.uploads.into_iter().filter(of_object));
             markers = page.next;
             if markers.is_none() {
@@ -434,7 +566,12 @@ impl Target for S3Target {
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
-        self.head(&remote.object, self.sends_checksums())
+        let stat = self.head(&remote.object, self.keeps_checksums())?;
+        let is_other = |(own, now): (&String, &String)| own != now;
+        if remote.version.as_ref().zip(stat.version.as_ref()).is_some_and(is_other) {
+            return Err(replaced(text!("call.ask")));
+        }
+        Ok(stat)
     }
 
     fn read(
@@ -446,8 +583,64 @@ impl Target for S3Target {
         self.get(remote, range, into)
     }
 
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        versions::delete_all(self, &remote.object)
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        if range.len == 0 {
+            return Ok(0);
+        }
+        let answer = self.range_of(remote, range, into.cut())?;
+        answer.fetch_range(text!("call.read"), (remote, range), into)
+    }
+
+    fn open<'a>(
+        &'a self,
+        remote: &'a RemoteRef,
+        range: ByteRange,
+    ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
+        let answer = self.range_of(remote, range, None)?;
+        Ok(Box::new(answer.opened(text!("call.read"), (remote, range))?))
+    }
+
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        versions::delete(self, own)
+    }
+
+    fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {
+        let start = place::full_name(&self.prefix, start)?;
+        let folder = start.rfind('/').map_or(0, |at| at + 1);
+        let word = |own: list::Listed| {
+            let name = own.object.get(folder..)?.to_owned();
+            let written = answer::moment(&own.modified)?;
+            Some(Word { name, object: own.object, written })
+        };
+        Ok(list::under(self, &start)?.into_iter().filter_map(word).collect())
+    }
+
+    fn deletes_many(&self) -> bool {
+        self.takes_many
+    }
+
+    fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+        if self.takes_many {
+            return versions::delete_many(self, own);
+        }
+        own.iter().map(|own| self.delete(own)).collect()
+    }
+
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        names::once(&place::full_name(&self.prefix, name)?)
+    }
+
+    fn may_go_on(&self, object: &str) -> bool {
+        names::is_once(object)
+    }
+
+    fn is_once(&self, object: &str) -> bool {
+        names::is_once(object)
     }
 
     fn hang_up(&self) {
@@ -455,6 +648,16 @@ impl Target for S3Target {
     }
 }
 
+#[cfg(test)]
+mod connection_measure;
+#[cfg(test)]
+mod connection_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod hollow;
+#[cfg(test)]
+mod limit_measure;
+#[cfg(any(test, feature = "test-support"))]
+pub mod store;
 #[cfg(test)]
 #[path = "wire_tests.rs"]
 mod wire_tests;

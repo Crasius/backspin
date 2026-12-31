@@ -35,6 +35,8 @@ pub mod metrics {
     pub const SWITCH_WIDTH: f32 = 30.0;
     pub const SWITCH_HEIGHT: f32 = 18.0;
     pub const KNOB: f32 = 12.0;
+    /// The arrow at the end of a line that opens a page.
+    pub const OPENS: f32 = 14.0;
     pub const KNOB_INSET: f32 = 3.0;
 }
 

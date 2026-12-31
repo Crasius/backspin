@@ -5,18 +5,18 @@
 
 use std::sync::Arc;
 
-use bsp_addon::message::action::{Action, DELETE_REMOTE, Does};
-use bsp_addon::message::{FromAddon, Outcome, ToAddon};
+use bsp_ipc::storage::message::action::{Action, DELETE_REMOTE};
+use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::Settings;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
-use super::addons_walkthrough::ready_with;
+use super::copies_walkthrough::ready_with;
 use super::selection_walkthrough::{invoked, spoken, toasts};
 use super::{Clip, Stage, World};
+use crate::app::App;
 use crate::app::addons::fake::{self, FakeDial};
 
 const ID: &str = "cloud-s3";
@@ -28,18 +28,13 @@ const WHY: &str = "The cloud storage refused it.";
 
 /// An add-on that offers the delete of every copy and leaves the end of its jobs to the test.
 fn dial() -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
-        ToAddon::ClipActions { ask, clips, .. } => {
+    FakeDial::new(Arc::new(|message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
+        ToStorage::ClipActions { ask, clips, .. } => {
             let delete = Action {
                 id: DELETE_REMOTE.to_owned(),
                 label: "Delete in the cloud storage".to_owned(),
-                icon: None,
                 disabled: None,
-                does: Does::Runs,
             };
             fake::offers(*ask, clips, |_| Some(vec![delete.clone()]))
         }
@@ -50,7 +45,7 @@ fn dial() -> Arc<FakeDial> {
 /// The jobs the add-on was given, each with its clip, in their order.
 fn jobs(dial: &FakeDial) -> Vec<(u64, u128)> {
     let sent = dial.sent().into_iter().filter_map(|sent| match sent {
-        ToAddon::Invoke { job, clip: Some(clip), .. } => {
+        ToStorage::Invoke { job, clip: Some(clip), .. } => {
             Some((job, clip.parse::<ClipId>().ok()?.as_u128()))
         }
         _ => None,
@@ -60,13 +55,12 @@ fn jobs(dial: &FakeDial) -> Vec<(u64, u128)> {
 
 fn end(dial: &FakeDial, (job, clip): (u64, u128)) {
     dial.push(if clip == KEPT {
-        FromAddon::Failed { job, sentence: WHY.to_owned() }
+        FromStorage::Failed { job, sentence: WHY.to_owned() }
     } else {
-        FromAddon::Done {
+        FromStorage::Done {
             job,
             outcome: Outcome::Changed,
             sentence: Some("The clip was deleted in the cloud storage.".to_owned()),
-            copies: None,
         }
     });
 }
@@ -86,11 +80,11 @@ fn started(dial: &Arc<FakeDial>) -> Stage {
             plays: true,
             detail: serde_json::Value::Null,
         };
-        bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+        bsp_store::library::update_sidecar(&world.library(), &entry, |sidecar| {
+            sidecar.copies.push(copy);
+        })
+        .unwrap();
     }
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
-    world.write_settings(&settings);
     ready_with(world, dial)
 }
 
@@ -132,4 +126,28 @@ fn several_clips_go_after_their_copies_and_one_whose_copy_stays_stays() {
     let mut said = toasts(&stage);
     said.sort_unstable();
     assert_eq!(said, ["Deleted 5 clips permanently.", WHY]);
+}
+
+/// Regression (Astra, 30 December): a file the library could not use was noted, and nobody showed the note.
+/// The activity says it once, with its folder, however often the library looks.
+#[test]
+fn a_file_the_library_leaves_out_is_in_the_activity_once() {
+    let world = World::new("left-out");
+    let entry = Clip::new(1).write(&world.scratch.paths());
+    let folder = entry.video_path.parent().unwrap().to_owned();
+    std::fs::write(folder.join("broken.json"), b"{").unwrap();
+    let mut stage = world.start();
+    let said = |app: &App| -> Vec<String> {
+        let entries = app.settings.activity().newest_first();
+        let about = entries.filter(|own| own.folder.as_ref() == Some(&folder));
+        about.map(|own| own.text.clone()).collect()
+    };
+    stage.until("the first look", |app| !app.library.is_loading());
+    stage.settle();
+    assert_eq!(said(stage.harness.state()).len(), 1);
+    let App { library, background, .. } = &mut **stage.harness.state_mut();
+    library.refresh(background);
+    stage.settle();
+    let words = "\u{201c}broken.json\u{201d} is damaged or does not describe a clip, so the library leaves it out.";
+    assert_eq!(said(stage.harness.state()), [words]);
 }

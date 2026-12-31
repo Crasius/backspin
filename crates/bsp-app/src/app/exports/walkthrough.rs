@@ -41,6 +41,8 @@ const DISK_FULL: &str = "The drive of the Exports folder is full. Nothing was le
 struct Asked {
     started: Vec<(Order, Tell)>,
     said: Vec<Word>,
+    /// How often nothing followed the last export.
+    rests: usize,
 }
 
 /// Workers that start nothing: the walkthrough tells what each one would.
@@ -51,6 +53,10 @@ impl Workers for FakeWorkers {
     fn start(&mut self, order: Order, tell: Tell) -> Box<dyn Worker> {
         self.0.lock().unwrap().started.push((order, tell));
         Box::new(self.clone())
+    }
+
+    fn rest(&mut self) {
+        self.0.lock().unwrap().rests += 1;
     }
 }
 
@@ -67,6 +73,10 @@ impl FakeWorkers {
 
     fn said(&self) -> Vec<Word> {
         self.0.lock().unwrap().said.clone()
+    }
+
+    fn rests(&self) -> usize {
+        self.0.lock().unwrap().rests
     }
 
     /// The worker started as number `worker` tells `told`.
@@ -200,7 +210,7 @@ impl Scene {
     }
 
     fn shot(&mut self, name: &str) {
-        if let Some(path) = shots::save(&mut self.stage.harness, name).unwrap() {
+        if let Some(path) = shots::save(&self.stage.harness, name).unwrap() {
             println!("shot: {}", path.display());
         }
     }
@@ -256,6 +266,7 @@ fn two_exports_one_fails_and_explorer_waits_until_the_game_is_not_in_front() {
     scene.workers.tell(0, Told::Gone);
     scene.frames();
     assert_eq!(scene.workers.orders().len(), 2, "a failure does not stop the queue");
+    assert_eq!(scene.workers.rests(), 0, "its worker takes the next");
     scene.assert_shows(&["Exporting 2 of 2", "Failed", "Starting"]);
     scene.workers.tell(1, progress(ExportStep::Encoding, 1, 1_152, 2_880));
     // The game comes to the front: the export waits and says for what.
@@ -274,6 +285,7 @@ fn two_exports_one_fails_and_explorer_waits_until_the_game_is_not_in_front() {
     let failure = format!("Triple kill: {DISK_FULL}");
     scene.assert_shows(&["1 of 2 clips exported", &failure, "Show in folder", "Try again"]);
     assert_eq!(scene.reveals(), [], "no Explorer window over a game");
+    assert_eq!(scene.workers.rests(), 1, "no export waits for the worker");
     scene.shot("export-queue-batch-with-a-failure");
     scene.stage.check_frame();
     // The game leaves: one window, the batch's file selected.
@@ -333,7 +345,7 @@ fn the_card_stands_on_the_editors_pages_too() {
     scene.ask(&["Triple kill"], "discord");
     scene.workers.tell(0, progress(ExportStep::Encoding, 1, 720, 2_880));
     let ctx = scene.stage.harness.ctx.clone();
-    let app = scene.stage.harness.state_mut();
+    let app = &mut **scene.stage.harness.state_mut();
     let clip = app.library.entries()[0].id;
     app.stage.open_trim(&ctx, &app.library, clip);
     scene.stage.settle();

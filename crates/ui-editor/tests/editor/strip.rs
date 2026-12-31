@@ -3,6 +3,8 @@
 //! stays, Escape giving a drag up, "Snap to moments", the page's keys while the strip has the
 //! focus, and the strip key.
 
+use std::sync::Arc;
+
 use bsp_media::test_support::{TempDir, frames};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
@@ -13,6 +15,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::strips::StripKey;
 use ui_editor::{Labels, Mode};
 use ui_player::PlayerState;
+use ui_theme::theme::look::{self, Look};
 use ui_theme::theme::tokens;
 
 use crate::fixture::{self, clip_entry};
@@ -106,6 +109,35 @@ fn a_click_on_the_strip_seeks_to_the_frame_under_it_and_a_drag_scrubs() {
     assert_progress(&rig, 0.5, 0.8);
 }
 
+#[test]
+fn a_theme_rounds_the_tint_of_what_was_played_like_the_pictures_under_it() {
+    let mut rig = Rig::open("strip-theme", Labels::Off);
+    rig.click_at(rig.strip_at(0.5));
+    rig.rest();
+    let (strip, middle) = (rig.places().strip, rig.strip_at(0.5).x);
+    let left_corners = |rig: &Rig| {
+        let shapes = ui_theme::test_support::shapes_now(&rig.harness.output().shapes);
+        let starts = |shape: &egui::Shape| match shape {
+            egui::Shape::Rect(own)
+                if own.rect.left_bottom() == strip.left_bottom()
+                    && own.rect.y_range() == strip.y_range()
+                    && own.rect.right() < middle + 8.0 =>
+            {
+                Some(own.corner_radius.nw)
+            }
+            _ => None,
+        };
+        shapes.iter().filter_map(|own| starts(&own.shape)).collect::<Vec<_>>()
+    };
+    let ours = left_corners(&rig);
+    assert_eq!(ours, vec![tokens::RADIUS_SMALL; 2], "the first picture and the tint");
+    let ours = look::Named::new();
+    let (round, _wrong) = Look::read(&ours, &ours, Some(2 * tokens::RADIUS_LARGE));
+    look::wear(&rig.harness.ctx, Some(&Arc::new(round)));
+    rig.rest();
+    assert_eq!(left_corners(&rig), vec![2 * tokens::RADIUS_SMALL; 2]);
+}
+
 /// The played frames and the vertical marker meet at the displayed frame, even when the
 /// pointer is elsewhere. The seek target ends with the handles.
 #[track_caller]
@@ -116,7 +148,7 @@ fn assert_progress(rig: &Rig, start: f32, position: f32) {
     let left = rig.strip_at(start).x;
     let x = rig.strip_at(position).x;
     let near = |a: f32, b: f32| (a - b).abs() < 0.1;
-    let shapes = &rig.harness.output().shapes;
+    let shapes = ui_theme::test_support::shapes_now(&rig.harness.output().shapes);
     let has_tint = shapes.iter().any(|s| {
         matches!(&s.shape, egui::Shape::Rect(r) if r.rect.y_range() == strip.y_range()
             && near(r.rect.left(), left) && near(r.rect.right(), x)
@@ -226,7 +258,7 @@ fn the_strip_key_names_the_clips_own_content() {
     let dir = TempDir::new("strip-key");
     let entry = clip_entry(dir.path(), "first", 7);
     let key = StripKey::of(&entry, 144);
-    let renamed = library::rename(&entry, "Ace on Mirage").unwrap();
+    let renamed = library::rename(&fixture::library(dir.path()), &entry, "Ace on Mirage").unwrap();
     assert_ne!(renamed.video_path, entry.video_path);
     assert_eq!(StripKey::of(&renamed, 144), key, "a rename keeps the strip");
     let rewritten =

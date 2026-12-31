@@ -1,0 +1,154 @@
+{
+  "addon": {
+    "name": "Overlay de teclas",
+    "description": "Muestra sobre el clip las teclas que presionaste."
+  },
+  "look": "Estilo de las teclas",
+  "cap": {
+    "sided": "{key} {side, select, left {izquierda} other {derecha}}",
+    "sided_short": "{key} {side, select, left {izq.} other {der.}}",
+    "space": "Espacio",
+    "shown": "{shown} de {total}",
+    "shown_line": "{shown} de {total}, haz clic en una tecla para mostrarla u ocultarla",
+    "taken": "Ese espacio está ocupado: suelta la tecla en un espacio libre.",
+    "refused": "Ese espacio estaba ocupado, así que la tecla quedó donde estaba.",
+    "unrecorded": "{name}, sin grabar",
+    "size_width": "Cambiar el ancho de la tecla",
+    "size_height": "Cambiar el alto de la tecla",
+    "label": "Etiqueta",
+    "label_name": "Etiqueta de la tecla",
+    "wide": "Columnas",
+    "width_name": "Ancho de la tecla, en teclas",
+    "narrower": "Tecla más angosta",
+    "wider": "Tecla más ancha",
+    "high": "Filas",
+    "height_name": "Alto de la tecla, en teclas",
+    "lower": "Tecla más baja",
+    "higher": "Tecla más alta",
+    "hide": "Ocultar tecla",
+    "reset": "Restablecer tecla",
+    "reset_all": "Restablecer todas las teclas"
+  },
+  "overlay": {
+    "mouse": {
+      "up": "Rueda arriba",
+      "down": "Rueda abajo"
+    },
+    "keys": {
+      "minimal": "Mínimo",
+      "movement": "Movimiento",
+      "shooter": "Shooter",
+      "racing": "Carreras",
+      "left_hand": "Mano izquierda"
+    },
+    "depth": {
+      "fill": "Relleno",
+      "edge": "Borde",
+      "bar": "Barra",
+      "rail": "Riel"
+    },
+    "behind": {
+      "none": "Ninguno",
+      "solid": "Sólido",
+      "blurred": "Blur"
+    }
+  },
+  "picker": {
+    "letters": "Letras",
+    "numbers": "Números y símbolos",
+    "function": "Teclas de función",
+    "control": "Teclas de control",
+    "arrows": "Flechas",
+    "mouse": "Mouse"
+  },
+  "search": "aspecto relleno borde riel teclas teclado",
+  "customize": "Personalizar el overlay de teclas",
+  "part": {
+    "keyboard": "Overlay del teclado. Las flechas lo mueven; Mayús y las flechas cambian su tamaño.",
+    "size_keyboard": "Cambiar el tamaño del overlay del teclado",
+    "keys": "Teclas"
+  },
+  "tray": {
+    "keys_shown": "Teclas visibles",
+    "keys_spoken": "Teclas visibles, {line}",
+    "hint": {
+      "hide_key": "ocultar tecla"
+    },
+    "sheet": {
+      "select": "Seleccionar parte o tecla",
+      "step": "Mover la parte o tecla enfocada",
+      "size": "Cambiar el tamaño de lo enfocado",
+      "next": "Parte o tecla siguiente",
+      "stages": "Diseño, Teclas, Fondo",
+      "keys": "Las teclas; también con doble clic",
+      "hide": "Ocultar la tecla elegida"
+    }
+  },
+  "no_keys": "No hay datos de teclas en este clip",
+  "keys": {
+    "layout": "Diseño",
+    "preset": "Preset",
+    "preset_name": "Diseño de las teclas",
+    "place": "Posición",
+    "size": "Tamaño",
+    "size_name": "Tamaño de las teclas",
+    "gap": "Espacio",
+    "gap_name": "Espacio entre teclas",
+    "depth": "Profundidad",
+    "caps": "Teclas",
+    "idle": "Reposo",
+    "pressed": "Pulsada",
+    "glow_and_font": "Brillo y fuente",
+    "glow": "Brillo",
+    "backdrop": "Fondo",
+    "shown_as": "Mostrar",
+    "percent": "Porcentaje",
+    "percent_name": "Mostrar la profundidad en porcentaje",
+    "no_depth": "Este clip no tiene datos de profundidad",
+    "key": "Tecla",
+    "key_name": "Color de la tecla",
+    "strength": "Intensidad",
+    "strength_name": "Intensidad de la tecla",
+    "outline": "Contorno",
+    "outline_name": "Color del contorno",
+    "width": "Ancho",
+    "width_name": "Ancho del contorno",
+    "corners": "Esquinas",
+    "corners_name": "Esquinas de las teclas",
+    "text": "Texto",
+    "text_name": "Color del texto",
+    "glow_off": "No",
+    "glow_name": "Radio del brillo",
+    "glow_colour": "Color brillo",
+    "font": "Fuente",
+    "font_name": "Fuente de las teclas",
+    "bold": "Negrita",
+    "bold_name": "Etiquetas de teclas en negrita",
+    "kind": "Tipo",
+    "colour": "Color",
+    "colour_name": "Color de la placa",
+    "opacity": "Opacidad",
+    "opacity_name": "Opacidad de la placa",
+    "padding": "Margen",
+    "padding_name": "Margen de la placa",
+    "plate_corners_name": "Esquinas de la placa",
+    "places": "Posiciones propias; cada preset las mantiene"
+  },
+  "colour": {
+    "black": "Negro",
+    "graphite": "Grafito",
+    "white": "Blanco",
+    "blue": "Azul",
+    "dark": "Oscuro",
+    "amber": "Ámbar"
+  },
+  "stage": {
+    "keys": "Teclas"
+  },
+  "panel": {
+    "click_a_key": "Haz clic en una tecla para mostrarla u ocultarla."
+  },
+  "may": {
+    "input": "para mostrar las teclas que presionaste"
+  }
+}

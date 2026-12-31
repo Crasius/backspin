@@ -18,14 +18,14 @@
 //!   one button, "Start recording" with the record knob and "Click to start" while no long
 //!   recording runs, "Stop recording" with the stop knob, the red edge and "12:34 · click to stop"
 //!   after the red dot while one runs (the status's `RecorderState::Recording` and its time), sent
-//!   as `Command::ToggleRecording`. It follows the recorder as the switch does, through the same
-//!   [`Pending`], [`ANSWER_BOUND`] and refusal toast; one toggle waits at a time, so the other card
-//!   rests disabled meanwhile. It is enabled exactly when the recorder would take the toggle: while
-//!   its status names a game in front (the engine refuses a toggle without a game), else "Records
-//!   while a game runs"; without a recorder it rests disabled.
+//!   as `Command::StartRecording` or `Command::StopRecording` of the one shown. It follows the
+//!   recorder as the switch does, through the same [`Pending`], [`ANSWER_BOUND`] and refusal toast;
+//!   one toggle waits at a time, so the other card rests disabled meanwhile. It is enabled exactly
+//!   when the recorder would take the toggle: while its status names a game in front (the engine
+//!   refuses a toggle without a game), else "Records while a game runs"; without a recorder it
+//!   rests disabled.
 //!
 //! Under the head, from the top:
-//!
 //! - **Games**: one tile per running game, each with its Steam header (Settings, Games) over its
 //!   name, or the game sign on the plain fill without one; the switched-off game that runs has its
 //!   tile too, its dot an empty ring, so a recognized game always shows. A tile picks the game
@@ -42,6 +42,9 @@
 //!   and at each tile (a change for every game made while believing it was the game's own is easy
 //!   to miss); All games is a choice in the same dropdown. Without a running game the rows show and
 //!   write the defaults.
+//! - **The add-ons' rows** for the picked game (`Place::Quick`) follow, each named as the add-on
+//!   names it, with the add-on's view in the control's place, once there is something to show.
+//!   All of the popover is an area of add-ons too (`popover::Inside`).
 //! - **The Apply bar**: while a change waits because it would restart a running game's replay
 //!   buffer, the foot says what Apply does, with Undo and Apply, the pages' own hold. Closing the
 //!   popover keeps the change waiting (the Settings pages show the same bar), and the state line in
@@ -58,26 +61,31 @@ pub(in crate::app) mod popover;
 pub(in crate::app) mod space;
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
+use backspin_contract::link::About;
+use backspin_contract::place::{Content, Place};
 use bsp_i18n::{Text, t, text};
 use bsp_ipc::{Command, Notice};
 use bsp_model::game::GameId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
-use egui::{Context, Response, TextureHandle};
+use egui::{Context, Response, TextureHandle, Ui};
 use ui_settings::logic::lists::{KEEP_SECS, span_choices};
 use ui_settings::quick::{
     Microphones, Scope, apply_held, game_art, held, is_held, microphones_for, open_add_game,
     open_game, set_microphone, undo_held,
 };
 use ui_settings::{GameTab, RecorderLink, Section, SettingsPage};
+use ui_view::{Added, Painter, Places};
 use ui_widgets::feedback::status_line::{Dot, StatusLine};
 
 use self::space::SpaceRow;
 use super::App;
-use super::actions::navigate;
+use super::addons::ui::places;
+use super::host::parts::AppParts;
 use super::link::{LinkState, Status};
-use super::nav::{Move, Page};
+use super::nav::Page;
 
 /// How long the switch waits for the recorder's status to follow it, in seconds (our own
 /// number: the recorder sends a status at least once a second while a game runs).
@@ -104,8 +112,8 @@ pub enum Asked {
     Microphone(usize),
     Apply,
     Undo,
-    /// A storage's row: the page of the add-on at this place of the host's list.
-    Storage(usize),
+    /// A storage's row: its page.
+    Storage(String),
     AllSettings,
 }
 
@@ -122,7 +130,7 @@ impl Switch {
     /// The commands the switches send, which name a refusal of one of them.
     fn commands() -> [Command; 3] {
         let game = Command::SetGameRecording { game: GameId::new(""), record: true };
-        [Command::ToggleReplayBuffer, Command::ToggleRecording, game]
+        [Command::ToggleReplayBuffer, Command::StartRecording, game]
     }
 
     /// The toast's sentence when it did not follow the user's `wanted` state for `why`.
@@ -155,7 +163,7 @@ pub struct Quick {
     /// "All games" chosen while it is open; false, "Only `<game>`", at each opening and pick.
     all: bool,
     /// The add-ons with a storage row while it is open (`space`).
-    pub(in crate::app) spaces: Vec<usize>,
+    pub(in crate::app) spaces: Vec<String>,
 }
 
 impl Quick {
@@ -163,9 +171,12 @@ impl Quick {
         self.open.is_some()
     }
 
-    /// Closes it; the next opening starts at the game in front and Only that game.
-    fn close(&mut self, ctx: &Context) {
-        self.open = None;
+    /// Closes it with all that add-ons have in it; the next opening starts at the game in front and
+    /// Only that game.
+    fn close(&mut self, ctx: &Context, places: &Places) {
+        if self.open.take().is_some() {
+            places.left_area(popover::QUICK);
+        }
         self.picked = None;
         self.all = false;
         popover::hide(ctx);
@@ -225,6 +236,8 @@ pub struct Facts {
     /// What Apply does, while a change waits.
     pub held: Option<String>,
     pub spaces: Vec<SpaceRow>,
+    /// The add-ons with a row for the picked game.
+    pub own: Vec<Rc<Added>>,
 }
 
 impl Facts {
@@ -359,6 +372,20 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
         span_choices(&KEEP_SECS, length).current
     });
     Facts {
+        own: {
+            let about = about(game.as_ref());
+            let game = game.as_ref().map(|(game, _)| game.as_str());
+            let places = &app.host.places;
+            let mut own = places.at(&Place::Quick, game);
+            // Among others in an add-on's own quick settings, that one asks them.
+            if !places.has_moved(popover::QUICK, game, &about) {
+                own.retain(|own| {
+                    let shows = places.show(own, About::None);
+                    shows.is_some_and(|shows| *shows != Content::Nothing)
+                });
+            }
+            own
+        },
         spaces: space::rows(app),
         buffer: front.as_ref().map(|(_, is_on)| wanted(Switch::Buffer).unwrap_or(*is_on)),
         off: off_game,
@@ -375,15 +402,16 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
 }
 
 /// The state button `owner` of this frame: its click opens or closes the popover, which then draws
-/// under it; what the user asked of it.
-pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<Asked> {
+/// under it; what the user asked of it. `ui` is the page's.
+pub fn show(app: &mut App, ui: &Ui, owner: Option<&Response>) -> Option<Asked> {
+    let ctx = ui.ctx();
     let Some(owner) = owner else {
-        app.quick.close(ctx);
+        app.quick.close(ctx, &app.host.places);
         return None;
     };
     if owner.clicked() {
         if app.quick.is_open() {
-            app.quick.close(ctx);
+            app.quick.close(ctx, &app.host.places);
         } else {
             // Enter or Space on the focused state: no pointer clicked.
             app.quick.open = Some(!ctx.input(|input| input.pointer.any_click()));
@@ -392,12 +420,27 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
     }
     let by_keyboard = app.quick.open?;
     let facts = facts(app, ctx);
-    let drawn = popover::show(ctx, owner, (&facts, &mut app.settings), by_keyboard);
+    let about = about(facts.game.as_ref());
+    let mut parts = AppParts::new(&app.library);
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts)
+        .with_players(&mut app.players);
+    let settings = &mut app.settings;
+    let mut inside =
+        popover::Inside { facts: &facts, settings, about: &about, by_keyboard, asked: None };
+    let is_closed = popover::show(ui, owner, &mut inside, &mut painter.of_area(popover::QUICK));
+    let asked = inside.asked;
+    let done = parts.done();
     app.quick.open = Some(false);
-    if drawn.closes {
-        app.quick.close(ctx);
+    if is_closed || done.is_closed {
+        app.quick.close(ctx, &app.host.places);
     }
-    drawn.asked
+    super::host::parts::run(app, ctx, done);
+    asked
+}
+
+/// What the quick settings are about: the game that runs.
+fn about(game: Option<&(GameId, String)>) -> About {
+    game.map_or(About::None, |(game, _)| About::Game(game.as_str().to_owned()))
 }
 
 /// The head's state line: `line`, or while a change waits for Apply the same line saying so
@@ -466,7 +509,14 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             return toggle(app, (Switch::Game, command), true, now);
         }
         Asked::Record(wanted) => {
-            return toggle(app, (Switch::Recording, Command::ToggleRecording), wanted, now);
+            // The one the card showed; when it is over meanwhile, the recorder does nothing.
+            let shown = app.link.status().and_then(|status| status.state.recording());
+            let command = match shown.filter(|_| !wanted) {
+                Some(id) => Command::StopRecording { id },
+                None if wanted => Command::StartRecording,
+                None => return,
+            };
+            return toggle(app, (Switch::Recording, command), wanted, now);
         }
         Asked::Pick(game) => {
             app.quick.picked = Some(game);
@@ -491,10 +541,9 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             undo_held(&mut app.settings);
             return;
         }
-        Asked::Storage(at) => {
-            app.quick.close(ctx);
-            app.settings_query.clear();
-            navigate(app, ctx, Move::Open(Page::Addon(at)));
+        Asked::Storage(id) => {
+            app.quick.close(ctx, &app.host.places);
+            places::open(app, ctx, &id);
             return;
         }
         Asked::AddGame => open_add_game(&mut app.settings, ctx),
@@ -503,7 +552,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             _ => app.settings.open(Section::Recording),
         },
     };
-    app.quick.close(ctx);
+    app.quick.close(ctx, &app.host.places);
     app.stage.close();
     app.settings_query.clear();
     app.section = page;

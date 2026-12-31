@@ -1,6 +1,7 @@
 //! The Windows side of the app's processes (rule `desktop`, Processes and rights): starting the
-//! recorder and an export worker here, the running window a second start brings to the front
-//! ([`window`]), and the named events shared with another process ([`event`]).
+//! recorder and the setup here, the running window a second start brings to the front
+//! ([`window`]), the named events shared with another process ([`event`]), and a word to the user
+//! without a window (`say`).
 //!
 //! The recorder is [`bsp_model::exe::RECORDER`] from the app's own folder, started as a GUI process
 //! of its own. It gets no console (`CREATE_NO_WINDOW`), no handles of ours (null standard
@@ -8,17 +9,14 @@
 //! to take the foreground: the recorder never shows a window on its own (UI-11). It outlives the
 //! app; nothing waits for it.
 //!
-//! An export worker ([`start_export_worker`]) is the same file started with
-//! [`bsp_ipc::EXPORT_ARG`] and a job file. It gets no console either, and its standard input and
-//! output are pipes to the app: the progress and the result come out, the cancel goes in, and
-//! the input's end tells the worker that the app is gone (`crate::app` `exports`).
-//!
-//! The window's `HWND` ([`window_handle`]) is read from eframe's frame each pass: the library's
+//! The window's `HWND` ([`window_handle`]) is read from the frame each pass: the library's
 //! Copy file puts files on the clipboard, which needs the window that owns it.
 
 pub mod event;
+mod say;
 mod window;
 
+pub use say::say;
 pub use window::{AppWindow, Shown};
 
 use std::num::NonZeroIsize;
@@ -28,9 +26,10 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 /// Where the recorder lies: beside the running app.
 pub fn recorder_path() -> io::Result<PathBuf> {
@@ -52,27 +51,13 @@ pub fn start_recorder(exe: &Path) -> io::Result<()> {
         .map(drop)
 }
 
-/// Starts an add-on's program from its package folder as the recorder is started: no console,
-/// no handles of ours, a process group of its own, no wait. `NotFound` for an add-on of data
-/// only or a program that is not there.
-pub fn start_addon(addon: &crate::app::Addon) -> io::Result<()> {
-    let exe = addon.exe.as_deref().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+/// Opens the setup `exe` in front of the app. What is allowed to come to the front is any program, for
+/// the setup's window belongs to a copy that the installed one starts (`bsp_setup::handover`).
+#[expect(unsafe_code, reason = "AllowSetForegroundWindow, which takes a number")]
+pub fn open_setup(exe: &Path) -> io::Result<()> {
+    // SAFETY: no pointer is passed. Without the right the setup opens behind, which is fine.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     start_recorder(exe)
-}
-
-/// Starts `exe` as the export worker of `job_file` (module doc); the caller follows its pipes
-/// and waits for it.
-pub fn start_export_worker(exe: &Path, job_file: &Path) -> io::Result<Child> {
-    let folder = exe.parent().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    Command::new(exe)
-        .arg(bsp_ipc::EXPORT_ARG)
-        .arg(job_file)
-        .current_dir(folder)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
 }
 
 /// The app window's `HWND`, for the clipboard's owner; `None` without a Win32 window (the

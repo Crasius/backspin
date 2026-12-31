@@ -1,5 +1,5 @@
 //! How much of the picture the canvas shows: one zoom and one centre, the same at the picture level
-//! and inside the keys (`crate::canvas`).
+//! and inside a layer's pieces (`crate::canvas`).
 //!
 //! - **Fit** is zoom 1: the picture fitted in its room, the parts true to the picture. A zoom
 //!   above it scales the picture about the point of it that shows at the room's centre
@@ -7,7 +7,7 @@
 //!   so no ground shows beside it once it is zoomed in ([`View::clamped`]).
 //! - **The wheel** zooms at the pointer: the point of the picture under the pointer stays under
 //!   it ([`View::zoomed_at`]), up to [`MOST_ZOOM`] (ours).
-//! - **Stepping into the keys** frames their box with a margin in the room left beside a panel
+//! - **Stepping into the pieces** frames their box with a margin in the room left beside a panel
 //!   that covers the picture ([`View::framing`]); a key is drawn at most [`MOST_KEY`] points.
 //! - **The move** between two views takes [`motion::MEDIUM`] (180 ms) on the app's entering curve
 //!   and asks for frames only while it runs; under reduced motion the view changes at once
@@ -107,7 +107,7 @@ impl View {
         NOTCH.powf(scroll / NOTCH_POINTS)
     }
 
-    /// The view that shows `target` (a rect on the picture at Fit, the keys' box) with `margin`
+    /// The view that shows `target` (a rect on the picture at Fit, the box of its pieces) with `margin`
     /// points of it around it at Fit scaled along, as large as fits `room` (the part of the
     /// canvas no panel covers), centred in `room` as far as the picture reaches; `unit` is a key
     /// unit at Fit, which is drawn at most [`MOST_KEY`] points (module doc).
@@ -283,9 +283,10 @@ mod tests {
     #[test]
     fn a_hit_test_goes_through_the_zoom() {
         let place = bsp_model::clip::overlay::MousePart::default().place;
+        let pad = crate::rules::Extent::of([1.0; 2], place.height);
         let view = View::FIT.zoomed_at(fit(), pos2(1500.0, 800.0), 3.0);
-        let at_fit = crate::rules::pad_rect(place, fit());
-        let zoomed = crate::rules::pad_rect(place, view.picture(fit()));
+        let at_fit = crate::rules::part_rect(place, pad, fit());
+        let zoomed = crate::rules::part_rect(place, pad, view.picture(fit()));
         let boxed = view.box_of(fit(), at_fit);
         assert!(near(zoomed.min, boxed.min) && near(zoomed.max, boxed.max), "{zoomed:?} {boxed:?}");
         let seen = view.seen(fit());

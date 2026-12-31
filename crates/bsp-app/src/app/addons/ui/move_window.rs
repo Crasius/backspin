@@ -11,9 +11,10 @@
 //!   Cancel; a no brings the window back as it was.
 //! - The title, the sentence and the foot always show; the choice between them scrolls on a small
 //!   window.
+//!
+//! The window that lists the clips of a move (`super::move_list`) opens and closes here too.
 
 use bsp_i18n::t;
-use bsp_model::addon::AddonId;
 use egui::accesskit::Role;
 use egui::{Context, Id, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 use ui_theme::text;
@@ -24,10 +25,12 @@ use ui_widgets::controls::tabs;
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 use ui_widgets::layout::row;
 
+use super::super::moving::Moves;
 use super::super::moving::plan::{self, Asked, Shown, Tile};
 use super::super::moving::view::{self, Tone};
-use super::move_card;
+use super::move_pictures::Sources;
 use super::move_rows::{self as rows, Ink, words};
+use super::{move_card, move_list, places};
 use crate::app::App;
 use crate::app::nav::Page;
 
@@ -49,8 +52,7 @@ const AROUND: f32 = 150.0 + tokens::SPACE_L + rows::BOX;
 pub fn show(app: &mut App, ctx: &Context, asked: Option<move_card::Asked>) {
     match asked {
         Some(move_card::Asked::Open) => {
-            let Page::Addon(at) = app.history.current() else { return };
-            let id = app.addons.listed().get(at).and_then(|found| AddonId::new(found.id()?));
+            let id = places::storage_on(app, app.history.current()).map(|own| own.id.clone());
             if let Some(id) = id {
                 plan::open(app, id);
             }
@@ -58,11 +60,13 @@ pub fn show(app: &mut App, ctx: &Context, asked: Option<move_card::Asked>) {
         Some(move_card::Asked::Move(asked)) => view::run(app, ctx, asked),
         None => {}
     }
-    if app.moves.window.is_none() {
+    if !matches!(app.history.current(), Page::OwnSettings(_)) {
+        app.moves.window = None;
+        app.moves.close_list();
         return;
     }
-    if !matches!(app.history.current(), Page::Addon(_)) {
-        app.moves.window = None;
+    list(app, ctx);
+    if app.moves.window.is_none() {
         return;
     }
     plan::follow(app, ctx);
@@ -76,6 +80,19 @@ pub fn show(app: &mut App, ctx: &Context, asked: Option<move_card::Asked>) {
     };
     if let Some(asked) = asked {
         plan::run(app, ctx, asked);
+    }
+}
+
+/// The window that lists the clips of the move, while it is open.
+fn list(app: &mut App, ctx: &Context) {
+    let Some(headings) = app.moves.lists.is_some().then(|| view::headings(app)).flatten() else {
+        return;
+    };
+    let now = (app.sources.clock.wall_now(), (app.sources.utc_offset_minutes)());
+    let Moves { lists: Some(lists), laid, .. } = &mut app.moves else { return };
+    let mut sources = Sources { library: &app.library, shelf: &mut app.pictures };
+    if move_list::show(ctx, (lists, laid), &headings, &mut sources, now) {
+        app.moves.close_list();
     }
 }
 
@@ -154,7 +171,7 @@ fn sources(ui: &mut Ui, shown: &Shown) -> Option<Asked> {
     let current = &shown.from.1;
     let entries: Vec<Entry<'_>> =
         shown.sources.iter().map(|(_, name)| Entry::check(name, name == current)).collect();
-    let picked = menu::context_menu(ui, &button, &entries)?;
+    let picked = menu::context_menu(ui, &button, entries)?;
     shown.sources.get(picked).map(|(id, _)| Asked::From(id.clone()))
 }
 

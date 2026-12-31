@@ -5,20 +5,24 @@
 //! [`Strip::paint`] draws, bottom to top, in one of two looks ([`Look`]):
 //!
 //! - the cells: [`tokens::FILMSTRIP_FRAMES`] frames side by side, each cropped to its cell
-//!   (`object-fit: cover`) with a 1 px line at its right, the last cell's too (the strip ends a
-//!   pixel inside its edge); a frame that has not arrived shows the cell's ground. In the panel the
-//!   line is the window's colour and the outer corners 6 px; on the picture the line is black at
-//!   55 %, the corners 8 px and a 1 px white ring at 16 % runs round the strip;
+//!   (`object-fit: cover`) with a 1 px line between two of them, so that the strip fills its room
+//!   at both ends; a frame that has not arrived shows the cell's ground. In the panel the line is
+//!   the window's colour and the outer corners 6 px; on the picture the line is black at 55 %, the
+//!   corners 8 px and a 1 px white ring at 16 % runs round the strip;
 //! - the Viewer's blue tint up to the playhead and the dimmed frames ahead. During a cut the
 //!   tint stays inside the selection and only discarded frames are dimmed.
 //! - the kept part's border: 3 px at its top and bottom in the panel, a 2 px white ring on the
 //!   picture;
 //! - the moments: each one a [`LINE`] wide line in its kind's colour down the strip with a 1 px
-//!   dark halo, so it reads on bright frames, under its plate ([`plates`](mod@plates));
+//!   dark halo, so it reads on bright frames, under its plate ([`plates`](mod@plates)); one that
+//!   goes on also has a [`SPAN`] high bar along the strip's top to where it ends;
 //! - the hover line and the playhead. The Viewer uses a white line with a dark edge in both
 //!   looks so the boundary stays visible over bright and dark frames.
 //! - the moment plates above the playhead, then the handles outside the kept part. The Viewer
 //!   offers both handles before a cut too.
+//!
+//! What stands at the playhead (the tint up to it, the line) goes through [`Strip::follow`], so a page
+//! can draw it anew while its clip plays and leave the rest as it is.
 //!
 //! [`preview`] holds the preview over the strip: the panel's popup and the picture's card.
 
@@ -26,16 +30,19 @@ pub mod plates;
 pub mod preview;
 
 use egui::epaint::RectShape;
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, TextureId, pos2, vec2};
+use egui::{
+    Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, TextureId, pos2, vec2,
+};
 use ui_theme::theme::tokens::{self, full};
 use ui_theme::theme::{self, Palette};
 
-use crate::markers;
-pub use plates::{PLATE, Plate, Tick, plates};
+pub use plates::{PLATE, Plate, Sign, Tick, plates};
 pub use preview::preview_popup;
 
 /// A moment's line down the strip, in points (our own number).
 pub const LINE: f32 = 2.0;
+/// The height of the bar of a moment that goes on (our own number).
+pub const SPAN: f32 = 3.0;
 /// The moments' lines' dark halo (`0 0 0 1px rgba(0,0,0,.5)`).
 const HALO: Color32 = Color32::from_black_alpha(128);
 /// The ink of what stands on the picture: the dark palette's inverse (`#f1f1f3`) in both themes.
@@ -87,8 +94,14 @@ impl Look {
 const PICTURE_DIM_UPCOMING: f32 = 0.52;
 const PICTURE_DIM_CUT: f32 = 0.66;
 
+/// The shapes at the playhead, by its fraction of the clip.
+pub type AtPlayhead = Box<dyn Fn(f32) -> Vec<Shape> + Send + Sync>;
+
+/// Paints such shapes on a painter, cut at a rect, for as long as the page stands.
+pub type Follow<'a> = &'a dyn Fn(&Painter, Rect, AtPlayhead);
+
 /// What a strip shows (module doc).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Strip<'a> {
     /// One texture per cell, `None` while it loads.
     pub frames: &'a [Option<TextureId>],
@@ -101,6 +114,8 @@ pub struct Strip<'a> {
     /// Trim's kept part: its border and handles.
     pub kept: Option<(f32, f32)>,
     pub playhead: Option<f32>,
+    /// Who paints what stands there (module doc); none: the strip, once.
+    pub follow: Option<Follow<'a>>,
     pub hover: Option<f32>,
     pub look: Look,
 }
@@ -158,9 +173,7 @@ impl Strip<'_> {
                 }
             }
         }
-        if let Some(at) = self.playhead {
-            self.paint_playhead(painter, rect, x_at(rect, at), palette);
-        }
+        self.paint_playhead(painter, rect, palette);
         for plate in plates(rect, self.ticks) {
             plates::paint(painter, &plate);
         }
@@ -169,31 +182,58 @@ impl Strip<'_> {
         }
     }
 
-    fn paint_playhead(&self, painter: &Painter, rect: Rect, x: f32, palette: &Palette) {
+    /// Paints what `shapes` gives for the playhead.
+    fn at_playhead(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        shapes: impl Fn(f32) -> Vec<Shape> + Send + Sync + 'static,
+    ) {
+        match (self.playhead, self.follow) {
+            (Some(_), Some(follow)) => follow(painter, rect, Box::new(shapes)),
+            (Some(at), None) => painter.extend(shapes(at)),
+            (None, _) => {}
+        }
+    }
+
+    fn paint_playhead(&self, painter: &Painter, rect: Rect, palette: &Palette) {
         let (top, bottom) =
             (rect.top() - tokens::PLAYHEAD_OVERHANG, rect.bottom() + tokens::PLAYHEAD_OVERHANG);
         let width = match self.look {
             Look::Picture if !self.viewer => PLAYHEAD_PICTURE,
             _ => tokens::PLAYHEAD_WIDTH,
         };
-        let head = Rect::from_min_max(pos2(x - width / 2.0, top), pos2(x + width / 2.0, bottom));
-        if self.viewer || self.look == Look::Picture {
+        let (has_ring, plain) = (self.viewer || self.look == Look::Picture, palette.inverse);
+        // The line reaches over the strip on all sides, its ring a point further.
+        let over = rect.expand2(vec2(width / 2.0 + 1.0, tokens::PLAYHEAD_OVERHANG + 1.0));
+        self.at_playhead(painter, over, move |at| {
+            let x = x_at(rect, at);
+            let head =
+                Rect::from_min_max(pos2(x - width / 2.0, top), pos2(x + width / 2.0, bottom));
             let ring = Stroke::new(1.0, Color32::BLACK.gamma_multiply(PLAYHEAD_HALO));
-            painter.rect(head, 1, Color32::WHITE, ring, StrokeKind::Outside);
-        } else {
-            painter.rect_filled(head, 2, palette.inverse);
-        }
+            vec![if has_ring {
+                RectShape::new(head, 1, Color32::WHITE, ring, StrokeKind::Outside).into()
+            } else {
+                Shape::rect_filled(head, 2, plain)
+            }]
+        });
     }
 
     fn paint_moment_lines(&self, painter: &Painter, rect: Rect) {
         let line_top = rect.top() - tokens::PLAYHEAD_OVERHANG + PLATE;
+        let palette = theme::on_picture(painter.ctx());
         for tick in self.ticks {
             let x = x_at(rect, tick.at);
+            let color = tick.sign.color(&palette);
+            if let Some(until) = tick.until {
+                let end = pos2(x_at(rect, until), rect.top() + SPAN);
+                let bar = Rect::from_min_max(pos2(x, rect.top()), end);
+                painter.rect(bar, 0, color, Stroke::new(1.0, HALO), StrokeKind::Outside);
+            }
             let line = Rect::from_min_max(
                 pos2(x - LINE / 2.0, line_top.min(rect.bottom())),
                 pos2(x + LINE / 2.0, rect.bottom()),
             );
-            let color = markers::color(tick.marker, &theme::DARK);
             painter.rect(line, 0, color, Stroke::new(1.0, HALO), StrokeKind::Outside);
         }
     }
@@ -237,38 +277,37 @@ impl Strip<'_> {
                 ),
             };
             painter.add(shape);
-            // Every cell, the last too, ends in the line (`border-right` on each frame).
-            if self.look == Look::Panel || index + 1 < count {
+            if index + 1 < count {
                 painter.vline(cell.right() - 0.5, cell.y_range(), Stroke::new(1.0, line));
             }
         }
     }
 
     fn paint_shading(&self, painter: &Painter, rect: Rect, palette: &Palette) {
-        let shade = |from: f32, to: f32, ink: Color32| {
-            if to > from {
-                let area = Rect::from_min_max(
-                    pos2(x_at(rect, from), rect.top()),
-                    pos2(x_at(rect, to), rect.bottom()),
-                );
-                painter.rect_filled(area, ends(self.look, from, to), ink);
-            }
+        let look = self.look;
+        let shade = move |from: f32, to: f32, ink: Color32| {
+            let area = Rect::from_min_max(
+                pos2(x_at(rect, from), rect.top()),
+                pos2(x_at(rect, to), rect.bottom()),
+            );
+            (to > from).then(|| Shape::rect_filled(area, ends(look, from, to), ink))
         };
         let (ground, cut, upcoming) = match self.look {
             Look::Panel => (palette.frame, tokens::STRIP_DIM_CUT, tokens::STRIP_DIM_UPCOMING),
             Look::Picture => (Color32::BLACK, PICTURE_DIM_CUT, PICTURE_DIM_UPCOMING),
         };
         let (start, end) = self.kept.unwrap_or((0.0, 1.0));
-        shade(0.0, start, ground.gamma_multiply(cut));
-        shade(end, 1.0, ground.gamma_multiply(cut));
-        if self.viewer
-            && let Some(at) = self.playhead
-        {
-            shade(start, at.min(end), palette.accent.gamma_multiply(tokens::STRIP_TINT_PLAYED));
-            if self.kept.is_none() {
-                shade(at, end, ground.gamma_multiply(upcoming));
-            }
+        let cut = ground.gamma_multiply(cut);
+        painter.extend([shade(0.0, start, cut), shade(end, 1.0, cut)].into_iter().flatten());
+        if !self.viewer {
+            return;
         }
+        let played = palette.accent.gamma_multiply(tokens::STRIP_TINT_PLAYED);
+        let upcoming = self.kept.is_none().then(|| ground.gamma_multiply(upcoming));
+        self.at_playhead(painter, rect, move |at| {
+            let ahead = upcoming.and_then(|ink| shade(at, end, ink));
+            [shade(start, at.min(end), played), ahead].into_iter().flatten().collect()
+        });
     }
 
     fn paint_kept_border(
@@ -403,19 +442,28 @@ mod tests {
                 && r.rect.bottom() > strip.bottom() && r.rect.contains(first))
             })
             .expect("playhead at the first event");
-        for plate in plates(strip, &MOMENTS) {
-            let marker = plate.marker().expect("a marker");
+        // The kill 10 points after the death shares its plate.
+        let own: Vec<_> =
+            plates(strip, &MOMENTS).flat_map(|plate| plate.signs().collect::<Vec<_>>()).collect();
+        assert_eq!(own.len(), MOMENTS.len());
+        for (center, own) in own {
+            let super::Sign::Mark(marker) = own.sign else { panic!("a marker") };
             // The dark palette's colour in the light theme too: it stands on the dark plate.
             let color = markers::color(marker, &theme::DARK);
-            let mark = markers::shapes(plate.center, MARK, marker, color);
+            let mark = markers::shapes(center, MARK, marker, color);
             let at = |shape: &egui::Shape| shapes.iter().position(|painted| painted == shape);
             for part in mark.iter().filter(|part| !matches!(part, egui::Shape::Noop)) {
                 let index = at(part).unwrap_or_else(|| panic!("{marker:?}'s marker"));
-                let disc = shapes[..index].iter().rposition(|shape| {
-                    matches!(shape, egui::Shape::Circle(circle)
-                        if circle.center == plate.center && circle.radius >= MARK / 2.0)
+                let plate = shapes[..index].iter().rposition(|shape| match shape {
+                    egui::Shape::Circle(circle) => {
+                        circle.center == center && circle.radius >= MARK / 2.0
+                    }
+                    egui::Shape::Rect(capsule) => {
+                        capsule.rect.height() < super::PLATE && capsule.rect.contains(center)
+                    }
+                    _ => false,
                 });
-                assert!(disc.is_some_and(|at| at > playhead), "{marker:?} above the playhead");
+                assert!(plate.is_some_and(|at| at > playhead), "{marker:?} above the playhead");
             }
         }
         // One line per moment, the joined kill's too, in its kind's colour.
@@ -433,7 +481,7 @@ mod tests {
             .collect();
         let expected: Vec<(f32, egui::Color32)> = MOMENTS
             .iter()
-            .map(|tick| (x_at(strip, tick.at), markers::color(tick.marker, &theme::DARK)))
+            .map(|tick| (x_at(strip, tick.at), tick.sign.color(&theme::DARK)))
             .collect();
         assert_eq!(lines, expected);
     }

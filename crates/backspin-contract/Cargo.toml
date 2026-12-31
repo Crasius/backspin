@@ -1,0 +1,24 @@
+[package]
+name = "backspin-contract"
+description = "What crosses between Backspin and an add-on, as plain data: clips, views, places, operations and messages. Compiled into the app, the add-on host and every add-on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# Whether the version of another add-on is one an add-on was made for.
+semver.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+# A second opinion on our own bytes.
+rmp-serde.workspace = true
+# Read the contract from its source for `contract.txt`.
+quote.workspace = true
+serde_json.workspace = true
+syn.workspace = true

@@ -21,15 +21,15 @@
 //!   with the clock on arrival and hands it to the bounded control channel with `try_send`; a
 //!   full channel drops the update, logged with the game's label. One round a second
 //!   (`bsp_events::poll::POLL_EVERY`, our own budget).
-//! - **Updates** ([`Polls::take`]). A snapshot feeds its game's tracker, and the control thread
-//!   routes the events like push events (`control::clips`). The log names the source by its
+//! - **Updates** ([`Polls::take`]). The game's code says what each round meant, and the control
+//!   thread routes the events like push events (`control::clips`). The log names the source by its
 //!   label ("League of Legends integration") once when the API first answers and once when it
 //!   stops answering; the tracker resets then, so the next match starts with a baseline. Before a
 //!   match loads the API refuses connections, which is quiet. A failure that is not a missing API
 //!   (a certificate that is not the pinned root's, a malformed response) and a thread that cannot
 //!   start are a `CommandFailed` under the label, as a push integration's failures are; no
 //!   health issue.
-//! - **Seen** ([`Polls::seen`], for `control::integrations`): per game the arrival of its last
+//! - **Seen** ([`Polls::seen`], for `control::sources::integrations`): per game the arrival of its last
 //!   answer while it answers, cleared when it goes silent, and its failure (a thread that cannot
 //!   start, a round that failed) until the next answer. A follow drops the games no longer
 //!   wanted, and a thread's start begins its game afresh.
@@ -39,8 +39,8 @@
 
 use std::collections::BTreeMap;
 
-use bsp_events::poll::{PollError, PollStats, PollThread, PollTrackers, PollUpdate};
-use bsp_integration::{Game, PollDef};
+use bsp_events::poll::{PollError, PollStats, PollThread, PollUpdate};
+use bsp_integration::{Game, PollDef, Said};
 use bsp_model::clip::FacetKind;
 use bsp_model::event::Event;
 use bsp_model::game::{GameId, GameProfile, GameSource};
@@ -114,17 +114,17 @@ pub(crate) struct Polls<W = PollThread> {
     running: Vec<W>,
     /// Asked to stop, not joined yet; a round in flight may still run (module doc, Stop).
     ending: Vec<W>,
-    trackers: PollTrackers,
+    /// What each game's code said of the last round, without the events, while its API answers.
+    said: BTreeMap<GameId, Said>,
     seen: BTreeMap<GameId, PollSeen>,
 }
 
 impl<W> Default for Polls<W> {
-    /// A tracker for each of the registry's poll games, no thread yet.
     fn default() -> Self {
         Self {
             running: Vec::new(),
             ending: Vec::new(),
-            trackers: PollTrackers::new(bsp_games::GAMES.iter().copied()),
+            said: BTreeMap::new(),
             seen: BTreeMap::new(),
         }
     }
@@ -138,15 +138,13 @@ impl<W: PollWorker> Polls<W> {
     pub(crate) fn follow(
         &mut self,
         wanted: &[&'static Game],
-        mut start: impl FnMut(GameId, &'static PollDef) -> Result<W, PollError>,
+        mut start: impl FnMut(&'static Game, &'static PollDef) -> Result<W, PollError>,
         mut fail: impl FnMut(&str, String),
     ) {
         self.reap();
-        let wanted: Vec<(GameId, &'static PollDef)> = wanted
-            .iter()
-            .filter_map(|game| game.poll.as_ref().map(|def| (game.game_id(), def)))
-            .collect();
-        let wants = |id: &GameId| wanted.iter().any(|(game, _)| game == id);
+        let wanted: Vec<(&'static Game, &'static PollDef)> =
+            wanted.iter().filter_map(|game| game.poll.as_ref().map(|def| (*game, def))).collect();
+        let wants = |id: &GameId| wanted.iter().any(|(game, _)| game.id == id.as_str());
         self.seen.retain(|id, _| wants(id));
         let (keep, gone): (Vec<_>, Vec<_>) =
             self.running.drain(..).partition(|thread| wants(thread.game()));
@@ -155,13 +153,14 @@ impl<W: PollWorker> Polls<W> {
             thread.stop();
             self.ending.push(thread);
         }
-        for (id, def) in wanted {
+        for (game, def) in wanted {
+            let id = game.game_id();
             let of_game = |thread: &W| *thread.game() == id;
             if self.running.iter().any(of_game) || self.ending.iter().any(of_game) {
                 continue;
             }
-            self.trackers.reset(&id);
-            match start(id.clone(), def) {
+            self.said.remove(&id);
+            match start(game, def) {
                 Ok(thread) => {
                     tracing::info!("{}: polling the game's API", label(&id));
                     self.running.push(thread);
@@ -204,23 +203,25 @@ impl<W: PollWorker> Polls<W> {
             PollUpdate::Silent(_) => {
                 tracing::info!("{}: the game's API stopped answering", label(game));
                 seen.answered = None;
-                self.trackers.reset(game);
+                self.said.remove(game);
             }
             PollUpdate::Failed(_, reason) => {
                 seen.failure = Some(reason.clone());
                 fail(&label(game), reason.clone());
             }
-            PollUpdate::Snapshot(_, snapshot) => {
+            PollUpdate::Said(_, said, _) => {
                 *seen = PollSeen { answered: Some(at), failure: None };
-                self.trackers.feed(game, snapshot, at).for_each(out);
+                let kinds = bsp_games::by_id(game).map_or(&[][..], |game| game.events);
+                said.events.iter().filter_map(|event| event.received(kinds)).for_each(out);
+                self.said.insert(game.clone(), Said { events: Vec::new(), ..said.clone() });
             }
         }
     }
 
-    /// The fact of `kind` that `game`'s tracker states of the match its last snapshot showed
+    /// The fact of `kind` that `game`'s code states of the match its last round showed
     /// (`bsp_integration::PollTracker::facet`), for the clips' facets (`crate::clips::facets`).
     pub(crate) fn facet(&self, game: &GameId, kind: FacetKind) -> Option<&str> {
-        self.trackers.facet_of(game, kind)
+        self.said.get(game)?.facet(kind)
     }
 
     /// What was last heard of `game`'s API while it is wanted (module doc, Seen).
@@ -252,6 +253,9 @@ mod tests {
     use std::io;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    use bsp_integration::SaidEvent;
+    use bsp_model::time::TimeSpan;
 
     use super::*;
 
@@ -289,8 +293,8 @@ mod tests {
         let mut started = Vec::new();
         let mut failures = Vec::new();
         for _ in 0..2 {
-            let start = |game: GameId, _| {
-                started.push(game);
+            let start = |game: &'static Game, _| {
+                started.push(game.game_id());
                 Err(PollError::Thread(io::Error::other("no threads left")))
             };
             polls.follow(&[league()], start, |what, reason| {
@@ -397,5 +401,32 @@ mod tests {
         polls.follow(&[], |_, _| unreachable!("nothing is wanted"), |_, _| {});
         assert_eq!(polls.seen(&game), None, "no longer wanted");
         polls.stop();
+    }
+
+    /// What a round said counts for its own game only, and a silence forgets it. That the next
+    /// round is a baseline is the code's part (`bsp_integration`, `GameAsk::Silent`).
+    #[test]
+    fn a_snapshot_feeds_its_own_games_tracker_and_a_reset_starts_over() {
+        let mut polls = Polls::<PollThread>::default();
+        let (first, second) = (league_id(), GameId::new("cs2"));
+        let time = Timestamp::from_hns(1);
+        let kill = SaidEvent { kind: "kill".into(), value: 0, lead: TimeSpan::ZERO, time };
+        let take = |polls: &mut Polls<_>, update: &PollUpdate| {
+            let mut kills = 0;
+            polls.take(update, time, |_| kills += 1, |what, why| panic!("{what}: {why}"));
+            kills
+        };
+        let said = |game: &GameId, kills: usize| {
+            let facets = vec![(FacetKind::Mode, "ranked".to_owned())];
+            let said = Said { events: vec![kill.clone(); kills], facets, ..Said::default() };
+            PollUpdate::Said(game.clone(), said, time)
+        };
+        assert_eq!(take(&mut polls, &said(&first, 2)), 2);
+        assert_eq!(polls.facet(&first, FacetKind::Mode), Some("ranked"));
+        assert_eq!(polls.facet(&second, FacetKind::Mode), None, "the other game said nothing");
+        assert_eq!(take(&mut polls, &said(&second, 1)), 1);
+        assert_eq!(take(&mut polls, &PollUpdate::Silent(first.clone())), 0);
+        assert_eq!(polls.facet(&first, FacetKind::Mode), None, "the silence forgot it");
+        assert_eq!(polls.facet(&second, FacetKind::Mode), Some("ranked"));
     }
 }

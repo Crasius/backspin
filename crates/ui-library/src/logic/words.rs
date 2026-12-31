@@ -1,19 +1,46 @@
 //! The words tiles and headings show: a clip's title when the user gave none (from its events), a
 //! day's name (the wall's heading, the sticky day line and the rail's bubble), its rail mark, a
 //! clip count and a tile's meta line, in the language in use. Pure, so the rules are tested here; the derived view
-//! ([`super::derived::ClipTexts`]) builds them once per change, never per frame (UR-02).
+//! ([`super::derived::ClipTexts`]) builds them once per change at most, never per frame (UR-02).
 
-use bsp_i18n::t;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use bsp_i18n::{Kept, kept, t};
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{TimeSpan, WallTime};
+use bsp_store::library::{ScanNote, ScanProblem};
 
-/// The user's title, else one from the clip's events ([`Sidecar::event_title`]), else the kind
-/// ("Clip", "Recording").
+/// The clip's title as every program of Backspin says it ([`Sidecar::shown_title`]).
 pub fn title(sidecar: &Sidecar) -> String {
-    if let Some(own) = sidecar.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        return own.to_owned();
+    sidecar.shown_title()
+}
+
+/// The files the library left out by their folder, a sentence for each: what is the matter with a single
+/// one, or how many there are.
+pub fn left_out(notes: &[ScanNote]) -> Vec<(Kept, PathBuf)> {
+    let mut folders: BTreeMap<&Path, Vec<&ScanNote>> = BTreeMap::new();
+    for note in notes {
+        folders.entry(note.path.parent().unwrap_or(&note.path)).or_default().push(note);
     }
-    sidecar.event_title().unwrap_or_else(|| sidecar.kind.label().to_owned())
+    let named = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let said = |(folder, notes): (&Path, Vec<&ScanNote>)| {
+        let name = notes.first().map_or_default(|own| named(&own.path));
+        let said = match notes.as_slice() {
+            [ScanNote { problem, .. }] => match problem {
+                ScanProblem::Unreadable(_) => kept!("left_out.unreadable", name),
+                ScanProblem::NotASidecar(_) => kept!("left_out.damaged", name),
+                ScanProblem::VideoMissing => kept!("left_out.no_video", name),
+                ScanProblem::DuplicateId(_) => kept!("left_out.twice", name),
+                ScanProblem::SameName => kept!("left_out.same_name", name),
+            },
+            several => {
+                kept!("left_out.several", count = several.len(), folder = named(folder), name)
+            }
+        };
+        (said, folder.to_owned())
+    };
+    folders.into_iter().map(said).collect()
 }
 
 /// A local calendar day.
@@ -55,15 +82,7 @@ impl Day {
 pub fn rail_label(day: Day, today: Day) -> &'static str {
     match today.number() - day.number() {
         0 => t!("day.today"),
-        1..WEEK => match day.weekday() {
-            0 => t!("weekday_short.monday"),
-            1 => t!("weekday_short.tuesday"),
-            2 => t!("weekday_short.wednesday"),
-            3 => t!("weekday_short.thursday"),
-            4 => t!("weekday_short.friday"),
-            5 => t!("weekday_short.saturday"),
-            _ => t!("weekday_short.sunday"),
-        },
+        1..WEEK => weekday_short(day),
         _ => match day.month {
             1 => t!("month_short.january"),
             2 => t!("month_short.february"),
@@ -84,6 +103,23 @@ pub fn rail_label(day: Day, today: Day) -> &'static str {
 /// Whether `day` gets a rail mark of its own (within the last week) or shares its month's.
 pub fn is_recent(day: Day, today: Day) -> bool {
     (0..WEEK).contains(&(today.number() - day.number()))
+}
+
+fn weekday_short(day: Day) -> &'static str {
+    match day.weekday() {
+        0 => t!("weekday_short.monday"),
+        1 => t!("weekday_short.tuesday"),
+        2 => t!("weekday_short.wednesday"),
+        3 => t!("weekday_short.thursday"),
+        4 => t!("weekday_short.friday"),
+        5 => t!("weekday_short.saturday"),
+        _ => t!("weekday_short.sunday"),
+    }
+}
+
+/// "Thu to Fri": the days of a group over midnight. The day it stands under says the date.
+pub fn both_days(first: Day, last: Day) -> String {
+    t!("day.both", first = weekday_short(first), last = weekday_short(last))
 }
 
 /// "1 clip", "23 clips".

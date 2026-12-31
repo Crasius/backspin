@@ -1,0 +1,78 @@
+{
+  "addon": {
+    "name": "Mouse trail",
+    "description": "Draws how your mouse moved over the clip."
+  },
+  "look": "Mouse look",
+  "part": {
+    "mouse": "Mouse",
+    "pad": "Mouse overlay. The arrows move it, Shift and the arrows size it.",
+    "size_pad": "Size the mouse overlay"
+  },
+  "may": {
+    "input": "to draw how your mouse moved"
+  },
+  "overlay": {
+    "pad": {
+      "plate": "Plate",
+      "ink": "Ink",
+      "heat": "Heat"
+    },
+    "trail": {
+      "wrap": "Wrap",
+      "pan": "Pan",
+      "spring": "Spring"
+    },
+    "speed": {
+      "off": "Off",
+      "width": "Width",
+      "colour": "Colour"
+    },
+    "behind": {
+      "none": "None",
+      "plate": "Plate",
+      "grid": "Grid"
+    }
+  },
+  "search": "look plate ink heat trail",
+  "customize": "Customize the mouse overlay",
+  "mouse": {
+    "place": "Place",
+    "size": "Size",
+    "movement": "Movement",
+    "trail": "Trail",
+    "backdrop": "Backdrop",
+    "sensitivity": "Sensitivity",
+    "sensitivity_name": "Automatic sensitivity",
+    "auto": "Auto",
+    "mode": "Mode",
+    "counts": "Counts across the pad",
+    "padding": "Padding",
+    "length": "Length",
+    "length_name": "Trail length",
+    "line": "Line",
+    "line_name": "Line width",
+    "speed": "Speed",
+    "clicks": "Clicks",
+    "clicks_name": "Show clicks",
+    "colour": "Colour",
+    "line_colour_name": "Line colour",
+    "opacity": "Opacity",
+    "kind": "Kind",
+    "plate_colour_name": "Plate colour",
+    "strength": "Strength",
+    "strength_name": "Plate strength",
+    "corners": "Corners",
+    "corners_name": "Plate corners"
+  },
+  "colour": {
+    "white": "White",
+    "blue": "Blue",
+    "amber": "Amber",
+    "green": "Green",
+    "red": "Red",
+    "violet": "Violet",
+    "black": "Black",
+    "graphite": "Graphite"
+  }
+}

@@ -13,7 +13,7 @@
 //! - Copies: a candidate with a copy that stands for its video as it is now loses only
 //!   its video ([`Removes::VideoOnly`]) and stays in the library as a clip only on that copy; its
 //!   video counts against the budget while it is here. That holds only while the copy's add-on
-//!   is usable ([`UsableAddons`]: installed and switched on): while it is
+//!   is usable ([`UsableAddons`]: it is on and has its place): while it is
 //!   missing or off the candidate is held, video and all, and the budget may run over until the
 //!   add-on is back. The plan takes the clips whose video is on this PC
 //!   (`LibraryScan::entries`), so a clip only on a copy is never a candidate, and nothing here
@@ -34,6 +34,8 @@
 //! order, because neither side can look and act apart. A video the move fetched needs no mark while
 //! the move runs: its clip is written down as on its way before the fetch begins.
 
+use std::borrow::Borrow;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use bsp_model::clip::{ClipKind, Label};
@@ -42,7 +44,7 @@ use bsp_model::settings::StorageSettings;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use crate::addons::UsableAddons;
+use crate::library::catalogue::Catalogue;
 use crate::library::clip_move::on_the_way;
 use crate::library::{ClipEntry, DeleteOutcome, Removes, Trigger, delete_clips_if};
 
@@ -71,9 +73,23 @@ pub struct RetentionPlan {
     pub freed: ByteSize,
 }
 
+/// The storages whose copies can be fetched, by the ids sidecars know them by (module doc, Copies).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UsableAddons(BTreeSet<String>);
+
+impl UsableAddons {
+    pub fn from_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        Self(ids.into_iter().map(str::to_owned).collect())
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
+}
+
 /// Plans the removals for `entries` at `now`, with the add-ons that are `usable` (module doc).
-pub fn plan(
-    entries: &[ClipEntry],
+pub fn plan<E: Borrow<ClipEntry>>(
+    entries: &[E],
     storage: &StorageSettings,
     usable: &UsableAddons,
     now: WallTime,
@@ -88,8 +104,9 @@ pub fn plan(
         (ClipKind::Auto, storage.auto_clip_budget),
         (ClipKind::Recording, storage.recording_budget),
     ] {
+        let entries = entries.iter().map(Borrow::borrow);
         let mut candidates: Vec<&ClipEntry> =
-            entries.iter().filter(|e| e.sidecar.kind == kind && !is_protected(e)).collect();
+            entries.filter(|e| e.sidecar.kind == kind && !is_protected(e)).collect();
         candidates.sort_by_key(|e| (e.sidecar.created, e.id));
         let mut used = candidates.iter().fold(ByteSize::ZERO, |sum, e| sum.saturating_add(e.size));
         for entry in candidates {
@@ -127,9 +144,9 @@ pub struct Limits {
 
 impl Limits {
     /// Deletes for good what a plan removes of `entries`, the clips it chose (module doc).
-    pub fn enforce(&self, entries: &[ClipEntry]) -> DeleteOutcome {
+    pub fn enforce(&self, library: &Catalogue, entries: &[ClipEntry]) -> DeleteOutcome {
         let trigger = Trigger::Retention { rule: &self.rule };
-        delete_clips_if(entries, trigger, &|seen, now| self.still_takes(seen, now))
+        delete_clips_if(library, entries, trigger, &|seen, now| self.still_takes(seen, now.entry()))
     }
 
     fn still_takes(&self, seen: &ClipEntry, now: &ClipEntry) -> bool {
@@ -156,6 +173,7 @@ fn is_held(entry: &ClipEntry, usable: &UsableAddons) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::clip_move::order::{self, Goes, Order};
     use crate::library::{KeptReason, scan, update_sidecar};
     use crate::scratch::{Scratch, copy_of, entry, sidecar, write_clip};
 
@@ -303,18 +321,20 @@ mod tests {
             let scratch = Scratch::new("retention-again");
             let paths = scratch.paths();
             write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 0), b"video");
-            let entry = scan(&paths).entries.remove(0);
+            let library = Catalogue::of(&paths);
+            let entry = scan(&library).entries.remove(0);
             let copy = copy_of(&entry, true);
-            let seen = update_sidecar(&entry, |now| now.copies.push(copy)).unwrap();
-            update_sidecar(&seen, change).unwrap();
+            let seen = update_sidecar(&library, &entry, |now| now.copies.push(copy)).unwrap();
+            update_sidecar(&library, &seen, change).unwrap();
             let moving = paths.clip_move_file();
             if is_moving {
-                let text = format!(r#"{{"fetched":["{}"]}}"#, seen.id);
-                crate::atomic::write(&moving, text.as_bytes()).unwrap();
+                let from = bsp_model::addon::AddonId::cloud_s3();
+                let order = Order::new(from, Goes::THIS_PC, true, vec![(seen.id, 5)]);
+                order::save(&moving, Some(&order)).unwrap();
             }
             let usable = UsableAddons::from_ids([bsp_model::addon::CLOUD_S3]);
             let limits = Limits { usable, moving, rule: String::new() };
-            let done = limits.enforce(std::slice::from_ref(&seen));
+            let done = limits.enforce(&library, std::slice::from_ref(&seen));
             assert_eq!(seen.video_path.exists(), stays, "{name}");
             let why = stays.then_some(&KeptReason::Changed);
             assert_eq!(done.kept_reason(seen.id), why, "{name}");

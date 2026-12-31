@@ -1,5 +1,5 @@
 //! What the page draws from, derived from the [`Model`] once per change, never per frame
-//! (RS-PERF-01): the words of every card, the filtered order and the day groups, and what the
+//! (RS-PERF-01): the words of the cards ([`ClipTexts`]), the filtered order and the day groups, and what the
 //! filter shows of itself: the lists it offers ([`Choices`]), a chip per active field and, over
 //! an empty wall, the filters whose removal brings clips back. [`Derived::update`] compares a
 //! small stamp each frame and rebuilds only what the change touched: the words when the library
@@ -7,12 +7,11 @@
 //! also when the filter or the day changed. A switch of the language builds all of it again from
 //! the clips at hand: nothing is read from the disk, and what the wall shows stays where it is.
 //!
-//! # The picked collection
+//! # A line of an add-on's list
 //!
-//! A collection narrows the wall by its members, which the page's collection index counts
-//! ([`super::collections::Index`]). The page hands them over with [`Derived::scope`] under a key
-//! (the index's version, the collection and its switch); a new key rebuilds the order, the same key
-//! costs a comparison. The filter's Collection list comes the same way.
+//! It narrows the wall by the clips the add-on said, which the page hands over with
+//! [`Derived::show_only`]; the filter's list of the lines comes with [`Derived::offer`]. Neither is a
+//! new filter: they change with the library, whose arrivals still wait.
 //!
 //! # Arrivals (US-04)
 //!
@@ -21,46 +20,66 @@
 //! outside the order. Any count of them would otherwise push the cards in view along their rows and
 //! some out of the view. It joins the order when the user is back at the top, or with a new filter,
 //! which starts at the top. An arrival after the last card in view joins at once: no card in view
-//! moves for it.
+//! moves for it. On a wall with groups any arrival waits, since it can move its whole group; it
+//! waits there at the top too while the user points at a clip, drags one, holds a menu open or
+//! walks the wall by keyboard ([`Hold::All`]).
+//!
+//! # Groups
+//!
+//! The add-ons say which clips belong together; the page hands that over with [`Derived::group`]
+//! and [`groups::arrange`] puts the filtered clips into the wall's order. What stands together is a
+//! [`Section`].
 
+mod cards;
+
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
 
+use backspin_contract::clip::ClipId as ContractClip;
 use bsp_i18n::{Language, language, t};
 use bsp_model::clip::ClipKind;
 use bsp_model::clip::words::facet as said;
-use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 
+use self::cards::Cards;
+pub use self::cards::ClipTexts;
 use super::Model;
 use super::choices::{Choices, Options};
-use super::filter::{self, Field, Filter, Pick, Search};
+use super::filter::{Field, Filter, Pick, Search};
+use super::groups::{self, Arranged, Group, Groups, Over};
 use super::moment::Moment;
 use super::place::Where;
 use super::words::{self, Day};
 
-/// The words of one card, built once per change of the library or the language.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClipTexts {
-    pub title: String,
-    /// "THE FINALS, 0:31, 22:38" ([`words::meta`]).
-    pub meta: String,
-    /// What the search looks through, lowercase.
-    pub haystack: String,
-    pub day: Day,
-}
-
-/// One day of the wall: its heading and its clips' places in [`Derived::order`].
+/// Clips that stand together on the wall, a day's or a group's: what is over them and their places
+/// in [`Derived::order`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
-    /// The day's name on the wall, the sticky day line and the rail's bubble alike ("Yesterday",
-    /// "Thursday, 5 November": [`words::day_label`]).
+    /// Where it stands: the day's name on the wall, the sticky line and the rail's bubble alike
+    /// ("Yesterday", "Thursday, 5 November": [`words::day_label`]); a group's title where the
+    /// add-on's order takes the days' place.
     pub label: String,
-    /// "23 clips": the day's clips, or what [`Derived::count_days_as`] says.
+    /// "23 clips": the day's clips, or what [`Derived::count_days_as`] says; the group's.
     pub count: String,
     pub day: Day,
+    /// Whether the day's line stands over it.
+    pub opens_day: bool,
+    pub over: Over,
     pub range: Range<usize>,
+}
+
+/// Which arrivals wait (module doc, Arrivals).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hold {
+    #[default]
+    None,
+    /// Those that would stand before the last card in view.
+    Before(ClipId),
+    All,
 }
 
 /// One active field of the filter as the chip over the wall says it.
@@ -82,25 +101,25 @@ pub enum Narrowing {
     Search,
 }
 
-/// What the members of the picked collection were handed over under (module doc, The picked
-/// collection): the index's version, the collection and whether it shows its sub-collections.
-pub type ScopeKey = (u64, Option<CollectionId>, bool);
-
 struct Stamp {
     version: u64,
     offset_minutes: i32,
     today: Day,
     filter: Filter,
-    holding: bool,
     language: &'static Language,
 }
 
 /// The derived view.
 #[derive(Default)]
 pub struct Derived {
-    texts: Vec<ClipTexts>,
+    cards: Cards,
     order: Vec<usize>,
+    /// The clips of [`Self::order`], and the place of each.
+    clips: Rc<[ClipId]>,
+    places: HashMap<ClipId, usize>,
     sections: Vec<Section>,
+    /// The clips of each section as [`Self::newest_first`] says them, once somebody asked.
+    newest: Vec<OnceCell<Vec<ContractClip>>>,
     stamp: Option<Stamp>,
     /// Every clip of the model at the last update, to tell an arrival.
     known: HashSet<ClipId>,
@@ -115,29 +134,32 @@ pub struct Derived {
     choices_version: u64,
     chips: Vec<Chip>,
     ways_back: Vec<Narrowing>,
-    /// The picked collection's members, and the key they came under (module doc).
-    members: Option<HashSet<ClipId>>,
-    scope: Option<ScopeKey>,
-    /// A new key handed new members over since the last update: the order and the chips are
-    /// built again. Not a new filter: the index's version rises with the library's changes,
-    /// whose arrivals still wait (module doc, Arrivals).
+    /// What stands on the wall changed since the last update without a new filter: the order and
+    /// the chips are built again, and arrivals still wait (module doc, Arrivals).
     rescoped: bool,
-    /// The filter's Collection list, while there is a collection.
-    collections: Option<Options>,
+    /// The clips an add-on put on the wall in place of all ([`Self::show_only`]).
+    only: Option<HashSet<ClipId>>,
+    /// The filter's list of what add-ons can put there.
+    offered: Option<Options>,
+    /// What the add-ons group, and what they say on the cards of single clips (module doc,
+    /// Groups).
+    groups: Groups,
+    singles: HashMap<usize, usize>,
+    /// Rises whenever the order or the sections are made anew.
+    arranged: u64,
 }
 
 impl Derived {
     /// Brings the view up to `model` and `filter` on `today` at the UTC offset; true when anything
-    /// changed. `hold` is the last card in view while the user is scrolled down (module doc,
-    /// Arrivals).
+    /// changed. `hold` says which arrivals wait (module doc, Arrivals).
     pub fn update(
         &mut self,
         model: &Model,
         filter: &Filter,
         (today, offset_minutes): (Day, i32),
-        hold: Option<ClipId>,
+        hold: Hold,
     ) -> bool {
-        let (version, holding) = (model.version(), hold.is_some());
+        let (version, holding) = (model.version(), hold != Hold::None);
         let old = self.stamp.as_ref();
         let filter_changed = old.is_none_or(|old| old.filter != *filter);
         let version_changed = old.is_none_or(|old| old.version != version);
@@ -146,20 +168,21 @@ impl Derived {
         let words_changed = version_changed
             || language_changed
             || old.is_none_or(|old| old.offset_minutes != offset_minutes);
-        let is_same = old.is_some_and(|old| old.today == today && old.holding == holding);
+        let releases = !holding && !self.held.is_empty();
+        let is_same = old.is_some_and(|old| old.today == today) && !releases;
         let rescoped = std::mem::take(&mut self.rescoped);
         if is_same && !filter_changed && !words_changed && !rescoped {
             return false;
         }
         let game_changed = old.is_none_or(|old| old.filter.game != filter.game);
-        if hold.is_none() || filter_changed {
+        if !holding || filter_changed {
             self.held.clear();
         }
         let shown = model.shown();
         if version_changed || game_changed || language_changed {
             self.remote.clone_from(model.remote());
             self.choices = Choices::of(shown, filter.game.as_ref(), &self.remote);
-            self.choices.set_collections(self.collections.clone());
+            self.choices.set_own(self.offered.clone());
             self.choices_version += 1;
         }
         if version_changed || filter_changed || rescoped || language_changed {
@@ -167,7 +190,7 @@ impl Derived {
                 filter.narrowings().map(|field| chip(filter, &self.choices, field)).collect();
         }
         if words_changed {
-            self.texts = shown.iter().map(|entry| texts(entry, offset_minutes)).collect();
+            self.cards = Cards::of(shown, offset_minutes);
         }
         let mut arrivals = HashSet::new();
         if version_changed {
@@ -179,58 +202,83 @@ impl Derived {
         self.select(shown, filter, today, (hold, &arrivals));
         self.ways_back = self.ways_back_of(shown, filter);
         let filter = filter.clone();
-        self.stamp = Some(Stamp { version, offset_minutes, today, filter, holding, language });
+        self.stamp = Some(Stamp { version, offset_minutes, today, filter, language });
         true
     }
 
-    /// Hands over the picked collection's members and the filter's Collection list under `key`
-    /// (module doc, The picked collection); both are asked for only when the key is new.
-    pub fn scope(
-        &mut self,
-        key: ScopeKey,
-        members: impl FnOnce() -> Option<HashSet<ClipId>>,
-        list: impl FnOnce() -> Option<Options>,
-    ) {
-        if self.scope == Some(key) {
-            return;
-        }
-        self.scope = Some(key);
-        self.members = members();
-        self.collections = list();
-        self.choices.set_collections(self.collections.clone());
+    /// The clips of [`Filter::own`]; the wall has them alone while a line is picked.
+    pub fn show_only(&mut self, clips: Option<HashSet<ClipId>>) {
+        self.only = clips;
+        self.rescoped = true;
+    }
+
+    /// The lines of an add-on's list as the filter offers them.
+    pub fn offer(&mut self, list: Option<Options>) {
+        self.choices.set_own(list.clone());
+        self.offered = list;
         self.choices_version += 1;
         self.rescoped = true;
+    }
+
+    /// Takes what the add-ons group (module doc, Groups); the order is built again with it.
+    pub fn group(&mut self, groups: Groups) {
+        self.groups = groups;
+        self.rescoped = true;
+    }
+
+    /// Whether add-ons group clips on the wall.
+    pub fn has_groups(&self) -> bool {
+        !self.groups.is_empty()
+    }
+
+    /// The group at `index` of what the add-ons group ([`Over::Group`], [`Self::single`]).
+    pub fn group_at(&self, index: usize) -> Option<&Group> {
+        self.groups.all.get(index)
+    }
+
+    /// The group of the clip at `index` of [`Model::shown`] that stands without a heading: its
+    /// words are the card's.
+    pub fn single(&self, index: usize) -> Option<&Group> {
+        self.singles.get(&index).and_then(|&group| self.group_at(group))
+    }
+
+    /// Rises whenever the order or the sections are made anew.
+    pub fn arranged(&self) -> u64 {
+        self.arranged
     }
 
     /// The places in `shown` of the clips that pass `filter`.
     fn passing<'a>(
         &'a self,
-        shown: &'a [ClipEntry],
+        shown: &'a [Arc<ClipEntry>],
         filter: &'a Filter,
     ) -> impl Iterator<Item = usize> + 'a {
-        let search = Search::new(&filter.search);
+        // Without a word to look for, nobody makes what it would look through.
+        let search = filter.is_searching().then(|| Search::new(&filter.search));
         shown.iter().enumerate().filter_map(move |(index, entry)| {
-            let is_found =
-                self.texts.get(index).is_some_and(|texts| search.matches(&texts.haystack));
+            let is_in = |search: &Search| {
+                self.cards.haystack(index).is_some_and(|haystack| search.matches(haystack))
+            };
+            let is_found = search.as_ref().is_none_or(is_in);
             let here = !self.remote.contains(&entry.id);
-            let is_member = filter.collection.is_none()
-                || self.members.as_ref().is_some_and(|members| members.contains(&entry.id));
-            (is_found && is_member && filter.in_scope(entry, here)).then_some(index)
+            let is_shown = filter.own.is_none()
+                || self.only.as_ref().is_some_and(|only| only.contains(&entry.id));
+            (is_found && is_shown && filter.in_scope(entry, here)).then_some(index)
         })
     }
 
     /// Over an empty wall of a library with clips: each narrowing whose removal alone shows
-    /// clips again, the chosen game's sub-filters first and the game itself last, as dropping it
-    /// drops them too.
-    fn ways_back_of(&self, shown: &[ClipEntry], filter: &Filter) -> Vec<Narrowing> {
+    /// clips again, the chosen game's sub-filters first, then the game itself, as dropping it drops
+    /// them too, and last the add-on's line.
+    fn ways_back_of(&self, shown: &[Arc<ClipEntry>], filter: &Filter) -> Vec<Narrowing> {
         if !self.order.is_empty() || shown.is_empty() || !self.held.is_empty() {
             return Vec::new();
         }
-        let last = [Field::Game, Field::Collection];
+        let last = [Field::Game, Field::Own];
         let fields = filter.fields().filter(|field| !last.contains(field)).map(Narrowing::Field);
         let search = filter.is_searching().then_some(Narrowing::Search);
         let game = filter.game.is_some().then_some(Narrowing::Field(Field::Game));
-        let collection = filter.collection.is_some().then_some(Narrowing::Field(Field::Collection));
+        let own = filter.own.is_some().then_some(Narrowing::Field(Field::Own));
         let helps = |narrowing: &Narrowing| {
             let wider = match *narrowing {
                 Narrowing::Field(field) => filter.without(field),
@@ -238,54 +286,81 @@ impl Derived {
             };
             self.passing(shown, &wider).next().is_some()
         };
-        fields.chain(search).chain(game).chain(collection).filter(helps).collect()
+        fields.chain(search).chain(game).chain(own).filter(helps).collect()
     }
 
     fn select(
         &mut self,
-        shown: &[ClipEntry],
+        shown: &[Arc<ClipEntry>],
         filter: &Filter,
         today: Day,
-        (hold, arrivals): (Option<ClipId>, &HashSet<ClipId>),
+        (hold, arrivals): (Hold, &HashSet<ClipId>),
     ) {
         self.order = self.passing(shown, filter).collect();
         self.hold(shown, hold, arrivals);
+        let day_of =
+            |index: usize| self.cards.day(index).unwrap_or(Day { year: 0, month: 1, day: 1 });
+        let clips = (shown, self.order.as_slice());
+        let made = groups::arrange(clips, &self.groups, filter.game.is_some(), day_of);
+        let Arranged { stretches, singles } = made;
+        let mut in_day: HashMap<Day, usize> = HashMap::new();
+        // What stands in an add-on's own order lies under no day's line.
+        for stretch in stretches.iter().skip_while(|stretch| !stretch.opens_day) {
+            *in_day.entry(stretch.day).or_default() += stretch.clips.len();
+        }
+        let mut has_day = false;
+        self.order.clear();
         self.sections.clear();
-        let mut open: Option<Day> = None;
-        for (place, &index) in self.order.iter().enumerate() {
-            let Some(day) = self.texts.get(index).map(|texts| texts.day) else {
-                continue;
+        for stretch in stretches {
+            let day = stretch.day;
+            let start = self.order.len();
+            has_day |= stretch.opens_day;
+            let group = match &stretch.over {
+                _ if has_day => None,
+                Over::Group { group, .. } => Some(*group),
+                _ => stretch.clips.first().and_then(|clip| singles.get(clip)).copied(),
             };
-            match self.sections.last_mut() {
-                Some(last) if open == Some(day) => last.range.end = place + 1,
-                _ => {
-                    self.sections.push(Section {
-                        label: words::day_label(day, today),
-                        count: String::new(),
-                        day,
-                        range: place..place + 1,
-                    });
-                    open = Some(day);
-                }
-            }
+            let heading = group.and_then(|group| self.groups.all.get(group));
+            let (label, count) = if let Some(group) = heading {
+                (group.own().heading.title.clone(), stretch.clips.len())
+            } else {
+                let own = in_day.get(&day).copied().unwrap_or_default();
+                let count = self.counts.get(&day).copied().unwrap_or(own);
+                (words::day_label(day, today), count)
+            };
+            self.order.extend(stretch.clips);
+            self.sections.push(Section {
+                label,
+                count: words::clips(count),
+                day,
+                opens_day: stretch.opens_day,
+                over: stretch.over,
+                range: start..self.order.len(),
+            });
         }
-        for section in &mut self.sections {
-            let count = self.counts.get(&section.day).copied();
-            section.count = words::clips(count.unwrap_or(section.range.len()));
-        }
+        self.clips =
+            self.order.iter().filter_map(|&index| shown.get(index)).map(|e| e.id).collect();
+        self.places = self.clips.iter().enumerate().map(|(place, &clip)| (clip, place)).collect();
+        self.newest = vec![OnceCell::new(); self.sections.len()];
+        self.singles = singles;
+        self.arranged += 1;
     }
 
-    /// Keeps the arrivals placed before `hold` out of the order, with those held already (module
+    /// Keeps the arrivals that wait (`hold`) out of the order, with those held already (module
     /// doc, Arrivals).
-    fn hold(&mut self, shown: &[ClipEntry], hold: Option<ClipId>, arrivals: &HashSet<ClipId>) {
+    fn hold(&mut self, shown: &[Arc<ClipEntry>], hold: Hold, arrivals: &HashSet<ClipId>) {
         let id_at = |index: usize| shown.get(index).map(|entry| entry.id);
-        if let Some(last_in_view) = hold {
-            let end = self.order.iter().position(|&index| id_at(index) == Some(last_in_view));
-            let before = self.order.iter().take(end.unwrap_or(self.order.len()));
-            let arrived =
-                before.filter_map(|&index| id_at(index)).filter(|id| arrivals.contains(id));
-            self.held.extend(arrived);
-        }
+        let end = match hold {
+            Hold::None => 0,
+            // The order is still the clips' by time.
+            Hold::Before(last) if self.groups.is_empty() => {
+                let end = self.order.iter().position(|&index| id_at(index) == Some(last));
+                end.unwrap_or(self.order.len())
+            }
+            Hold::Before(_) | Hold::All => self.order.len(),
+        };
+        let before = self.order.iter().take(end).filter_map(|&index| id_at(index));
+        self.held.extend(before.filter(|id| arrivals.contains(id)));
         if !self.held.is_empty() {
             self.order.retain(|&index| id_at(index).is_none_or(|id| !self.held.contains(&id)));
         }
@@ -301,7 +376,7 @@ impl Derived {
 
     /// The words of the clip at `index` of [`Model::shown`].
     pub fn texts(&self, index: usize) -> Option<&ClipTexts> {
-        self.texts.get(index)
+        self.cards.texts(index)
     }
 
     /// Indices into [`Model::shown`] the grid shows, newest first.
@@ -309,8 +384,31 @@ impl Derived {
         &self.order
     }
 
+    /// The clips the grid shows, in its order.
+    pub fn clips(&self) -> &Rc<[ClipId]> {
+        &self.clips
+    }
+
+    /// Where `clip` stands in the grid's order; `None` for a clip it does not show.
+    pub fn place(&self, clip: ClipId) -> Option<usize> {
+        self.places.get(&clip).copied()
+    }
+
     pub fn sections(&self) -> &[Section] {
         &self.sections
+    }
+
+    /// The clips of section `index` as an add-on is asked about them, newest first; `shown` is
+    /// [`Model::shown`].
+    pub fn newest_first(&self, index: usize, shown: &[Arc<ClipEntry>]) -> &[ContractClip] {
+        let (section, newest) = (self.sections.get(index), self.newest.get(index));
+        let Some((section, newest)) = section.zip(newest) else { return &[] };
+        newest.get_or_init(|| {
+            let mut clips = self.order.get(section.range.clone()).unwrap_or_default().to_vec();
+            clips.sort_unstable();
+            let ids = clips.into_iter().filter_map(|index| shown.get(index));
+            ids.map(|entry| ContractClip(entry.id.as_u128())).collect()
+        })
     }
 
     /// The lists the filter offers, and a number that rises whenever they are counted anew.
@@ -329,13 +427,10 @@ impl Derived {
     }
 
     /// The clips before and after `id` in the grid's order, for the editor's previous and next.
-    pub fn neighbours(&self, model: &Model, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
-        let shown = model.shown();
-        let id_at = |place: usize| self.order.get(place).and_then(|&i| shown.get(i)).map(|e| e.id);
-        let Some(place) = (0..self.order.len()).find(|&place| id_at(place) == Some(id)) else {
-            return (None, None);
-        };
-        (place.checked_sub(1).and_then(id_at), id_at(place + 1))
+    pub fn neighbours(&self, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
+        let Some(place) = self.place(id) else { return (None, None) };
+        let at = |place: usize| self.clips.get(place).copied();
+        (place.checked_sub(1).and_then(at), at(place + 1))
     }
 }
 
@@ -347,22 +442,19 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
         choices.moment_label(picked).map_or_else(|| picked.bare_label(), str::to_owned)
     };
     let (prefix, value) = match field {
-        Field::Collection => {
-            let picked = filter.collection.map(Pick::Collection);
-            let label = picked.and_then(|pick| choices.label_of(&pick));
-            (field.label(), name(label))
+        Field::Own => {
+            let picked = filter.own.clone().map(Pick::Own);
+            (field.label(), name(picked.and_then(|pick| choices.label_of(&pick))))
         }
         Field::Game => {
             let game = filter.game.as_ref();
             ("", name(game.map(|game| choices.game_name(game).unwrap_or(game.as_str()))))
         }
         Field::Facet(kind) => (field.label(), name(sub.facet(kind).map(|value| said(kind, value)))),
-        Field::Moment => (field.label(), sub.moment.as_ref().map(moment).unwrap_or_default()),
+        Field::Moment => (field.label(), sub.moment.as_ref().map_or_default(moment)),
         Field::SavedAs => (field.label(), name(sub.saved_as.map(ClipKind::label))),
         Field::Tag => (field.label(), name(filter.tag.as_deref())),
-        Field::Place => {
-            (field.label(), filter.place.map(Where::label).unwrap_or_default().to_owned())
-        }
+        Field::Place => (field.label(), filter.place.map_or_default(Where::label).to_owned()),
         Field::Favourites => ("", field.label().to_owned()),
     };
     let remove = if prefix.is_empty() {
@@ -373,17 +465,6 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
     Chip { field, prefix, value, remove }
 }
 
-fn texts(entry: &ClipEntry, offset_minutes: i32) -> ClipTexts {
-    let sidecar = &entry.sidecar;
-    let title = words::title(sidecar);
-    ClipTexts {
-        meta: words::meta(&sidecar.game_name, sidecar.duration, sidecar.created, offset_minutes),
-        haystack: filter::search_text(entry, &title),
-        day: Day::of(sidecar.created, offset_minutes),
-        title,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use bsp_model::clip::ClipKind;
@@ -392,12 +473,12 @@ mod tests {
 
     use bsp_model::game::GameId;
 
-    use super::{Derived, Narrowing};
+    use super::{Derived, Groups, Hold, Narrowing};
     use crate::logic::filter::{Field, Filter, Pick};
     use crate::logic::moment::Moment;
     use crate::logic::tests::{clip, kill, marker};
     use crate::logic::words::Day;
-    use crate::logic::{Model, Written};
+    use crate::logic::{Found, Model, Written};
 
     const TODAY: Day = Day { year: 2026, month: 11, day: 6 };
 
@@ -413,7 +494,8 @@ mod tests {
         ];
         let mut model = Model::default();
         let started = model.scan_started();
-        model.apply_scan(LibraryScan { entries, ..LibraryScan::default() }, started);
+        let scan = LibraryScan { entries, ..LibraryScan::default() };
+        model.apply_scan(Found::of(scan, &[]), started);
         model
     }
 
@@ -429,7 +511,7 @@ mod tests {
     fn days_group_the_filtered_order_newest_first() {
         let model = model();
         let mut derived = Derived::default();
-        assert!(derived.update(&model, &Filter::default(), (TODAY, 0), None));
+        assert!(derived.update(&model, &Filter::default(), (TODAY, 0), Hold::None));
         assert_eq!(ids(&derived, &model), [1, 2, 3, 200]);
         assert_eq!(sections(&derived), [("Today", 0..3), ("Yesterday", 3..4)]);
         assert_eq!(
@@ -437,15 +519,29 @@ mod tests {
             Some("Counter-Strike 2, 0:45, 21:20")
         );
         let favourites = Filter { favourites: true, ..Filter::default() };
-        assert!(derived.update(&model, &favourites, (TODAY, 0), None));
+        assert!(derived.update(&model, &favourites, (TODAY, 0), Hold::None));
         assert_eq!(ids(&derived, &model), [2]);
         assert_eq!(sections(&derived), [("Today", 0..1)], "a day without a clip has no group");
         assert!(
-            !derived.update(&model, &favourites, (TODAY, 0), None),
+            !derived.update(&model, &favourites, (TODAY, 0), Hold::None),
             "nothing changed, nothing rebuilt"
         );
-        assert!(derived.update(&model, &favourites, (Day { day: 7, ..TODAY }, 0), None));
+        assert!(derived.update(&model, &favourites, (Day { day: 7, ..TODAY }, 0), Hold::None));
         assert_eq!(sections(&derived), [("Yesterday", 0..1)], "a new day renames the groups");
+    }
+
+    /// Regression: each change of a library of 5,000 clips made the words of all of them, 8 ms of a frame.
+    #[test]
+    fn a_change_makes_only_the_words_somebody_reads() {
+        let model = model();
+        let mut derived = Derived::default();
+        derived.update(&model, &Filter::default(), (TODAY, 0), Hold::None);
+        assert_eq!(derived.cards.made(), (0, 0), "the days alone");
+        assert_eq!(derived.texts(2).map(|texts| texts.title.as_str()), Some("Recording"));
+        assert_eq!(derived.cards.made(), (1, 0), "a card in view");
+        let search = Filter { search: "counter".to_owned(), ..Filter::default() };
+        derived.update(&model, &search, (TODAY, 0), Hold::None);
+        assert_eq!(derived.cards.made(), (1, 4), "a search looks through all");
     }
 
     #[test]
@@ -454,10 +550,10 @@ mod tests {
         let mut derived = Derived::default();
         // Clip 3 was saved at 21:00 UTC: 00:00 on the 7th at UTC+3, 23:50 on the 6th at 2:50.
         let seventh = Day { day: 7, ..TODAY };
-        derived.update(&model, &Filter::default(), (seventh, 180), None);
+        derived.update(&model, &Filter::default(), (seventh, 180), Hold::None);
         let thursday = "Thursday, 5 November";
         assert_eq!(sections(&derived), [("Today", 0..3), (thursday, 3..4)]);
-        derived.update(&model, &Filter::default(), (seventh, 170), None);
+        derived.update(&model, &Filter::default(), (seventh, 170), Hold::None);
         assert_eq!(sections(&derived), [("Today", 0..2), ("Yesterday", 2..3), (thursday, 3..4)]);
     }
 
@@ -466,10 +562,10 @@ mod tests {
         let mut model = model();
         let mut derived = Derived::default();
         let filter = Filter::default();
-        derived.update(&model, &filter, (TODAY, 0), None);
+        derived.update(&model, &filter, (TODAY, 0), Hold::None);
         // Scrolled down with clip 3 the last in view: a newer clip would stand before it, an
         // older one after it.
-        let hold = Some(ClipId::from_u128(3));
+        let hold = Hold::Before(ClipId::from_u128(3));
         let newer = clip(0, "cs2", ClipKind::Manual, &[]);
         let older = clip(300, "cs2", ClipKind::Manual, &[]);
         for entry in [newer, older] {
@@ -477,15 +573,19 @@ mod tests {
         }
         assert!(derived.update(&model, &filter, (TODAY, 0), hold));
         assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "the newer clip waits");
-        let further = Some(ClipId::from_u128(200));
+        let further = Hold::Before(ClipId::from_u128(200));
         assert!(!derived.update(&model, &filter, (TODAY, 0), further), "scrolling changes nothing");
         assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still, while scrolled down");
-        // The collections' index builds again after a library change, often a frame after the
-        // arrival: its new key is no new filter (a saved clip joins the wall then).
-        derived.scope((1, None, true), || None, || None);
+        // The add-ons answer after a library change, often a frame after the arrival: that is no
+        // new filter (a saved clip joins the wall then).
+        derived.group(Groups::default());
+        assert!(derived.update(&model, &filter, (TODAY, 0), further), "the groups are taken");
+        assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still waiting after an answer");
+        derived.offer(None);
+        derived.show_only(None);
         assert!(derived.update(&model, &filter, (TODAY, 0), further), "the new members are taken");
         assert_eq!(ids(&derived, &model), [1, 2, 3, 200, 300], "still waiting after a new scope");
-        assert!(derived.update(&model, &filter, (TODAY, 0), None));
+        assert!(derived.update(&model, &filter, (TODAY, 0), Hold::None));
         assert_eq!(ids(&derived, &model), [0, 1, 2, 3, 200, 300], "back at the top it shows");
     }
 
@@ -494,14 +594,14 @@ mod tests {
         let model = model();
         let mut derived = Derived::default();
         let search = Filter { search: "counter".to_owned(), ..Filter::default() };
-        derived.update(&model, &search, (TODAY, 0), None);
+        derived.update(&model, &search, (TODAY, 0), Hold::None);
         assert_eq!(ids(&derived, &model), [1, 3, 200]);
         let id = ClipId::from_u128;
-        assert_eq!(derived.neighbours(&model, id(3)), (Some(id(1)), Some(id(200))));
-        assert_eq!(derived.neighbours(&model, id(1)), (None, Some(id(3))));
-        assert_eq!(derived.neighbours(&model, id(2)), (None, None), "not in the grid");
+        assert_eq!(derived.neighbours(id(3)), (Some(id(1)), Some(id(200))));
+        assert_eq!(derived.neighbours(id(1)), (None, Some(id(3))));
+        assert_eq!(derived.neighbours(id(2)), (None, None), "not in the grid");
         let both = Filter { favourites: true, search: "counter".to_owned(), ..Filter::default() };
-        derived.update(&model, &both, (TODAY, 0), None);
+        derived.update(&model, &both, (TODAY, 0), Hold::None);
         assert_eq!(ids(&derived, &model), Vec::<u128>::new(), "scope and search narrow together");
     }
 
@@ -510,15 +610,15 @@ mod tests {
         let model = model();
         let mut derived = Derived::default();
         let mut filter = Filter::default();
-        derived.update(&model, &filter, (TODAY, 0), None);
+        derived.update(&model, &filter, (TODAY, 0), Hold::None);
         let lists = derived.choices().1;
         filter.search = "headshot".to_owned();
-        derived.update(&model, &filter, (TODAY, 0), None);
+        derived.update(&model, &filter, (TODAY, 0), Hold::None);
         assert_eq!(derived.choices().1, lists, "a search counts no list anew");
         assert_eq!(derived.ways_back(), [], "clips show");
         filter.pick(Pick::Game(GameId::new("cs2")));
         filter.pick(Pick::SavedAs(ClipKind::Recording));
-        derived.update(&model, &filter, (TODAY, 0), None);
+        derived.update(&model, &filter, (TODAY, 0), Hold::None);
         assert!(derived.choices().1 > lists, "the game's sub-filters are counted");
         assert!(derived.choices().0.list(Field::SavedAs).is_some());
         let chips: Vec<_> = derived.chips().iter().map(|c| (c.prefix, c.value.as_str())).collect();
@@ -530,7 +630,7 @@ mod tests {
         assert_eq!(derived.ways_back(), [saved, Narrowing::Search, game], "each alone helps");
         let mut starred = Filter { favourites: true, ..Filter::default() };
         starred.pick(Pick::Game(GameId::new("cs2")));
-        derived.update(&model, &starred, (TODAY, 0), None);
+        derived.update(&model, &starred, (TODAY, 0), Hold::None);
         let favourites = Narrowing::Field(Field::Favourites);
         assert_eq!(derived.ways_back(), [favourites, game], "no cs2 clip is starred");
         // A kept moment no clip of the game describes any more (its clips deleted, or the
@@ -538,11 +638,11 @@ mod tests {
         let mut kept = Filter::default();
         kept.pick(Pick::Game(GameId::new("cs2")));
         kept.pick(Pick::Moment(Moment { kind: "multi_kill".to_owned(), value: Some(3) }));
-        derived.update(&model, &kept, (TODAY, 0), None);
+        derived.update(&model, &kept, (TODAY, 0), Hold::None);
         let chip = derived.chips().last().map(|chip| (chip.value.as_str(), chip.remove.as_str()));
         assert_eq!(chip, Some(("3K", "Remove filter Moment 3K")));
         starred.search = "nothing has this".to_owned();
-        derived.update(&model, &starred, (TODAY, 0), None);
+        derived.update(&model, &starred, (TODAY, 0), Hold::None);
         assert_eq!(derived.ways_back(), [], "no single filter is the cause");
     }
 }

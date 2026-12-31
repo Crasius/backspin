@@ -8,14 +8,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
+use bsp_model::time::TimeSpan;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{
-    Buffered, CopyJob, CopySave, EditorAction, Fare, JobState, Labels, Mode, OpenClip, Opened,
-    Opener, RemoteClip, RemoteStream,
+    Buffered, CopyJob, CopySave, EditorAction, Fare, JobState, Labels, Mode, Neighbour, OpenClip,
+    Opened, Opener, RemoteClip, RemoteStream,
 };
-use ui_player::ClipSource;
+use ui_player::{ClipSource, PlayerState};
 use ui_theme::test_support::shots;
 
 use crate::rig::{BOARD, Rig, Setup};
@@ -122,6 +123,69 @@ fn a_failed_open_says_why_and_try_again_opens_anew() {
     rig.settle("a second open", |_| copy.opens.load(Ordering::SeqCst) == 2);
 }
 
+/// Regression: "Try again" left a clip standing that was to play when its copy failed, or played when that was
+/// lost.
+#[test]
+fn a_copy_that_was_to_play_or_played_plays_on_after_try_again() {
+    let mut rig = Rig::new("remote-plays-on", BOARD, Setup::labels(Labels::Off));
+    let entry = crate::fixture::clip_entry(rig.dir.path(), "Round 4", 8);
+    let next = Neighbour { entry: entry.clone(), here: false, title: "Round 4".to_owned() };
+    let (first, title) = (rig.entry.clone(), "Mirage".to_owned());
+    rig.open_clip(OpenClip { entry: first, title, previous: None, next: Some(next), place: None });
+    rig.press(Key::Space);
+    rig.press(Key::ArrowRight);
+    let fare = Arc::new(Mutex::new(Fare::Ready));
+    let opens = Arc::new(AtomicU32::new(0));
+    let (told, counted, video) = (Arc::clone(&fare), Arc::clone(&opens), entry.video_path.clone());
+    let why = "The storage does not answer.";
+    let open: Opener = Arc::new(move || -> Opened {
+        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(why.into());
+        }
+        let stream: Box<dyn RemoteStream> = Box::new(Stream(Arc::clone(&told)));
+        Ok((ClipSource::File(video.clone()), stream))
+    });
+    let title = "Round 4".to_owned();
+    let clip = OpenClip { title, entry, previous: None, next: None, place: None };
+    rig.editor().open_remote(clip, RemoteClip { label: PLACE.into(), open, strip: None });
+    let mut tries_again = |why: &str, times: u32, state: PlayerState| {
+        rig.settle_on_label(why);
+        rig.harness.get_by_role_and_label(Role::Button, "Try again").click();
+        rig.harness.step();
+        *fare.lock().unwrap() = Fare::Ready;
+        let opened = Arc::clone(&opens);
+        rig.settle("the copy opened anew", move |shell| {
+            let player = shell.editor().player();
+            opened.load(Ordering::SeqCst) == times && player.shown().is_some()
+        });
+        rig.harness.run_steps(2);
+        assert_eq!(rig.shell().editor().player().state(), state, "open {times}");
+        if times == 3 {
+            rig.press(Key::Space);
+        }
+        *fare.lock().unwrap() = Fare::Lost(why.into());
+    };
+    tries_again(why, 2, PlayerState::Playing);
+    tries_again(why, 3, PlayerState::Playing);
+    tries_again(why, 4, PlayerState::Ready);
+}
+
+/// An add-on's `open_clip_at` on a clip that is only on a copy: it is asked for long before the copy
+/// is open.
+#[test]
+fn a_time_said_while_the_copy_connects_is_where_the_clip_stands() {
+    let mut rig = Rig::new("remote-at", BOARD, Setup::labels(Labels::Off));
+    let (let_through, gate) = mpsc::channel();
+    let copy = Copy { gate: Some(Arc::new(Mutex::new(gate))), ..copy() };
+    open(&mut rig, &copy);
+    rig.settle_on_label(&format!("Connecting to {PLACE}\u{2026}"));
+    let at = TimeSpan::from_millis(400);
+    rig.editor().seek(at);
+    let_through.send(()).unwrap();
+    rig.settle("the copy's frame", |shell| shell.editor().player().shown().is_some());
+    assert_eq!(rig.editor().player().position(), at);
+}
+
 fn click(rig: &mut Rig, label: &str) {
     rig.harness.get_by_role_and_label(Role::Button, label).click();
     rig.harness.run_steps(3);
@@ -214,7 +278,7 @@ fn job_line(rig: &mut Rig, id: bsp_model::ids::ClipId, theme: &str) {
             .is_disabled();
         let done = matches!(state, JobState::Done { .. });
         assert_eq!(rests, !done, "{name}: one job a clip");
-        shots::save(&mut rig.harness, &format!("CopyTrim-{name}-{theme}")).unwrap();
+        shots::save(&rig.harness, &format!("CopyTrim-{name}-{theme}")).unwrap();
     }
     let failed = CopyJob { words: lost.to_owned(), fraction: None, state: JobState::Failed };
     rig.editor().set_copy_job(Some(failed));
@@ -288,14 +352,14 @@ fn the_buffered_band_shows_on_the_viewers_strip_and_on_trims() {
         let strip = rig.places().strip;
         assert_eq!(band_foot(&rig), Some(strip.bottom()), "the Viewer: along the strip's foot");
         let theme = if is_light { "light" } else { "dark" };
-        shots::save(&mut rig.harness, &format!("Band-viewer-{theme}")).unwrap();
+        shots::save(&rig.harness, &format!("Band-viewer-{theme}")).unwrap();
         rig.press(Key::E);
         assert_eq!(rig.shell().editor().mode(), Mode::Trim);
         rig.harness.step();
         let strip = rig.places().strip;
         let border = ui_theme::theme::tokens::KEPT_BORDER;
         assert_eq!(band_foot(&rig), Some(strip.bottom() - border), "Trim: on the kept border");
-        shots::save(&mut rig.harness, &format!("Band-trim-{theme}")).unwrap();
+        shots::save(&rig.harness, &format!("Band-trim-{theme}")).unwrap();
     }
 }
 
@@ -375,7 +439,7 @@ fn a_lost_copy_shows_one_message_and_one_try_again() {
             assert_eq!(in_picture, 0, "{name}: \"Show in folder\" is a file's way out");
             let file = "Windows could not read the clip file. Check the drive and try again.";
             assert!(!shows(&rig, file), "{name}: no second layer");
-            shots::save(&mut rig.harness, &format!("Lost-{name}-{theme}")).unwrap();
+            shots::save(&rig.harness, &format!("Lost-{name}-{theme}")).unwrap();
         }
         *fare.lock().unwrap() = Fare::Ready;
         rig.harness.get_by_role_and_label(Role::Button, "Try again").click();

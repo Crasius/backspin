@@ -2,8 +2,6 @@
 //! the library's games, the chosen game's sub-filters and the library's tags. Counted once per
 //! library change or change of the game ([`super::derived::Derived`]), never per frame.
 //!
-//! - **Collections** are the page's collection index's (`super::collections::Index::options`),
-//!   handed in by the derived view, first in the order, since one narrows the wall most.
 //! - **Games, tags and places** count over the whole library; places only once some clip has a
 //!   copy elsewhere (two values or more).
 //! - **Sub-filters** count over the chosen game's clips, and a sub-filter is offered only when
@@ -17,6 +15,7 @@
 //!   lists stay still while the user combines filters, and an empty wall names the filter to drop
 //!   ([`super::derived::Derived::ways_back`]).
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -47,6 +46,8 @@ pub struct Choice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     pub field: Field,
+    /// What the field is called in the popover.
+    pub name: String,
     /// The list's first row, which stops narrowing by the field ("All maps").
     pub any: String,
     pub values: Vec<Choice>,
@@ -63,18 +64,24 @@ pub struct Choices {
 
 impl Choices {
     /// The lists of `shown` with `game` chosen; the clips of `remote` have no video here.
-    pub fn of(shown: &[ClipEntry], game: Option<&GameId>, remote: &HashSet<ClipId>) -> Self {
+    pub fn of<E: Borrow<ClipEntry>>(
+        shown: &[E],
+        game: Option<&GameId>,
+        remote: &HashSet<ClipId>,
+    ) -> Self {
+        let shown: Vec<&ClipEntry> = shown.iter().map(Borrow::borrow).collect();
         let mut lists = Vec::new();
         let mut held = Vec::new();
         let mut offer = |field: Field, values: Vec<Choice>| {
             if !values.is_empty() {
-                lists.push(Options { field, any: field.any_label(), values });
+                let (name, any) = (field.label().to_owned(), field.any_label());
+                lists.push(Options { field, name, any, values });
             }
         };
-        offer(Field::Game, games(shown));
+        offer(Field::Game, games(&shown));
         if let Some(game) = game {
             let clips: Vec<&ClipEntry> =
-                shown.iter().filter(|entry| entry.sidecar.game == *game).collect();
+                shown.iter().copied().filter(|entry| entry.sidecar.game == *game).collect();
             let narrowing = |values: Vec<Choice>| {
                 let narrows = values.len() >= 2
                     || values.first().is_some_and(|only| only.count < clips.len());
@@ -87,22 +94,22 @@ impl Choices {
             offer(Field::Moment, narrowing(held.clone()));
             offer(Field::SavedAs, narrowing(kinds(&clips)));
         }
-        offer(Field::Tag, tags(shown));
-        let places = places(shown, remote);
+        offer(Field::Tag, tags(&shown));
+        let places = places(&shown, remote);
         offer(Field::Place, if places.len() >= 2 { places } else { Vec::new() });
         Self { lists, moments: held }
     }
 
-    pub fn lists(&self) -> &[Options] {
-        &self.lists
-    }
-
-    /// Puts the Collection list first, or takes it out (`super::collections::Index::options`).
-    pub fn set_collections(&mut self, list: Option<Options>) {
-        self.lists.retain(|held| held.field != Field::Collection);
+    /// Puts the list of an add-on first, since a line of it narrows the wall most, or takes it out.
+    pub fn set_own(&mut self, list: Option<Options>) {
+        self.lists.retain(|held| held.field != Field::Own);
         if let Some(list) = list {
             self.lists.insert(0, list);
         }
+    }
+
+    pub fn lists(&self) -> &[Options] {
+        &self.lists
     }
 
     /// The label of the value `pick` in its field's list, while the list holds it.
@@ -162,7 +169,7 @@ fn count<K: Eq + Hash>(values: impl IntoIterator<Item = K>) -> HashMap<K, usize>
 }
 
 /// The library's games under the name of each one's newest clip.
-fn games(shown: &[ClipEntry]) -> Vec<Choice> {
+fn games(shown: &[&ClipEntry]) -> Vec<Choice> {
     let mut names: HashMap<&GameId, &str> = HashMap::new();
     for entry in shown {
         names.entry(&entry.sidecar.game).or_insert(&entry.sidecar.game_name);
@@ -212,7 +219,7 @@ fn kinds(clips: &[&ClipEntry]) -> Vec<Choice> {
 }
 
 /// Where the clips are, in the filter's order rather than by use.
-fn places(shown: &[ClipEntry], remote: &HashSet<ClipId>) -> Vec<Choice> {
+fn places(shown: &[&ClipEntry], remote: &HashSet<ClipId>) -> Vec<Choice> {
     let wheres = shown
         .iter()
         .filter_map(|entry| Where::of(!remote.contains(&entry.id), &entry.sidecar.copies));
@@ -224,7 +231,7 @@ fn places(shown: &[ClipEntry], remote: &HashSet<ClipId>) -> Vec<Choice> {
     values
 }
 
-fn tags(shown: &[ClipEntry]) -> Vec<Choice> {
+fn tags(shown: &[&ClipEntry]) -> Vec<Choice> {
     let all = shown.iter().flat_map(|entry| entry.sidecar.tags.iter().map(String::as_str));
     ranked(count(all), |tag| (Pick::Tag(tag.to_owned()), tag.to_owned()))
 }
@@ -256,7 +263,7 @@ mod tests {
     }
 
     fn rows(list: Option<&Options>) -> Vec<(&str, usize)> {
-        let values = list.map(|list| list.values.as_slice()).unwrap_or_default();
+        let values = list.map_or_default(|list| list.values.as_slice());
         values.iter().map(|choice| (choice.label.as_str(), choice.count)).collect()
     }
 

@@ -1,14 +1,16 @@
 //! Every path the app and the recorder keep data at (rule `desktop`, Data folders). A new file
 //! gets its accessor here; no other code builds a data path.
 //!
-//! Three roots: the config folder (`%APPDATA%\Backspin`: settings, the detected games, the
-//! collections' definitions), the
-//! local folder (`%LOCALAPPDATA%\Backspin`: UI state, logs, the library index, caches, the
+//! Three roots: the config folder (`%APPDATA%\Backspin`: settings, the detected games), the
+//! local folder (`%LOCALAPPDATA%\Backspin`: UI state, logs, the library's catalogue, caches, the
 //! crash-safe recording state, the fallback clips folder, each add-on's data folder) and the
 //! clips folder
 //! (`settings.storage.clips_folder`, else `Videos\Backspin`, one subfolder per game). The roots
 //! come from the shell's known folders, not from environment variables, which a launcher may
 //! leave out.
+//!
+//! Another Backspin beside the product has roots of its own (`Backspin-v2` for the profile `v2`,
+//! [`bsp_model::profile`]).
 //!
 //! File accessors are pure; folder accessors that callers write into create the folder on
 //! demand. Writers of files create their parent folders themselves ([`crate::atomic`]).
@@ -35,8 +37,11 @@ use std::path::{Component, Path, PathBuf};
 use bsp_i18n::{Text, text};
 use bsp_model::addon::AddonId;
 use bsp_model::game::GameId;
+use bsp_model::ids::ClipId;
+use bsp_model::profile;
 use bsp_model::settings::StorageSettings;
 
+use crate::library::catalogue::LAYOUT;
 use crate::platform::{KnownFolder, known_folder, ssd_check};
 
 /// The folder name under each root.
@@ -47,6 +52,13 @@ const FALLBACK_FOLDER: &str = "fallback-clips";
 const REPLAY_BUFFER_FOLDER: &str = "replay-buffer";
 /// The add-ons' data folders under the local folder.
 const ADDONS_FOLDER: &str = "addons";
+
+/// Where Backspin lies unless the user chose another folder in its setup:
+/// `%LOCALAPPDATA%\Programs\Backspin`, where per-user programs go.
+pub fn default_install_dir() -> Option<PathBuf> {
+    let local = known_folder(KnownFolder::LocalAppData).ok()?;
+    Some(local.join("Programs").join(APP_FOLDER))
+}
 
 /// The data folders of one user (or one test).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,11 +73,26 @@ pub struct AppPaths {
 impl AppPaths {
     /// Folders of the current user with the default clips folder; apply the settings with
     /// [`AppPaths::with_storage`] once they are loaded (they live in the config folder).
+    ///
+    /// A build for tests has no folders of the user's own Backspin: a test that asks for them
+    /// without a profile once left its made-up clips in a real library, which uploaded them.
     pub fn for_user() -> io::Result<Self> {
+        let profile = profile::profile();
+        if cfg!(any(test, feature = "test-support")) && profile.is_none() {
+            let why = format!("a test needs a profile of its own ({})", profile::VARIABLE);
+            return Err(io::Error::other(why));
+        }
+        Self::of_profile(profile)
+    }
+
+    /// The folders of the profile `profile`, `None` for the product. A Backspin of another
+    /// profile only reads them.
+    pub fn of_profile(profile: Option<&str>) -> io::Result<Self> {
+        let folder = profile::with(APP_FOLDER, profile);
         Ok(Self::new(
-            known_folder(KnownFolder::RoamingAppData)?.join(APP_FOLDER),
-            known_folder(KnownFolder::LocalAppData)?.join(APP_FOLDER),
-            known_folder(KnownFolder::Videos)?.join(APP_FOLDER),
+            known_folder(KnownFolder::RoamingAppData)?.join(&folder),
+            known_folder(KnownFolder::LocalAppData)?.join(&folder),
+            known_folder(KnownFolder::Videos)?.join(&folder),
         ))
     }
 
@@ -113,11 +140,10 @@ impl AppPaths {
         self.local.join("codecs.json")
     }
 
-    /// The definitions of the user's collections ([`crate::collections`]): the user's
-    /// own work, kept with the settings, apart from the clips folder whose scan reads every
-    /// `.json` in it as a sidecar.
-    pub fn collections_file(&self) -> PathBuf {
-        self.config.join("collections.json")
+    /// What the encoder of each graphics card said it encodes. The recorder is its only reader and
+    /// writer.
+    pub fn encoders_file(&self) -> PathBuf {
+        self.local.join("encoders.json")
     }
 
     /// The user's own pictures of games ([`crate::game_picture`]): the user's own
@@ -132,6 +158,12 @@ impl AppPaths {
         self.game_pictures_dir().join(format!("{}.jpg", game_folder_name(game)))
     }
 
+    /// The user's own pictures in the looks for a game and for all games ([`crate::library::films::shelf`]), kept
+    /// with the settings that name them. Nothing is created.
+    pub fn look_pictures_dir(&self) -> PathBuf {
+        self.config.join("overlay-pictures")
+    }
+
     /// The program file of each game the user added by it ([`crate::game_picture`], Programs):
     /// the app is its only writer.
     pub fn game_programs_file(&self) -> PathBuf {
@@ -143,19 +175,41 @@ impl AppPaths {
         self.local.join("ui-state.json")
     }
 
-    /// The move of clips from one storage place to another while one runs: what is left and which
-    /// videos it fetched. The app is its only writer.
+    /// The move of clips between storages while there is one ([`crate::library::clip_move::order`]).
+    /// The add-on host is its only writer.
     pub fn clip_move_file(&self) -> PathBuf {
         self.local.join("clip-move.json")
     }
 
-    pub fn library_index_file(&self) -> PathBuf {
-        self.local.join("library-index.json")
+    /// The library's catalogue ([`crate::library::catalogue`]), which every program of Backspin
+    /// writes. A layout of its tables has a file of its own.
+    pub fn catalogue_file(&self) -> PathBuf {
+        self.local.join(format!("library-{LAYOUT}.db"))
     }
 
-    /// The running long recording, so a crash leaves a record of what to finalise (PL-08).
-    pub fn recording_state_file(&self) -> PathBuf {
-        self.local.join("recording-state.json")
+    /// The long recording `id` while it runs, so a crash leaves a record of what to finalise (PL-08).
+    pub fn recording_state_file(&self, id: ClipId) -> PathBuf {
+        self.local.join(format!("recording-state-{id}.json"))
+    }
+
+    /// The clip `id` while the recorder writes it, so one that a crash cuts off before its sidecar is a
+    /// clip at the next start.
+    pub fn clip_state_file(&self, id: ClipId) -> PathBuf {
+        self.local.join(format!("clip-state-{id}.json"))
+    }
+
+    /// Whether a file called `name` in [`Self::local_dir`] is one of these two, or the
+    /// `recording-state.json` that every recording had up to 0.7.3.
+    pub fn is_state_file(name: &str) -> bool {
+        let is_of_a_kind =
+            |own: &str| ["recording-state", "clip-state"].iter().any(|kind| own.starts_with(kind));
+        name.strip_suffix(".json").is_some_and(is_of_a_kind)
+    }
+
+    /// The clips no add-on had heard of when the recorder ended, by their ids. The recorder is its
+    /// only reader and writer.
+    pub fn untold_clips_file(&self) -> PathBuf {
+        self.local.join("untold-clips.json")
     }
 
     /// The log folder, created on demand.
@@ -228,6 +282,46 @@ impl AppPaths {
     /// never reads it. Nothing is created.
     pub fn addon_dir(&self, id: &AddonId) -> PathBuf {
         self.local.join(ADDONS_FOLDER).join(id.as_str())
+    }
+
+    /// The packages the user installed ([`crate::packages`]), one folder each. Nothing is created.
+    pub fn user_packages_dir(&self) -> PathBuf {
+        self.local.join(ADDONS_FOLDER)
+    }
+
+    /// What the user chose about the add-ons ([`crate::packages::Choices`]).
+    pub fn addon_choices_file(&self) -> PathBuf {
+        self.config.join("addons.json")
+    }
+
+    /// The settings of the add-on `id`, for all games and per game, which the add-on host writes.
+    pub fn addon_settings_file(&self, id: &str) -> PathBuf {
+        self.config.join("addon-settings").join(format!("{id}.json"))
+    }
+
+    /// What the add-on host keeps for the add-on `id`: its saved values and pictures.
+    pub fn addon_data_dir(&self, id: &str) -> PathBuf {
+        self.local.join("addon-data").join(id)
+    }
+
+    /// A picture the add-on `id` kept (`Picture::Kept(name)`); the add-on host writes it, whole.
+    pub fn kept_picture_file(&self, id: &str, name: &str) -> PathBuf {
+        self.addon_data_dir(id).join("pictures").join(crate::packages::file_name(name))
+    }
+
+    /// What the add-ons' views showed last, a cache of the app (`bsp-app`, `host::line::kept`).
+    pub fn addon_views_dir(&self) -> PathBuf {
+        self.local.join("cache").join("addon-views")
+    }
+
+    /// The files of videos on their way for add-ons; the add-on host empties it at its start.
+    pub fn studio_dir(&self) -> PathBuf {
+        self.local.join("cache").join("studio")
+    }
+
+    /// The modules of add-ons compiled on this PC; a cache of the add-on host.
+    pub fn compiled_addons_dir(&self) -> PathBuf {
+        self.local.join("cache").join("addon-code")
     }
 
     /// `Ok` when the replay buffer's ring file would live on an SSD, so SSD mode may be offered
@@ -306,6 +400,11 @@ mod tests {
     }
 
     #[test]
+    fn a_test_never_gets_the_folders_of_the_users_own_backspin() {
+        assert_eq!(AppPaths::for_user().is_ok(), profile::profile().is_some());
+    }
+
+    #[test]
     fn game_ids_from_outside_cannot_leave_the_clips_folder() {
         for (id, folder) in [
             ("cs2", "cs2"),
@@ -353,10 +452,12 @@ mod tests {
 
     #[test]
     fn user_folders_resolve_to_absolute_backspin_folders() {
-        let user = AppPaths::for_user().unwrap();
-        for dir in [user.config_dir(), user.local_dir(), user.clips_dir()] {
-            assert!(dir.is_absolute() && dir.ends_with(APP_FOLDER), "{}", dir.display());
+        for (profile, folder) in [(None, "Backspin"), (Some("v2"), "Backspin-v2")] {
+            let user = AppPaths::of_profile(profile).unwrap();
+            for dir in [user.config_dir(), user.local_dir(), user.clips_dir()] {
+                assert!(dir.is_absolute() && dir.ends_with(folder), "{}", dir.display());
+            }
+            assert_ne!(user.config_dir(), user.local_dir());
         }
-        assert_ne!(user.config_dir(), user.local_dir());
     }
 }

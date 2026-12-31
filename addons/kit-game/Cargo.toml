@@ -1,0 +1,31 @@
+[package]
+name = "kit-game"
+description = "A game in one line: its facts for the recorder, its code to read what the game says."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+bsp-integration.workspace = true
+bsp-model.workspace = true
+
+[dev-dependencies]
+aimlab = { path = "../aimlab" }
+cs2 = { path = "../cs2" }
+dota-2 = { path = "../dota-2" }
+kovaaks = { path = "../kovaaks" }
+league-of-legends = { path = "../league-of-legends" }
+valorant = { path = "../valorant" }
+game-aimlab.workspace = true
+game-cs2.workspace = true
+game-dota2.workspace = true
+game-kovaaks.workspace = true
+game-league.workspace = true
+game-valorant.workspace = true
+serde_json.workspace = true

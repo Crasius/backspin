@@ -7,6 +7,14 @@
 //! use the same names as far as their pages say\]. An unknown code falls to its
 //! status, so a service with codes of its own is still sorted.
 //!
+//! `InvalidPart` refuses to finish an upload: a part is not there, or its `ETag` is another one. The resume
+//! has seen the parts that were sent before, and the target answered the others, so it may pass: a part that
+//! went twice (`crate::transfer::upload`) may arrive a second time while the upload is finished, when the
+//! line that was hung up had all of its bytes. The last one that arrives counts \[docs: Amazon S3,
+//! `UploadPart`; Backblaze B2, `b2_upload_part`\], and both are the same. No page we know says what a
+//! service answers in between. An upload that stays so starts over (`crate::transfer::upload`, A stuck
+//! upload).
+//!
 //! [`describe`] makes the error's text from our own words for the problem, the status, the code,
 //! reduced to letters and digits, and the service's own message ([`said`]): the code alone does not
 //! tell a wrong key from a cap that was reached, since a service answers both with `AccessDenied`
@@ -25,14 +33,16 @@
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
 use bsp_i18n::{Kept, Text, kept, text};
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::list::Listed;
-use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError};
+use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError, Unfinished};
 
 /// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
 pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
     let by_code = code.and_then(|code| match code {
+        // The last: a part the target does not hold yet as it answered it, see the module doc.
         "SlowDown"
         | "ServiceUnavailable"
         | "InternalError"
@@ -40,7 +50,8 @@ pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
         | "OperationAborted"
         | "Throttling"
         | "TooManyRequests"
-        | "RequestTimeTooSkewed" => Some(Problem::Busy),
+        | "RequestTimeTooSkewed"
+        | "InvalidPart" => Some(Problem::Busy),
         "BadDigest"
         | "IncompleteBody"
         | "XAmzContentSHA256Mismatch"
@@ -60,7 +71,9 @@ pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
         | "AuthorizationHeaderMalformed"
         | "IllegalLocationConstraintException" => Some(Problem::NoBucket),
         "NoSuchKey" | "NoSuchUpload" | "NoSuchVersion" => Some(Problem::Missing),
-        "PreconditionFailed" => Some(Problem::Replaced),
+        // The second: somebody else writes the name at this very moment. The parts are gone then, and
+        // the upload has to begin again [docs: Amazon S3, CompleteMultipartUpload].
+        "PreconditionFailed" | "ConditionalRequestConflict" => Some(Problem::Replaced),
         "InvalidRange" => Some(Problem::PastEnd),
         "NotImplemented" | "MethodNotAllowed" => Some(Problem::Unsupported),
         _ => None,
@@ -114,6 +127,7 @@ pub(super) fn describe(
         Problem::NoBucket => text!("s3.no_bucket"),
         Problem::Missing => text!("s3.missing"),
         Problem::Replaced => text!("s3.replaced"),
+        Problem::Taken => text!("why.taken"),
         Problem::Unsupported => text!("s3.lacks_call"),
         Problem::Rejected => text!("s3.rejected"),
         Problem::PastEnd => text!("s3.past_end"),
@@ -188,7 +202,7 @@ fn entity(name: &str) -> Option<char> {
 
 /// One page of a `ListMultipartUploads` answer.
 pub(super) struct UnfinishedPage {
-    pub uploads: Vec<Session>,
+    pub uploads: Vec<Unfinished>,
     /// Where the next page starts: the key and the upload id markers; `None` on the last page.
     pub next: Option<(String, String)>,
 }
@@ -200,13 +214,15 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
     }
     let uploads = elements(xml, "Upload")
         .filter_map(|upload| {
-            Some(Session {
+            let session = Session {
                 object: field(upload, "Key")?,
                 upload_id: Some(field(upload, "UploadId")?),
                 held: Vec::new(),
                 checksum: false,
-                clip: None,
-            })
+                over: None,
+            };
+            let since = field(upload, "Initiated").and_then(|text| moment(&text));
+            Some(Unfinished { session, since })
         })
         .collect();
     let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
@@ -216,6 +232,27 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
         None
     };
     Some(UnfinishedPage { uploads, next })
+}
+
+/// The moment of `2026-12-30T04:35:08.000Z`; `None` for anything else.
+pub(super) fn moment(text: &str) -> Option<WallTime> {
+    let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
+    let numbers = |text: &str, between| -> Option<[i64; 3]> {
+        let own = text.split(between).map(|own| own.parse().ok()).collect::<Option<Vec<i64>>>()?;
+        own.try_into().ok()
+    };
+    let [year, month, day] = numbers(date, '-')?;
+    let [hour, minute, second] = numbers(time.split('.').next()?, ':')?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Howard Hinnant's `days_from_civil`: a year that begins in March has its leap day at its end.
+    let year = if month <= 2 { year - 1 } else { year };
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
+    Some(WallTime::from_unix_millis(seconds * 1000))
 }
 
 /// One page of a `ListObjectsV2` answer.
@@ -243,36 +280,6 @@ pub(super) fn objects_page(xml: &str) -> Option<ObjectsPage> {
     let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
     let next = if truncated { Some(field(xml, "NextContinuationToken")?) } else { None };
     Some(ObjectsPage { objects, next })
-}
-
-/// One page of a `ListObjectVersions` answer.
-pub(super) struct VersionsPage {
-    /// Every version and every delete marker: the object's name and the version's id.
-    pub versions: Vec<(String, String)>,
-    /// Where the next page starts: the key and the version id markers; `None` on the last page.
-    pub next: Option<(String, String)>,
-}
-
-/// Reads a `ListObjectVersions` answer; `None` when it is not one. An entry without its name or
-/// its id makes the answer one this module does not understand: a version left out would stay
-/// on the target after a delete.
-pub(super) fn versions_page(xml: &str) -> Option<VersionsPage> {
-    if !xml.contains("<ListVersionsResult") {
-        return None;
-    }
-    let mut versions = Vec::new();
-    for tag in ["Version", "DeleteMarker"] {
-        for entry in elements(xml, tag) {
-            versions.push((field(entry, "Key")?, field(entry, "VersionId")?.trim().to_owned()));
-        }
-    }
-    let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
-    let next = if truncated {
-        Some((field(xml, "NextKeyMarker")?, field(xml, "NextVersionIdMarker").unwrap_or_default()))
-    } else {
-        None
-    };
-    Some(VersionsPage { versions, next })
 }
 
 /// One page of a `ListParts` answer.
@@ -305,6 +312,24 @@ pub(super) fn held_page(xml: &str) -> Option<HeldPage> {
         None
     };
     Some(HeldPage { held, next })
+}
+
+/// What a `DeleteObjects` answer says of each object, by its name and the version that was asked for: that
+/// it is gone, or why it is not.
+pub(super) fn deleted_in(
+    what: Text,
+    xml: &str,
+) -> impl Iterator<Item = ((String, String), Result<(), TargetError>)> {
+    const OK: u16 = 200;
+    let named = |own: &str| Some((field(own, "Key")?, field(own, "VersionId").unwrap_or_default()));
+    let gone = elements(xml, "Deleted").filter_map(move |own| Some((named(own)?, Ok(()))));
+    let stays = elements(xml, "Error").filter_map(move |own| {
+        let (code, message) = (field(own, "Code"), field(own, "Message"));
+        let problem = problem_of(OK, code.as_deref());
+        let said = describe(what, problem, OK, (code.as_deref(), message.as_deref()));
+        Some((named(own)?, Err(TargetError::new(problem, said))))
+    });
+    gone.chain(stays)
 }
 
 /// The body of a `CompleteMultipartUpload`: every part's number and `ETag`, and with

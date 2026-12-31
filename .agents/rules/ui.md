@@ -24,7 +24,7 @@ The app is egui, but it must feel like a fluid modern media app, not like a "nat
 - Motion respects the system's reduced-motion setting and never forces continuous repaints (rule `crates`, RS-PERF-03).
 
 ## Player and editor
-- The player decodes on its own thread and hands frames to a YUV renderer; the audio output is the clock. The UI thread never decodes.
+- The player decodes on its own thread and shows each picture from a second one when it is due; the audio output is the clock. The UI thread never decodes.
 - Scrubbing shows the nearest keyframe at once and the exact frame when the pointer rests.
 - Keys (the map is `ui_editor::logic::keys`): Space and a click on the picture play and pause; J and L go to the previous and next moment; Left and Right the previous and next clip, Shift with them seconds (5 in the Viewer, 1 in Trim); "," and "." one frame; Up, Down and M the listening volume, "<" and ">" the speed; F the favourite; T the input overlay; X the Export list; in the Viewer E opens Trim, F2 the Name field, and Delete removes the clip after a confirmation that names it; in Trim I and O set in and out and Enter saves the kept part as a new clip; "Trim this clip" cuts the clip's own file after a confirmation. "?" opens the keys sheet in full screen (Escape, "?" or its close button close it); in full screen E, I and O go to Trim and stay in full screen, I and O also set their point; Escape steps back: the delete question, the sheet, a popup or preview, a drag, Trim to the Viewer, full screen, then the Viewer to the library, as its Close and a click on its scrim do. Every key shows in the tooltip of its button.
 - Trimming is exact to the frame and lossless: the export starts at the keyframe before the in point with an edit list that hides the frames before it, and ends after the out frame. A re-encoding export (the smaller share preset) says so before it runs.
@@ -39,7 +39,7 @@ The app is egui, but it must feel like a fluid modern media app, not like a "nat
 ## Settings pages
 - A value that follows a default shows the default's value and no label. Only a value of its own is marked: a dot, one line, Reset. Why: a label on every following row made a game's page a shouting copy of the default page.
 - A state of a tile or a row goes into the line it already has ("Running now, own settings"), never into a new badge.
-- One saving model: a change saves at once. A change that costs the user something that does not come back (the replay buffer of the running game) waits for Apply in the one bar at the page's foot, with Undo, and its row says what it does. The overlay editor page and the clip editor's overlay popover have no Done and no Cancel either: every change, the backdrop's choice included, applies at once and is saved when the pointer comes up; on the page Ctrl+Z takes it back; Escape goes one step back and never discards.
+- One saving model: a change saves at once. A change that costs the user something that does not come back (the replay buffer of the running game) waits for Apply in the one bar at the page's foot, with Undo, and its row says what it does. The look of a layer beside the clip has no Done and no Cancel either: every change applies at once and is saved when the pointer comes up; Escape goes one step back and never discards.
 - A row's inline action carries the row's label in its accessible name ("Reset Frame rate"), so two rows never offer the same name.
 
 ## Acceptance
@@ -52,7 +52,7 @@ Every rule below comes from a problem met in an earlier egui app. The bracket na
 
 Layout:
 - UL-01: A multi-line block in a row is centred by its own measured height; never `ui.vertical` inside a centred horizontal row. [kittest: top inset equals bottom inset]
-- UL-02: Never draw into already-allocated space with `Ui::scope_builder` or `Ui::put` (egui 0.37 moves the cursor back); use a `within` helper. [clippy `disallowed-methods`]
+- UL-02: Never draw into already-allocated space with `Ui::scope_builder` or `Ui::put` (egui moves the cursor back); use a `within` helper. [clippy `disallowed-methods`]
 - UL-03: Popups, menus and overlays size from this frame's content, never from their `Area`'s last-frame size or egui's 600 pt default, and their labels never wrap per glyph. [kittest: menu width equals its widest item plus padding]
 - UL-04: Content that appears in a known place (a new marker card, a posted rename) is laid out in a discardable pass and painted in its final place from its first frame; height hand-offs ease, never jump. [kittest: rect of the next row stable in every frame]
 - UL-05: Rows lay out trailing parts (duration, badges, buttons) first and elide the leading text into the rest; a notice places its buttons first and wraps its text beside them. [clip audit]
@@ -76,7 +76,7 @@ Layout:
 
 Speed:
 - US-01: Prefetch on rest only: the pointer must have moved onto the item and rested (about 80 ms for links, longer for heavy work); a pointer passing over rows starts nothing. [kittest: fly-over sends no request]
-- US-02: The editor loads the neighbours of the open clip (next and previous in the library order) and the hovered card ahead, and releases them when the user moves away.
+- US-02: The hovered card's clip opens ahead of the click; the neighbours of the open clip (next and previous in the library order) load once the stage shows it, not before. Both are released when the user moves away.
 - US-03: The first frame of a view is complete: wait up to a small stated budget (such as 150 ms) for the parts that make it whole (first thumbnails, first timeline strip) so they land together; what comes later fades in, never flashes. [kittest: no frame shows the clip without its first frame]
 - US-04: The app opens on the last run's library state from disk; a fresh scan never moves what is on screen and new clips join without shifting the rows above the viewport. [kittest: scroll anchor stable while clips are added]
 - US-05: A texture cache never evicts what the last frame drew, never swaps a shown thumbnail for its placeholder while a better size loads, and loads in drawing order with a few just-off-screen extras only while nothing on screen waits.
@@ -97,7 +97,7 @@ States and wording:
 - UW-03: Transport errors, HTML bodies, escaped entities and internal codes are mapped to plain sentences that name the real reason (missing file, locked file, unsupported codec) before they reach the screen.
 - UW-04: An absent item is a state, not an error ("This clip has no microphone track"), drawn greyed with no failure wording.
 - UW-05: A read that started before the user's own write never undoes it (write epoch, reads stamped at their start). [unit test: rename then stale refresh keeps the new name]
-- UW-06: Retry uses the current input, never the copy taken before the failure.
+- UW-06: Retry uses the current input, never the copy taken before the failure. Only a delete's Retry keeps the clip as the user saw it when they said yes: another file in its place is not what they gave up.
 - UW-07: Navigating away or opening an incoming clip while the editor has unsaved in/out points asks first or keeps them; nothing typed or set is lost silently.
 - UW-08: A clip that cannot play (file missing, codec unsupported, still being written) is greyed with the reason in its tooltip and its direct action.
 

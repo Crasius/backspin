@@ -3,9 +3,11 @@ resolver = "3"
 # repo-lint RL005 names every crates/<name>/Cargo.toml that is not a member, so a crate cannot
 # land outside the checks.
 members = ["crates/*", "tools/*"]
+# The add-ons are a workspace of their own, as somebody else's would be.
+exclude = ["addons"]
 
 [workspace.package]
-version = "0.7.3"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.99.1"
 # Functional Source License 1.1, Apache 2.0 Future License (FSL-1.1-ALv2); the terms are LICENSE.
@@ -67,6 +69,7 @@ bsp-model = { path = "crates/bsp-model" }
 bsp-integration = { path = "crates/bsp-integration" }
 # Every crate with words to show brings them in through it.
 bsp-i18n = { path = "crates/bsp-i18n" }
+bsp-groups = { path = "crates/bsp-groups" }
 game-aimlab = { path = "crates/game-aimlab" }
 game-apex-legends = { path = "crates/game-apex-legends" }
 game-battlefield-6 = { path = "crates/game-battlefield-6" }
@@ -79,10 +82,20 @@ game-overwatch = { path = "crates/game-overwatch" }
 game-the-finals = { path = "crates/game-the-finals" }
 game-valorant = { path = "crates/game-valorant" }
 bsp-games = { path = "crates/bsp-games" }
+# The add-on host as a library: the recorder's tests have a real one at the other end of the line.
+bsp-host = { path = "crates/bsp-host" }
+# The add-on with every building block of the SDK: `backspin preview` shows it, and tests draw it.
+gallery = { path = "addons/examples/gallery" }
+# Three examples whose pictures the documentation shows.
+coach = { path = "addons/examples/coach" }
+discord = { path = "addons/examples/discord" }
+workbench = { path = "addons/examples/workbench" }
 bsp-testkit = { path = "crates/bsp-testkit" }
 bsp-ring = { path = "crates/bsp-ring" }
+bsp-sqlite = { path = "crates/bsp-sqlite" }
 bsp-store = { path = "crates/bsp-store" }
 bsp-ipc = { path = "crates/bsp-ipc" }
+bsp-process = { path = "crates/bsp-process" }
 bsp-gpu = { path = "crates/bsp-gpu" }
 bsp-audio = { path = "crates/bsp-audio" }
 bsp-media = { path = "crates/bsp-media" }
@@ -96,6 +109,7 @@ bsp-detect = { path = "crates/bsp-detect" }
 bsp-engine = { path = "crates/bsp-engine" }
 ui-theme = { path = "crates/ui-theme" }
 ui-base = { path = "crates/ui-base" }
+ui-shell = { path = "crates/ui-shell" }
 ui-widgets = { path = "crates/ui-widgets" }
 ui-player = { path = "crates/ui-player" }
 ui-settings = { path = "crates/ui-settings" }
@@ -103,17 +117,53 @@ ui-library = { path = "crates/ui-library" }
 ui-editor = { path = "crates/ui-editor" }
 ui-overlay = { path = "crates/ui-overlay" }
 bsp-cloud = { path = "crates/bsp-cloud" }
-# The add-on contract as plain data, compiled into the base and into every add-on.
-bsp-addon = { path = "crates/bsp-addon" }
-# What an add-on's program is built on; only `crates/addon-*` link it.
-bsp-addon-kit = { path = "crates/bsp-addon-kit" }
+# The storage of an add-on that keeps clips elsewhere; only the add-on host links it.
+bsp-storage = { path = "crates/bsp-storage" }
 bsp-input = { path = "crates/bsp-input" }
+bsp-draw = { path = "crates/bsp-draw" }
+bsp-view = { path = "crates/bsp-view" }
+bsp-view-walks = { path = "crates/bsp-view-walks" }
+bsp-studio = { path = "crates/bsp-studio" }
+# The add-on platform: the contract, the SDK add-ons are written with, and its macros.
+backspin-contract = { path = "crates/backspin-contract" }
+backspin = { path = "crates/backspin" }
+backspin-macros = { path = "crates/backspin-macros" }
+# What a language file holds; the app, the SDK, its macros and the tool read it alike.
+backspin-words = { path = "crates/backspin-words" }
+ui-view = { path = "crates/ui-view" }
+# The add-ons themselves, in tests of the app alone.
+bsp-addon-stage = { path = "crates/bsp-addon-stage" }
+beside = { path = "addons/beside" }
+keyboard-overlay = { path = "addons/keyboard-overlay" }
+mouse-overlay = { path = "addons/mouse-overlay" }
+organise = { path = "addons/organise" }
+s3-storage = { path = "addons/s3-storage" }
+network-share = { path = "addons/network-share" }
+backspin-cloud = { path = "addons/backspin-cloud" }
+# The door to an add-on's module; only the add-on host and its compiler link it.
+bsp-wasm = { path = "crates/bsp-wasm" }
 
+# Reading and writing Rust: the macros of the add-on SDK, and the tests that write its pages from
+# the code.
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "visit"] }
 # Serialisation of sidecars, settings, IPC messages and GSI payloads; repo-lint reads
 # `cargo metadata` with serde_json too.
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+# Reads and writes what `backspin-contract` does with its own small writer, for its tests.
+rmp-serde = "1"
 thiserror = "2"
+# Runs the add-ons' modules (bsp-wasm): the LTS line, the runtime alone. The compiler (Cranelift) is
+# a feature only `bsp-addon-compile` switches on. No component model, no async, no wasmtime-wasi:
+# the wall is two functions of bytes, and Rust's library needs six system functions. A compiled
+# module is refused by another version, so both programs take exactly this one.
+wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std"] }
+# The names of an add-on's functions as its author wrote them (bsp-wasm); wasmtime's compiler has it.
+rustc-demangle = "0.1"
+# Small modules written as text, for the tests of the sandbox and of the host.
+wat = "1"
 # Unicode's plural rules as compiled data (bsp-i18n): which amounts a language calls one, few or
 # many; the other two read a language's tag and a number's digits for it.
 fixed_decimal = { version = "0.7", default-features = false }
@@ -124,6 +174,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # Win32, COM and WinRT. Crates add only the feature modules they call (rule rust, Dependencies).
 windows = { version = "0.62", default-features = false, features = ["std"] }
+windows-numerics = { version = "0.3", default-features = false, features = ["std"] }
 windows-core = { version = "0.62", default-features = false, features = ["std"] }
 windows-sys = { version = "0.61", default-features = false }
 # Lock-free single-producer single-consumer queues between pipeline threads (PL-01, PL-02).
@@ -132,21 +183,29 @@ rtrb = { version = "0.4", default-features = false }
 symphonia = { version = "0.6", default-features = false, features = ["aac"] }
 # Audio output for the player.
 cpal = { version = "0.18", default-features = false }
-# detect-eval's contact sheets and game-profile text masks (1-bit PNG, rule detect); the clips'
-# pictures go through WIC (bsp-store).
+# detect-eval's contact sheets and game-profile text masks (1-bit PNG, rule detect), what add-ons show and
+# the pictures a user lays over a clip; the clips' own pictures go through WIC (bsp-store).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # The 1-bit text masks of game profiles (rule detect, DT-08): `image` neither writes 1-bit PNGs
 # nor reports a file's bit depth, so the profile loader and the mask cutter use its PNG crate.
+# An export reads the still pictures a user laid over a clip with it.
 png = { version = "0.18", default-features = false }
-# The app UI on glow; the player's YUV renderer uses glow.
+# The windows of the setup and of `cargo backspin`, on glow; the app has its own (ui-shell).
 # `clipboard`: without it egui-winit keeps an in-process clipboard, so Ctrl+V pastes nothing and
 # copied text never reaches Windows.
-eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
-egui = { version = "0.37", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
-egui_kittest = "0.37"
+eframe = { version = "0.38", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
+egui = { version = "0.38", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
+egui_kittest = "0.38"
+# What kittest draws with: `backspin shot` gives all its pictures one graphics device.
+egui-wgpu = { version = "0.38", default-features = false }
+# The QR codes add-ons show (ui-view): text to modules, no pictures and no dependencies.
+qrcodegen = "1.8"
+# The app's own window (ui-shell): winit's, with egui's input and clipboard glue. The same versions
+# eframe brings to the setup.
+egui-winit = { version = "0.38", default-features = false, features = ["accesskit", "clipboard"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # The window handle behind eframe's CreationContext, for the integrated caption (ui-base platform).
 raw-window-handle = "0.6"
-glow = "0.17"
 # Embeds the exe icon and the asInvoker manifest (rule desktop, Processes and rights).
 winresource = { version = "0.1", default-features = false }
 # Draws the app icon's SVG master into the committed .ico and PNG (tools/render-icon), and the
@@ -154,32 +213,49 @@ winresource = { version = "0.1", default-features = false }
 # default features it reads no fonts, decodes no raster images and touches no file system: the
 # SVG tree and tiny-skia only.
 resvg = { version = "0.48", default-features = false }
+# The painter alone, the one resvg draws with.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 # TLS of the League poll client on 127.0.0.1:2999 (bsp-events): pure Rust on ring, TLS 1.2
 # and 1.3, no logging, no native library to ship, no trust store (Riot's root is pinned).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The poll client's certificate check (bsp-events): RSA and ECDSA verification, SHA-1 RSA for the
 # legacy signature Riot's root may carry down to its leaf; the crate rustls already runs on.
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
+# Which versions of another add-on one works with (backspin-contract).
+semver = { version = "1", features = ["serde"] }
+# An add-on in one file (tools/backspin, bsp-host): its deflate is flate2's, whose own part each of them
+# names beside it, since zip chooses none.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Certificates made at test time for the poll client's loopback TLS tests (dev-dependency only).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# Windows' check of a certificate for the connections bsp-cloud opens itself; the crate ureq's
+# `platform-verifier` uses.
+rustls-platform-verifier = { version = "0.7", default-features = false }
 # The cloud module's HTTP client, the workspace's HTTP client (rule `crates`, Dependencies): blocking, no async
 # runtime, TLS through the rustls and ring the workspace already has.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 # S3 request signing (SigV4 presigned URLs), without I/O. The multipart calls exist only with
-# its `xml` feature; bsp-cloud reads and writes their few XML fields itself.
-rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+# its `xml` feature and the delete of many objects with `full`; bsp-cloud reads their few XML fields itself.
+rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "full"] }
 # The MD5 of every part an upload sends (`Content-MD5`, the expected ETag); rusty-s3's own.
 md-5 = { version = "0.11", default-features = false }
+# The CRC64NVME of what goes up and comes back, by the processor's carry-less multiplication.
+crc-fast = { version = "1.10", default-features = false, features = ["std"] }
+# The digest an account's copies are named by, computed again by the tests of the Backspin Cloud add-on.
+sha2 = { version = "0.11", default-features = false }
 # `Content-MD5` and the checksum headers are base64; the crate ureq already links.
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 # The browser sign-in of the Backspin Cloud add-on: the authorization code flow with PKCE and the
 # refresh, without an HTTP client of its own; the add-on hands it the workspace's.
 oauth2 = { version = "5", default-features = false }
-# The service's timestamps (RFC 3339); oauth2 brings the crate along.
-chrono = { version = "0.4.31", default-features = false }
 # Glyph outlines of the Inter face for the cap labels an export burns in (bsp-input): the
 # font reader egui already links in the app, with variable-font weights; no hinting, no shaping.
-skrifa = { version = "0.44", default-features = false, features = ["std"] }
+skrifa = { version = "0.49", default-features = false, features = ["std"] }
+# Shapes the words of a drawn picture (bsp-draw) as egui shapes the app's: the crate egui links.
+harfrust = { version = "0.15", default-features = false, features = ["std"] }
+# Tells `backspin dev` (tools/backspin) that a file of an add-on was saved; without its defaults,
+# which are for macOS.
+notify = { version = "9", default-features = false }
 # The setup's payload is a gzip'd tar (bsp-setup); pure Rust, no C library.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
@@ -195,9 +271,15 @@ codegen-units = 16
 panic = "abort"
 strip = true
 
+# The kit's gallery in `backspin preview` says which line each part was made in, as an add-on that is
+# worked on does. No program we ship links the SDK, and the add-ons are a workspace of their own that
+# this does not touch.
+[profile.release.package.backspin]
+debug-assertions = true
+
 # The local ship of the UI programs (`backspin`, the add-ons; scripts/ship.ps1): release
 # without LTO and with incremental codegen. A one-constant change in ui-theme ships in 22 s
-# instead of 259 s, and the mesh bench of ui-overlay stays within 3.5 % of thin LTO (best of five,
+# instead of 259 s, and building the overlay's meshes stays within 3.5 % of thin LTO (best of five,
 # 59-109 us a frame). The recorder and every published program keep `release`.
 [profile.ship]
 inherits = "release"
@@ -216,8 +298,8 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
-# Optimise the sample and pixel loops exercised by the resampler, detector
-# and export tests. Keep debug assertions and incremental builds everywhere.
+# Optimise the sample and pixel loops exercised by the resampler, detector,
+# decoder and export tests. Keep debug assertions and incremental builds everywhere.
 [profile.dev.package.bsp-model]
 opt-level = 1
 [profile.dev.package.bsp-detect]
@@ -228,13 +310,12 @@ opt-level = 1
 opt-level = 1
 [profile.dev.package.bsp-engine]
 opt-level = 1
+[profile.dev.package.bsp-decode]
+opt-level = 1
 
-# Test players convert each pattern frame, and the overlay draws its meshes at
-# every window size. Every allocation in a UI test goes through ui-base's
+# Test players convert each pattern frame. Every allocation in a UI test goes through ui-base's
 # counting allocator, including allocations from optimised dependencies.
 [profile.dev.package.bsp-media]
-opt-level = 1
-[profile.dev.package.ui-overlay]
 opt-level = 1
 [profile.dev.package.ui-base]
 opt-level = 1

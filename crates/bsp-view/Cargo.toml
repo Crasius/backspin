@@ -1,0 +1,21 @@
+[package]
+name = "bsp-view"
+description = "What is true of an add-on's view whatever paints it: how large its parts are, where each stands, what a hand does to it. The app and the drawn pictures are painters on it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+backspin-contract.workspace = true
+
+[dev-dependencies]
+backspin.workspace = true
+bsp-view-walks.workspace = true

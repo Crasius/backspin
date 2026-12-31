@@ -17,6 +17,8 @@
 //!   score); the log keeps the last [`RECENT_CAPTIONS`] with their events' times. A clip
 //!   whose window holds a caption's time is named by the latest of them, auto and manual alike;
 //!   a recording keeps its own name.
+//! - **Labels.** The words an add-on gave a bookmark; the log keeps the last [`RECENT_LABELS`]
+//!   with their bookmarks' times, and the clip's marker of that bookmark carries them.
 
 use std::collections::VecDeque;
 
@@ -29,9 +31,14 @@ use bsp_policy::ClipRequest;
 pub(crate) const RECENT_EVENTS: usize = 256;
 /// The captions kept (module doc, Titles; our own bound: a highscore comes at most once a run).
 pub(crate) const RECENT_CAPTIONS: usize = 16;
+/// The labels kept (module doc, Labels): as many as there are events.
+pub(crate) const RECENT_LABELS: usize = RECENT_EVENTS;
 /// How far before a window's start the markers reach: the GOP rule may start the clip up to one
 /// GOP (1 s) earlier.
 const MARKER_LEAD: TimeSpan = TimeSpan::from_secs(2);
+
+/// The words of the bookmark at a time (module doc, Labels).
+pub(crate) type Label = (Timestamp, String);
 
 /// What asks for a clip.
 #[derive(Clone, Copy, Debug)]
@@ -47,6 +54,7 @@ pub(crate) struct ClipPlan {
     pub(crate) end: Timestamp,
     pub(crate) kind: ClipKind,
     pub(crate) events: Vec<Event>,
+    pub(crate) labels: Vec<Label>,
     /// The latest caption inside the window (module doc, Titles).
     pub(crate) title: Option<String>,
 }
@@ -63,15 +71,16 @@ pub(crate) fn plan_clip(
             let length = length.unwrap_or(recording.clip_length).min(recording.replay_buffer);
             let start = at - length.max(TimeSpan::ZERO);
             let events = recent.within(start - MARKER_LEAD, at).collect();
+            let labels = recent.labels_within(start - MARKER_LEAD, at);
             let title = recent.title_within(start, at);
-            ClipPlan { start, end: at, kind: ClipKind::Manual, events, title }
+            ClipPlan { start, end: at, kind: ClipKind::Manual, events, labels, title }
         }
         ClipSource::Auto(request) => {
             let bookmark = EventKind::of(&BOOKMARK);
             let mut events = request.markers.clone();
             let bookmarks = recent.within(request.start - MARKER_LEAD, request.end);
             // A match report's request holds the live bookmarks of its window already
-            // (`control::report`, `mark_live`).
+            // (`control::sources::report`, `mark_live`).
             events.extend(bookmarks.filter(|e| e.kind == bookmark && !request.markers.contains(e)));
             events.sort_by_key(|event| event.time);
             ClipPlan {
@@ -79,6 +88,7 @@ pub(crate) fn plan_clip(
                 end: request.end,
                 kind: ClipKind::Auto,
                 events,
+                labels: recent.labels_within(request.start - MARKER_LEAD, request.end),
                 title: recent.title_within(request.start, request.end),
             }
         }
@@ -103,6 +113,7 @@ pub(crate) struct EventLog {
     events: VecDeque<Event>,
     /// Captions with their events' times, in the order they came.
     captions: VecDeque<(Timestamp, String)>,
+    labels: VecDeque<Label>,
 }
 
 impl Default for EventLog {
@@ -110,6 +121,7 @@ impl Default for EventLog {
         Self {
             events: VecDeque::with_capacity(RECENT_EVENTS),
             captions: VecDeque::with_capacity(RECENT_CAPTIONS),
+            labels: VecDeque::new(),
         }
     }
 }
@@ -138,6 +150,19 @@ impl EventLog {
             self.captions.pop_front();
         }
         self.captions.push_back((at, title));
+    }
+
+    /// Keeps the words of the bookmark at `at` (module doc, Labels).
+    pub(crate) fn label(&mut self, at: Timestamp, label: String) {
+        if self.labels.len() == RECENT_LABELS {
+            self.labels.pop_front();
+        }
+        self.labels.push_back((at, label));
+    }
+
+    /// The labels in `[start, end]`, in the order they came.
+    pub(crate) fn labels_within(&self, start: Timestamp, end: Timestamp) -> Vec<Label> {
+        self.labels.iter().filter(|(at, _)| *at >= start && *at <= end).cloned().collect()
     }
 
     /// The caption of the latest event in `[start, end]` (module doc, Titles).

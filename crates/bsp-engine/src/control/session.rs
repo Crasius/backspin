@@ -14,6 +14,9 @@
 //!   `super::effects`, Retarget); a running recording ends and a new one starts in a new file.
 //! - **Game gone.** A running recording finishes its file, the pipeline stops, and the phase is
 //!   waiting again.
+//! - **A recording's end.** With the stages it is over once they are ([`Effect::EndRecording`]), so
+//!   it gets the last they took in; while they go on it ends where the key was pressed
+//!   ([`Effect::StopRecording`]).
 //! - **Toggles.** Without a game both toggles fail with "No game is running". The replay buffer
 //!   toggles between idle and buffering, or flips the flag of a recording. A recording starts
 //!   from idle (which starts the pipeline) or from buffering, and its stop returns to the phase
@@ -28,6 +31,7 @@
 
 use bsp_i18n::t;
 use bsp_model::game::GameId;
+use bsp_model::ids::RecordingId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::Timestamp;
 
@@ -39,7 +43,11 @@ pub(crate) enum Effect {
     /// The running stages park and resume on the run's new target; the ring stays.
     Retarget,
     StartRecording,
+    /// The recording ends here, and the stages go on: a cut in the order of submission.
     StopRecording,
+    /// The recording ends with its stages, which the next effect stops or parks (`super::live`,
+    /// An end).
+    EndRecording,
 }
 
 /// An input to the state machine.
@@ -67,7 +75,12 @@ pub(crate) enum Input {
 enum Phase {
     Idle,
     Buffering,
-    Recording { buffering: bool, since: Timestamp },
+    /// `id` is the recording's, which stays when it goes on in a new file.
+    Recording {
+        id: RecordingId,
+        buffering: bool,
+        since: Timestamp,
+    },
 }
 
 /// The session (module doc).
@@ -96,6 +109,12 @@ impl Session {
         matches!(self.game, Some((_, Phase::Recording { .. })))
     }
 
+    /// The long recording that runs.
+    pub(crate) fn recording_id(&self) -> Option<RecordingId> {
+        let Some((_, Phase::Recording { id, .. })) = self.game else { return None };
+        Some(id)
+    }
+
     /// Clips may be cut from the ring.
     pub(crate) fn buffering(&self) -> bool {
         matches!(self.game, Some((_, Phase::Buffering | Phase::Recording { buffering: true, .. })))
@@ -116,8 +135,8 @@ impl Session {
         match *phase {
             Phase::Idle => RecorderState::Idle { game },
             Phase::Buffering => RecorderState::Buffering { game },
-            Phase::Recording { buffering, since } => {
-                RecorderState::Recording { game, buffering, elapsed: now.since(since) }
+            Phase::Recording { id, buffering, since } => {
+                RecorderState::Recording { game, id, buffering, elapsed: now.since(since) }
             }
         }
     }
@@ -152,16 +171,16 @@ impl Session {
         buffer_with_game: bool,
         now: Timestamp,
     ) -> Vec<Effect> {
-        use Effect::{StartPipeline, StartRecording, StopPipeline, StopRecording};
+        use Effect::{EndRecording, StartPipeline, StartRecording, StopPipeline};
         match self.game.as_mut() {
             Some((current, phase)) => {
                 debug_assert_eq!(*current, game, "a run's session sees its own game only");
                 match (*phase, restart) {
                     (_, false) | (Phase::Idle, true) => vec![],
                     (Phase::Buffering, true) => vec![StopPipeline, StartPipeline],
-                    (Phase::Recording { buffering, .. }, true) => {
-                        *phase = Phase::Recording { buffering, since: now };
-                        vec![StopRecording, StopPipeline, StartPipeline, StartRecording]
+                    (Phase::Recording { id, buffering, .. }, true) => {
+                        *phase = Phase::Recording { id, buffering, since: now };
+                        vec![EndRecording, StopPipeline, StartPipeline, StartRecording]
                     }
                 }
             }
@@ -179,14 +198,14 @@ impl Session {
     /// The effects of a new capture target of the run's game at `now` (module doc, New
     /// target).
     fn new_target(&mut self, now: Timestamp) -> Vec<Effect> {
-        use Effect::{Retarget, StartRecording, StopRecording};
+        use Effect::{EndRecording, Retarget, StartRecording};
         let Some((_, phase)) = self.game.as_mut() else { return vec![] };
         match *phase {
             Phase::Idle => vec![],
             Phase::Buffering => vec![Retarget],
-            Phase::Recording { buffering, .. } => {
-                *phase = Phase::Recording { buffering, since: now };
-                vec![StopRecording, Retarget, StartRecording]
+            Phase::Recording { id, buffering, .. } => {
+                *phase = Phase::Recording { id, buffering, since: now };
+                vec![EndRecording, Retarget, StartRecording]
             }
         }
     }
@@ -195,7 +214,7 @@ impl Session {
     fn end_game(&mut self) -> Vec<Effect> {
         match self.game.take() {
             Some((_, Phase::Buffering)) => vec![Effect::StopPipeline],
-            Some((_, Phase::Recording { .. })) => vec![Effect::StopRecording, Effect::StopPipeline],
+            Some((_, Phase::Recording { .. })) => vec![Effect::EndRecording, Effect::StopPipeline],
             Some((_, Phase::Idle)) | None => vec![],
         }
     }
@@ -203,22 +222,22 @@ impl Session {
 
 /// A toggle, a recording's end or a failed start, in a session with a game.
 fn step(phase: &mut Phase, input: Input) -> Vec<Effect> {
-    use Effect::{StartPipeline, StartRecording, StopPipeline, StopRecording};
+    use Effect::{EndRecording, StartPipeline, StartRecording, StopPipeline, StopRecording};
     let (next, effects) = match (input, *phase) {
         (Input::ToggleBuffer, Phase::Idle) => (Phase::Buffering, vec![StartPipeline]),
         (Input::ToggleBuffer, Phase::Buffering) => (Phase::Idle, vec![StopPipeline]),
-        (Input::ToggleBuffer, Phase::Recording { buffering, since }) => {
-            (Phase::Recording { buffering: !buffering, since }, vec![])
+        (Input::ToggleBuffer, Phase::Recording { id, buffering, since }) => {
+            (Phase::Recording { id, buffering: !buffering, since }, vec![])
         }
         (Input::ToggleRecording { at }, Phase::Idle) => {
-            (Phase::Recording { buffering: false, since: at }, vec![StartPipeline, StartRecording])
+            (began(at, false), vec![StartPipeline, StartRecording])
         }
         (Input::ToggleRecording { at }, Phase::Buffering) => {
-            (Phase::Recording { buffering: true, since: at }, vec![StartRecording])
+            (began(at, true), vec![StartRecording])
         }
         (Input::ToggleRecording { .. }, Phase::Recording { buffering, .. }) => {
             let (next, mut effects) = after_recording(buffering);
-            effects.insert(0, StopRecording);
+            effects.insert(0, if effects.is_empty() { StopRecording } else { EndRecording });
             (next, effects)
         }
         (Input::RecordingEnded, Phase::Recording { buffering, .. }) => after_recording(buffering),
@@ -230,6 +249,12 @@ fn step(phase: &mut Phase, input: Input) -> Vec<Effect> {
     };
     *phase = next;
     effects
+}
+
+/// A recording from `at` on. No two begin at the same time of the clock, so that names it.
+const fn began(at: Timestamp, buffering: bool) -> Phase {
+    let id = RecordingId(at.as_hns().cast_unsigned());
+    Phase::Recording { id, buffering, since: at }
 }
 
 /// The phase after a recording and the effects to get there.

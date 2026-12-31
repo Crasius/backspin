@@ -5,6 +5,7 @@ paths:
   - "crates/bsp-integration/**"
   - "crates/bsp-games/**"
   - "crates/game-*/**"
+  - "addons/*/game/**"
   - "tools/detect-eval/**"
   - "docs/games.md"
 ---
@@ -23,13 +24,13 @@ Automatic clips come from two kinds of source. Games with an official local API 
 - Why: one policy keeps clip behaviour identical across CS2, THE FINALS and every later game, and lets the policy be tested as a pure function.
 - Enforced by: RL005 (`bsp-detect` cannot reach `bsp-media` or `bsp-ring`), must-tests of the policy (rule `testing`).
 
-**DT-03 A game profile is data.** A profile is a versioned file in its game's crate, one folder per HUD language: `crates/game-<id>/hud/<code>/`: the HUD regions in normalised coordinates per aspect ratio, the colour ranges per class, the text masks, the layout parameters and the thresholds, made for one game and one language. A game declares its event kinds in its crate (`crates/game-<id>/src/events.rs`, `Game::events`), and its profiles name them by id (a banner action's `event`, the kill marker's `event`, the manifest's evaluation kinds); the loader refuses an id the game does not declare. Adding a game adds a game crate with its kinds, its profiles and its lines in `bsp-games`; adding a language adds a profile folder and one `hud_language!` line; neither adds a code path keyed on a game's name, a language or a kind.
+**DT-03 A game profile is data.** A profile is a versioned file in its game's package, one folder per HUD language: `addons/<id>/game/hud/<code>/`: the HUD regions in normalised coordinates per aspect ratio, the colour ranges per class, the text masks, the layout parameters and the thresholds, made for one game and one language. A game declares its event kinds in its crate (`crates/game-<id>/src/events.rs`, `Game::events`), and its profiles name them by id (a banner action's `event`, the kill marker's `event`, the manifest's evaluation kinds); the loader refuses an id the game does not declare. How a game and a language are added: `docs/architecture.md`, Game integrations. Neither adds a code path keyed on a game's name, a language or a kind.
 - Why: no `if game == "THE FINALS"` branches and no list of kinds outside the games; the next game reuses the machinery.
 - Enforced by: the profile loader (an undeclared id fails the load), the `bsp-games` tests (every shipped profile's ids are its game's declared kinds), review.
 
 ## Live budget
 
-**DT-04 Detectors read a small region pass.** The per-pixel work (class bits per cell of the profile's HUD regions) runs in a GPU pass of its own on the conversion thread, on the captured frame, at most 10 times per second. Its result, a few KB, goes through a staging ring that the CPU maps once the GPU finished it, so neither side ever waits. The CPU rules (layout, text-mask correlation) run on the same thread, on the second CCD. Our own budgets: added GPU time at most 0.1 ms per detector tick, CPU time at most 0.2 ms per tick, no allocation per tick (RS-ENG-02). A detector that needs more is redesigned, not given more budget.
+**DT-04 Detectors read a small region pass.** The per-pixel work (class bits per cell of the profile's HUD regions) runs in a GPU pass of its own on the video thread, on the captured frame, at most 10 times per second. Its result, a few KB, goes through a staging ring that the CPU maps once the GPU finished it, so neither side ever waits. The CPU rules (layout, text-mask correlation) run on the same thread, on the second CCD. Our own budgets: added GPU time at most 0.1 ms per detector tick, CPU time at most 0.2 ms per tick, no allocation per tick (RS-ENG-02). A detector that needs more is redesigned, not given more budget.
 - Why: the game's performance comes first; a kill banner stays readable for about 2.5 s, so 10 Hz loses nothing, and a pass over a few small regions costs almost nothing.
 - Enforced by: the detector's GPU timestamp queries and tick timers in the engine statistics, the allocation-free test, the game-impact check (rule `pipeline`).
 
@@ -45,7 +46,7 @@ Automatic clips come from two kinds of source. Games with an official local API 
 
 **DT-07 No learned model.** Live detection uses no neural network or other trained model, links no inference runtime and loads no weights. When a game's HUD cannot reach the DT-06 targets with rules, say so with the numbers; whether a model comes back is the maintainer's decision.
 - Why: a fixed 2D HUD needs no model; rules cost less, explain every hit and miss, test with synthetic fixtures and need no training data.
-- Enforced by: review of dependencies and of the game crates' `hud/` folders.
+- Enforced by: review of dependencies and of the games' `hud/` folders.
 
 **DT-08 Profiles are small and described.** A profile is a text file plus its text masks: 1-bit PNGs of HUD words or icons, never whole frames, each under 16 KB. Its manifest records, per mask, the source clip and time it was cut from, the resolution and HUD scale, the game version the profile was verified on, the sha256 of every file and the evaluation numbers. The loader refuses a profile whose files do not match the manifest.
 - Why: a mask without its source and numbers cannot be checked or redone after a game patch.

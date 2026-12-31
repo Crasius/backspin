@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use bsp_decode::DecodeError;
 use bsp_media::MediaError;
-use bsp_model::clip::{InputOverlay, Trim, VideoCodec};
+use bsp_model::clip::overlay::films::FilmId;
+use bsp_model::clip::{Trim, VideoCodec};
 use bsp_model::settings::{GpuChoice, Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
@@ -17,7 +18,7 @@ use super::fit;
 /// One export.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
-    /// The clip's video; its companion lies beside it.
+    /// The clip's video.
     pub source: PathBuf,
     /// The new file, under a free name. Its folder is made when it is not there.
     pub destination: PathBuf,
@@ -26,11 +27,9 @@ pub struct Job {
     pub range: Option<Trim>,
     pub video: Video,
     pub sound: Sound,
-    /// The overlay to burn in, as the clip shows it: its own, else its game's, else the default
-    /// (`bsp_model::settings::OverlaySettings::of_clip`); `None` burns nothing in. An overlay
-    /// that shows nothing on this clip fails a job [`Video::AsSource`], whose point it is, and
-    /// is left out of a preset's export.
-    pub overlay: Option<InputOverlay>,
+    /// What lies over the clip, to burn in: what add-ons draw there (`super::pass::layers`) and the films
+    /// the user laid over it (`super::source::films`).
+    pub layers: Option<PathBuf>,
     /// The settings' GPU; `None` takes the high-performance one.
     pub adapter: Option<GpuChoice>,
 }
@@ -46,7 +45,7 @@ pub enum Video {
     /// result replaces a library clip, so a 4:4:4 clip is refused as for [`Video::AsSource`].
     Recode { codec: VideoCodec, rate: RateControl, lines: Option<u32>, fps: Option<u32> },
     /// The clip's picture as bytes, whatever its codec, depth and chroma (`keep`): nothing is
-    /// decoded, so no overlay is burnt in and no graphics card is asked.
+    /// decoded, so no layer is burnt in and no graphics card is asked.
     Keep,
 }
 
@@ -64,9 +63,9 @@ pub enum Sound {
 /// What an export is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Reading and mixing the sound; only a job with a mixed track has this step.
+    /// Reading and mixing the sound; only a job that keeps the clip's picture has this step.
     Reading,
-    /// Decoding, scaling and encoding the frames.
+    /// Decoding and encoding the frames; the sound is mixed beside it.
     Encoding,
     /// Writing the file.
     Writing,
@@ -97,16 +96,16 @@ pub enum Event {
 /// Where the time of an export went, summed over its frames and its passes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timings {
-    /// Reading and decoding the clip's samples and copying each frame out, on the decoder's
-    /// thread.
+    /// Waiting for the card's turn and opening its decoder, its encoder and the pass between them.
+    pub open: TimeSpan,
+    /// Reading the clip's samples, giving them to the card's decoder and the changed layers to its
+    /// memory, and waiting for either.
     pub decode: TimeSpan,
-    /// Building the parts' meshes, rasterising and blending them.
+    /// Drawing the layers, on a thread beside it.
     pub paint: TimeSpan,
-    /// The smaller picture.
-    pub scale: TimeSpan,
-    /// The upload, the submit and the waits for the encoder.
+    /// Giving the card the new pictures and the encoder its frames, and the waits for the encoder.
     pub encode: TimeSpan,
-    /// Decoding, mixing and encoding the sound.
+    /// Decoding, mixing and encoding the sound, on a thread beside it.
     pub mix: TimeSpan,
     /// Writing the file from the spool and the sound.
     pub write: TimeSpan,
@@ -129,7 +128,7 @@ pub struct Report {
     /// The encoded video of each pass in bytes, the last being the one written; a slot of a
     /// pass that was not made is 0.
     pub pass_bytes: [u64; fit::MAX_PASSES as usize],
-    /// The canvases rasterised: a part whose mesh equals the frame before's is not drawn again.
+    /// The pictures of layers drawn: one that looks as on the frame before is not drawn again.
     pub rasters: u64,
     pub timings: Timings,
 }
@@ -153,18 +152,25 @@ pub enum ExportError {
     /// The clip's sound lacks what a mixed track needs; the word names it.
     #[error("the clip's sound has not {0}")]
     Sound(&'static str),
-    /// The clip has no input track this build reads.
-    #[error("the clip has no readable input track")]
-    NoInput,
-    /// The overlay is off, or none of its parts has data in this clip.
-    #[error("the overlay shows nothing on this clip")]
-    NothingToDraw,
     /// The part is too long for the job's size: not even the smallest picture fits.
     #[error("{length} is too long for {limit}")]
     TooLong { length: TimeSpan, limit: ByteSize },
     /// No pass got under the job's size.
     #[error("the encoder made {bytes} for a limit of {limit}")]
     TooLarge { bytes: ByteSize, limit: ByteSize },
+    /// The file with the layers of add-ons could not be read.
+    #[error("the layers of the add-ons: {0}")]
+    Layers(#[source] io::Error),
+    /// A film the user laid over the clip is gone or does not read, or the graphics card does not decode it.
+    #[error("the film {id}: {source}")]
+    Film {
+        id: FilmId,
+        #[source]
+        source: Box<ExportError>,
+    },
+    /// The file of a still picture among the films.
+    #[error("a still picture: {0}")]
+    Still(#[source] io::Error),
     /// The destination's folder is not there and could not be made.
     #[error("the destination's folder cannot be made: {0}")]
     Destination(#[source] io::Error),
@@ -180,6 +186,13 @@ pub enum ExportError {
     Write(#[source] io::Error),
     #[error("the graphics card: {0}")]
     Gpu(String),
+    /// The graphics card was reset or taken away while the export was on it, twice
+    /// (`super::control`).
+    #[error("the graphics card went away: {0}")]
+    CardLost(String),
+    /// The wait for the card's turn among other exports failed.
+    #[error("the wait for the graphics card: {0}")]
+    Wait(#[source] io::Error),
     /// The graphics card's encoder does not make the job's codec.
     #[error("the graphics card does not encode {}", .0.label())]
     NoCodec(VideoCodec),
@@ -191,8 +204,9 @@ pub enum ExportError {
     /// The mixed track's AAC encoder failed.
     #[error("the mixed sound track: {0}")]
     Mix(String),
-    /// The decoder's thread did not start, or ended without its result.
-    #[error("the decoder's thread: {0}")]
+    /// A thread beside the pictures, the layers' or the sound's, did not start or ended without its
+    /// result.
+    #[error("a thread of the export: {0}")]
     Thread(String),
     /// The decoder ended with fewer frames than the part has.
     #[error("the decoder gave {decoded} of the part's {wanted} frames")]
@@ -209,8 +223,6 @@ pub enum Cause {
     /// The graphics card does not decode the clip, or its decoder failed; the error says which
     /// and has the user's sentence (`DecodeError::sentence`).
     Undecodable(DecodeError),
-    NoInput,
-    NothingToDraw,
     NoEncoder,
     /// The graphics card does not encode the job's codec.
     NoCodec,
@@ -221,10 +233,26 @@ pub enum Cause {
     DiskFull,
     /// The clip could not be read or decoded.
     Source,
+    /// This film over the clip could not.
+    Film(FilmId),
     Other,
 }
 
+impl From<bsp_gpu::GpuError> for ExportError {
+    fn from(error: bsp_gpu::GpuError) -> Self {
+        Self::Gpu(error.to_string())
+    }
+}
+
 impl ExportError {
+    /// The same of the film `id`. An export that was cancelled there was cancelled.
+    pub(crate) fn of_film(self, id: FilmId) -> Self {
+        match self {
+            Self::Cancelled => Self::Cancelled,
+            error => Self::Film { id, source: Box::new(error) },
+        }
+    }
+
     pub fn cause(&self) -> Cause {
         // ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL.
         let is_full = |error: &io::Error| {
@@ -234,10 +262,10 @@ impl ExportError {
         match self {
             Self::Cancelled => Cause::Cancelled,
             Self::FullChroma => Cause::FullChroma,
+            Self::Film { id, .. } => Cause::Film(*id),
             Self::TenBit => Cause::TenBit,
+            Self::Decode(DecodeError::Damaged) => Cause::Source,
             Self::Decode(error) => Cause::Undecodable(*error),
-            Self::NoInput => Cause::NoInput,
-            Self::NothingToDraw => Cause::NothingToDraw,
             Self::NoEncoder(_) => Cause::NoEncoder,
             Self::NoCodec(_) => Cause::NoCodec,
             Self::TooLong { .. } | Self::TooLarge { .. } => Cause::TooLong,
@@ -251,7 +279,11 @@ impl ExportError {
             Self::Destination(_) => Cause::Destination,
             Self::Media(_) | Self::Picture(_) | Self::Sound(_) => Cause::Source,
             Self::Write(_)
+            | Self::Layers(_)
+            | Self::Still(_)
             | Self::Gpu(_)
+            | Self::CardLost(_)
+            | Self::Wait(_)
             | Self::Encoder(_)
             | Self::Mix(_)
             | Self::Thread(_)

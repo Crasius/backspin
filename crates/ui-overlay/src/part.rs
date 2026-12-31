@@ -1,7 +1,7 @@
-//! How the user moves and sizes a part on the picture, the same for the mouse pad and the keyboard:
+//! How the user moves and sizes a part on the picture, the same for every layer and every film:
 //!
 //! - **Pointer**: a click and a double-click on a part are the caller's (the canvas selects the
-//!   part and steps into the keys, `crate::canvas`; the editor with its inspector closed plays and
+//!   part and steps into its pieces, `crate::canvas`; the editor with its inspector closed plays and
 //!   pauses and switches full screen, as on the picture around it). A drag moves it; egui starts a
 //!   drag once the pointer moved 6 points, its one threshold for every drag. The selected part, and
 //!   one the pointer rests on for `DWELL` (UI-05), shows its outline and its four corner handles; a
@@ -14,8 +14,11 @@
 //!   so Left and Right keep their meaning around it after a click).
 //! - **Apart.** Each part has its own place and size; moving one leaves the other where it is.
 
-use bsp_i18n::{Text, t};
+use std::collections::HashMap;
+
+use bsp_i18n::t;
 use bsp_model::clip::overlay::Place;
+use bsp_model::clip::overlay::films::Film;
 use egui::accesskit::Role;
 use egui::{
     Color32, CursorIcon, EventFilter, Id, Key as Press, Rect, Response, Sense, Stroke, StrokeKind,
@@ -23,6 +26,7 @@ use egui::{
 };
 use ui_theme::theme::{self, tokens};
 
+use crate::layers::LayerOf;
 use crate::rules::{self, Corner, Extent};
 use crate::snap::{Guides, Snap};
 use crate::{Ctx, Grip, Part, PartDrag, Target};
@@ -32,48 +36,92 @@ const DWELL: f64 = 0.3;
 /// The handle's room for the pointer around its square (ours).
 const HANDLE_REACH: f32 = 2.0 * tokens::PART_HANDLE;
 
-/// A part as the user handles it: its ids (one keyboard stop each, and the walkthroughs find them),
-/// what screen readers call it and its handle toward the picture's centre (the other three add
-/// their corner), and its extent.
-#[derive(Clone, Copy)]
-pub struct Spec {
-    pub part: Part,
-    pub id: &'static str,
-    pub handle: &'static str,
-    pub name: Text,
-    pub handle_name: Text,
-    pub extent: Extent,
+/// The id of `part` on the picture: one keyboard stop, and the walkthroughs find it.
+pub fn id_of(part: Part) -> Id {
+    part.id("part")
 }
 
-/// The pointer and the keys on the part of `spec` standing at `before` on `picture` (module doc):
-/// the place the user left it at in this frame, written into the overlay, and the part's response
-/// for the caller's clicks.
-pub fn interact<T: Target>(
+/// The id of its handle toward the picture's centre; the other three add their corner.
+pub fn handle_id(part: Part) -> Id {
+    part.id("handle")
+}
+
+/// What is moved and sized.
+#[derive(Clone, Copy)]
+pub(crate) enum Hand<'a> {
+    Layer(&'a LayerOf),
+    Film(&'a Film),
+}
+
+impl Hand<'_> {
+    fn part(self) -> Part {
+        match self {
+            Self::Layer(layer) => layer.part,
+            Self::Film(film) => Part::of_film(film.id),
+        }
+    }
+
+    fn title(&self) -> &str {
+        match self {
+            Self::Layer(layer) => layer.title(),
+            Self::Film(film) => &film.title,
+        }
+    }
+
+    /// What a screen reader calls it on the picture.
+    fn on_picture(&self) -> &str {
+        match self {
+            Self::Layer(layer) => &layer.layer().words.on_picture,
+            Self::Film(film) => &film.title,
+        }
+    }
+
+    /// And its handle.
+    fn corner(&self) -> String {
+        match self {
+            Self::Layer(layer) => layer.layer().words.corner.clone(),
+            Self::Film(film) => t!("film.corner", title = film.title.as_str()),
+        }
+    }
+
+    fn put<T: Target>(self, target: &mut T, place: Place) {
+        match self {
+            Self::Layer(layer) => target.change(|overlay| layer.look_mut(overlay).place = place),
+            Self::Film(film) => crate::film::put(target, film.id, place),
+        }
+    }
+}
+
+/// The pointer and the keys on the part in `hand`, whose box is `extent`, standing at `before` on `picture`
+/// (module doc): the place the user left it at in this frame is written where it belongs, `paint` draws it there,
+/// and its outline and handles lie over that. The part's response for the caller's clicks.
+pub(crate) fn interact<'c, T: Target>(
     ui: &mut Ui,
-    ctx: &mut Ctx<'_, T>,
-    spec: &Spec,
-    before: Place,
-    picture: Rect,
-) -> (Place, Response) {
-    let rect = rules::part_rect(before, spec.extent, picture);
-    let id = Id::unique(spec.id);
+    ctx: &mut Ctx<'c, T>,
+    (hand, extent): (Hand<'_>, Extent),
+    (before, picture): (Place, Rect),
+    paint: impl FnOnce(&mut Ui, &mut Ctx<'c, T>, Rect),
+) -> Response {
+    let part = hand.part();
+    let rect = rules::part_rect(before, extent, picture);
+    let id = id_of(part);
     let response = ui.interact(rect.intersect(picture), id, Sense::click_and_drag());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, spec.name.get()));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, hand.on_picture()));
     ctx.sliders.push(response.id);
     let now = ctx.now;
-    let slot = spec.part.index();
     let inward = Corner::of(rect, picture);
-    let is_dragging = ctx.edit.drag.as_ref().is_some_and(|drag| drag.part == spec.part);
-    let is_selected = ctx.edit.selected == Some(spec.part);
-    let rests = ctx.edit.rest[slot].is_some_and(|since| now - since >= DWELL);
+    let is_dragging = ctx.edit.drag.as_ref().is_some_and(|drag| drag.part == part);
+    let is_selected = ctx.edit.selected == Some(part);
+    let rests = ctx.edit.rest.get(&part).is_some_and(|since| now - since >= DWELL);
     let shows_chrome = is_dragging || is_selected || rests || response.has_focus();
     let handles: Vec<(Corner, Response)> = if shows_chrome {
-        CORNERS.iter().map(|corner| (*corner, handle(ui, spec, *corner, (rect, inward)))).collect()
+        CORNERS.iter().map(|corner| (*corner, handle(ui, hand, *corner, (rect, inward)))).collect()
     } else {
         Vec::new()
     };
     let on_handle = handles.iter().find(|(_, handle)| handle.hovered()).map(|(corner, _)| *corner);
-    rest(ui, &mut ctx.edit.rest[slot], response.hovered() || on_handle.is_some(), now);
+    let rests = response.hovered() || on_handle.is_some();
+    rest(ui, (&mut ctx.edit.rest, part), rests, now);
 
     let origin = || ui.input(|input| input.pointer.press_origin());
     let sized = handles.iter().find(|(_, handle)| handle.drag_started()).map(|(corner, _)| *corner);
@@ -84,20 +132,18 @@ pub fn interact<T: Target>(
     };
     if let Some(grip) = grip {
         let before = ctx.before();
-        ctx.edit.drag = Some(PartDrag { part: spec.part, grip, before });
+        ctx.edit.drag = Some(PartDrag { part, grip, before });
     }
     let (pointer, is_free) = ui.input(|input| (input.pointer.interact_pos(), input.modifiers.alt));
     let dragged = response.dragged() || handles.iter().any(|(_, handle)| handle.dragged());
-    let held = ctx.edit.drag.as_ref().filter(|drag| drag.part == spec.part).map(|drag| drag.grip);
+    let held = ctx.edit.drag.as_ref().filter(|drag| drag.part == part).map(|drag| drag.grip);
     let mut place = before;
     let mut guides = Guides::default();
     if let (Some(grip), Some(pointer), true) = (held, pointer, dragged) {
-        let snap = Snap { other: ctx.other_rect(spec.part, picture), is_on: !is_free };
+        let snap = Snap { other: ctx.other_rect(part, picture), is_on: !is_free };
         (place, guides) = match grip {
-            Grip::Move(held) => rules::moved(place, spec.extent, pointer - held, picture, snap),
-            Grip::Size(corner) => {
-                rules::sized(place, spec.extent, (corner, pointer), picture, snap)
-            }
+            Grip::Move(held) => rules::moved(place, extent, pointer - held, picture, snap),
+            Grip::Size(corner) => rules::sized(place, extent, (corner, pointer), picture, snap),
         };
     }
     // egui ends a drag itself when Escape comes in: that drag stays for the caller's Escape,
@@ -109,29 +155,32 @@ pub fn interact<T: Target>(
         ctx.edit.drag = None;
     } else if !is_down && let Some(drag) = ctx.edit.drag.take() {
         ctx.target.restore(drag.before);
-        return (before, response);
+        paint(ui, ctx, rect);
+        return response;
     }
     if response.has_focus() {
-        place = keys(ui, &response, spec.extent, place, picture);
+        place = keys(ui, &response, extent, place, picture);
     }
     cursor(ui, held, (response.hovered(), on_handle));
+    if place != before {
+        hand.put(&mut ctx.target, place);
+    }
+    paint(ui, ctx, rules::part_rect(place, extent, picture));
     if shows_chrome {
-        let rect = rules::part_rect(place, spec.extent, picture);
+        let rect = rules::part_rect(place, extent, picture);
         chrome(ui, &response, rect, is_selected || is_dragging);
         if is_selected {
-            let percent = spec.extent.percent(place);
-            let name = spec.part.name();
-            let words = ctx.edit.canvas.tags[slot]
-                .of(u32::from(percent), |percent| format!("{name}\u{a0}\u{a0}{percent}\u{a0}%"));
+            let percent = extent.percent(place);
+            let name = hand.title();
+            let words =
+                ctx.edit.canvas.tags.entry(part).or_default().of(u32::from(percent), |percent| {
+                    format!("{name}\u{a0}\u{a0}{percent}\u{a0}%")
+                });
             crate::canvas::tag(ui, rect, words, picture);
         }
     }
     guides.paint(ui, picture);
-    if place != before {
-        let part = spec.part;
-        ctx.target.change(|overlay| *part.place_mut(overlay) = place);
-    }
-    (place, response)
+    response
 }
 
 /// The four corners, the handles' order.
@@ -143,20 +192,20 @@ const CORNERS: [Corner; 4] = [
 ];
 
 /// The handle of `corner` of `rect` and its room for the pointer; the one toward the picture's
-/// centre (`inward`) keeps the spec's name and id, the others add their corner.
-fn handle(ui: &Ui, spec: &Spec, corner: Corner, (rect, inward): (Rect, Corner)) -> Response {
+/// centre (`inward`) keeps the layer's name for it, the others add their corner.
+fn handle(ui: &Ui, hand: Hand<'_>, corner: Corner, (rect, inward): (Rect, Corner)) -> Response {
     let at = Rect::from_center_size(corner.on(rect), Vec2::splat(HANDLE_REACH));
     let is_inward = corner == inward;
     let id = if is_inward {
-        Id::unique(spec.handle)
+        handle_id(hand.part())
     } else {
-        Id::unique((spec.handle, corner.right, corner.bottom))
+        handle_id(hand.part()).with((corner.right, corner.bottom))
     };
     let response = ui.interact(at, id, Sense::drag());
     response.widget_info(|| {
-        let handle = spec.handle_name.get();
+        let handle = hand.corner();
         let name = if is_inward {
-            handle.to_owned()
+            handle
         } else {
             let corner = match (corner.bottom, corner.right) {
                 (false, false) => "top_left",
@@ -164,7 +213,7 @@ fn handle(ui: &Ui, spec: &Spec, corner: Corner, (rect, inward): (Rect, Corner)) 
                 (true, false) => "bottom_left",
                 (true, true) => "bottom_right",
             };
-            t!("part.corner", handle, corner)
+            t!("part.corner", handle = handle.as_str(), corner)
         };
         WidgetInfo::labeled(Role::Button, true, name)
     });
@@ -172,12 +221,12 @@ fn handle(ui: &Ui, spec: &Spec, corner: Corner, (rect, inward): (Rect, Corner)) 
 }
 
 /// Follows the pointer resting on a part; asks for the frame that ends the dwell.
-fn rest(ui: &Ui, rest: &mut Option<f64>, is_hovered: bool, now: f64) {
+fn rest(ui: &Ui, (rest, part): (&mut HashMap<Part, f64>, Part), is_hovered: bool, now: f64) {
     if !is_hovered {
-        *rest = None;
+        rest.remove(&part);
         return;
     }
-    let since = *rest.get_or_insert(now);
+    let since = *rest.entry(part).or_insert(now);
     let waited = now - since;
     if waited < DWELL {
         ui.ctx().request_repaint_after_secs(ui_theme::narrow(DWELL - waited));

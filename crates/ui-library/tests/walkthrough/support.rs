@@ -7,27 +7,29 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use bsp_media::RgbaImage;
 use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::clip::{
-    ClipKind, ClipMarker, Facet, FacetKind, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipKind, ClipMarker, Facet, FacetKind, Interrupted, SIDECAR_VERSION, Sidecar, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::collection::CollectionId;
 use bsp_model::event::{Confidence, EventSource};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::settings::{
     ExportPreset, HotkeySettings, LibrarySettings, RecordingSettings, Theme,
 };
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
-use bsp_store::{AppPaths, collections};
 use egui::accesskit::Role;
 use egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, Rect, TouchPhase, Ui, UiBuilder, Vec2,
@@ -38,14 +40,17 @@ use egui_kittest::kittest::Queryable;
 use ui_base::runtime::{Background, WORKER_THREADS};
 use ui_library::logic::filter::Filter;
 use ui_library::{
-    Action, Copies, DrawnCard, HoverPreview, Library, Live, Offer, PictureSource, Sources,
+    Action, Copies, DrawnCard, HoverPreview, Library, Live, Offer, PictureSource, Sources, Storage,
     Unplayable, View,
 };
 use ui_theme::keys;
-use ui_theme::test_support::wait::Wakes;
+use ui_theme::test_support::wait::{Wakes, is_at_once};
 use ui_theme::toasts::Toasts;
+use ui_view::{NoParts, Painter, Places};
 
 pub use crate::held::HeldWrites;
+use crate::host::{Host, Painted};
+use crate::stage::Staged;
 
 /// 2026-11-06 21:30 UTC, the newest clip of [`write_clips`]; "now" is ten minutes later, and the
 /// page runs at UTC, so "Today" is the 6th.
@@ -60,35 +65,18 @@ const CUT_SHORT: &[u8] = b"cut short";
 /// The moment the hover preview shows.
 pub const PREVIEW_AT: TimeSpan = TimeSpan::from_secs(11);
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-/// A temp folder with the app's three data folders, removed at the end of the test.
-pub struct Scratch {
-    root: PathBuf,
-}
+/// A folder of a test's own with the app's three data folders, which goes with it.
+pub struct Scratch(Folder);
 
 impl Scratch {
     pub fn new(test: &str) -> Self {
         // The folder goes at the test's end: no flush to the disk.
         bsp_model::scratch::declare();
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("bsp-ui-library-{test}-{}-{n}", std::process::id()));
-        // A leftover of an earlier run would add its clips.
-        let _absent = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        Self { root }
+        Self(Folder::new(&format!("bsp-ui-library-{test}")))
     }
 
     pub fn paths(&self) -> AppPaths {
-        AppPaths::new(self.root.join("config"), self.root.join("local"), self.root.join("clips"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A file a failed test left open keeps the folder; the next run picks a new name.
-        let _left_behind = fs::remove_dir_all(&self.root);
+        AppPaths::new(self.0.join("config"), self.0.join("local"), self.0.join("clips"))
     }
 }
 
@@ -105,10 +93,12 @@ pub struct Clip {
     pub favourite: bool,
     pub tags: Vec<String>,
     pub facets: Vec<Facet>,
-    /// Its video stops early: the clip cannot play.
-    pub is_cut_short: bool,
     /// The collections it is in by hand.
     pub collections: Vec<CollectionId>,
+    /// Its video stops early: the clip cannot play.
+    pub is_cut_short: bool,
+    /// It is what an interrupted change left beside the clip.
+    pub interrupted: Option<Interrupted>,
 }
 
 impl Clip {
@@ -125,8 +115,9 @@ impl Clip {
             favourite: false,
             tags: Vec::new(),
             facets: Vec::new(),
-            is_cut_short: false,
             collections: Vec::new(),
+            is_cut_short: false,
+            interrupted: None,
         }
     }
 
@@ -149,6 +140,12 @@ impl Clip {
 
     pub fn cut_short(mut self) -> Self {
         self.is_cut_short = true;
+        self
+    }
+
+    /// The clip as it was before a change that was interrupted.
+    pub fn old_version(mut self) -> Self {
+        self.interrupted = Some(Interrupted::Before);
         self
     }
 
@@ -197,7 +194,7 @@ impl Clip {
         let video = folder.join(format!("{name} clip {}.mp4", self.id));
         let bytes: &[u8] = if self.is_cut_short { CUT_SHORT } else { b"not a real video" };
         fs::write(&video, bytes).unwrap();
-        library::write_new(&self.sidecar(), &video).unwrap()
+        library::write_new(&Catalogue::of(paths), &self.sidecar(), &video).unwrap()
     }
 
     /// Its sidecar; the kinds of its markers are those a clip from before its own kinds reads
@@ -211,6 +208,7 @@ impl Clip {
             game_name: game_name(self.game).to_owned(),
             kind: self.kind,
             created: WallTime::from_unix_millis(NEWEST_MS - self.minutes_ago * 60_000),
+            began: None,
             duration: TimeSpan::from_secs(45),
             video: VideoInfo {
                 codec: VideoCodec::Av1,
@@ -233,7 +231,9 @@ impl Clip {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: self.interrupted,
             input_removed: false,
+            ext: std::collections::BTreeMap::new(),
             collections: self.collections.clone(),
             rounds: Vec::new(),
             matches: Vec::new(),
@@ -248,6 +248,8 @@ fn game_name(game: &str) -> &str {
         "cs2" => "Counter-Strike 2",
         "the-finals" => "THE FINALS",
         "kovaaks" => "KovaaK's",
+        "league-of-legends" => "League of Legends",
+        "valorant" => "VALORANT",
         other => other,
     }
 }
@@ -261,6 +263,7 @@ pub fn marker(id: &str, value: u32) -> ClipMarker {
         at: TimeSpan::from_secs(30),
         source: EventSource::GameApi,
         confidence: Confidence::CERTAIN,
+        label: None,
     }
 }
 
@@ -370,6 +373,9 @@ pub struct FakeCopies {
     pub live: HashMap<ClipId, Live>,
     pub unreachable: HashMap<ClipId, String>,
     pub offers: HashMap<ClipId, Vec<Offer>>,
+    pub storages: Vec<Storage>,
+    /// The storages whose answer is still on its way.
+    pub slow: Vec<String>,
 }
 
 impl Copies for FakeCopies {
@@ -386,8 +392,12 @@ impl Copies for FakeCopies {
     }
 
     /// The add-on answered for every clip that has entries here.
-    fn answered(&self, _addon: &str, clip: ClipId) -> bool {
-        self.offers.contains_key(&clip)
+    fn answered(&self, addon: &str, clip: ClipId) -> bool {
+        self.offers.contains_key(&clip) && !self.slow.iter().any(|slow| slow == addon)
+    }
+
+    fn storages(&self) -> Vec<Storage> {
+        self.storages.clone()
     }
 }
 
@@ -416,6 +426,24 @@ pub struct App {
     pub copies: Option<FakeCopies>,
     /// The export presets the clip menu's Export offers: the shipped three.
     pub presets: Vec<ExportPreset>,
+    /// What add-ons add to the page: their host, the places and their pictures.
+    pub added: Option<Added>,
+    /// The add-on for collections and tags itself; `None` where [`Self::added`] stands.
+    pub staged: Option<Staged>,
+}
+
+type Added = (Host, Places, Painted);
+
+/// What draws what add-ons add.
+fn painter<'a>(
+    (added, staged): (&'a mut Option<Added>, &'a mut Option<Staged>),
+    parts: &'a mut NoParts,
+) -> Option<Painter<'a>> {
+    if let Some((_, places, pictures)) = added {
+        return Some(Painter::new(places, pictures, parts));
+    }
+    let staged = staged.as_mut()?;
+    Some(Painter::new(&staged.places, &mut staged.pictures, parts))
 }
 
 impl App {
@@ -426,39 +454,52 @@ impl App {
     /// The app with the filter it kept from its last run.
     pub fn keeping(scratch: &Scratch, filter: Filter) -> Self {
         let mut app = Self::new(scratch, HeldWrites::open());
-        let paths = scratch.paths();
+        let (paths, writes) = (scratch.paths(), HeldWrites::open());
+        let library = Catalogue::of(&paths);
+        writes.write_into(&library);
         let sources = Sources {
-            collections: Arc::new(collections::DiskWrites::new(&paths)),
             paths,
+            library,
             clock: Arc::new(ManualClock::new(
                 Timestamp::from_hns(0),
                 WallTime::from_unix_millis(NOW_MS),
             )),
             utc_offset_minutes: || 0,
             pictures: plain_pictures(),
-            writes: HeldWrites::open(),
+            writes,
         };
-        app.library = Library::new(sources, filter).with_rail(false, Vec::new());
+        app.library = Library::new(sources, filter).with_rail(false);
         app
+    }
+
+    /// The app with made-up add-ons in place of the real one, their rail open.
+    pub fn with_added(self, host: &Host, places: Places) -> Self {
+        let added = Some((host.clone(), places, Painted::default()));
+        Self { library: self.library.with_rail(true), added, staged: None, ..self }
     }
 
     /// The app over a decoder of its own.
     pub fn with(scratch: &Scratch, writes: Arc<HeldWrites>, pictures: PictureSource) -> Self {
+        Self::filtered(scratch, writes, pictures, Filter::default())
+    }
+
+    /// The app over a decoder of its own, with the filter it kept from its last run.
+    pub fn filtered(
+        scratch: &Scratch,
+        writes: Arc<HeldWrites>,
+        pictures: PictureSource,
+        filter: Filter,
+    ) -> Self {
         let paths = scratch.paths();
+        let staged = Some(Staged::new(paths.clone()));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
-        let collections = Arc::new(collections::DiskWrites::new(&paths));
-        let sources = Sources {
-            paths,
-            clock: Arc::new(clock),
-            utc_offset_minutes: || 0,
-            pictures,
-            writes,
-            collections,
-        };
+        let (library, clock) = (Catalogue::of(&paths), Arc::new(clock));
+        writes.write_into(&library);
+        let sources = Sources { paths, library, clock, utc_offset_minutes: || 0, pictures, writes };
         Self {
-            // Closed as a kept state: the wall's walkthroughs measure the wall alone; the
-            // collections' walkthroughs open the rail (`collections`).
-            library: Library::new(sources, Filter::default()).with_rail(false, Vec::new()),
+            // The rail stands closed as a kept state: the wall's walkthroughs measure the wall
+            // alone, the collections' open it.
+            library: Library::new(sources, filter).with_rail(false),
             background: None,
             wakes: Wakes::new(),
             toasts: Toasts::default(),
@@ -473,6 +514,8 @@ impl App {
             is_away: false,
             copies: None,
             presets: ExportPreset::shipped().to_vec(),
+            added: None,
+            staged,
         }
     }
 
@@ -480,11 +523,11 @@ impl App {
         let background = app.background.get_or_insert_with(|| {
             let wake = app.wakes.wake();
             ui.ctx().set_repaint_observer(move |info| {
-                if info.delay.is_zero() {
+                if is_at_once(&info) {
                     wake();
                 }
             });
-            Background::new(ui.ctx().clone())
+            Background::with_exit_wait(ui.ctx().clone(), None)
         });
         if app.is_away {
             return;
@@ -508,10 +551,16 @@ impl App {
                 .max_rect(head)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        app.library.show_head(&mut controls);
+        if let Some(staged) = &mut app.staged {
+            staged.follow(ui.ctx(), &mut app.library, (background, &mut app.toasts));
+        }
+        let mut parts = NoParts;
+        let head = painter((&mut app.added, &mut app.staged), &mut parts);
+        app.library.show_head(&mut controls, head);
         app.page = Rect::from_min_max(pos2(window.left(), window.top() + HEAD), window.max);
         let mut sheet = ui.new_child(UiBuilder::new().max_rect(app.page));
         sheet.set_clip_rect(app.page);
+        let mut parts = NoParts;
         let mut view = View::new(background, &mut app.toasts, &app.hotkeys, &app.recording)
             .with_library(app.settings)
             .with_preview(&mut app.preview)
@@ -519,6 +568,11 @@ impl App {
         if let Some(copies) = &app.copies {
             view = view.with_copies(copies);
         }
+        if let Some((_, places, _)) = &app.added {
+            places.begin_frame();
+        }
+        view.is_covered = app.staged.as_ref().is_some_and(Staged::is_open);
+        view.painter = painter((&mut app.added, &mut app.staged), &mut parts);
         app.library.show(&mut sheet, &mut view);
         // As the app does: the wall's tile size is saved as the setting.
         for action in &view.actions {
@@ -527,6 +581,15 @@ impl App {
             }
         }
         app.actions.extend(view.actions);
+        if app.added.as_ref().is_some_and(|(host, ..)| host.is_waiting()) {
+            ui.ctx().request_repaint();
+        }
+        if let Some(staged) = &mut app.staged {
+            staged.show(ui.ctx(), &mut app.library);
+            if staged.is_waiting() {
+                ui.ctx().request_repaint();
+            }
+        }
         app.saw_j |= keys::plain_key(ui.ctx(), Key::J);
     }
 
@@ -605,10 +668,20 @@ pub fn settle(harness: &mut Harness<'_, App>) {
             continue;
         }
         if !state.library.is_busy() {
+            assert_eq!(clashes(harness), Vec::<String>::new(), "each widget has an id of its own");
             return;
         }
         state.wakes.next();
     }
+}
+
+/// What egui painted over widgets that share an id, which only a debug build does.
+fn clashes(harness: &Harness<'_, App>) -> Vec<String> {
+    let texts = harness.output().shapes.iter().filter_map(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) => Some(text.galley.text()),
+        _ => None,
+    });
+    texts.filter(|text| text.contains(" use of ")).map(str::to_owned).collect()
 }
 
 /// The mouse wheel under the pointer: `down` in `unit`s, then settled. Put the pointer in the

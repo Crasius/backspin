@@ -1,7 +1,7 @@
 //! The games' pictures: a tile's header (460 by 215) and a game page's hero behind its banner,
 //! looked up in this order ([`lookup`]): the user's own picture, the Steam client's
 //! (`bsp_store::steam`, by the game's Steam app id), the art a game with an integration ships in
-//! its crate (`bsp_games::builtin_art`), the icon of the game's program file when the app knows
+//! its package (`bsp_games::builtin_art`), the icon of the game's program file when the app knows
 //! that file, else none. Each is read and decoded once on a background worker the first time a page
 //! asks for it, and kept as a texture while the app runs; until it is there, or when the game has
 //! none, the tile shows the game's name and the banner its plain fill. A picture is cover-cropped
@@ -70,7 +70,7 @@ pub enum GamePicture {
     Own,
     /// The Steam client's picture.
     Steam,
-    /// The picture the game's crate ships.
+    /// The picture the game's package ships.
     BuiltIn,
     /// The icon of the game's program file.
     Icon,
@@ -257,6 +257,13 @@ impl Art {
         self.epoch += 1;
     }
 
+    /// Lets every texture go; what is drawn next is read anew, and reads still running are stale.
+    pub(crate) fn forget_all(&mut self) {
+        self.shown.clear();
+        self.icons.clear();
+        self.epoch += 1;
+    }
+
     /// The sentences of the changes that failed since the last call, each naming its game.
     pub(crate) fn take_failures(&mut self, ctx: &Context) -> Vec<Kept> {
         self.take(ctx);
@@ -339,9 +346,9 @@ impl Art {
                 Some(Found::File(Source::Steam(file))) => {
                     decode(file).map(|picture| (picture, GamePicture::Steam))
                 }
-                Some(Found::BuiltIn(bytes)) => picture::decode(bytes, MAX_WIDTH)
-                    .ok()
-                    .map(|picture| (picture, GamePicture::BuiltIn)),
+                Some(Found::BuiltIn(file)) => {
+                    decode(file).map(|picture| (picture, GamePicture::BuiltIn))
+                }
                 Some(Found::File(Source::Icon(exe))) => {
                     game_picture::program_icon(&exe).ok().map(|icon| (icon, GamePicture::Icon))
                 }
@@ -404,8 +411,8 @@ impl Art {
 enum Found {
     /// A file on the disk: the user's, Steam's, or the program file whose icon is drawn.
     File(Source),
-    /// The JPEG the game's crate ships.
-    BuiltIn(&'static [u8]),
+    /// The JPEG the game's package ships.
+    BuiltIn(PathBuf),
 }
 
 /// The picture of a game from what is there, in the module doc's order: the user's `own`, then
@@ -414,7 +421,7 @@ enum Found {
 fn lookup(
     own: Option<PathBuf>,
     steam: Option<PathBuf>,
-    builtin: Option<&'static [u8]>,
+    builtin: Option<PathBuf>,
     program: Option<PathBuf>,
 ) -> Option<Found> {
     game_picture::pick(own, steam, None)
@@ -445,7 +452,7 @@ pub(crate) fn paint(ui: &Ui, shown: &Shown, rect: Rect, corners: CornerRadius, y
         ui.painter_at(rect).image(shown.texture.id(), at, full, egui::Color32::WHITE);
         return;
     }
-    let uv = cover(shown.texture.size_vec2(), rect.size(), y);
+    let uv = cover(shown.texture.resolution_vec2(), rect.size(), y);
     egui::Image::new((shown.texture.id(), rect.size()))
         .uv(uv)
         .corner_radius(corners)
@@ -470,18 +477,18 @@ mod tests {
     /// icon; the own picture and Steam's win over it.
     #[test]
     fn built_in_art_comes_after_the_own_picture_and_steams_and_before_the_icon() {
-        const ART: &[u8] = &[0xFF, 0xD8, 0xFF];
+        let art = || Some(PathBuf::from("addons/game/hero.jpg"));
         let own = || Some(PathBuf::from("own.jpg"));
         let steam = || Some(PathBuf::from("hero.jpg"));
         let exe = || Some(PathBuf::from("g.exe"));
-        let built_in = Some(Found::BuiltIn(ART));
-        assert_eq!(lookup(None, None, Some(ART), exe()), built_in, "over the icon");
-        assert_eq!(lookup(None, None, Some(ART), None), built_in);
+        let built_in = art().map(Found::BuiltIn);
+        assert_eq!(lookup(None, None, art(), exe()), built_in, "over the icon");
+        assert_eq!(lookup(None, None, art(), None), built_in);
         let steams = Some(Found::File(Source::Steam(PathBuf::from("hero.jpg"))));
-        assert_eq!(lookup(None, steam(), Some(ART), exe()), steams, "Steam's wins");
+        assert_eq!(lookup(None, steam(), art(), exe()), steams, "Steam's wins");
         let owns = Some(Found::File(Source::Own(PathBuf::from("own.jpg"))));
-        assert_eq!(lookup(own(), steam(), Some(ART), exe()), owns, "the own picture wins");
-        assert_eq!(lookup(own(), None, Some(ART), None), owns);
+        assert_eq!(lookup(own(), steam(), art(), exe()), owns, "the own picture wins");
+        assert_eq!(lookup(own(), None, art(), None), owns);
         let icon = Some(Found::File(Source::Icon(PathBuf::from("g.exe"))));
         assert_eq!(lookup(None, None, None, exe()), icon, "the icon without built-in art");
         assert_eq!(lookup(None, None, None, None), None);
@@ -492,14 +499,18 @@ mod tests {
     /// banner's width.
     #[test]
     fn every_shipped_built_in_art_decodes() {
-        let shipped: Vec<_> = bsp_games::GAMES
-            .iter()
+        let decoded = |file: &Path| {
+            picture::decode(&std::fs::read(file).unwrap(), MAX_WIDTH)
+                .unwrap_or_else(|error| panic!("{}: {error:?}", file.display()))
+        };
+        let shipped: Vec<_> = bsp_games::games()
+            .into_iter()
             .filter_map(|game| Some((game.id, builtin_art(&GameId::new(game.id))?)))
             .collect();
         for (id, art) in &shipped {
-            let header = picture::decode(art.header, MAX_WIDTH).expect(id);
+            let header = decoded(&art.header);
             assert_eq!((header.width, header.height), (460, 215), "{id}: the header");
-            let hero = picture::decode(art.hero, MAX_WIDTH).expect(id);
+            let hero = decoded(&art.hero);
             assert!((1200..=1280).contains(&hero.width), "{id}: the hero {}", hero.width);
             assert!(hero.width > 2 * hero.height, "{id}: a banner's shape");
         }

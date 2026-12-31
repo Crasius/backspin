@@ -14,12 +14,14 @@
 //!   lists that hide the audio priming.
 //! - Reader ([`read`]): [`Mp4File`] opens both layouts into sample tables and reads samples on
 //!   demand; truncated and garbage input ends in typed errors ([`MediaError`]).
+//! - A clip that comes in parts ([`held`]): the map of what is here and the source that plays from
+//!   the files the parts lie in.
 //! - [`trim`](mod@trim): from the keyframe before the in point, with an edit list that starts presentation
 //!   exactly at the in frame and ends after the out frame; audio cut to match.
 //! - [`decode`]: AAC through symphonia, and [`Frame`], the picture a GPU decoder hands over.
-//! - [`thumbnail`](mod@thumbnail): which frames a still and a film strip show and their
-//!   conversion to RGBA, on the caller's decoder ([`StillDecoder`]); [`probe()`] for library
-//!   scans.
+//! - [`sound`]: a sound track as samples to work on, for an add-on that changes a voice.
+//! - [`still`]: which frames a still and a film strip show, their size and their conversion to RGBA;
+//!   [`probe()`] for library scans.
 //!
 //! The crate has no `unsafe` code.
 
@@ -27,15 +29,17 @@ pub mod codec;
 pub mod decode;
 mod edit;
 mod error;
+pub mod held;
 pub mod probe;
 pub mod read;
+pub mod sound;
+pub mod still;
 #[cfg(any(test, feature = "test-support"))]
 #[expect(
     clippy::unwrap_used,
     reason = "test support: a broken fixture fails the test that reads it"
 )]
 pub mod test_support;
-pub mod thumbnail;
 pub mod track;
 pub mod trim;
 pub mod write;
@@ -49,10 +53,10 @@ pub use decode::{AudioDecoder, Frame, Plane, PlaneRef};
 pub use edit::Edit;
 pub use error::{MediaError, Result};
 pub use probe::{ClipProbe, probe};
-pub use read::{ByteSource, FileSource, Layout, Mp4File, SampleInfo, SourceIdentity, Track};
-pub use thumbnail::{
-    RgbaImage, StillDecoder, box_means, filmstrip_from, filmstrip_with, thumbnail_with,
+pub use read::{
+    ByteSource, FileSource, FrameData, Layout, Mp4File, SampleInfo, SourceIdentity, Track,
 };
+pub use still::{RgbaImage, box_means};
 pub use track::{AudioSpec, MediaTime, Sample, TrackSpec, VideoSpec};
 pub use trim::{TrimReport, Trimmer, trim};
 pub use write::{

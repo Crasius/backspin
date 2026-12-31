@@ -88,6 +88,11 @@ fn brush(ctx: &Context, icon: Icon, pixels: u16) -> Arc<Brush> {
     brush
 }
 
+/// Lets every rasterised icon go; each is made again when it is drawn next.
+pub fn forget(ctx: &Context) {
+    ctx.data_mut(|data| data.remove_temp::<Cache>(cache_id()));
+}
+
 /// `icon` rasterised `pixels` square: white, its coverage in the alpha.
 fn rasterize(icon: Icon, pixels: u16) -> ColorImage {
     let side = usize::from(pixels);

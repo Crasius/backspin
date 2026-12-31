@@ -8,6 +8,8 @@
 //! drawn with grayscale anti-aliasing, as the app's egui text is. Every target draws at 96 DPI,
 //! so one DIP is one pixel and the layout's whole pixels stay whole.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::io;
 
 use windows::Win32::Foundation::RECT;
@@ -29,6 +31,7 @@ use windows::Win32::Graphics::Gdi::HDC;
 use super::super::to_io;
 use super::icons;
 use super::text::Text;
+use crate::tray::MenuIcon;
 use crate::tray::menu::{ItemRow, Menu, Rect, Row, TextStyle, colours, metrics};
 
 /// The render targets' DPI: one DIP is one pixel (module doc).
@@ -38,8 +41,9 @@ const PIXEL_DPI: f32 = 96.0;
 pub(super) struct Painter {
     target: ID2D1DCRenderTarget,
     text: Text,
-    /// Each row's icon coverage ([`Self::prepare`]); `None` for a separator.
-    icons: Vec<Option<Vec<u8>>>,
+    /// The coverage of each icon at each side in pixels that a page of this menu has shown
+    /// ([`Self::prepare`]): a few hundred bytes for each, gone with the menu.
+    icons: HashMap<(MenuIcon, u16), Vec<u8>>,
 }
 
 impl Painter {
@@ -52,20 +56,18 @@ impl Painter {
         // SAFETY: `properties` is a complete local that outlives the call.
         let target = unsafe { factory.CreateDCRenderTarget(&raw const properties) }
             .map_err(|e| to_io(&e))?;
-        Ok(Self { target, text: Text::new(scale)?, icons: Vec::new() })
+        Ok(Self { target, text: Text::new(scale)?, icons: HashMap::new() })
     }
 
     /// Draws the icons of `menu`'s rows at their sizes, once, before the first draw.
     pub(super) fn prepare(&mut self, menu: &Menu) -> io::Result<()> {
         let factory = self.factory()?;
-        let coverage = |row: &Row| match row {
-            Row::Item(row) => {
-                let side = u16::try_from(row.icon.width()).unwrap_or(0).max(1);
-                icons::coverage(&factory, row.item.icon, side).map(Some)
+        for (icon, rect, _) in menu.rows().iter().filter_map(Row::item).flat_map(ItemRow::icons) {
+            if let Entry::Vacant(free) = self.icons.entry((icon, side(rect))) {
+                let side = free.key().1;
+                free.insert(icons::coverage(&factory, icon, side)?);
             }
-            Row::Separator(_) => Ok(None),
-        };
-        self.icons = menu.rows().iter().map(coverage).collect::<io::Result<_>>()?;
+        }
         Ok(())
     }
 
@@ -99,15 +101,14 @@ impl Painter {
     ) -> io::Result<()> {
         // Made before the drawing starts, so a failure leaves no draw open.
         let brush = brush(target)?;
-        let icon = |(row, coverage): (&Row, Option<&Option<Vec<u8>>>)| match (row, coverage) {
-            (Row::Item(row), Some(Some(coverage))) => icon_bitmap(target, row, coverage).map(Some),
-            _ => Ok(None),
-        };
-        let rows = menu.rows().iter();
-        let icons = rows
-            .enumerate()
-            .map(|(index, row)| icon((row, self.icons.get(index))))
-            .collect::<io::Result<Vec<_>>>()?;
+        let mut icons = Vec::new();
+        for (icon, rect, colour) in
+            menu.rows().iter().filter_map(Row::item).flat_map(ItemRow::icons)
+        {
+            if let Some(coverage) = self.icons.get(&(icon, side(rect))) {
+                icons.push((icon_bitmap(target, rect, colour, coverage)?, rect));
+            }
+        }
         // SAFETY: the target is live; BeginDraw and EndDraw pair up below.
         unsafe { target.BeginDraw() };
         // SAFETY: a plain value.
@@ -117,14 +118,14 @@ impl Painter {
         let line = pixels(menu.line());
         let draw = Draw { target, brush: &brush, scale: menu.scale(), line };
         draw.surface(menu);
-        for (index, (row, icon)) in menu.rows().iter().zip(&icons).enumerate() {
-            match (row, icon) {
-                (Row::Item(row), Some(icon)) => {
-                    draw.item(row, icon, &self.text, menu.highlight() == Some(index));
-                }
-                (Row::Separator(line), _) => draw.fill(*line, colours::LINE),
-                (Row::Item(_), None) => {}
+        for (index, row) in menu.rows().iter().enumerate() {
+            match row {
+                Row::Item(row) => draw.item(row, &self.text, menu.highlight() == Some(index)),
+                Row::Separator(line) => draw.fill(*line, colours::LINE),
             }
+        }
+        for (icon, rect) in &icons {
+            draw.icon(icon, *rect);
         }
         // SAFETY: ends the draw begun above; no tags are asked for.
         unsafe { target.EndDraw(None, None) }.map_err(|e| to_io(&e))
@@ -163,11 +164,8 @@ impl Draw<'_> {
         unsafe { self.target.DrawRoundedRectangle(&raw const outline, self.brush, line, None) };
     }
 
-    fn item(&self, row: &ItemRow, icon: &ID2D1Bitmap, text: &Text, highlighted: bool) {
-        if highlighted {
-            self.round(row.rect, metrics::ROW_CORNER * self.scale, colours::HOVER, 1.0);
-        }
-        let place = rect_f(row.icon);
+    fn icon(&self, icon: &ID2D1Bitmap, rect: Rect) {
+        let place = rect_f(rect);
         // SAFETY: the bitmap was made on this target; the rectangle is a local.
         unsafe {
             self.target.DrawBitmap(
@@ -178,6 +176,12 @@ impl Draw<'_> {
                 None,
             );
         };
+    }
+
+    fn item(&self, row: &ItemRow, text: &Text, highlighted: bool) {
+        if highlighted {
+            self.round(row.rect, metrics::ROW_CORNER * self.scale, colours::HOVER, 1.0);
+        }
         self.text(&row.item.label, text, row.style(), row.text, row.text_colour());
         if let (Some(key), Some(label)) = (row.key, &row.item.key) {
             let (line, half) = (self.line, self.line / 2.0);
@@ -260,14 +264,20 @@ fn brush(target: &ID2D1RenderTarget) -> io::Result<ID2D1SolidColorBrush> {
     unsafe { target.CreateSolidColorBrush(&raw const start, None) }.map_err(|e| to_io(&e))
 }
 
-/// The row's icon in its colour: its coverage times the colour, premultiplied BGRA.
+/// The side of an icon's square in pixels.
+fn side(rect: Rect) -> u16 {
+    u16::try_from(rect.width()).unwrap_or(0).max(1)
+}
+
+/// An icon for the square `rect` in its colour: its coverage times the colour, premultiplied BGRA.
 fn icon_bitmap(
     target: &ID2D1RenderTarget,
-    row: &ItemRow,
+    rect: Rect,
+    colour: u32,
     coverage: &[u8],
 ) -> io::Result<ID2D1Bitmap> {
-    let side = u32::try_from(row.icon.width()).unwrap_or(0);
-    let [r, g, b] = rgb(row.icon_colour());
+    let side = u32::from(side(rect));
+    let [r, g, b] = rgb(colour);
     let times = |channel: u8, alpha: u8| {
         let product = (u16::from(channel) * u16::from(alpha) + 127) / 255;
         u8::try_from(product).unwrap_or(u8::MAX)

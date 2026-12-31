@@ -1,89 +1,68 @@
-//! The add-ons in the app's own surfaces:
+//! The storages in the app's own surfaces:
 //!
-//! - [`HostCopies`]: the library's [`ui_library::Copies`] from the host: what runs on a clip,
-//!   whether a clip only on a copy can be reached, and the entries an add-on offers, in the
-//!   library's plain words. An entry that opens a sheet opens it over the app (`sheet`); one
-//!   that copies text puts it on the clipboard (`super::super::actions`); an upload or a Bring
-//!   back that runs at once is an entry for the selection (`ui_library::Offer::for_selection`;
-//!   `bsp_addon::message::action`, A selection); one that opens the
-//!   add-on's own window is shown disabled with its reason, since this build hosts no add-on
-//!   window. While a job of the app's runs on the clip (Bring back, say), the menu leads with
-//!   the host's own entry that stops it ([`STOP`], "Stop bringing back"), sent to the add-on as
-//!   `Cancel`. An add-on's own upload is stopped by the add-on's own entry
-//!   (`bsp_addon::message::action::STOP_UPLOAD`).
+//! - [`HostCopies`]: the library's [`ui_library::Copies`]: what runs on a clip, whether a clip only
+//!   on a copy can be reached, and the entries a storage offers, in the library's plain words. An
+//!   upload or a Bring back that runs at once is an entry for the selection
+//!   (`ui_library::Offer::for_selection`; `bsp_ipc::storage::message::action`, A selection). While
+//!   a job of the app's runs on the clip (Bring back, say), the menu leads with the app's own entry
+//!   that stops it ([`STOP`], "Stop bringing back"), sent to the storage as `Cancel`. A storage's
+//!   own upload is stopped by the storage's own entry
+//!   (`bsp_ipc::storage::message::action::STOP_UPLOAD`).
 //! - [`bringing_back`]: a Bring back that runs on a clip, on its card and in the Viewer's line
 //!   (with its progress): "Bringing back 42 %" and the bar from the frame the user picked it, as
 //!   the trim's fetch shows its own (`super::trim`). It goes with the job; what the job did is the
 //!   toast's sentence and the clip the library reads again.
-//! - A link that is being made for a clip (`bsp_addon::message::action::SHARE_LINK`) names the step
-//!   it is at, each with an icon, a percent and a piece of the bar of its own: "Re-encoding 42 %",
-//!   "Uploading 42 %", "Creating link" ([`linking`]). A clip that has a link carries the link mark
-//!   for good ([`ui_library::Copies::link`]).
-//! - The entries of a link stand at the top of the menu, so they must not come in late and move
-//!   what is under the pointer, and a click never waits: until the add-on answered for the clip,
-//!   the app's own entries stand in their places ([`awaited`]) and run at once. The add-on then
-//!   shares in the quality of its settings, and a job it cannot do ends with its reason.
-//! - `list`: the settings' Add-ons page, `details` what it shows of the add-on the user opened, and
-//!   `uninstall` its question and what a yes does.
-//! - `page`: an add-on's page in the settings, hosted in the section's place.
-//! - `places`: the storage add-ons as the places Storage's "Where clips go" lists, and its picks.
-//! - `storage`: what the clips use on a storage add-on's targets; `move_card` shows it at the top
-//!   of the add-on's page, or the move of its clips; `move_window` is where a move starts,
-//!   and `move_rows` has the rows of both.
-//! - `sheet`: an add-on's sheet in a modal of the app's over the library or the Viewer.
+//! - `places`: the storages as the places Storage's "Where clips go" lists, and its picks.
+//! - `storage`: what the clips use on a storage's targets; `move_card` shows it at the top of the
+//!   storage's page, or the move of its clips with the clips on their way (`move_pictures`);
+//!   `move_window` is where a move starts, `move_list` has the clips there is something to say of, and
+//!   `move_rows` the rows of the card and the first window.
 //! - [`copy_line`]: the Viewer's line of what the open clip's copies do, in the card's words.
 
-mod details;
-pub mod list;
 pub mod move_card;
+pub mod move_list;
+pub mod move_pictures;
 mod move_rows;
 pub mod move_window;
-pub mod page;
 pub mod places;
-pub mod sheet;
-mod standing;
 pub mod storage;
-pub mod uninstall;
 
-use super::stream::PipeState;
 use super::stream::open::Streamed;
-use bsp_i18n::{Text, language, t, text};
+use bsp_i18n::{Text, t, text};
 use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
 
-use bsp_addon::manifest::{PagePlace, ViewKind};
-use bsp_addon::message::Doing;
-use bsp_addon::message::action::{
-    Action, BRING_BACK, COPY_LINK, Choice, DELETE_REMOTE, Does, FETCH_VIDEO, REMOVE_FROM_PC,
-    SHARE_LINK, STOP_SHARING, UPLOAD_NOW, is_about_a_link,
+use bsp_ipc::storage::message::action::{
+    Action, BRING_BACK, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
 };
-use bsp_addon::message::slot::{Phase, Tone};
+use bsp_ipc::storage::message::slot::{Phase, Tone};
+use bsp_media::held::HeldState;
+use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
-use ui_library::{Answer, Confirm, Live, Offer, SharedClip, Upload, Variant};
+use bsp_store::packages::Missing;
+use ui_library::{Live, Offer, Upload};
 use ui_theme::theme::icons;
 
 use super::Addons;
 use super::deletes::Deletes;
 use super::trim::Trims;
+use crate::app::nav::Page;
 
-/// What the shell keeps for its add-on surfaces between frames.
+/// What the shell keeps for its storage surfaces between frames.
 #[derive(Default)]
 pub struct Kept {
-    /// The settings' revision the add-ons last followed.
-    pub follow: Option<u64>,
-    /// The add-on page whose view is open (`page`).
-    pub page: Option<page::Held>,
-    /// The question before an add-on is uninstalled, while it stands (`uninstall`).
-    pub uninstalling: Option<uninstall::Asking>,
-    /// The add-on sheet that is open over the app (`sheet`).
-    pub sheet: Option<sheet::Held>,
-    /// What the clips use on each add-on target, built when the library changed (`storage`).
+    /// What the clips use on each storage's targets, built when the library changed (`storage`).
     pub storage: storage::Figures,
-    /// The library's deletes that wait for an add-on to delete the clip's copy first.
+    /// The library's deletes that wait for a storage to delete the clip's copy first.
     pub deletes: Deletes,
     /// The jobs the user stopped ([`STOP`]): their end is what they asked for, said as information
     /// and never as an error.
     pub stopped: Vec<u64>,
+    /// The picked place whose page opens once the host knows it, while the page the user picked it
+    /// on stands (`places`).
+    pub opens: Option<(AddonId, Page)>,
+    /// The add-ons that were on and not installed as the app started (`places`).
+    pub missing: Vec<Missing>,
 }
 
 /// What a lost stream says when its add-on gave no reason (it stopped or did not answer).
@@ -101,11 +80,11 @@ impl Streaming {
 impl RemoteStream for Streaming {
     fn fare(&self) -> Fare {
         match self.0.as_ref().map(Streamed::state) {
-            Some(PipeState::Ready) => Fare::Ready,
-            Some(PipeState::Buffering) => Fare::Buffering,
+            Some(HeldState::Ready) => Fare::Ready,
+            Some(HeldState::Buffering) => Fare::Buffering,
             // The add-on's own sentence (the storage refused, cannot be reached, the clip
             // is gone there); ours only when it went without a word.
-            Some(PipeState::Lost) | None => Fare::Lost(
+            Some(HeldState::Lost) | None => Fare::Lost(
                 self.0
                     .as_ref()
                     .and_then(Streamed::why_lost)
@@ -125,9 +104,6 @@ impl RemoteStream for Streaming {
         }
     }
 }
-
-/// Why an entry that opens an add-on's own window is disabled (module doc).
-const NO_WINDOWS: Text = text!("copies.no_windows");
 
 /// The library's view of the add-ons (module doc).
 pub struct HostCopies<'a> {
@@ -149,57 +125,37 @@ impl ui_library::Copies for HostCopies<'_> {
 
     fn offers(&self, clip: ClipId) -> Vec<Offer> {
         let clip = clip.to_string();
-        let stop = self.addons.job_on(&clip).map(|(addon, _, action)| Offer {
+        let stop = self.addons.job_on(&clip).map(|(addon, job, action)| Offer {
             addon,
             action: STOP.to_owned(),
             label: stop_label(&action).to_owned(),
-            is_sharing: action == SHARE_LINK,
+            job: Some(job),
             ..Offer::default()
         });
-        let is_making = stop.as_ref().is_some_and(|stop| stop.is_sharing);
-        let awaited = self.addons.sharing(&clip).filter(|_| !is_making).map(awaited);
         let offers = self.addons.offers(&clip).into_iter();
         let offers = offers.map(|(addon, action)| offer_of(addon, action));
-        stop.into_iter().chain(awaited.into_iter().flatten()).chain(offers).collect()
-    }
-
-    fn link(&self, clip: ClipId) -> Option<SharedClip> {
-        shared(self.addons, &clip.to_string())
+        stop.into_iter().chain(offers).collect()
     }
 
     fn answered(&self, addon: &str, clip: ClipId) -> bool {
         self.addons.answered(addon, &clip.to_string())
     }
-}
 
-/// The public link of `clip`, in the library's words.
-fn shared(addons: &Addons, clip: &str) -> Option<SharedClip> {
-    addons.link_on(clip).map(|is_blocked| SharedClip { is_blocked })
-}
-
-/// The app's own entries about a link (module doc) in the menu of a clip its add-on
-/// `(id, can_share, has_link)` has not answered for.
-fn awaited((addon, can_share, has_link): (String, bool, bool)) -> Vec<Offer> {
-    let entry = |action: &str, label: &str| Offer {
-        addon: addon.clone(),
-        action: action.to_owned(),
-        label: label.to_owned(),
-        is_sharing: true,
-        ..Offer::default()
-    };
-    if !has_link {
-        return vec![entry(SHARE_LINK, t!("copies.share"))];
+    fn storages(&self) -> Vec<ui_library::Storage> {
+        let is_on = |own: &&super::Storage| own.standing == super::Standing::On;
+        let storage = |own: &super::Storage| ui_library::Storage {
+            id: own.id.to_string(),
+            addon: own.addon.clone(),
+            name: own.title.clone(),
+        };
+        self.addons.storages().iter().filter(is_on).map(storage).collect()
     }
-    let copy = can_share.then(|| entry(COPY_LINK, t!("copies.copy_link")));
-    copy.into_iter().chain([entry(STOP_SHARING, t!("copies.stop_sharing"))]).collect()
 }
 
 /// What runs on `clip` in the library's words: a Bring back of the app's first
-/// ([`bringing_back`]), then a link that is being made ([`linking`]), else what its add-on reports
-/// ([`live_of`]).
+/// ([`bringing_back`]), else what its storage reports ([`live_of`]).
 fn live_on(addons: &Addons, clip: &str) -> Option<Live> {
-    let reported = || addons.live(clip).map(live_of);
-    bringing_back(addons, clip).or_else(|| linking(addons, clip, reported())).or_else(reported)
+    bringing_back(addons, clip).or_else(|| addons.live(clip).map(live_of))
 }
 
 /// The Bring back that runs on `clip` (module doc): a pill with how far the download is, once
@@ -209,42 +165,6 @@ pub fn bringing_back(addons: &Addons, clip: &str) -> Option<Live> {
     let progress = job.progress.map(|progress| (progress.done, progress.total));
     let work = (icons::ARROW_DOWN, t!("copies.back_short"), t!("copies.back_long"));
     Some(job_live(addon, progress, work))
-}
-
-/// The link that is being made for `clip` (module doc), with what its add-on has `reported` of the
-/// clip: the clip's own upload is the add-on's to run, so its progress is the step's, and an
-/// upload that is held or failed says so itself.
-fn linking(addons: &Addons, clip: &str, reported: Option<Live>) -> Option<Live> {
-    let (addon, job) = addons.job_of(clip).filter(|(_, job)| job.action == SHARE_LINK)?;
-    let of_job = job.progress.map(|progress| (progress.done, progress.total));
-    let Some(step) = job.step else {
-        let work = (icons::LINK_SIMPLE, t!("copies.link_short"), t!("copies.link_long"));
-        return Some(job_live(addon, of_job, work));
-    };
-    let mut progress = of_job;
-    if step.does == Doing::Uploading
-        && let Some(live) = reported
-    {
-        match live.upload {
-            Some(Upload::Queued | Upload::Waiting | Upload::Failed) => return Some(live),
-            Some(Upload::Going) => progress = live.progress,
-            Some(Upload::Done) | None => {}
-        }
-    }
-    let (at, of) = (usize::from(step.at), usize::from(step.of));
-    let (icon, short, long) = match step.does {
-        Doing::Downloading => {
-            (icons::ARROW_DOWN, t!("share.download"), t!("share.download_long", at, of))
-        }
-        Doing::Preparing => {
-            (icons::FILM_STRIP, t!("share.prepare"), t!("share.prepare_long", at, of))
-        }
-        Doing::Encoding => (icons::FILM_STRIP, t!("share.encode"), t!("share.encode_long", at, of)),
-        Doing::Uploading => (icons::ARROW_UP, t!("share.upload"), t!("share.upload_long", at, of)),
-        Doing::Linking => (icons::LINK_SIMPLE, t!("share.link"), t!("share.link_long", at, of)),
-    };
-    let live = job_live(addon, progress, (icon, short, &long));
-    Some(Live { step: Some((step.at, step.of)), ..live })
 }
 
 /// A job of the app's as a pill with `icon` that says `short`, and `long` where there is room.
@@ -294,7 +214,6 @@ pub fn live_of(on: super::OnClip) -> Live {
         is_warning,
         done_at,
         icon: None,
-        step: None,
     }
 }
 
@@ -316,17 +235,13 @@ pub fn copy_line(
     let place = bsp_model::clip::ClipPlace::of(is_here, &entry.sidecar.copies);
     let place = place.as_ref().and_then(ui_library::logic::place::mark);
     let (shown, said) = upload::shown(live.as_ref(), place, now);
-    let shared = shared(addons, &clip);
-    let words = shared.as_ref().map(|shared| shared.words().to_owned());
-    let of_link = shared.as_ref().map(|shared| shared.sentence().to_owned());
-    let said = [said, of_link].into_iter().flatten().collect::<Vec<_>>().join(". ");
-    Some(match shown.or_else(|| shared.as_ref().map(|_| Shown::Quiet))? {
+    Some(match shown? {
         Shown::Quiet => CopyLine {
-            icon: if shared.is_some() { icons::LINK_SIMPLE } else { icons::CLOUD },
-            words,
+            icon: icons::CLOUD,
+            words: None,
             long: None,
-            said,
-            is_warning: shared.is_some_and(|shared| shared.is_blocked),
+            said: said.unwrap_or_default(),
+            is_warning: false,
             retry: false,
         },
         Shown::Pill { upload, words } => {
@@ -339,7 +254,7 @@ pub fn copy_line(
                 icon: icon.unwrap_or_else(|| ui_library::upload_icon(upload)),
                 words: Some(words),
                 long,
-                said,
+                said: said.unwrap_or_default(),
                 is_warning: failed || upload.is_none(),
                 retry: failed,
             }
@@ -348,7 +263,8 @@ pub fn copy_line(
 }
 
 /// The action of the host's own entry that stops the app's job on a clip (module doc); it never
-/// goes to an add-on as an action (`Addons::stop_job`).
+/// goes to an add-on as an action (`Addons::stop_job`). It is about the job that ran as the menu
+/// opened, and stops no other.
 pub const STOP: &str = "bsp-app.stop-job";
 
 /// The Stop entry's words for a job running `action`: the verb of what it stops.
@@ -359,120 +275,13 @@ fn stop_label(action: &str) -> &'static str {
         UPLOAD_NOW => t!("copies.stop_upload"),
         REMOVE_FROM_PC => t!("copies.stop_remove"),
         DELETE_REMOTE => t!("copies.stop_delete"),
-        SHARE_LINK => t!("copies.stop_link"),
         _ => t!("copies.stop"),
     }
 }
 
-/// An add-on's entry in the library's words (module doc).
+/// A storage's entry in the library's words (module doc).
 fn offer_of(addon: String, action: Action) -> Offer {
-    let (for_selection, is_sharing) = (action.acts_on_selection(), is_about_a_link(&action.id));
-    let (mut variants, mut below) = (Vec::new(), None);
-    let (disabled, confirm) = match action.does {
-        Does::Picks { choices, note } => {
-            let variant = |choice: Choice| Variant {
-                id: choice.id,
-                label: choice.label,
-                detail: choice.detail.unwrap_or_default(),
-                is_default: choice.suggested,
-            };
-            variants = choices.into_iter().map(variant).collect();
-            below = note;
-            (action.disabled, None)
-        }
-        Does::Confirms { title, text, choices } => {
-            let answers = choices
-                .into_iter()
-                .map(|choice| Answer {
-                    id: choice.id,
-                    label: choice.label,
-                    destructive: choice.destructive,
-                })
-                .collect();
-            (action.disabled, Some(Confirm { title, text, answers }))
-        }
-        Does::Runs | Does::OpensSheet { .. } | Does::CopiesText { .. } => (action.disabled, None),
-        Does::OpensOwnWindow => {
-            (action.disabled.or_else(|| Some(NO_WINDOWS.get().to_owned())), None)
-        }
-    };
-    Offer {
-        addon,
-        action: action.id,
-        label: action.label,
-        disabled,
-        confirm,
-        variants,
-        note: below,
-        for_selection,
-        is_sharing,
-    }
-}
-
-/// The icon of the set that the page at `at` of the host's list names in its manifest
-/// (`bsp_addon::manifest::ViewKind::Page`), if the set holds it.
-pub fn page_icon(addons: &Addons, at: usize) -> Option<icons::Icon> {
-    let manifest = addons.listed().get(at)?.manifest.as_ref().ok()?;
-    manifest.views.iter().find_map(|view| match &view.kind {
-        ViewKind::Page { icon, place: PagePlace::Settings, .. } => icons::Icon::named(icon),
-        _ => None,
-    })
-}
-
-/// The pages the add-ons that run bring into the settings: each one's place in the host's list,
-/// its view's id and its title.
-pub fn settings_pages(addons: &Addons) -> Vec<(usize, String, String)> {
-    addons
-        .listed()
-        .iter()
-        .enumerate()
-        .filter(|(_, found)| found.id().is_some_and(|id| addons.link(id).is_some()))
-        .filter_map(|(at, found)| {
-            let manifest = found.manifest.as_ref().ok()?;
-            manifest.views.iter().find_map(|view| match &view.kind {
-                ViewKind::Page { place: PagePlace::Settings, .. } => {
-                    let title = manifest.title_in(&view.id, language().tag)?;
-                    Some((at, view.id.clone(), title.to_owned()))
-                }
-                _ => None,
-            })
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use bsp_addon::message::action::{Action, Choice, Does};
-
-    use super::{NO_WINDOWS, offer_of};
-
-    fn action(does: Does) -> Action {
-        Action { id: "x".to_owned(), label: "Do it".to_owned(), icon: None, disabled: None, does }
-    }
-
-    #[test]
-    fn an_entry_reads_in_the_librarys_words_and_only_an_own_window_rests() {
-        let runs = offer_of("cloud-s3".to_owned(), action(Does::Runs));
-        assert_eq!((runs.disabled, runs.confirm), (None, None));
-        let asks = action(Does::Confirms {
-            title: "Sure?".to_owned(),
-            text: "It goes for good.".to_owned(),
-            choices: vec![Choice {
-                id: "yes".to_owned(),
-                label: "Delete".to_owned(),
-                destructive: true,
-                suggested: false,
-                detail: None,
-            }],
-        });
-        let asks = offer_of("cloud-s3".to_owned(), asks);
-        let confirm = asks.confirm.unwrap();
-        assert_eq!((confirm.title.as_str(), confirm.answers[0].destructive), ("Sure?", true));
-        let window = offer_of("cloud-s3".to_owned(), action(Does::OpensOwnWindow));
-        assert_eq!(window.disabled.as_deref(), Some(NO_WINDOWS.get()));
-        let sheet = offer_of("share".to_owned(), action(Does::OpensSheet { view: "u".into() }));
-        assert_eq!((sheet.disabled, sheet.confirm), (None, None));
-        let text = Does::CopiesText { text: "https://example.invalid".to_owned(), sentence: None };
-        assert_eq!(offer_of("share".to_owned(), action(text)).disabled, None);
-    }
+    let for_selection = action.acts_on_selection();
+    let Action { id, label, disabled } = action;
+    Offer { addon, action: id, label, disabled, for_selection, job: None }
 }

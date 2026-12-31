@@ -1,0 +1,10 @@
+{
+  "addon": {
+    "name": "Línea de la partida",
+    "description": "Un ejemplo: la línea de tiempo de una partida con lo que otros complementos saben de ella."
+  },
+  "matches": "Línea de la partida",
+  "kill": "Baja",
+  "kills": "Bajas",
+  "on_its_way": "En camino"
+}

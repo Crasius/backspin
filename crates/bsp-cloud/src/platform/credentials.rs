@@ -58,8 +58,6 @@ use crate::TargetId;
 
 use crate::secret::{MAX_BLOB, S3Keys, Secret};
 
-/// The root the product's credentials live under.
-const OWNER_ROOT: &str = "Backspin/cloud";
 /// The user name every credential carries: a label, never a key.
 const USER_LABEL: &str = "Backspin";
 
@@ -117,19 +115,37 @@ pub struct KeyStore {
 }
 
 impl KeyStore {
-    /// The store of the user's targets.
+    /// The store of the user's targets, of this profile (`bsp_model::profile`).
     pub fn owner() -> Self {
+        Self::at(format!("{}/cloud", bsp_model::profile::named()))
+    }
+
+    /// The store of the secrets of the platform's add-on `id`, of this profile.
+    pub fn of_addon(id: &str) -> Self {
+        Self::at(format!("{}/addon/{id}", bsp_model::profile::named()))
+    }
+
+    fn at(root: String) -> Self {
         Self {
-            root: OWNER_ROOT.to_owned(),
+            root,
             #[cfg(any(test, feature = "test-support"))]
             memory: None,
         }
     }
 
+    /// The store the storages kept their secrets in before they were add-ons: the user's
+    /// ([`Self::owner`]), or in memory beside this one.
+    #[must_use]
+    pub fn before(&self) -> Self {
+        let mut before = self.clone();
+        before.root = Self::owner().root;
+        before
+    }
+
     /// A store under a root of a test's own.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests(root: &str) -> Self {
-        Self { root: root.to_owned(), memory: None }
+        Self::at(root.to_owned())
     }
 
     /// An empty store in this process's memory, shared by its clones (module doc).

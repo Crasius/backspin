@@ -66,7 +66,7 @@ fn open(rig: &mut Rig, name: &str) {
 
 /// Saves the shot `name`, if shots are on, and hands it back for the caller's pixel checks.
 fn save(rig: &mut Rig, name: &str) -> Option<image::RgbaImage> {
-    let path = shots::save(&mut rig.harness, name).unwrap()?;
+    let path = shots::save(&rig.harness, name).unwrap()?;
     println!("shot {}", path.display());
     Some(image::open(&path).unwrap().to_rgba8())
 }

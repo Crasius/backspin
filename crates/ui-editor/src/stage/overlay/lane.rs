@@ -7,8 +7,8 @@
 //! - **Lower 6 points**: the keyboard's. A short mark where a key goes down; the spans in which the
 //!   typing guard held are left empty and hatched, so the user sees that the caps are idle there
 //!   because they typed, not because the track is broken.
-//! - **The switch** of the layer sits on the lane's left end, on a patch of the panel's ground:
-//!   it is where the lane starts and does not move when the layer goes off (UL-08). Off, the lane
+//! - **The switch** of the layer sits on the lane's left end, on a patch of the panel's ground,
+//!   while an add-on brings a part for it: it is where the lane starts and does not move when the layer goes off (UL-08). Off, the lane
 //!   stays, dimmed.
 //! - **Colours** are the theme's: the lane's ground is the field's, the speed line the secondary
 //!   text colour, the ticks the primary one. Nothing here uses the accent but the switch.
@@ -25,6 +25,7 @@ use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::{filmstrip, toggles};
 
 use crate::stage::Stage;
+use crate::stage::marks::Playhead;
 
 /// A dimmed lane's strength: the layer is off.
 const DIM: f32 = 0.45;
@@ -134,10 +135,10 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let palette = theme::palette(ui.ctx());
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, tokens::INPUT_LANE_RADIUS, palette.field);
-    let strength = if look.is_on { 1.0 } else { DIM };
+    let has_switch = !stage.layers.is_empty();
+    let strength = if look.is_on || !has_switch { 1.0 } else { DIM };
     let inks =
         [palette.text_secondary, palette.text_primary].map(|ink| ink.gamma_multiply(strength));
-    let playhead = stage.session.fraction(stage.player.position());
     if let Some(overlay) = stage.session.overlay.as_mut()
         && let Some(ready) = overlay.layer.ready()
     {
@@ -157,9 +158,10 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
         overlay.lane.build(key, overview, rect);
         painter.add(Shape::mesh(Arc::clone(&overlay.lane.shape)));
     }
-    let x = filmstrip::x_at(rect, playhead);
-    let head = Rect::from_min_max(pos2(x - 1.0, rect.top()), pos2(x, rect.bottom()));
-    painter.rect_filled(head, 0, palette.inverse);
+    Playhead::of(stage.player, stage.session).line(&painter, rect, palette.inverse);
+    if !has_switch {
+        return;
+    }
 
     // The switch stands on the panel's ground, where the lane starts.
     let size = tokens::SWITCH_COMPACT;

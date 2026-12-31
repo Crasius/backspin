@@ -8,15 +8,17 @@
 //! (`preview_walkthrough`), the Settings sidebar's support link (`support_walkthrough`), the Games
 //! page's note that asks for a tip (`tip_walkthrough`), the language switched while the app runs
 //! (`language_walkthrough`), the storage add-ons on the Storage page and in the quick settings
-//! (`places_walkthrough`), the move of clips from one of them to another (`moving_walkthrough`), a
-//! clip's public link (`link_walkthrough`), and the library's six shots (`shots_walkthrough`: each
+//! (`places_walkthrough`), what the clips use on one of them (`storage_page_walkthrough`), the move
+//! of clips from one of them to another (`moving_walkthrough`), a clip's public link
+//! (`link_walkthrough`), and the library's six shots (`shots_walkthrough`: each
 //! shot's data and state, its rects at fixed values, its frame rendered when `BSP_SHOTS` is set).
 //!
 //! Everything outside the process is a stand-in: temp data folders with synthetic clips (a few
 //! bytes of "video" and a real sidecar, `clips`; the editor's clips are a real 3 s MP4 from
 //! `bsp_media::test_support`), plain grey pictures for the thumbnails, a fake recorder behind
-//! `bsp-ipc` on a pipe name of its own (`recorder`) and players without sound. Deletes are the
-//! app's own, for good, inside the temp folders. The user's data, audio devices and the real
+//! `bsp-ipc` on a pipe name of its own (`recorder`), players without sound, and the add-on for
+//! collections and tags itself at the app's line to the host (`organised`). Deletes are the app's
+//! own, for good, inside the temp folders. The user's data, audio devices and the real
 //! recorder are never touched.
 //!
 //! Every frame runs the accessibility check (UT-03, `ui_theme::test_support::install`), and every
@@ -34,51 +36,79 @@
 
 mod about_shots;
 mod addon_sheet_walkthrough;
+mod addon_stage_walkthrough;
+mod addons_shots;
 mod addons_walkthrough;
+mod areas_walkthrough;
+mod arrivals_walkthrough;
 mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;
+mod copies_walkthrough;
 mod copy_trim_walkthrough;
 mod delete_walkthrough;
 mod editor_walkthrough;
 mod encoder_walkthrough;
+mod examples_walkthrough;
+#[path = "../../../../ui-library/tests/walkthrough/collections/file.rs"]
+#[expect(dead_code, reason = "the library's helpers; these walkthroughs only write the file")]
+mod file;
 mod games_walkthrough;
+mod host_circle;
+mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
+mod layers_walkthrough;
 mod link_walkthrough;
+mod map_walkthrough;
 mod media_shots;
 mod memory_walkthrough;
 mod menu_walkthrough;
 mod moving_walkthrough;
 mod navigation_walkthrough;
 mod notice_walkthrough;
+mod organised;
+mod others_walkthrough;
+mod overlay_circle;
+mod overlay_walkthrough;
+mod pictured;
+mod pictures_walkthrough;
 mod places_walkthrough;
+mod players_copies_walkthrough;
+mod players_turns_walkthrough;
+mod players_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;
 mod reconnect_walkthrough;
 mod recorder;
 mod refused_walkthrough;
 mod retention_walkthrough;
+mod scenery;
 mod selection_walkthrough;
 mod settings_shots;
+mod shared_page_walkthrough;
 mod shot_walkthrough;
 mod shots_walkthrough;
 mod split_walkthrough;
 mod start_walkthrough;
+mod storage_page_walkthrough;
 mod support_walkthrough;
 mod tip_walkthrough;
 mod upload_walkthrough;
 mod viewer_walkthrough;
 mod wall_size_walkthrough;
 
-use std::fs;
-use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use bsp_i18n::t;
+use bsp_model::scratch::Folder;
 use bsp_model::settings::Settings;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::{AppPaths, json_file, settings_file};
 use egui::accesskit::Role;
 use egui::{Vec2, vec2};
@@ -88,6 +118,7 @@ use ui_base::platform::hit_test::{self, CaptionButton, Hit, WindowFrame};
 use ui_editor::DiskFiles;
 use ui_library::DiskWrites;
 use ui_player::Sound;
+use ui_shell::test_support::Opened;
 use ui_theme::test_support::wait::{Wake, Wakes};
 use ui_theme::test_support::{clip_audit, clip_check, shots};
 
@@ -107,34 +138,20 @@ pub fn shots_on() -> bool {
     std::env::var_os(shots::VAR).is_some()
 }
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-/// A temp folder with the app's three data folders, removed at the end of the walkthrough.
+/// A folder of a walkthrough's own with the app's three data folders, which goes with it.
 pub struct Scratch {
-    root: PathBuf,
+    root: Folder,
 }
 
 impl Scratch {
     fn new(name: &str) -> Self {
         // The folder goes at the walkthrough's end: no flush to the disk.
         bsp_model::scratch::declare();
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("bsp-app-{name}-{}-{n}", std::process::id()));
-        // A leftover of an earlier run would add its clips.
-        let _absent = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        Self { root }
+        Self { root: Folder::new(&format!("bsp-app-{name}")) }
     }
 
     pub fn paths(&self) -> AppPaths {
         AppPaths::new(self.root.join("config"), self.root.join("local"), self.root.join("clips"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A file a failed walkthrough left open keeps the folder; the next run picks a new name.
-        let _left_behind = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -147,6 +164,7 @@ fn no_worker() -> ui_editor::overlay_export::Exporter {
 pub struct World {
     pub scratch: Scratch,
     pub recorder: FakeRecorder,
+    beside: organised::Beside,
 }
 
 impl World {
@@ -154,7 +172,7 @@ impl World {
     pub fn new(name: &str) -> Self {
         let scratch = Scratch::new(name);
         let recorder = FakeRecorder::new(name, &scratch.root.join("app"));
-        Self { scratch, recorder }
+        Self { scratch, recorder, beside: organised::Beside::default() }
     }
 
     pub fn write_clips(&self, clips: &[Clip]) {
@@ -175,26 +193,43 @@ impl World {
         json_file::save_json(&self.scratch.paths().ui_state_file(), state).unwrap();
     }
 
+    /// A hold of the world's library, for what a test does to its clips beside the app.
+    pub fn library(&self) -> Arc<Catalogue> {
+        Catalogue::of(&self.scratch.paths())
+    }
+
     pub fn write_settings(&self, settings: &Settings) {
         settings_file::save(&self.scratch.paths(), settings).unwrap();
     }
 
+    /// The add-on host at `now` (`organised`).
+    fn host(&self, now: i64) -> super::host::HostParts {
+        let now = WallTime::from_unix_millis(now);
+        organised::host(self.scratch.paths(), now, Rc::clone(&self.beside))
+    }
+
     pub fn parts(&self) -> Parts {
         let paths = self.scratch.paths();
-        let collections = Arc::new(bsp_store::collections::DiskWrites::new(&paths));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
+        let library = Catalogue::of(&paths);
         Parts {
+            library: Arc::clone(&library),
             settings: settings_file::load(&paths),
             ui_state: json_file::load_json(&paths.ui_state_file()),
-            paths,
             clock: Arc::new(clock),
             utc_offset_minutes: || 0,
             pictures: clips::plain_pictures(),
-            writes: Arc::new(DiskWrites),
-            collections,
-            editor_files: Arc::new(DiskFiles { export: no_worker() }),
+            writes: Arc::new(DiskWrites { library: Arc::clone(&library) }),
+            editor_files: Arc::new(DiskFiles {
+                library,
+                shelf: Shelf::of(&paths),
+                export: no_worker(),
+            }),
+            paths,
+            layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
+            host: self.host(NOW_MS),
             recorder: self.recorder.recorder(),
             editor_sound: Sound::Off,
             strips: None,
@@ -210,9 +245,14 @@ impl World {
                 answer.send(ui_base::platform::PickedExe::Cancelled).unwrap();
                 answered
             }),
-            pick_picture: Box::new(|_| {
+            pick_picture: Rc::new(|_| {
                 let (answer, answered) = std::sync::mpsc::channel();
                 answer.send(ui_base::platform::PickedPicture::Cancelled).unwrap();
+                answered
+            }),
+            pick_package: Box::new(|_| {
+                let (answer, answered) = std::sync::mpsc::channel();
+                answer.send(ui_base::platform::PickedPackage::Cancelled).unwrap();
                 answered
             }),
             steam: None,
@@ -221,6 +261,7 @@ impl World {
             buffer_drive: |_| Ok(()),
             language: &bsp_i18n::LANGUAGES[0],
             window_up: None,
+            exit_wait: None,
         }
     }
 
@@ -232,28 +273,30 @@ impl World {
 
     /// [`Self::start`] on `parts` (this world's [`Self::parts`], changed).
     pub fn start_with(self, parts: Parts) -> Stage {
+        // The host lists the storages a test plays, as it lists every package.
+        let storages = parts.addons.storages.iter();
+        let listed = storages.map(|own| super::host::fake::storage(&own.addon, &own.name, true));
+        self.beside.replace(listed.collect());
         let wakes = Wakes::new();
         let repaint = wakes.wake();
-        let tapped = Arc::clone(&repaint);
         let later = Arc::new(AtomicBool::new(false));
         let asked_later = Arc::clone(&later);
-        let mut harness = Harness::builder()
-            .with_size(WINDOW)
-            .with_max_steps(64)
-            .with_context_setup(move |ctx| {
-                ui_theme::test_support::install(ctx);
-                ui_widgets::install(ctx);
-                let later = Some(later_wake(&asked_later));
-                ui_theme::test_support::wait::tap(ctx, Arc::clone(&repaint), later);
-            })
-            .build_eframe(|cc| App::start(cc, parts));
+        let harness = Harness::builder().with_size(WINDOW).with_max_steps(64);
+        let mut harness = ui_shell::test_support::open(harness, move |ctx| {
+            ui_theme::test_support::install(ctx);
+            ui_widgets::install(ctx);
+            let later = Some(later_wake(&asked_later));
+            ui_theme::test_support::wait::tap(ctx, Arc::clone(&repaint), later);
+            // A frame of the harness has no window.
+            crate::app::start((ctx, &ui_shell::Frame::default()), parts)
+        });
         harness.state_mut().integrate_for_test();
         let counted_out = wakes.wake();
         harness.state().background.on_count_out(move || counted_out());
         self.recorder.set_wake(wakes.wake());
         // A job that counted out before its observer came told nobody: one look more.
         wakes.wake()();
-        Stage { harness, world: self, wakes, repaint: tapped, later }
+        Stage { harness, world: self, wakes, later }
     }
 }
 
@@ -265,12 +308,10 @@ pub fn store_about() -> ui_settings::About {
 }
 
 pub struct Stage {
-    pub harness: Harness<'static, App>,
+    pub harness: Harness<'static, Opened<App>>,
     pub world: World,
     /// What asks for the next frame (module doc).
     pub wakes: Wakes,
-    /// The context's repaint requests into [`Self::wakes`].
-    repaint: Wake,
     /// A frame since the last step asked for a frame later (module doc).
     later: Arc<AtomicBool>,
 }
@@ -282,6 +323,11 @@ fn later_wake(later: &Arc<AtomicBool>) -> Wake {
 }
 
 impl Stage {
+    /// The library the app has in its hand.
+    pub fn library(&self) -> Arc<Catalogue> {
+        Arc::clone(&self.harness.state().sources.library)
+    }
+
     /// Ends the app and keeps its world, for a test that starts the app again on the same files.
     pub fn into_world(self) -> World {
         let Self { harness, world, .. } = self;
@@ -312,6 +358,12 @@ impl Stage {
     }
 
     fn run_until(&mut self, done: impl Fn(&Self) -> bool) {
+        self.run_just_until(done);
+        self.harness.step();
+    }
+
+    /// Runs frames until `done` holds, and no frame more: what the last one started still runs.
+    pub fn run_just_until(&mut self, done: impl Fn(&Self) -> bool) {
         if !done(self) {
             loop {
                 self.wakes.drain();
@@ -323,20 +375,19 @@ impl Stage {
                 self.wait();
             }
         }
-        self.harness.step();
     }
 
     /// Counts from now on the repaints the app is asked for within a second, beside the waits'
     /// own wakes; [`Self::stop_counting`] ends the count.
     pub fn count_repaints(&self) -> Arc<std::sync::atomic::AtomicU32> {
         let asked = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let (counted, repaint) = (Arc::clone(&asked), Arc::clone(&self.repaint));
+        let (counted, repaint) = (Arc::clone(&asked), self.wakes.wake());
         let later = later_wake(&self.later);
         self.harness.ctx.set_request_repaint_callback(move |info| {
             if info.delay < Duration::from_secs(1) {
                 counted.fetch_add(1, Ordering::SeqCst);
             }
-            if info.delay.is_zero() {
+            if ui_theme::test_support::wait::is_at_once(&info) {
                 repaint();
             } else {
                 later();
@@ -348,7 +399,7 @@ impl Stage {
     /// Ends [`Self::count_repaints`]: the requests only wake the waits again.
     pub fn stop_counting(&self) {
         let later = Some(later_wake(&self.later));
-        ui_theme::test_support::wait::tap(&self.harness.ctx, Arc::clone(&self.repaint), later);
+        ui_theme::test_support::wait::tap(&self.harness.ctx, self.wakes.wake(), later);
     }
 
     /// Blocks until something asks for the next frame (module doc).
@@ -472,12 +523,23 @@ impl Stage {
     /// section in the settings sidebar, or the sidebar's "Back to clips".
     pub fn open(&mut self, page: Page) {
         match page {
+            Page::Library if self.page() == Page::Library => {}
+            Page::Library if matches!(self.page(), Page::Own(_)) => {
+                self.harness.get_by_role_and_label(Role::Tab, "Clips").click();
+            }
             Page::Library => {
                 self.harness.get_by_role_and_label(Role::Button, "Back to clips").click();
             }
-            Page::Settings(_) | Page::Addons | Page::Addon(_) => {
-                if self.page() == Page::Library {
-                    self.harness.get_by_role_and_label(Role::Button, "Settings").click();
+            Page::Own(_) => {
+                if !matches!(self.page(), Page::Library | Page::Own(_)) {
+                    self.open(Page::Library);
+                }
+                let title = self.sidebar_label(page);
+                self.harness.get_by_role_and_label(Role::Tab, &title).click();
+            }
+            page => {
+                if matches!(self.page(), Page::Library | Page::Own(_)) {
+                    self.harness.get_by_role_and_label(Role::Button, t!("settings.name")).click();
                     self.settle();
                 }
                 if self.page() != page {
@@ -504,12 +566,10 @@ impl Stage {
         match page {
             Page::Library => "Back to clips".to_owned(),
             Page::Settings(section) => section.label().to_owned(),
-            Page::Addons => crate::app::frame::sidebar::ADDONS.get().to_owned(),
-            Page::Addon(at) => crate::app::addons::ui::settings_pages(&self.harness.state().addons)
-                .into_iter()
-                .find(|(place, ..)| *place == at)
-                .map(|(_, _, title)| title)
-                .unwrap_or_default(),
+            Page::Addons | Page::OneAddon(_) => crate::app::frame::sidebar::ADDONS.get().to_owned(),
+            Page::Own(slot) | Page::OwnSettings(slot) => {
+                crate::app::host::pages::title_of(&self.harness.state().host, slot)
+            }
         }
     }
 
@@ -560,8 +620,11 @@ fn unsettled(app: &App) -> bool {
     let link = app.link.state();
     let link_runs = matches!(link, LinkState::Connecting | LinkState::Starting)
         || (*link == LinkState::Connected && app.link.status().is_none());
-    // The library under the stage takes its scans when it shows again.
-    let library_runs = !app.stage.is_open() && app.library.is_busy();
+    // The library under the stage or the first start takes its scans when it shows again.
+    let is_covered = app.stage.is_open() || app.host.first.is_open();
+    let library_runs = !is_covered && app.library.is_busy();
+    let first_scan =
+        !app.host.first.is_open() && (app.library.is_loading() || app.retention.is_waiting());
     // The settings take their loads' results only while a page of them shows.
     let settings_load =
         matches!(app.history.current(), Page::Settings(_)) && app.settings.is_loading();
@@ -569,12 +632,10 @@ fn unsettled(app: &App) -> bool {
         || app.background.running() != 0
         || library_runs
         || app.stage.editor().is_busy()
-        || app.library.is_loading()
-        || app.retention.is_waiting()
+        || first_scan
         || app.settings.is_saving()
         || settings_load
         || app.quick.pending.is_some()
-        || !app.addons.views_answered()
         || app.preview.is_waiting()
         || app.moves.is_working()
 }

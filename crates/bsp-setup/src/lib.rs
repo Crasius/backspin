@@ -12,9 +12,10 @@
 //!   (the Apps & Features entry). Everything outside the folder goes through [`host::Host`],
 //!   whose real form is `platform::System`.
 //! - **The window** ([`ui`]): the first-run page, the maintenance page, progress, done; the
-//!   app's theme and widgets. [`session`] reads the payload and the existing install and runs
-//!   the headless mode ([`cli`]) the buttons also end in; a start of the copy in the install
-//!   folder hands over to a copy in the temp folder first ([`handover`]).
+//!   app's theme and widgets. It asks before it takes out a storage with clips that are nowhere else
+//!   ([`ui::only_there`]). [`session`] reads the payload and the existing install and runs the
+//!   headless mode ([`cli`]) the buttons also end in; a start of the copy in the install folder
+//!   hands over to a copy in the temp folder first ([`handover`]).
 //!
 //! # Its language
 //!

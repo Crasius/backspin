@@ -134,11 +134,9 @@ fn program_file(path: &Path) -> Result<&str, String> {
     if !path.is_absolute() || !path.is_file() {
         return Err(t!("game.missing", path = path.display().to_string()));
     }
-    let addon = name
-        .get(..exe::ADDON_PREFIX.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(exe::ADDON_PREFIX));
-    let own = [exe::APP, exe::RECORDER].iter().any(|own| own.eq_ignore_ascii_case(name));
-    if own || addon {
+    let starts = name.get(..exe::PREFIX.len());
+    let is_ours = starts.is_some_and(|start| start.eq_ignore_ascii_case(exe::PREFIX));
+    if is_ours || name.eq_ignore_ascii_case(exe::APP) {
         return Err(t!("game.own", name));
     }
     Ok(name)
@@ -178,9 +176,8 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
 
     use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer};
-    use bsp_model::addon::AddonSettings;
     use bsp_model::control::codec_test::TestedGpu;
-    use bsp_model::control::{DeviceInfo, GpuInfo, Pipeline, PipelineStatus};
+    use bsp_model::control::{DeviceInfo, ListGpus, Pipeline, PipelineStatus};
     use bsp_model::game::GameStore;
     use bsp_model::settings::{HotkeySettings, Settings};
     use bsp_model::time::{Clock, ManualClock, Timestamp, WallTime};
@@ -189,7 +186,7 @@ mod tests {
     use crate::control::{ControlSetup, Desktop};
     use crate::queue::{ControlMsg, ControlQueue};
     use crate::scratch::Scratch;
-    use crate::tray::TrayView;
+    use crate::tray::{Balloon, TrayView};
 
     /// The desktop of a loop that never runs.
     struct NoDesktop;
@@ -203,7 +200,10 @@ mod tests {
         fn set_efficiency_mode(&mut self, _on: bool) {}
         fn set_autostart(&mut self, _on: bool) {}
         fn play_clip_sound(&mut self) {}
-        fn start_addons(&mut self, _switches: &AddonSettings) {}
+        fn load_addons(&mut self) -> Vec<(&'static str, String)> {
+            Vec::new()
+        }
+        fn show_balloon(&mut self, _: Balloon) {}
     }
 
     /// A running pipeline that hands every list of remembered games it gets to the test.
@@ -229,8 +229,8 @@ mod tests {
             Vec::new()
         }
 
-        fn gpus(&self) -> Vec<GpuInfo> {
-            Vec::new()
+        fn gpus(&self) -> ListGpus {
+            Box::new(Vec::new)
         }
 
         fn shutdown(self: Box<Self>) {}
@@ -260,7 +260,9 @@ mod tests {
             let queue = ControlQueue::new();
             let n = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
             let name = format!(r"\\.\pipe\Backspin.test.games.{tag}.{}.{n}", std::process::id());
-            let server = IpcServer::start(&name, queue.ipc_forwarder(Arc::clone(&clock))).unwrap();
+            let server =
+                IpcServer::serve(&name, queue.ipc_forwarder(Arc::clone(&clock), |_, _| {}))
+                    .unwrap();
             let mut control = ControlLoop::new(ControlSetup {
                 paths: scratch.paths(),
                 clock,
@@ -272,6 +274,7 @@ mod tests {
                 desktop: Box::new(NoDesktop),
                 start: Box::new(|_| Err("the test starts no pipeline".to_owned())),
                 input: None,
+                host: None,
                 codecs: Arc::new(crate::control_tests::NoCard),
                 tested: Vec::new(),
                 programs: Arc::new(Vec::new),

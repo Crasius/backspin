@@ -12,8 +12,8 @@
 //!
 //! - **"Save with overlay"** is always there (UL-08) and adds no row: the section at rest is as high as
 //!   without it, so the side panel still shows the Details. It is greyed while there is nothing
-//!   to export or the export cannot start, and its tooltip says why: the layer is off, no part
-//!   is on, the track is still read, a clip is being exported, the clip is being cut or deleted.
+//!   to export or the export cannot start, and its tooltip says why: the layer is off or no part of it is on,
+//!   and the clip has no film either (`bsp_model::clip::Films`), the track is still read, a clip is being exported, the clip is being cut or deleted.
 //! - **It says that it re-encodes** before it runs (rule `ui`, Player and editor): its tooltip,
 //!   and the line under the bar while it runs.
 //! - **What is exported** is the overlay the clip shows by itself (its own, else its game's,
@@ -29,14 +29,17 @@
 //! - **Leaving the app** ends the export: the worker hears the app go and removes what it
 //!   wrote, so nothing waits for it (it is not part of [`Editor::is_busy`]).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bsp_i18n::{Value, t};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
+use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
 use ui_base::platform::open_folder_action;
+use ui_overlay::layers::Layers;
 use ui_overlay::rules::Whose;
 use ui_theme::text;
 use ui_theme::theme;
@@ -92,11 +95,48 @@ impl Told {
     }
 }
 
+/// Why "Save with overlay" cannot run now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Blocker {
+    Busy,
+    OtherBusy,
+    Changing,
+    IsOff,
+    NoPart,
+    Loading,
+    Unreadable,
+}
+
+impl Blocker {
+    /// The reason as the button's tooltip, which names the parts there are.
+    fn tooltip(self, layers: &Layers) -> Cow<'static, str> {
+        let words = match self {
+            Self::Busy => t!("overlay.save.busy"),
+            Self::OtherBusy => t!("overlay.save.other_busy"),
+            Self::Changing => t!("overlay.save.changing"),
+            Self::IsOff => t!("overlay.save.is_off"),
+            Self::NoPart => {
+                return t!("overlay.save.no_part", parts = parts_of(layers)).into();
+            }
+            Self::Loading => t!("overlay.save.loading"),
+            Self::Unreadable => t!("overlay.save.unreadable"),
+        };
+        words.into()
+    }
+}
+
+/// The parts by name, "Mouse or Keys".
+fn parts_of(layers: &Layers) -> String {
+    let mut names = layers.iter().map(|layer| layer.title().to_owned());
+    let first = names.next().unwrap_or_default();
+    names.fold(first, |before, next| t!("overlay.save.or", before, next))
+}
+
 /// What the section shows of the export this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::stage) struct Row {
-    /// Why "Save with overlay" is greyed, as its tooltip.
-    blocker: Option<&'static str>,
+    /// Why "Save with overlay" is greyed.
+    blocker: Option<Blocker>,
     below: Below,
 }
 
@@ -154,37 +194,42 @@ impl Exports {
         self.told.take_if(|(told, ..)| *told == id);
     }
 
-    /// What the section of `session` shows at the input time `now` (module doc); `None` for a
-    /// clip without input data.
+    /// What the section of `session` shows at the input time `now` (module doc); `None` without a
+    /// layer to stand over the clip.
     pub(in crate::stage) fn row(
         &self,
         session: &Session,
-        defaults: &OverlaySettings,
+        (defaults, layers): (&OverlaySettings, &Layers),
         now: f64,
     ) -> Option<Row> {
+        let sidecar = &session.entry.sidecar;
+        let whole = [TimeSpan::ZERO, sidecar.duration];
         let overlay = session.overlay.as_ref()?;
+        let shown = super::home(overlay.own.as_ref(), Whose::Clip, &sidecar.game, defaults);
+        let has_film = shown.films.shown(whole, |addon| layers.hides(addon)).next().is_some();
+        if !has_film && layers.is_empty() {
+            return None;
+        }
         let id = session.entry.id;
         if let Some(running) = self.running.as_ref().filter(|running| running.source.id == id) {
             let (fraction, is_cancelling) =
                 (running.watch.fraction(), running.watch.is_cancelled());
-            let blocker = Some(t!("overlay.save.busy"));
+            let blocker = Some(Blocker::Busy);
             return Some(Row { blocker, below: Below::Running { fraction, is_cancelling } });
         }
-        let game = &session.entry.sidecar.game;
-        let shown = super::home(overlay.own.as_ref(), Whose::Clip, game, defaults);
+        let is_drawn = layers.iter().any(|layer| layer.is_on(shown));
         let blocker = if self.running.is_some() {
-            Some(t!("overlay.save.other_busy"))
+            Some(Blocker::OtherBusy)
         } else if session.delete == Delete::Writing || session.cut == Cut::Writing {
-            Some(t!("overlay.save.changing"))
-        } else if !shown.on {
-            Some(t!("overlay.save.is_off"))
-        } else if !shown.mouse.on && !shown.keys.on {
-            Some(t!("overlay.save.no_part"))
+            Some(Blocker::Changing)
+        } else if !is_drawn {
+            let none = if shown.on { Blocker::NoPart } else { Blocker::IsOff };
+            (!has_film).then_some(none)
         } else {
             match overlay.layer.state {
-                State::Loading => Some(t!("overlay.save.loading")),
-                State::Unreadable(_) => Some(t!("overlay.save.unreadable")),
-                State::Ready(_) => None,
+                State::Loading => Some(Blocker::Loading),
+                State::Unreadable(_) if !has_film => Some(Blocker::Unreadable),
+                State::Unreadable(_) | State::Missing(_) | State::Ready(_) => None,
             }
         };
         let told = self.told.filter(|(told, _, until)| *told == id && now < *until);
@@ -198,7 +243,7 @@ impl Exports {
 pub(in crate::stage) fn start(editor: &mut Editor, ctx: &Context) {
     let Some(session) = editor.session.as_ref() else { return };
     let now = ctx.input(|input| input.time);
-    let row = editor.exports.row(session, &editor.overlay_defaults, now);
+    let row = editor.exports.row(session, (&editor.overlay_defaults, &editor.layers), now);
     let is_free = row.is_some_and(|row| row.blocker.is_none());
     let Some(overlay) = session.overlay.as_ref().filter(|_| is_free) else { return };
     let sidecar = &session.entry.sidecar;
@@ -240,19 +285,20 @@ pub(in crate::stage) fn ended(
     };
     let is_open = editor.session.as_ref().is_some_and(|session| session.entry.id == source);
     let folder = open_folder_action(
-        running.source.video_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default(),
+        running.source.video_path.parent().map_or_default(std::path::Path::to_path_buf),
     );
     let told = match result {
         Ok(entry) => {
             if !is_open {
-                toasts.success(now, t!("overlay.save.saved"), Some(folder));
+                toasts.saved(now, t!("overlay.save.saved"), Some(folder), entry.id);
             }
             editor.actions.push(EditorAction::Saved(*entry));
             Told::Done
         }
         Err(ExportFailure::Cancelled) => Told::Cancelled,
         Err(failure) => {
-            let text = t!("overlay.save.failed_why", reason = failure.sentence());
+            let reason = failure.sentence(&parts_of(&editor.layers));
+            let text = t!("overlay.save.failed_why", reason = reason.as_ref());
             toasts.error(now, text, WaysOut::new(folder));
             Told::Failed
         }
@@ -278,8 +324,10 @@ pub(super) fn head(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
     let (name, words) = (t!("overlay.save.name"), head_words(ui));
     let (_, shown) = section::action(ui, room, (words, name), is_free);
     // A greyed action tells its reason on hover too, as a disabled widget's own tip.
-    let tip = row.blocker.unwrap_or_else(|| t!("overlay.save.tip"));
-    if shown.on_hover_text(tip).on_disabled_hover_text(tip).clicked() && is_free {
+    let tip = row
+        .blocker
+        .map_or_else(|| t!("overlay.save.tip").into(), |blocker| blocker.tooltip(stage.layers));
+    if shown.on_hover_text(&*tip).on_disabled_hover_text(&*tip).clicked() && is_free {
         stage.intents.push(Intent::ExportOverlay);
     }
 }

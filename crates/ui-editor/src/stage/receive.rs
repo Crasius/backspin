@@ -7,14 +7,14 @@
 use bsp_i18n::{Kept, t};
 use bsp_model::clip::Label;
 use bsp_model::ids::ClipId;
-use bsp_store::library::ClipEntry;
+use bsp_store::library::{ClipEntry, KeptReason};
 use egui::{Context, Id};
 use ui_base::platform::open_folder_action;
 use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 
 use super::jobs::{Done, Op, OpKind, Written};
 use super::session::{Cut, Delete};
-use super::{Editor, EditorAction, Tick, overlay};
+use super::{Editor, EditorAction, Tick, opening, overlay};
 
 /// The Retry of a "Save as new clip" that failed.
 pub(super) const SAVE_RETRY: &str = "editor save retry";
@@ -27,6 +27,7 @@ pub(super) struct Saving {
 
 /// Takes every finished job.
 pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, tick: Tick) {
+    overlay::films::follow(editor, ctx);
     while let Ok(done) = editor.inbox.try_recv() {
         match done {
             Done::Facts { id, frames } => {
@@ -36,9 +37,7 @@ pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, t
                     session.counted(frames);
                 }
             }
-            Done::Strip { key, result } => {
-                editor.strips.arrived(ctx, key, result, (tick.pass, tick.now));
-            }
+            Done::Strip(made) => editor.strips.arrived(ctx, made, (tick.pass, tick.now)),
             Done::First { key, result } => {
                 editor.firsts.arrived(ctx, key, result, (tick.pass, tick.now));
             }
@@ -47,6 +46,7 @@ pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, t
             Done::Exported { source, result } => {
                 overlay::export::ended(editor, source, result, (toasts, tick.now));
             }
+            Done::Shared(shared) => overlay::share::arrived(editor, shared, (toasts, tick.now)),
             Done::Input { id, arrived } => overlay::arrived(editor, id, arrived),
         }
     }
@@ -62,11 +62,10 @@ fn saved(
     let Some(saving) = editor.saving.take().filter(|saving| saving.source.id == source) else {
         return;
     };
-    let folder =
-        saving.source.video_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    let folder = saving.source.video_path.parent().map_or_default(std::path::Path::to_path_buf);
     match result {
         Ok(entry) => {
-            toasts.success(now, t!("saved.new"), Some(open_folder_action(folder)));
+            toasts.saved(now, t!("saved.new"), Some(open_folder_action(folder)), entry.id);
             if let Some(label) = saving.label {
                 let current = editor.session.as_ref().map(|session| &session.entry);
                 let entry = current.filter(|entry| entry.id == source).unwrap_or(&saving.source);
@@ -90,7 +89,6 @@ fn wrote(
     toasts: &mut Toasts,
     now: f64,
 ) {
-    let more_tags = op == OpKind::Tags && editor.writes.tags_queued(id);
     editor.writes.finished(id, &result, (&editor.env.spawner, &editor.done));
     let is_open = editor.session.as_ref().is_some_and(|session| session.entry.id == id);
     let title = editor.session.as_ref().filter(|_| is_open).map(|session| session.title.clone());
@@ -101,15 +99,13 @@ fn wrote(
         Ok(Written::Entry(entry)) if op == OpKind::Cut => {
             toasts.success(now, t!("changed.trimmed", open = is_open, title = &title), None);
             if is_open {
-                editor.reopen(ClipEntry::clone(&entry));
+                opening::again(editor, ClipEntry::clone(&entry));
             }
             editor.actions.push(EditorAction::Updated(*entry));
         }
         Ok(Written::Entry(entry)) => {
             if let Some(session) = editor.session.as_mut().filter(|_| is_open) {
-                if !more_tags {
-                    session.settled(op);
-                }
+                session.settled(op);
                 session.updated(ClipEntry::clone(&entry));
                 match op {
                     OpKind::Overlay => overlay::settled(session, true),
@@ -135,9 +131,22 @@ fn wrote(
             }
             editor.actions.push(EditorAction::Deleted(id));
         }
-        Ok(Written::Deleted(_)) => {
-            // The user's delete keeps a clip only when Windows kept a file of it.
-            let text = t!("changed.kept", open = is_open, title = &title);
+        Ok(Written::Changed(entry)) => {
+            let text = t!("changed.stayed", open = is_open, title = &title);
+            toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
+            if is_open {
+                opening::again(editor, ClipEntry::clone(&entry));
+            }
+            editor.actions.push(EditorAction::Updated(*entry));
+        }
+        Ok(Written::Deleted(outcome)) => {
+            let text = match outcome.kept_reason(id) {
+                Some(KeptReason::Changed) => {
+                    t!("changed.stayed", open = is_open, title = &title)
+                }
+                Some(KeptReason::Away) => t!("changed.away", open = is_open, title = &title),
+                _ => t!("changed.kept", open = is_open, title = &title),
+            };
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             reopen_unchanged(editor, is_open);
         }
@@ -146,7 +155,6 @@ fn wrote(
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             if let Some(session) = editor.session.as_mut().filter(|_| is_open) {
                 session.settled(op);
-                session.pending_tags = None;
                 match op {
                     OpKind::Overlay => overlay::settled(session, false),
                     OpKind::RemoveInput => overlay::removed(session, false),
@@ -172,16 +180,13 @@ fn not_changed(op: OpKind, (is_open, title): (bool, &str), reason: &Kept) -> Str
         OpKind::Cut => {
             t!("not_changed.trim", open = is_open, title = title, reason = reason)
         }
-        OpKind::Tags => {
-            t!("not_changed.tags", open = is_open, title = title, reason = reason)
-        }
         OpKind::Label => {
             t!("not_changed.label", open = is_open, title = title, reason = reason)
         }
         OpKind::Delete => {
             t!("not_changed.delete", open = is_open, title = title, reason = reason)
         }
-        OpKind::Overlay => {
+        OpKind::Overlay | OpKind::Films => {
             t!("not_changed.overlay", open = is_open, title = title, reason = reason)
         }
         OpKind::RemoveInput => {
@@ -211,6 +216,5 @@ fn folder_of(editor: &Editor, id: ClipId) -> std::path::PathBuf {
         .chain(saving)
         .find(|entry| entry.id == id)
         .and_then(|entry| entry.video_path.parent())
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_default()
+        .map_or_default(std::path::Path::to_path_buf)
 }

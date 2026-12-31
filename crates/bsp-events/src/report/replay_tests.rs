@@ -179,9 +179,9 @@ fn a_kill_keeps_its_round_when_its_time_lies_past_the_rounds_end_or_before_its_s
     );
     let late = at(1165);
     // Round 4's early kills are held to one tick after round 3's clip, which ends 4 s after its
-    // last kill.
+    // last kill. Round 4's clip begins before that and shows this kill too; it is no kill of the round.
     let start = late + secs(4) + TICK;
-    assert_eq!(held(&out), [vec![at(1100), late], vec![start, start, at(1200)]]);
+    assert_eq!(held(&out), [vec![at(1100), late], vec![late, start, start, at(1200)]]);
     assert_eq!(out.stats.groups_dropped, 0);
 }
 

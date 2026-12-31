@@ -10,7 +10,7 @@
 //! The run asserts, in this order: the engine reports two runs; the first packet of every
 //! resumed stretch is a keyframe whose AV1 sequence header is byte-equal to the ring's kept
 //! header (no generation began); after the 20 switches a clip of A's first stretch still cuts,
-//! A's video spec is the one of its first open and the encoder threads opened again (the kept
+//! A's video spec is the one of its first open and the video threads opened again (the kept
 //! level, after a live bitrate change of A from 20 to 5 Mbit/s whose fresh open would pick
 //! another level, which game B shows: it opens fresh at 5 Mbit/s); the 20 switches started no
 //! capture session beyond one per game (`control::live::capture`: a parked run keeps its WGC
@@ -47,6 +47,11 @@
 //! hold 10 to hold 20, the conversion's output pool kept at every park by 56 MB \[measured\].
 //! Textures of 1 MB that nothing ever draws to did not show in the counter.
 //!
+//! The capture's surfaces come on top. Windows lays one of a pool's when it first needs it, so a
+//! busy PC, where more frames are out at once, takes up to five more a game, once: 3.93 MB each
+//! here \[measured on an RTX 5090\]. The bound grows by those the switches after hold 10 may have
+//! laid ([`probe::most_out`]).
+//!
 //! It needs a display, a GPU and NVENC, so the default test run skips it; run it when no game
 //! runs, once per storage mode: `BSP_E2E_RING=memory cargo test -p bsp-engine e2e_multi --
 //! --ignored --nocapture --test-threads=1`, then with `BSP_E2E_RING=ssd`. It counts the
@@ -67,6 +72,7 @@ use bsp_model::stats::{PipelineStats, RecorderState};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::Bitrate;
 use bsp_ring::{FrameKind, PacketKind};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, library};
 use bsp_testkit::gpu::dedicated_counter;
 
@@ -96,6 +102,8 @@ const SWITCHES: usize = 20;
 const GPU_HOLDS: [usize; 3] = [2, SWITCHES / 2, SWITCHES];
 /// Our own bound on the growth from the middle to the last hold (module doc, GPU memory).
 const GPU_BOUND: u64 = 8_000_000;
+/// What one of the capture's surfaces takes: 1280x720 in rows of 64 lines, 4 bytes a pixel.
+const SURFACE: u64 = 1280 * 768 * 4;
 /// The seconds of packets of a hold's stretch before the counters outside the gap begin, above
 /// the second a stage takes to publish its counters, and those until the hold ends.
 const SETTLED: u32 = 2;
@@ -195,18 +203,20 @@ struct Hold {
     private: u64,
 }
 
-/// The two buffers as the probe holds them, A's and B's.
+/// `game`'s buffer as the probe holds it.
+fn buffer_of(game: &GameId) -> (Arc<SharedRing>, Arc<SessionSpecs>) {
+    let (_, begun) = probe::told();
+    let first = begun.iter().find(|b| b.game == *game).expect("its buffer began");
+    let both = first.ring.upgrade().zip(first.specs.upgrade());
+    both.expect("its buffer lives")
+}
+
+/// The two buffers, A's and B's.
 struct Buffers([(Arc<SharedRing>, Arc<SessionSpecs>); 2]);
 
 impl Buffers {
     fn told(games: &[GameId; 2]) -> Self {
-        let (_, begun) = probe::told();
-        let of = |game: &GameId| {
-            let first = begun.iter().find(|b| b.game == *game).expect("its buffer began");
-            let both = first.ring.upgrade().zip(first.specs.upgrade());
-            both.expect("its buffer lives")
-        };
-        Self([of(&games[0]), of(&games[1])])
+        Self([buffer_of(&games[0]), buffer_of(&games[1])])
     }
 }
 
@@ -326,10 +336,10 @@ fn first_hold(multi: &mut Multi) -> FirstHold {
 }
 
 /// The 20 scripted switches, each hold ending with a manual clip (module doc); the dedicated GPU
-/// memory read at the end of the holds [`GPU_HOLDS`] names.
-fn switch(multi: &mut Multi) -> (Vec<Hold>, [Option<u64>; 3]) {
+/// memory read at the end of the holds [`GPU_HOLDS`] names, and the frames out by the middle one.
+fn switch(multi: &mut Multi) -> (Vec<Hold>, [Option<u64>; 3], usize) {
     let mut holds = Vec::with_capacity(SWITCHES);
-    let mut gpu = [None; 3];
+    let (mut gpu, mut out) = ([None; 3], 0);
     for index in 0..SWITCHES {
         let game = (index + 1) % 2;
         let set = seam::last_pts();
@@ -342,11 +352,13 @@ fn switch(multi: &mut Multi) -> (Vec<Hold>, [Option<u64>; 3]) {
         multi.engine.command(PipelineCommand::SaveClip { length: Some(HOLD_CLIP), at });
         let private = process_memory().0;
         if let Some(slot) = GPU_HOLDS.iter().position(|&hold| hold == index + 1) {
+            // Before the reading, so a surface laid during it counts as laid after it.
+            out = if slot < 2 { probe::most_out() } else { out };
             gpu[slot] = dedicated_gpu();
         }
         holds.push(Hold { game, set, at, settled, end, private });
     }
-    (holds, gpu)
+    (holds, gpu, out)
 }
 
 /// The switch gap of each hold (focus to decision, decision to the first keyframe of the new
@@ -383,7 +395,7 @@ fn outside_gaps(holds: &[Hold]) {
 }
 
 /// After the switches: A's first stretch still cuts from the ring and as a clip, A's video spec
-/// is its first open's, the encoder threads opened again, and a recording runs 3 s.
+/// is its first open's, the video threads opened again, and a recording runs 3 s.
 fn after_switches(multi: &mut Multi, first: &FirstHold, buffers: &Buffers, opens: u32) {
     let a = &buffers.0[0];
     let head = head(a, (first.from, first.end - TimeSpan::from_secs(1)));
@@ -431,6 +443,8 @@ fn release_b(multi: &mut Multi, paths: &AppPaths, settings: Settings, begun: &[p
     };
     await_status(&multi.engine, &multi.events, &mut multi.seen, released);
     assert!(b.ring.upgrade().is_none(), "B's parked buffer is gone with its pipeline");
+    // A's file, where the rings are on the SSD.
+    crate::ring::spill::seam::await_open(1);
     let files = std::fs::read_dir(paths.replay_buffer_dir()).map_or(0, Iterator::count);
     println!("released B's parked buffer; ring files left: {files}");
     if std::env::var("BSP_E2E_RING").as_deref() == Ok("ssd") {
@@ -447,7 +461,7 @@ fn saved(multi: &mut Multi, expected: usize) -> Vec<(PathBuf, ClipKind)> {
 }
 
 fn sidecars(paths: &AppPaths) -> Vec<(PathBuf, Sidecar)> {
-    let scan = library::scan(paths);
+    let scan = library::scan(&Catalogue::of(paths));
     scan.entries.into_iter().map(|e| (e.video_path, e.sidecar)).collect()
 }
 
@@ -496,8 +510,9 @@ fn e2e_multi_two_games_switch_twenty_times_and_keep_each_replay_buffer() {
     multi.two_runs();
     let first = first_hold(&mut multi);
     let opens = seam::encoder_opens();
-    let a_spec = Buffers::told(&multi.games).0[0].1.tracks().expect("A's tracks").video;
-    let (holds, gpu) = switch(&mut multi);
+    // B has a buffer by now only if the watcher saw it first.
+    let a_spec = buffer_of(&multi.games[0]).1.tracks().expect("A's tracks").video;
+    let (holds, gpu, out) = switch(&mut multi);
     // A's session began before the switches and B's at its first hold at the latest; a parked
     // run keeps its session (module doc).
     let started = probe::capture_starts() - starts;
@@ -548,5 +563,8 @@ fn e2e_multi_two_games_switch_twenty_times_and_keep_each_replay_buffer() {
         panic!("no dedicated GPU memory reading: {gpu:?}")
     };
     let grew = last.saturating_sub(warm);
-    assert!(grew <= GPU_BOUND, "dedicated GPU memory grew {} MB over 10 switches", mb(grew));
+    // Both sessions have stopped, so this counts all they ever had out.
+    let laid = u64::try_from(probe::most_out().saturating_sub(out)).unwrap() * SURFACE;
+    let grown = format!("{} MB over 10 switches, {} MB of surfaces laid", mb(grew), mb(laid));
+    assert!(grew <= GPU_BOUND + laid, "dedicated GPU memory grew {grown}");
 }

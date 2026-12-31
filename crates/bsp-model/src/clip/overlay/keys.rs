@@ -22,7 +22,6 @@
 //!   Shooter, MOBA, MMO, Racing, Left hand, the default). A preset is apart from the look: a
 //!   look's preset never changes which caps show.
 
-use bsp_i18n::t;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// A key by its position: the scan code's low seven bits and the E0 prefix as bit 15, the form
@@ -219,36 +218,6 @@ pub enum MouseCap {
     X2,
     WheelUp,
     WheelDown,
-}
-
-impl MouseCap {
-    pub const ALL: [Self; 7] =
-        [Self::Left, Self::Right, Self::Middle, Self::X1, Self::X2, Self::WheelUp, Self::WheelDown];
-
-    /// The words on the cap; a wheel cap has none, it shows an arrow drawn as a shape.
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Left => "LMB",
-            Self::Right => "RMB",
-            Self::Middle => "MMB",
-            Self::X1 => "M4",
-            Self::X2 => "M5",
-            Self::WheelUp | Self::WheelDown => "",
-        }
-    }
-
-    /// The name in a list or a tooltip.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Left => t!("overlay.mouse.left"),
-            Self::Right => t!("overlay.mouse.right"),
-            Self::Middle => t!("overlay.mouse.middle"),
-            Self::X1 => t!("overlay.mouse.x1"),
-            Self::X2 => t!("overlay.mouse.x2"),
-            Self::WheelUp => t!("overlay.mouse.up"),
-            Self::WheelDown => t!("overlay.mouse.down"),
-        }
-    }
 }
 
 /// What one cap of the keyboard part shows (module doc, Caps).
@@ -459,28 +428,6 @@ const RACING: [KeyPos; 11] = [
 ];
 
 impl CapPreset {
-    pub const ALL: [Self; 7] = [
-        Self::Minimal,
-        Self::Movement,
-        Self::Shooter,
-        Self::Moba,
-        Self::Mmo,
-        Self::Racing,
-        Self::LeftHand,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Minimal => t!("overlay.keys.minimal"),
-            Self::Movement => t!("overlay.keys.movement"),
-            Self::Shooter => t!("overlay.keys.shooter"),
-            Self::Moba => "MOBA",
-            Self::Mmo => "MMO",
-            Self::Racing => t!("overlay.keys.racing"),
-            Self::LeftHand => t!("overlay.keys.left_hand"),
-        }
-    }
-
     /// The keys the preset shows.
     pub fn keys(self) -> KeySet {
         match self {

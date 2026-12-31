@@ -94,7 +94,9 @@ pub struct Palette {
     /// text.
     pub accent: Color32,
     pub accent_hover: Color32,
-    /// A switch's knob (`#ffffff`).
+    /// The knob of a switch that is on, a check mark, a word on [`Self::accent`] (`#ffffff`): 3:1.
+    pub on_accent: Color32,
+    /// The knob of a slider and of a switch that is off (`#ffffff`).
     pub knob: Color32,
     /// The chosen segment, the primary button, a selected tile's ring, the playhead, moment
     /// ticks, the volume fill (`#f1f1f3`).
@@ -166,6 +168,21 @@ impl Markers {
             ("highscore", self.highscore),
         ]
     }
+
+    /// Every marker colour, to move it ([`super::look::readable`]).
+    pub(super) fn each_mut(&mut self) -> [&mut Color32; 9] {
+        [
+            &mut self.kill,
+            &mut self.headshot,
+            &mut self.one_tap,
+            &mut self.assist,
+            &mut self.revive,
+            &mut self.bookmark,
+            &mut self.round_won,
+            &mut self.death,
+            &mut self.highscore,
+        ]
+    }
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -198,6 +215,7 @@ pub const DARK: Palette = Palette {
     outline: hex(0x74_74_7C),
     accent: hex(0x4F_8C_FF),
     accent_hover: hex(0x6A_9D_FF),
+    on_accent: hex(0xFF_FF_FF),
     knob: hex(0xFF_FF_FF),
     inverse: hex(0xF1_F1_F3),
     on_inverse: hex(0x12_12_14),
@@ -255,6 +273,7 @@ pub const LIGHT: Palette = Palette {
     outline: hex(0x80_80_8A),
     accent: hex(0x25_63_D9),
     accent_hover: hex(0x1F_55_BD),
+    on_accent: hex(0xFF_FF_FF),
     knob: hex(0xFF_FF_FF),
     inverse: hex(0x18_18_1B),
     on_inverse: hex(0xF6_F6_F7),
@@ -336,12 +355,12 @@ pub fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
     clippy::cast_sign_loss,
     reason = "rounded and clamped into the byte range first"
 )]
-fn to_byte(value: f32) -> u8 {
+pub(super) fn to_byte(value: f32) -> u8 {
     value.round().clamp(0.0, 255.0) as u8
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use egui::Color32;
 
     use super::{DARK, LIGHT, Palette, contrast, over};
@@ -381,7 +400,8 @@ mod tests {
         ]
     }
 
-    fn findings(palette: &Palette) -> Vec<String> {
+    /// What of `palette` reads below its floor, a line each.
+    pub fn findings(palette: &Palette) -> Vec<String> {
         let mut found = Vec::new();
         let mut check = |what: String, ratio: f32, floor: f32| {
             if ratio < floor {
@@ -419,7 +439,7 @@ mod tests {
         for (fill, background, text) in filled_pairs(palette) {
             check(format!("text on {fill}"), contrast(text, background), TEXT);
         }
-        check("knob on accent".into(), contrast(palette.knob, palette.accent), NON_TEXT);
+        check("knob on accent".into(), contrast(palette.on_accent, palette.accent), NON_TEXT);
         found
     }
 

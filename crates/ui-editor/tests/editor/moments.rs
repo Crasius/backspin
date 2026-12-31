@@ -5,14 +5,18 @@
 //! On that clip ([`fixture::streak_clip`]) the Viewer's list, the strip's plates, J and L, and in
 //! full screen the Moments popup, its count and the moment pill hold one moment per kill, and the
 //! clip's sidecar stays as it was.
+//!
+//! Kills too close for a plate each share one ([`fixture::rush_clip`]).
 
 use egui::accesskit::Role;
 use egui::{Color32, Key, Shape};
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_editor::Labels;
+use ui_editor::{Labels, Mode};
+use ui_theme::test_support::shots;
 
 use crate::fixture;
-use crate::rig::{BOARD, Rig, Setup};
+use crate::rig::{BOARD, Rig, Setup, TALL_BOARD};
+use crate::shots::{CAPTION, board_with, to_the_boards_playhead};
 
 /// A plate's fill on the strip (`filmstrip::plates`: black at 70 %).
 const PLATE_FILL: Color32 = Color32::from_black_alpha(179);
@@ -54,7 +58,7 @@ fn frame_shown(rig: &Rig) -> Option<usize> {
 
 #[test]
 fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
-    let mut rig = Rig::new("moments-streak", BOARD, Setup::labels(Labels::Off));
+    let mut rig = Rig::new("moments-streak", TALL_BOARD, Setup::labels(Labels::Off));
     let entry = fixture::streak_clip(rig.dir.path(), 41);
     let stored = std::fs::read(&entry.sidecar_path).unwrap();
     assert_eq!(entry.sidecar.markers.len(), 8, "the clip holds each kill and its count");
@@ -94,4 +98,30 @@ fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
     assert_eq!(kept, stored, "the sidecar on disk is the one written before the clip opened");
     assert!(String::from_utf8_lossy(&kept).contains("multi_kill"), "the counts stay stored");
     assert!(rig.last_update().is_none(), "and the stage wrote no update of the clip");
+}
+
+/// Regression (30 December): the second of two kills in quick succession was a line without a plate.
+#[test]
+fn kills_in_quick_succession_share_a_plate_and_a_rush_counts_them() {
+    let entry = |dir: &std::path::Path| fixture::rush_clip(dir, 42);
+    let (mut rig, _dir) =
+        board_with("moments-rush", Mode::Viewer, (&entry, None), (BOARD, CAPTION));
+    to_the_boards_playhead(&mut rig);
+    assert_eq!(plates(&rig), (0, 2), "one for the two kills, one for the rush");
+    let shapes: Vec<&Shape> = rig.harness.output().shapes.iter().map(|own| &own.shape).collect();
+    let is_on_a_plate = |at| {
+        shapes.iter().any(|shape| match shape {
+            Shape::Rect(own) => own.fill == PLATE_FILL && own.rect.contains(at),
+            _ => false,
+        })
+    };
+    let counts: Vec<&str> = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Text(own) if is_on_a_plate(own.pos) => Some(own.galley.text()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(counts, ["4", "3"], "four kills and three headshots");
+    shots::save(&rig.harness, "moments-rush").unwrap();
 }

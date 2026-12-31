@@ -77,19 +77,6 @@ static void frame_structs(void)
     OFF(mfxFrameData, MemId);
     OFF(mfxFrameData, Corrupted);
     OFF(mfxFrameData, DataFlag);
-    SIZE(mfxFrameSurfaceInterface);
-    OFF(mfxFrameSurfaceInterface, Context);
-    OFF(mfxFrameSurfaceInterface, Version);
-    OFF(mfxFrameSurfaceInterface, AddRef);
-    OFF(mfxFrameSurfaceInterface, Release);
-    OFF(mfxFrameSurfaceInterface, GetRefCounter);
-    OFF(mfxFrameSurfaceInterface, Map);
-    OFF(mfxFrameSurfaceInterface, Unmap);
-    OFF(mfxFrameSurfaceInterface, GetNativeHandle);
-    OFF(mfxFrameSurfaceInterface, GetDeviceHandle);
-    OFF(mfxFrameSurfaceInterface, Synchronize);
-    OFF(mfxFrameSurfaceInterface, OnComplete);
-    OFF(mfxFrameSurfaceInterface, QueryInterface);
     SIZE(mfxFrameSurface1);
     OFF(mfxFrameSurface1, FrameInterface);
     OFF(mfxFrameSurface1, Version);
@@ -252,8 +239,6 @@ static void constants(void)
     CONSTANT(MFX_HANDLE_D3D11_DEVICE);
     CONSTANT(MFX_FOURCC_NV12);
     CONSTANT(MFX_FOURCC_P010);
-    CONSTANT(MFX_FOURCC_AYUV);
-    CONSTANT(MFX_FOURCC_Y410);
     CONSTANT(MFX_CODEC_AVC);
     CONSTANT(MFX_CODEC_HEVC);
     CONSTANT(MFX_CODEC_AV1);
@@ -278,17 +263,7 @@ static void constants(void)
     CONSTANT(MFX_CODINGOPTION_OFF);
     CONSTANT(MFX_IOPATTERN_IN_VIDEO_MEMORY);
     CONSTANT(MFX_PICSTRUCT_PROGRESSIVE);
-    CONSTANT(MFX_IOPATTERN_OUT_SYSTEM_MEMORY);
     CONSTANT(MFX_CHROMAFORMAT_YUV420);
-    CONSTANT(MFX_CHROMAFORMAT_YUV444);
-    CONSTANT(MFX_BITSTREAM_COMPLETE_FRAME);
-    CONSTANT(MFX_MAP_READ);
-    CONSTANT(MFX_IMPL_SOFTWARE);
-    CONSTANT(MFX_IMPL_HARDWARE);
-    CONSTANT(MFX_IMPL_HARDWARE_ANY);
-    CONSTANT(MFX_IMPL_HARDWARE2);
-    CONSTANT(MFX_IMPL_HARDWARE3);
-    CONSTANT(MFX_IMPL_HARDWARE4);
     CONSTANT(MFX_FRAMETYPE_I);
     CONSTANT(MFX_FRAMETYPE_REF);
     CONSTANT(MFX_FRAMETYPE_IDR);
@@ -302,9 +277,6 @@ static void constants(void)
     printf("export MFXVideoCORE_SyncOperation\nexport MFXVideoENCODE_Query\n");
     printf("export MFXVideoENCODE_Init\nexport MFXVideoENCODE_Reset\nexport MFXVideoENCODE_Close\n");
     printf("export MFXVideoENCODE_GetVideoParam\nexport MFXVideoENCODE_EncodeFrameAsync\n");
-    printf("export MFXQueryIMPL\nexport MFXVideoDECODE_DecodeHeader\nexport MFXVideoDECODE_Query\n");
-    printf("export MFXVideoDECODE_Init\nexport MFXVideoDECODE_Reset\nexport MFXVideoDECODE_Close\n");
-    printf("export MFXVideoDECODE_DecodeFrameAsync\n");
 }
 
 int main(void)
@@ -315,14 +287,7 @@ int main(void)
     mfxStatus (*encode)(mfxSession, mfxEncodeCtrl *, mfxFrameSurface1 *, mfxBitstream *,
                         mfxSyncPoint *) = 0;
     (void)sizeof(initialize = MFXInitialize);
-    mfxStatus (*decode)(mfxSession, mfxBitstream *, mfxFrameSurface1 *, mfxFrameSurface1 **,
-                        mfxSyncPoint *) = 0;
-    mfxStatus (*header)(mfxSession, mfxBitstream *, mfxVideoParam *) = 0;
-    mfxStatus (*query_impl)(mfxSession, mfxIMPL *) = 0;
     (void)sizeof(encode = MFXVideoENCODE_EncodeFrameAsync);
-    (void)sizeof(decode = MFXVideoDECODE_DecodeFrameAsync);
-    (void)sizeof(header = MFXVideoDECODE_DecodeHeader);
-    (void)sizeof(query_impl = MFXQueryIMPL);
     core_structs();
     frame_structs();
     encoder_structs();

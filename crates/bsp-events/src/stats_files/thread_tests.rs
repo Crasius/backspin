@@ -4,26 +4,30 @@
 
 use std::sync::mpsc::{self, Receiver};
 
-use bsp_integration::{StatsError, StatsRoot, StatsRun};
+use bsp_integration::{Code, Game, Native, StatsError, StatsReader, StatsRoot, StatsRun};
 use bsp_model::clip::{Facet, FacetKind};
-use bsp_model::event::{BOOKMARK, EventDef};
 use bsp_model::time::TimeSpan;
+use bsp_sqlite::{Access, Database};
 
 use super::*;
 use crate::stats_files::{Highscore, Run, StatsRoots, find_stats};
 
-/// The kind the made-up game's highscores are: a definition with an id of its own.
-static HIGHSCORE: EventDef = EventDef { id: "highscore", ..BOOKMARK };
-
-static DEF: StatsDef = StatsDef {
-    root: StatsRoot::SteamInstall("Game"),
-    folder: &["stats"],
-    series_word: "series",
-    series_prefix,
-    read,
-    history: None,
-    highscore: &HIGHSCORE,
+static GAME: Game = Game {
+    stats: Some(StatsDef {
+        root: StatsRoot::SteamInstall("Game"),
+        folder: &["stats"],
+        series_word: "series",
+        history: None,
+        highscore: "highscore",
+    }),
+    code: Code { stats: Some(StatsReader { series_prefix, read }), ..Code::NONE },
+    ..Game::listed("kovaaks", "Test", &[], None)
 };
+
+/// The definition and the code of `game`, as [`StatsThread::start`] takes them.
+fn parts(game: &'static Game) -> (&'static StatsDef, Arc<dyn GameCode>) {
+    (game.stats.as_ref().expect("a stats game"), Arc::new(Native::new(game)))
+}
 
 fn series_prefix(name: &str) -> Option<&str> {
     name.strip_suffix(".run").map(|_| "")
@@ -93,9 +97,9 @@ fn the_thread_reports_the_runs_written_into_its_folder() {
     let (ready, moved) = mpsc::channel();
     let thread = StatsThread::start_with_retry(
         game.clone(),
-        &DEF,
+        parts(&GAME),
         place,
-        move |update| sink.send(update).unwrap(),
+        (|| (), move |update, _: Option<&()>| sink.send(update).unwrap()),
         move || {
             moved.recv().expect("only the missing folder needs a retry");
             Duration::ZERO
@@ -192,7 +196,7 @@ fn put_replay(folder: &Path, name: &str, text: &str, earlier: &Path, after: Dura
 #[test]
 fn an_aim_lab_run_is_judged_by_the_games_history() {
     let dir = TempDir::new("stats-aimlab");
-    let game = bsp_games::by_id(&GameId::new("aimlab")).expect("Aim Lab is registered");
+    let game = bsp_games::crates::whole(&GameId::new("aimlab")).expect("Aim Lab is registered");
     let player = dir.0.join(r"Statespace\aimlab_tb\Users\FFFFFFFFFFFFFFFF");
     let folder = player.join("Replay");
     fs::create_dir_all(&folder).unwrap();
@@ -202,14 +206,12 @@ fn an_aim_lab_run_is_judged_by_the_games_history() {
     let roots = StatsRoots { steam: None, local_low: Some(dir.0.clone()) };
     let place = find_stats(game, &roots).unwrap();
     let database = place.history.clone().expect("Aim Lab has a history");
-    platform::run_script(&database, KLUTCH).unwrap();
+    Database::open(&database, Access::Write, Duration::ZERO).unwrap().run(KLUTCH).unwrap();
 
     let id = game.game_id();
     let (sink, updates) = mpsc::channel();
-    let def = game.stats.as_ref().unwrap();
-    let thread =
-        StatsThread::start(id.clone(), def, place, move |update| sink.send(update).unwrap())
-            .unwrap();
+    let send = move |update, _: Option<&()>| sink.send(update).unwrap();
+    let thread = StatsThread::start(id.clone(), parts(game), place, || (), send).unwrap();
     assert_eq!(next(&updates), StatsUpdate::Watching(id.clone()));
     let history = folder.join("play-2.json");
     let put_later = |name: &str, text: &str, secs| {
@@ -259,8 +261,9 @@ fn an_aim_lab_run_is_judged_by_the_games_history() {
 #[ignore = "local: the machine's Aim Lab files (BSP_LOCAL_LOCALLOW)"]
 fn local_the_latest_runs_of_the_owners_aim_lab_are_judged() {
     let local_low = std::env::var_os("BSP_LOCAL_LOCALLOW").expect("BSP_LOCAL_LOCALLOW is set");
-    let game = bsp_games::by_id(&GameId::new("aimlab")).expect("Aim Lab is registered");
-    let def = game.stats.as_ref().unwrap();
+    let game = bsp_games::crates::whole(&GameId::new("aimlab")).expect("Aim Lab is registered");
+    let (def, code) = parts(game);
+    let is_run = game.code.stats.unwrap().series_prefix;
     let roots = StatsRoots { steam: None, local_low: Some(PathBuf::from(local_low)) };
     let place = find_stats(game, &roots).unwrap();
     let database = place.history.clone().expect("Aim Lab has a history");
@@ -277,14 +280,13 @@ fn local_the_latest_runs_of_the_owners_aim_lab_are_judged() {
 
     let mut listing = list(&place.folder).unwrap();
     listing.sort_by(|a, b| (a.written, &a.name).cmp(&(b.written, &b.name)));
-    let runs: Vec<&Entry> =
-        listing.iter().filter(|entry| (def.series_prefix)(&entry.name).is_some()).collect();
+    let runs: Vec<&Entry> = listing.iter().filter(|entry| is_run(&entry.name).is_some()).collect();
     let first_judged = runs[runs.len().saturating_sub(5)].written;
     let baseline: Vec<Entry> =
         listing.iter().filter(|entry| entry.written < first_judged).cloned().collect();
     let stop = Arc::new(StopSignal::new().unwrap());
     let mut disk = Disk { folder: place.folder, history: def.history.zip(place.history), stop };
-    let mut watcher = Watcher::new(def);
+    let mut watcher = Watcher::new(code, def.history.is_some());
     assert_eq!(watcher.scan(&baseline, &mut disk), [], "the baseline");
     let found = watcher.scan(&listing, &mut disk);
     println!("{} run files, {} judged:", runs.len(), found.len());

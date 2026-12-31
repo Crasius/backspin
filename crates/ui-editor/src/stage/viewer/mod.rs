@@ -1,4 +1,5 @@
-//! The floating Viewer. Clip details and overlay settings share the second card.
+//! The floating Viewer. Clip details and overlay settings share the second card. Add-ons have parts
+//! of the details ([`added`]), and stand around and instead of the player's parts ([`areas`]).
 //! Each page keeps the clip facts visible above its own scrolling content.
 //! The picture, time axis and controls keep their places throughout a direct cut.
 
@@ -14,22 +15,21 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{field, slider, tabs, toggles};
 
+pub(super) mod added;
+pub(super) mod areas;
 mod around;
-mod collections;
 mod cut;
-mod organize;
 mod panel;
 
-pub(super) use organize::{Organizer, Undo, reverse};
+pub(super) use added::Parts;
 pub use panel::CopyLine;
 
 use super::act::Intent;
-use super::layout::Places;
 use super::parts::{self, SIDE_PAD};
-use super::{Stage, overlay, strip, trim, video};
+use super::session::Aside;
+use super::{Stage, overlay, trim};
 use crate::logic::keys::Command;
 use crate::logic::moments;
-use crate::logic::words::Step;
 
 /// A dropdown has six points above and below it. List rows use the full target.
 pub(super) const DETAIL_ROW: f32 = tokens::TRACK_ROW + tokens::SPACE_XS;
@@ -41,20 +41,6 @@ const MOMENT_TIME: f32 = tokens::FIELD_HEIGHT;
 const TRACK_LABEL: f32 = 76.0;
 const TRACK_GAP: f32 = tokens::SPACE_M;
 type TrackShown = (AudioTrackKind, f32, bool);
-
-pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
-    around::ground(ui, stage, places);
-    around::chevron(ui, stage, places.around.previous, Step::Previous);
-    video::show(ui, stage, places.picture.shrink(1.0), video::Frame::Panel);
-    parts::round_picture(ui, places.picture);
-    cut::times(ui, stage, places.bottom);
-    strip::show(ui, stage, places.strip, ui_widgets::controls::filmstrip::Look::Panel);
-    overlay::lane::show(ui, stage, places.lane);
-    controls(ui, stage, places.controls);
-    around::chevron(ui, stage, places.around.next, Step::Next);
-    panel::show(ui, stage, places.aside, aside);
-    cut::actions(ui, stage, places.around.hint);
-}
 
 /// Both pages of the card keep their own offset and show a thumb before the pointer enters.
 pub(super) fn detail_scroll(
@@ -74,21 +60,24 @@ pub(super) fn detail_scroll(
 }
 
 fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
-    let picker = stage.session.organizer.picking();
+    if added::alone(ui, stage, rect) {
+        return;
+    }
     ui_widgets::within(ui, rect, |ui| {
-        let reset = stage.session.organizer.reset_scroll();
-        detail_scroll(ui, rect, ("viewer aside", picker), reset).show(ui, |ui| {
+        let before = std::mem::replace(&mut stage.session.aside, Aside::Shown);
+        let is_new = before == Aside::New;
+        detail_scroll(ui, rect, "viewer aside", is_new).show(ui, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(rect.width());
             ui.add_space(tokens::SPACE_M);
-            if !picker && stage.session.overlay.is_some() {
+            if overlay::has_section(stage) {
                 overlay::section::show(ui, stage);
-                divider(ui);
+                if !stage.here.details.is_empty() {
+                    divider(ui);
+                }
             }
-            organize::show(ui, stage);
-            if !picker {
-                playback_details(ui, stage);
-            }
+            added::show(ui, stage);
+            playback_details(ui, stage);
         });
     });
 }
@@ -109,8 +98,11 @@ pub(super) fn detail_heading(ui: &mut Ui, title: &str) -> Rect {
     row
 }
 
+/// The heading of a section, under a line where another section stands above it.
 fn playback_heading(ui: &mut Ui, title: &str) {
-    divider(ui);
+    if ui.min_rect().height() > tokens::SPACE_M + 1.0 {
+        divider(ui);
+    }
     detail_heading(ui, title);
     ui.add_space(tokens::SPACE_XS);
 }

@@ -6,12 +6,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::{Folder, Gone};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::units::ByteSize;
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::{ClipUpload, FileUpload, Lanes, Transfer, TransferError, Uploaded};
 use crate::pace::{Pace, Progress};
@@ -21,33 +23,45 @@ use crate::wait::ClockWait;
 /// The part size of the bench's transfers.
 pub(crate) const PART: u64 = 1000;
 
-static SEQUENCE: AtomicU32 = AtomicU32::new(0);
-
 pub(crate) struct Bench {
-    dir: PathBuf,
+    dir: Folder,
     pub clock: ManualClock,
     pub wait: ClockWait,
     pub progress: Progress,
-    lanes: Arc<Lanes>,
+    pub lanes: Arc<Lanes>,
+    /// A clip that is played from its copy is fetched by threads of its own.
+    _gone: Gone,
 }
 
 impl Bench {
-    /// A sidecar every version of the reader takes.
-    pub const SIDECAR: &str = r#"{"version":3,"id":"7","game":"cs2","game_name":"CS2",
-        "kind":"auto","created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
-        "frame_rate":{"num":60,"den":1},"bitrate":1}}"#;
-    pub const CLIP: ClipId = ClipId::from_u128(7);
+    /// The clip. Its lock is named by its id and shared by the whole session, so each process has its own.
+    pub fn clip() -> ClipId {
+        ClipId::from_u128(u128::from(std::process::id()) << 64 | 7)
+    }
+
+    /// Its sidecar as this version writes it, so it goes as it is.
+    pub fn sidecar() -> String {
+        Self::sidecar_of(Self::clip())
+    }
+
+    pub fn sidecar_of(clip: ClipId) -> String {
+        format!(
+            r#"{{"version":8,"id":"{clip}","game":"cs2","game_name":"CS2",
+            "kind":"auto","created":1,"duration":10,"video":{{"codec":"av1","width":1,"height":1,
+            "frame_rate":{{"num":60,"den":1}},"bitrate":1}}}}"#
+        )
+    }
+
+    /// The one of another clip.
+    pub fn theirs() -> String {
+        Self::sidecar_of(ClipId::from_u128(8))
+    }
 
     pub fn new(name: &str) -> Self {
         // The bench's folder is a test's own: no flush to the disk.
         bsp_model::scratch::declare();
-        let unique = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir()
-            .join("bsp-cloud-tests")
-            .join(format!("{name}-{}-{unique}", std::process::id()));
-        // A process before with the same id may have left it.
-        let _absent = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new(&format!("bsp-cloud-{name}"));
+        let gone = dir.gone();
         // 2026-11-12, so a journal's age is a real span.
         let clock =
             ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1_794_500_000_000));
@@ -57,6 +71,7 @@ impl Bench {
             clock,
             progress: Progress::new(),
             lanes: Arc::new(Lanes::new(1)),
+            _gone: gone,
         }
     }
 
@@ -78,6 +93,12 @@ impl Bench {
         path
     }
 
+    /// The library whose clips folder is the bench's own.
+    pub fn library(&self) -> Arc<Catalogue> {
+        let paths = AppPaths::new(self.path("config"), self.path("local"), self.dir.to_path_buf());
+        Catalogue::of(&paths)
+    }
+
     pub fn journal(&self) -> PathBuf {
         self.path("journals/00000000000000000000000000000007.json")
     }
@@ -86,14 +107,9 @@ impl Bench {
         TargetId::new("fake").unwrap()
     }
 
-    /// Runs `work` with a transfer on `target`, paced at `rate`.
-    pub fn with<T>(
-        &self,
-        target: &dyn Target,
-        rate: Option<Bitrate>,
-        work: impl FnOnce(&Transfer<'_>) -> T,
-    ) -> T {
-        let pace = Pace::new(&self.clock, &self.wait, rate);
+    /// Runs `work` with a transfer on `target`.
+    pub fn with<T>(&self, target: &dyn Target, work: impl FnOnce(&Transfer<'_>) -> T) -> T {
+        let pace = Pace::new(&self.clock, &self.wait);
         let transfer = Transfer {
             target,
             pace: &pace,
@@ -101,6 +117,9 @@ impl Bench {
             part_size: ByteSize::from_bytes(PART),
             lanes: Arc::clone(&self.lanes),
             first: false,
+            asks_freely: false,
+            stored: None,
+            like: None,
         };
         work(&transfer)
     }
@@ -113,9 +132,9 @@ impl Bench {
         checksum: bool,
     ) -> Result<Uploaded, TransferError> {
         let (id, journal) = (Self::target_id(), self.journal());
-        self.with(target, None, |transfer| {
+        self.with(target, |transfer| {
             transfer.upload_file(&FileUpload {
-                clip: Self::CLIP,
+                clip: Self::clip(),
                 target: &id,
                 path: video,
                 name: "cs2/clip.mp4",
@@ -125,34 +144,30 @@ impl Bench {
         })
     }
 
-    /// Uploads `video` as a clip without picture, with a sidecar written beside it; the copy.
+    /// Uploads `video` as a clip with what lies beside it and a sidecar written there; the copy.
     pub fn upload_to(&self, target: &dyn Target, video: &Path) -> CloudCopy {
-        let sidecar = video.with_extension("json");
-        fs::write(&sidecar, Self::SIDECAR).unwrap();
+        self.upload_clip(target, video).unwrap()
+    }
+
+    /// The same, or why it did not go.
+    pub fn upload_clip(
+        &self,
+        target: &dyn Target,
+        video: &Path,
+    ) -> Result<CloudCopy, TransferError> {
+        let wrote = fs::write(video.with_extension("json"), Self::sidecar());
+        assert!(wrote.is_ok(), "the sidecar: {wrote:?}");
         let (id, journal) = (Self::target_id(), self.journal());
-        self.with(target, None, |transfer| {
+        self.with(target, |transfer| {
             transfer.upload_clip(&ClipUpload {
-                clip: Self::CLIP,
+                clip: Self::clip(),
                 target: &id,
                 video,
-                picture: None,
-                input: None,
-                sidecar: &sidecar,
                 recording: false,
                 journal: &journal,
                 checksum: false,
             })
         })
-        .unwrap()
-    }
-}
-
-impl Drop for Bench {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            // A folder that stays is in the temp folder; a bench of the same name clears it.
-            let _left_behind = fs::remove_dir_all(&self.dir);
-        }
     }
 }
 

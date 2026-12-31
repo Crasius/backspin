@@ -14,14 +14,28 @@
 //! - **What a pick asks.** With a selection, both views export the kept part and tracks.
 //!   Otherwise the Viewer exports the full clip with the listening mix. The list is built
 //!   only while open.
+//! - **What add-ons have for an export** (`group::EXPORT`) stands under the presets, as it does in the
+//!   menu of the clip in the library ([`ui_view::menu::clips`]), and is about the clip there too:
+//!   the kept part and the levels here are the app's. Those that decide per clip are asked as the
+//!   pointer comes to the button. Their keys are the library's, so none stands here.
 //! - **When it cannot run** ([`blocker`]) the button rests with its reason: the clip is only on a
 //!   copy, being deleted or cut, not readable or still opening.
 
+use std::borrow::Cow;
+
+use backspin_contract::clip::ClipId;
+use backspin_contract::group::Known;
+use backspin_contract::op::Track;
+use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
-use bsp_model::settings::{Columns, Taken, columns};
+use bsp_model::clip::AudioTrackKind;
+use bsp_model::settings::{Columns, ExportPreset, Taken, columns};
 use egui::{Response, Ui};
 use ui_player::PlayerState;
-use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
+use ui_view::Places;
+use ui_view::menu::clips::{self, Clips, Stood, Target};
+use ui_view::menu::{self as lines, Choice, Line, Rests};
+use ui_widgets::controls::menu;
 
 use super::act::Intent;
 use super::session::{Cut, Delete};
@@ -38,6 +52,16 @@ pub(super) struct List {
     pub asked: bool,
     /// It stood open after the last frame: the stage's keys rest (module doc).
     pub is_open: bool,
+}
+
+/// What a line of the list stands for.
+#[derive(Clone)]
+enum Way {
+    /// The preset at this place.
+    Preset(usize),
+    EditPresets,
+    /// What an add-on has there.
+    Added(Choice),
 }
 
 /// Why the list cannot run now; `None` when it can (module doc).
@@ -81,6 +105,10 @@ fn taken(
 /// The list of `owner`, the button that opens it (module doc); `clicked` is that button's click.
 /// Picks become intents.
 pub(super) fn list(ui: &Ui, stage: &mut Stage<'_>, owner: &Response, clicked: bool) {
+    let places = stage.painter.as_ref().map(|painter| painter.places);
+    if let Some(places) = places.filter(|_| owner.hovered()) {
+        clips::ask(&target(places, stage));
+    }
     let asked = std::mem::take(&mut stage.list.asked);
     if !(clicked || asked || menu::is_open(ui, owner)) {
         stage.list.is_open = false;
@@ -90,39 +118,84 @@ pub(super) fn list(ui: &Ui, stage: &mut Stage<'_>, owner: &Response, clicked: bo
     let sidecar = &stage.session.entry.sidecar;
     let facts = presets::facts(sidecar, part, &gains);
     let taken = Taken::One(facts);
-    let choices: Vec<Columns> =
-        stage.presets.iter().map(|preset| columns(preset, &taken)).collect();
     let kinds: Vec<_> = sidecar.audio.iter().map(|track| track.kind).collect();
     let [left, right] = presets::head(part, &kinds, &gains);
-    let entries: Vec<Entry<'_>> = stage
-        .presets
-        .iter()
-        .zip(&choices)
-        .zip(1_u8..)
-        .map(|((preset, choice), digit)| {
-            let entry = Entry::item(preset.label()).columns(&choice.picture, &choice.size);
-            match &choice.why {
-                Some(why) => entry.digit(digit).disabled_because(why),
-                None => entry.digit(digit),
-            }
-        })
-        .chain([Entry::Separator, Entry::item(t!("export.edit_presets"))])
-        .collect();
-    let shown = Menu::new(&entries).head(&left, &right).note(NOTE.get());
     if clicked {
         menu::toggle_below(ui, owner);
     } else if asked {
         menu::open_below(ui, owner);
         ui_widgets::focus::use_keyboard(ui.ctx());
     }
-    let pick = menu::show(ui, owner, &shown);
+    let blocks = [
+        presets_of(stage.presets, &taken),
+        places.map_or_default(|places| added(ui, owner, &target(places, stage))),
+        vec![Line::new(t!("export.edit_presets"), Way::EditPresets)],
+    ];
+    let pick =
+        lines::show_with(ui, owner, &blocks, |menu| menu.head(&left, &right).note(NOTE.get()));
     stage.list.is_open = menu::is_open(ui, owner);
     match pick {
-        Some(Pick { entry, sub: None }) if entry < choices.len() => {
-            stage.intents.push(Intent::Export(entry));
+        Some(Way::Preset(at)) => stage.intents.push(Intent::Export(at)),
+        Some(Way::EditPresets) => stage.intents.push(Intent::EditPresets),
+        Some(Way::Added(choice)) => {
+            let at = (owner.rect, Some(owner.id));
+            if let Some(places) = places {
+                clips::choose(places, &clip(stage), &choice, at);
+            }
         }
-        Some(Pick { sub: None, .. }) => stage.intents.push(Intent::EditPresets),
-        Some(Pick { sub: Some(_), .. }) | None => {}
+        None => {}
+    }
+}
+
+/// The presets with what the page takes becomes, each with its digit.
+fn presets_of(presets: &[ExportPreset], taken: &Taken) -> Vec<Line<Way>> {
+    let line = |((at, preset), digit): ((usize, &ExportPreset), u8)| {
+        let Columns { picture, size, why, .. } = columns(preset, taken);
+        let rests = why.map_or(Rests::No, Rests::Because);
+        let line = Line::new(preset.label(), Way::Preset(at));
+        Line { columns: [picture, size], digit: Some(digit), rests, ..line }
+    };
+    presets.iter().enumerate().zip(1_u8..).map(line).collect()
+}
+
+/// What add-ons have for an export of the clip in the list of `owner`, as it stood when that opened.
+fn added(ui: &Ui, owner: &Response, target: &Target<'_>) -> Vec<Line<Way>> {
+    let make = || {
+        let mut stood = Stood::<Choice>::of(Some(target), Vec::new(), Vec::new());
+        stood.has_word(Known::Export);
+        stood
+    };
+    let Some(mut held) = lines::held(ui, owner, make) else { return Vec::new() };
+    Stood::renew(&mut held, (ui, Some(target.places)), |_| None);
+    let own = (*held.what).clone().take(Known::Export);
+    own.into_iter().map(|line| without_keys(line).map(&Way::Added)).collect()
+}
+
+/// `line` and those beside it without their keys, which only the library takes (module doc).
+fn without_keys(line: Line<Choice>) -> Line<Choice> {
+    let beside = line.beside.into_iter().map(without_keys).collect();
+    Line { key: String::new(), beside, ..line }
+}
+
+/// The menu of the open clip.
+fn target<'a>(places: &'a Places, stage: &'a Stage<'_>) -> Target<'a> {
+    let game = Some(stage.session.entry.sidecar.game.as_str());
+    Target { places, place: Place::ClipMenu, clips: Cow::Owned(clip(stage)), at: None, game }
+}
+
+/// The open clip, and what the stage knows of it.
+fn clip(stage: &Stage<'_>) -> Clips {
+    let entry = &stage.session.entry;
+    let track = |kind| match kind {
+        AudioTrackKind::Game => Track::Game,
+        AudioTrackKind::System => Track::Others,
+        AudioTrackKind::Microphone => Track::Microphone,
+    };
+    Clips {
+        ids: vec![ClipId(entry.id.as_u128())],
+        is_here: !stage.on_copy,
+        tracks: entry.sidecar.audio.iter().map(|own| track(own.kind)).collect(),
+        is_saving: stage.is_saving,
     }
 }
 

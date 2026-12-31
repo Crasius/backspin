@@ -1,7 +1,9 @@
+use bsp_decode::DecodeError;
+use bsp_decode::test_support::failing;
 use bsp_media::test_support::{FRAMES, TempDir, frames, write_clip, write_cut_recording};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
-use ui_player::PlayerState;
+use ui_player::{FailReason, PlayerState};
 
 use crate::support::Rig;
 
@@ -36,6 +38,22 @@ fn a_clip_opens_on_its_first_frame_with_its_shape_and_its_tracks() {
             .all(|track| track.info.playable() && (track.volume - 1.0).abs() < f32::EPSILON)
     );
     assert_eq!(player.position(), TimeSpan::ZERO);
+}
+
+/// The clip's last group is damaged, so the picture that a seek there holds the clock for never comes.
+#[test]
+fn a_seek_into_a_damaged_last_group_while_playing_ends_with_the_reason() {
+    let dir = TempDir::new("damaged-end");
+    let path = dir.join("clip.mp4");
+    write_clip(&path, &[], None);
+    let gpu = failing((60, FRAMES), DecodeError::Damaged);
+    let mut rig = Rig::with_gpu(egui::vec2(640.0, 360.0), gpu);
+    rig.player().open(&path);
+    rig.settle("the first frame", |player| player.shown().is_some());
+    rig.play();
+    rig.player().seek(frames(75));
+    rig.settle("the end of the wait", |player| !player.waits_for_picture());
+    assert_eq!(rig.player().state(), PlayerState::Failed(FailReason::Damaged));
 }
 
 #[test]
@@ -187,4 +205,20 @@ fn a_missing_file_fails_with_its_reason() {
     assert_eq!(reason, ui_player::FailReason::Missing);
     rig.player().close();
     assert_eq!(rig.player().state(), PlayerState::Empty);
+}
+
+/// Regression: a page that asked where the clip is waited for the thread that moves it, with every frame.
+#[test]
+fn a_frame_is_told_the_position_it_began_with() {
+    let dir = TempDir::new("position-seen");
+    let path = dir.join("clip.mp4");
+    write_clip(&path, &[], None);
+    let mut rig = Rig::open(&path);
+    rig.play();
+    let clock = std::sync::Arc::clone(&rig.clock);
+    let player = rig.player();
+    clock.advance(frames(5));
+    assert_eq!((player.position_seen(), player.position()), (TimeSpan::ZERO, frames(5)));
+    player.update();
+    assert_eq!(player.position_seen(), frames(5));
 }

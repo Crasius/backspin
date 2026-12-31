@@ -10,13 +10,11 @@ use egui::{
 };
 use ui_player::Speed;
 use ui_theme::text;
+use ui_theme::theme;
 use ui_theme::theme::icons::Action;
 use ui_theme::theme::tokens::{self, TypeRole};
-use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::tabs;
-
-use super::layout::Places;
+use ui_widgets::controls::{playing, tabs};
 
 /// A section head's room: 16 above, the 16 px line, 8 below (`.sh`); a head straight after a
 /// field drops the room above (`padding-top: 0`).
@@ -41,20 +39,17 @@ pub fn play_disc_id() -> Id {
 pub(super) const SAVE_NEW_TIP: Text = text!("save.new_tip");
 pub(super) const CUT_TIP: Text = text!("save.cut_tip");
 
-/// The panels' grounds and edges (the head draws its own line, `super::head`).
-pub(super) fn panels(ui: &Ui, places: &Places) {
+/// A panel's ground and edge (the head draws its own line, `super::head`).
+pub(super) fn panel(ui: &Ui, rect: Rect) {
     let palette = theme::palette(ui.ctx());
-    let painter = ui.painter();
     let line = Stroke::new(1.0, palette.line);
-    for rect in [places.picture, places.aside, places.bottom] {
-        painter.rect(rect, tokens::RADIUS_MEDIUM, palette.panel, line, StrokeKind::Inside);
-    }
+    ui.painter().rect(rect, tokens::RADIUS_MEDIUM, palette.panel, line, StrokeKind::Inside);
 }
 
 /// Rounds the picture to the corners of its `panel` (`.pn` with `overflow: hidden`: 10 outside,
 /// 9 inside the 1 px line): the page's ground over what the picture painted outside the inner
-/// rounded edge, then the panel's line again. The player's picture is a GL callback that cannot
-/// be clipped to a curve, so its corners are painted over.
+/// rounded edge, then the panel's line again. The player's film stands below the interface, which
+/// cuts it square, so its corners are painted over.
 pub(super) fn round_picture(ui: &Ui, panel: Rect) {
     let palette = theme::palette(ui.ctx());
     let radius = f32::from(tokens::RADIUS_MEDIUM) - 1.0;
@@ -68,31 +63,16 @@ pub(super) fn round_picture(ui: &Ui, panel: Rect) {
     painter.rect_stroke(panel, tokens::RADIUS_MEDIUM, line, StrokeKind::Inside);
 }
 
-/// The 36 px play button (`.ib` with the filled glyph); `name` is what it does and its key.
+/// The page's play button; `name` is what it does and its key.
 pub(super) fn play_button(
     ui: &mut Ui,
     is_playing: bool,
     name: &str,
     mode: super::Mode,
 ) -> Response {
-    let size = vec2(tokens::BAR_CONTROL, tokens::BAR_CONTROL);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let response = ui.interact(rect, play_disc_id(), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, response.enabled(), name));
-    if ui.is_rect_visible(rect) {
-        let palette = theme::palette(ui.ctx());
-        let (ground, ink, radius) = if mode == super::Mode::Viewer {
-            (palette.inverse, palette.on_inverse, tokens::RADIUS_PILL)
-        } else {
-            (Color32::TRANSPARENT, palette.text_control, tokens::RADIUS_CONTROL)
-        };
-        let fill = ui_widgets::layout::row::state_fill(ui, &response, ground);
-        ui.painter().rect_filled(rect, radius, fill);
-        let icon = if is_playing { icons::PAUSE } else { icons::PLAY };
-        ui_widgets::glyph::paint(ui, icon, rect.center(), tokens::ICON_LARGE, ink);
-        ui_widgets::focus::ring_inside(ui, &response, rect, radius);
-    }
-    response.on_hover_text(name)
+    let is_viewer = mode == super::Mode::Viewer;
+    let look = if is_viewer { playing::Look::Disc } else { playing::Look::Plain };
+    playing::play_button(ui, play_disc_id(), is_playing, name, look)
 }
 
 /// The previous and next frame buttons ("," and "."), side by side with the row's gap (two icon

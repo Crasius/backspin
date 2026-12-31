@@ -60,9 +60,9 @@
 //! two as [`WindowEvent::Presence`] and answers TRUE ("an application should return TRUE if it
 //! processes this message"). Lock and unlock \[docs\]: `WM_WTSSESSION_CHANGE` reaches a window only
 //! after `WTSRegisterSessionNotification`, which [`HiddenWindow::create`] calls for this session
-//! (`NOTIFY_FOR_THIS_SESSION`), and the drop undoes it before the window goes, as "a window ... must
-//! call `WTSUnRegisterSessionNotification` before being destroyed". A registration that fails is
-//! logged and the recorder runs on without lock handling. All of it is window messages; no hook
+//! (`NOTIFY_FOR_THIS_SESSION`), and the drop undoes it before the window goes, as "a window ...
+//! must call `WTSUnRegisterSessionNotification` before being destroyed". A registration that fails
+//! is logged and the recorder runs on without lock handling. All of it is window messages; no hook
 //! (rule `anticheat`, AC-03).
 //!
 //! Devices \[docs\]: `WM_DEVICECHANGE` with `DBT_DEVNODES_CHANGED` ("a device has been added to
@@ -70,8 +70,8 @@
 //! (Microsoft's `RegisterDeviceNotificationW` page: "any application with a top-level window
 //! can receive basic notifications by processing the `WM_DEVICECHANGE` message"). It carries no
 //! device, so the window queues [`WindowEvent::Devices`] and the `bsp-analog` thread looks for
-//! its keyboard again (`crate::analog`). That it arrives at this hidden window when a keyboard
-//! is plugged in is \[untested\].
+//! its keyboard again (`crate::input::analog`). That it arrives at this hidden window when a
+//! keyboard is plugged in is \[untested\].
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
@@ -104,6 +104,8 @@ use windows::core::PCWSTR;
 use super::raw::{WinRawQueue, read_raw_input};
 use super::{size_u32, thread_cpu, to_io, wide};
 use crate::control::PresenceEvent;
+#[cfg(test)]
+use crate::input::RawReport;
 use crate::input::{InputCapture, RawQueue, SessionSummary};
 use crate::tray::menu::MenuInput;
 
@@ -400,11 +402,38 @@ impl HiddenWindow {
     }
 
     /// Tells the calling thread's input capture (the one its window was created with) what a
-    /// session records and whether the recorded game is in front, and lets its time pass
-    /// (`InputCapture::keep`); the summary of a session that ended with this call. Called from
-    /// the loop, never inside the procedure.
-    pub(crate) fn keep_input(capture: Capture, in_front: bool) -> Option<SessionSummary> {
-        INPUT.with_borrow_mut(|input| input.as_mut()?.keep(now(), capture, in_front, thread_cpu))
+    /// session records and which game's process it is while that is in front, and lets its time
+    /// pass (`InputCapture::keep`); the summary of a session that ended with this call. It says too
+    /// when no report waits: only what comes after such a moment is kept (`crate::input`, Never
+    /// another program's). Called from the loop, never inside the procedure.
+    pub(crate) fn keep_input(
+        &self,
+        capture: Capture,
+        front: Option<u32>,
+    ) -> Option<SessionSummary> {
+        let drain = self.drain.get().filter(|_| self.draining.get());
+        INPUT.with_borrow_mut(|input| {
+            let input = input.as_mut()?;
+            let ended = input.keep(now(), capture, front, thread_cpu);
+            let at = now();
+            if !drain.map_or_else(super::raw::waits, Drain::waits) {
+                input.emptied(at);
+            }
+            ended
+        })
+    }
+
+    /// Hands `report` to the capture as one that came as a message of its own. Tests only: no test
+    /// may make real input (AC-03).
+    #[cfg(test)]
+    pub(crate) fn as_message(report: RawReport) {
+        INPUT.with_borrow_mut(|input| super::raw::take(report, now(), input.as_mut()));
+    }
+
+    /// The next start of the drain's timer fails. Tests only.
+    #[cfg(test)]
+    pub(crate) fn refuse_timer(&self) {
+        self.drain.get().expect("the test made the drain").refuse_timer();
     }
 
     /// Runs the message loop and calls `on_event` for every event, outside the window

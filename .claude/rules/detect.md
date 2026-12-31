@@ -5,6 +5,7 @@ paths:
   - "crates/bsp-integration/**"
   - "crates/bsp-games/**"
   - "crates/game-*/**"
+  - "addons/*/game/**"
   - "tools/detect-eval/**"
   - "docs/games.md"
 ---

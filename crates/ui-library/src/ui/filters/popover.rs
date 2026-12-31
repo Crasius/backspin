@@ -2,9 +2,9 @@
 //!
 //! - **Left, the fields**: one row per list the library offers now (Game, the chosen game's
 //!   sub-filters, Tag) with the field's value at its right end; then Favourites, which is on or
-//!   off, and at the bottom Save as collection (the filter as a new collection's rules) and Clear
-//!   all. A click or Enter on a field opens its values at the right; the open field stays lit. The
-//!   Collection field stands first once the user has a collection.
+//!   off, and at the bottom what add-ons do with the filter (`Contribution::needs_filter`: Save as
+//!   collection) and Clear all. A click or Enter on a field opens its values at the right; the open
+//!   field stays lit. An add-on's list ([`Field::Own`]) stands first once it has a line.
 //! - **Right, the values** of the open field: first the row that stops narrowing by it ("All
 //!   maps"), then each value with its clip count, the most used first; the chosen one carries
 //!   the check, and a click on it takes it back. A list longer than [`MAX_ROWS`] scrolls and gets
@@ -23,6 +23,8 @@
 //! [`MAX_ROWS`] value rows at the right; a searched list keeps that height while the user types, so
 //! the popover does not shrink under the pointer.
 
+use std::rc::Rc;
+
 use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
@@ -33,15 +35,15 @@ use ui_theme::pointer;
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons, motion, style};
+use ui_view::Added;
 use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::{focus, glyph};
 
 use crate::logic::choices::{Choices, Options};
-use crate::logic::collections::saved;
-
 use crate::logic::derived::Chip;
 use crate::logic::filter::{Field, Filter, Pick};
 use crate::logic::words;
+use crate::ui::added::tools;
 use crate::ui::{Page, layout};
 
 /// From the popover's outer edge to its rows (the menu's 1 px edge and 4 px), a row's height
@@ -94,7 +96,8 @@ enum Act {
     Drop(Field),
     Favourites,
     Clear,
-    SaveAsCollection,
+    /// The add-on's entry at this place of [`Shown::own`].
+    Added(usize),
 }
 
 impl Open {
@@ -143,8 +146,8 @@ struct Shown<'a> {
     filter: &'a Filter,
     palette: Palette,
     has_search: bool,
-    /// Whether the filter can become a collection now (`crate::logic::collections::saved`).
-    can_save: bool,
+    /// What add-ons do with the filter, and whether it can be done now.
+    own: &'a [(Rc<Added>, bool)],
 }
 
 /// What one frame of the popover drew: the rows the keyboard walks, and what the user asked.
@@ -202,6 +205,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         open.query.clear();
     }
     open.find(list, lists);
+    let own = tools::on_filter(page);
     let shown = Shown {
         choices,
         lists,
@@ -210,7 +214,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         filter: page.filter,
         palette: theme::palette(ctx),
         has_search,
-        can_save: page.shelf.can_change() && saved::can_save(page.filter),
+        own: &own,
     };
     let frame = place(owner.rect, size(&shown, &open), ctx.content_rect());
     let mut drawn = Drawn::default();
@@ -248,8 +252,10 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
         Some(Act::Drop(field)) => page.filter.drop_field(field),
         Some(Act::Favourites) => page.filter.favourites = !page.filter.favourites,
         Some(Act::Clear) => page.filter.clear(),
-        Some(Act::SaveAsCollection) => {
-            page.state.collections.save_filter = true;
+        Some(Act::Added(index)) => {
+            if let Some((added, _)) = own.get(index) {
+                tools::run(page, added);
+            }
             hide(ctx);
             return;
         }
@@ -260,9 +266,14 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, owner: &Response) {
     page.derive();
 }
 
+/// The rows of what add-ons do with the filter.
+fn foot(shown: &Shown<'_>) -> f32 {
+    layout::float(shown.own.len()) * ROW
+}
+
 /// The popover's size from this frame's lists (module doc).
 fn size(shown: &Shown<'_>, open: &Open) -> Vec2 {
-    let fields = layout::float(shown.choices.lists().len() + 1) * ROW + RULE + 2.0 * ROW;
+    let fields = layout::float(shown.choices.lists().len() + 1) * ROW + RULE + ROW + foot(shown);
     let values = if shown.has_search {
         tokens::HEAD_CONTROL + SEARCH_GAP + layout::float(MAX_ROWS) * ROW
     } else {
@@ -292,10 +303,10 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
         let value = shown.chips.iter().find(|chip| chip.field == field);
         let value = value.map_or("", |chip| chip.value.as_str());
         let is_open = field == open.field;
-        let look = Look { label: field.label(), tail: Tail::Into(value), is_lit: is_open };
+        let look = Look { label: &list.name, tail: Tail::Into(value), is_lit: is_open };
         let response = row(ui, (id().with(("field", field)), row_at(top)), &look, shown);
         response.widget_info(|| {
-            let mut info = WidgetInfo::selected(Role::Button, true, is_open, field.label());
+            let mut info = WidgetInfo::selected(Role::Button, true, is_open, &list.name);
             info.current_text_value = Some(value.to_owned());
             info
         });
@@ -316,27 +327,30 @@ fn fields(ui: &Ui, frame: Rect, shown: &Shown<'_>, open: &mut Open, drawn: &mut 
         drawn.act = Some(Act::Favourites);
     }
     let bottom = frame.bottom() - PAD - ROW;
-    let save = bottom - ROW;
+    let own = bottom - foot(shown);
     let line = Stroke::new(1.0, shown.palette.line);
-    ui.painter().hline(left..=right, save - RULE / 2.0, line);
+    ui.painter().hline(left..=right, own - RULE / 2.0, line);
     ui.painter().vline(right + RULE / 2.0, frame.top() + PAD..=frame.bottom() - PAD, line);
-    let words = t!("filters.save");
-    let save_look = Look { label: words, tail: Tail::Check(false), is_lit: false };
-    if shown.can_save {
-        let response = row(ui, (id().with("save"), row_at(save)), &save_look, shown);
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
-        drawn.stop(open, &response, true);
-        if response.clicked() {
-            drawn.act = Some(Act::SaveAsCollection);
+    for (index, (added, can)) in shown.own.iter().enumerate() {
+        let rect = row_at(own + layout::float(index) * ROW);
+        let words = added.contribution.title.as_str();
+        let id = id().with(("own", index));
+        if *can {
+            let look = Look { label: words, tail: Tail::Check(false), is_lit: false };
+            let response = row(ui, (id, rect), &look, shown);
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
+            drawn.stop(open, &response, true);
+            if response.clicked() {
+                drawn.act = Some(Act::Added(index));
+            }
+        } else {
+            let response = ui.interact(rect, id, Sense::hover());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, false, words));
+            let ink = shown.palette.text_control.gamma_multiply(tokens::DISABLED_ALPHA);
+            let words = text::line(ui, words, TypeRole::Body.font(), ink, f32::INFINITY);
+            let at = pos2(rect.left() + ROW_PAD, rect.center().y - words.size().y / 2.0);
+            ui.painter().galley(at, words, ink);
         }
-    } else {
-        let response = ui.interact(row_at(save), id().with("save"), Sense::hover());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, false, words));
-        let ink = shown.palette.text_control.gamma_multiply(tokens::DISABLED_ALPHA);
-        let words = text::line(ui, words, TypeRole::Body.font(), ink, f32::INFINITY);
-        let at =
-            pos2(row_at(save).left() + ROW_PAD, row_at(save).center().y - words.size().y / 2.0);
-        ui.painter().galley(at, words, ink);
     }
     clear_all(ui, row_at(bottom), shown, open, drawn);
 }
@@ -419,7 +433,11 @@ fn value_rows(ui: &mut Ui, shown: &Shown<'_>, open: &mut Open, drawn: &mut Drawn
         let rect = next(ui);
         let response = row(ui, (id().with(("value", place)), rect), &look, shown);
         response.widget_info(|| {
-            let name = format!("{}, {}", choice.label, words::clips(choice.count));
+            // An add-on's line can end with words instead of a number.
+            let is_words = choice.count == 0 && choice.count_text != "0";
+            let count =
+                if is_words { choice.count_text.clone() } else { words::clips(choice.count) };
+            let name = format!("{}, {count}", choice.label);
             WidgetInfo::selected(Role::MenuItemCheckBox, true, is_on, name)
         });
         drawn.stop(open, &response, false);

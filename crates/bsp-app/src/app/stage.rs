@@ -50,14 +50,18 @@ use std::time::Duration;
 use super::addons::stream::strip::Viewed;
 
 use bsp_i18n::{Kept, t, text};
+use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_store::library::ClipEntry;
+use bsp_store::library::films::shelf::Shelf;
 use egui::{Id, ViewportCommand};
+use ui_base::platform::PickPicture;
 use ui_base::runtime::{ColdTier, Spawner};
 use ui_editor::strips::StripMaker;
 use ui_editor::{
     ClipFiles, Editor, EditorAction, EditorEnv, Labels, Mode, Neighbour, OpenClip, Opener,
-    RemoteClip, RemoteStream,
+    Playback, RemoteClip, RemoteStream,
 };
 use ui_library::Library;
 use ui_library::logic::place;
@@ -65,10 +69,13 @@ use ui_library::logic::place;
 use super::addons::Streamer;
 use super::addons::ui::Streaming;
 use super::exports::Exports;
+use super::host::saved::Notes;
 use super::ui_state::UiState;
 use ui_library::logic::words;
-use ui_player::{Env, Player, Sound};
+use ui_player::{Env, OneDecoder, Place, Player, Sound};
+use ui_settings::SettingsPage;
 use ui_theme::toasts::Toasts;
+use ui_view::Painter;
 
 /// How long a close waits for the editor's work (module doc).
 pub const EXIT_HOLD: TimeSpan = TimeSpan::from_secs(60);
@@ -79,18 +86,27 @@ struct Open {
     focus: Option<Id>,
 }
 
-/// The editor's environment: the app's clock and workers, the strip cache and its writes next to
-/// a clip. Verdict labels (DT-10) start as the settings' opt-in at start; [`Stage::set_labels`]
+/// The editor's environment: the app's clock and workers, the strip cache, its writes next to
+/// a clip and what it needs for the user's own pictures over one. Verdict labels (DT-10) start as the settings' opt-in at start; [`Stage::set_labels`]
 /// follows its changes.
 pub fn env(
     clock: &Arc<dyn Clock>,
     (spawner, cold, kept): (Spawner, Option<Arc<ColdTier>>, Option<PathBuf>),
     utc_offset_minutes: i32,
     verdict_labels: bool,
-    files: Arc<dyn ClipFiles>,
+    (files, (shelf, pick_picture)): (Arc<dyn ClipFiles>, (Shelf, PickPicture)),
 ) -> EditorEnv {
-    let labels = Labels::opted_in(verdict_labels);
-    EditorEnv { clock: Arc::clone(clock), spawner, cold, kept, utc_offset_minutes, labels, files }
+    EditorEnv {
+        clock: Arc::clone(clock),
+        spawner,
+        cold,
+        kept,
+        utc_offset_minutes,
+        labels: Labels::opted_in(verdict_labels),
+        files,
+        shelf,
+        pick_picture,
+    }
 }
 
 /// Where a close of the window stands.
@@ -115,36 +131,70 @@ enum Order {
     Close,
 }
 
+/// What opens a clip's copy.
+type CopyOf = Box<dyn Fn(&ClipEntry) -> RemoteClip>;
+
+/// Opens copies (`ui_editor::RemoteClip`) through the add-on that serves each, by `streamer`; `game` says
+/// whether one may run.
+fn through(streamer: Option<Streamer>, game: Arc<AtomicBool>) -> CopyOf {
+    Box::new(move |entry| {
+        let standing = entry.sidecar.copies.iter().find(|copy| copy.stands_for_video);
+        let label = standing
+            .map_or_else(|| text!("its_copy").into(), |copy| Kept::from(place::short(&copy.label)));
+        let viewed = Arc::new(Viewed::new(streamer.clone(), entry.clone(), Arc::clone(&game)));
+        let played = Arc::clone(&viewed);
+        let open: Opener = Arc::new(move || {
+            let prepared = played.open()?;
+            Ok((prepared.clip, Box::new(Streaming::new(prepared.stream)) as Box<dyn RemoteStream>))
+        });
+        // The strip of a clip that left before strips were kept: the copy's keyframes through
+        // the player's stream, on a strip job, and never beside a game.
+        let strip: StripMaker = Arc::new(move |cells, height| viewed.strip(cells, height));
+        RemoteClip { label, open, strip: Some(strip) }
+    })
+}
+
 pub struct Stage {
     editor: Editor,
     open: Option<Open>,
+    /// The user closed it, and the add-ons beside the player have not heard so yet.
+    has_closed: bool,
     exit: Exit,
     /// The held close asked for a drawn pass of the hidden window that has not come yet.
     asked_paint: bool,
     clock: Arc<dyn Clock>,
-    /// Opens a clip only on a copy through the add-on that serves it (`set_streamer`).
-    streamer: Option<Streamer>,
+    /// Opens a clip that is only on a copy.
+    copies: CopyOf,
     /// A game may run (`set_game`): no strip is made from a copy meanwhile.
     game: Arc<AtomicBool>,
 }
 
 impl Stage {
-    /// The app's one editor on `env`, with its own player on `sound` decoding on the app's GPU,
-    /// and the levels, the listening level and the speed the app kept.
-    pub fn new(ctx: &egui::Context, env: EditorEnv, sound: Sound, kept: &UiState) -> Self {
+    /// The app's one editor on `env`, with its own player on `sound` whose film stands below the
+    /// interface and which has `decoder` by turns with the clips in views of add-ons, and the levels, the
+    /// listening level and the speed the app kept.
+    pub fn new(
+        ctx: &egui::Context,
+        env: EditorEnv,
+        (sound, decoder): (Sound, &OneDecoder),
+        kept: &UiState,
+    ) -> Self {
         let clock = Arc::clone(&env.clock);
-        let player = Player::new(Env::new(ctx, Arc::clone(&clock), sound));
+        let env_of_player = Env::new(ctx, Arc::clone(&clock), sound).sharing(decoder);
+        let player = Player::new(env_of_player, Place::Below);
         let mut editor = Editor::new(env, player);
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
+        editor.set_panel(kept.player_panel.clone());
         let game = Arc::new(AtomicBool::new(true));
         Self {
             editor,
             open: None,
+            has_closed: false,
             exit: Exit::Open,
             asked_paint: false,
             clock,
-            streamer: None,
+            copies: through(None, Arc::clone(&game)),
             game,
         }
     }
@@ -165,7 +215,7 @@ impl Stage {
 
     /// What opens a clip only on a copy, from the add-on host whenever its links change.
     pub fn set_streamer(&mut self, streamer: Streamer) {
-        self.streamer = Some(streamer);
+        self.copies = through(Some(streamer), Arc::clone(&self.game));
     }
 
     /// Whether a game may run now (`retention::game_may_run`); until the app says, one may.
@@ -203,9 +253,10 @@ impl Stage {
         self.editor.set_labels(Labels::opted_in(opted_in));
     }
 
-    /// The input overlay of the clips without their own, from the settings.
-    pub fn set_overlay_defaults(&mut self, defaults: &bsp_model::settings::OverlaySettings) {
-        self.editor.set_overlay_defaults(defaults);
+    /// The input overlay of the clips without their own, from the settings, with the names of their games.
+    pub fn set_overlay_defaults(&mut self, settings: &SettingsPage) {
+        let name_of = |game: &GameId| settings.game_name(game).to_owned();
+        self.editor.set_overlay_defaults(&settings.settings().overlay, name_of);
     }
 
     /// The export presets the editor's Export list offers, from the settings.
@@ -234,8 +285,19 @@ impl Stage {
             self.editor.enter(Mode::Viewer);
         }
         if self.load(library, id) {
+            self.editor.take_over();
             self.remember_focus(ctx);
         }
+    }
+
+    /// The open clip's inspector shows `part` of what lies over it.
+    pub fn customize(&mut self, part: ui_overlay::Part) {
+        self.editor.customize(part);
+    }
+
+    /// The open clip stands at `at`, once it is loaded.
+    pub fn seek(&mut self, at: TimeSpan) {
+        self.editor.seek(at);
     }
 
     /// Opens Trim on clip `id` of `library` straight away (the library menu's Trim), as the page
@@ -251,6 +313,7 @@ impl Stage {
     /// holds opens nothing.
     pub fn step_to(&mut self, ctx: &egui::Context, library: &Library, id: ClipId) {
         if self.load(library, id) {
+            self.editor.take_over();
             self.remember_focus(ctx);
         }
     }
@@ -296,28 +359,21 @@ impl Stage {
             if library.is_here(id) {
                 self.editor.open(clip);
             } else {
-                self.editor.open_remote(clip, self.copy_of(entry));
+                self.editor.open_remote(clip, (self.copies)(entry));
             }
         }
         true
     }
 
-    /// The opener of `entry`'s copy (`ui_editor::RemoteClip`), through the add-on that serves it.
-    fn copy_of(&self, entry: &bsp_store::library::ClipEntry) -> RemoteClip {
-        let standing = entry.sidecar.copies.iter().find(|copy| copy.stands_for_video);
-        let label = standing
-            .map_or_else(|| text!("its_copy").into(), |copy| Kept::from(place::short(&copy.label)));
-        let viewed =
-            Arc::new(Viewed::new(self.streamer.clone(), entry.clone(), Arc::clone(&self.game)));
-        let played = Arc::clone(&viewed);
-        let open: Opener = Arc::new(move || {
-            let prepared = played.open()?;
-            Ok((prepared.clip, Box::new(Streaming::new(prepared.stream)) as Box<dyn RemoteStream>))
-        });
-        // The strip of a clip that left before strips were kept: the copy's keyframes through
-        // the player's stream, on a strip job, and never beside a game.
-        let strip: StripMaker = Arc::new(move |cells, height| viewed.strip(cells, height));
-        RemoteClip { label, open, strip: Some(strip) }
+    /// What opens `entry`'s copy, for another player than the editor's.
+    pub fn copy_of(&self, entry: &ClipEntry) -> RemoteClip {
+        (self.copies)(entry)
+    }
+
+    /// Has `copies` open the copies, in place of the add-ons.
+    #[cfg(test)]
+    pub fn set_copies(&mut self, copies: impl Fn(&ClipEntry) -> RemoteClip + 'static) {
+        self.copies = Box::new(copies);
     }
 
     /// Names the open clip and its neighbours again, in the language in use now.
@@ -328,9 +384,40 @@ impl Stage {
     /// Closes the stage and a prefetched clip on the way to another page; the next card opens
     /// the viewer again, and a rest on a card loads it for the viewer.
     pub fn close(&mut self) {
-        self.open = None;
+        self.has_closed |= self.open.take().is_some();
         self.editor.close();
         self.editor.enter(Mode::Viewer);
+    }
+
+    /// Whether anybody sees the window: while nobody does the clip's sound plays on, and no picture is
+    /// made.
+    pub fn set_unseen(&mut self, is_unseen: bool) {
+        self.editor.set_unseen(is_unseen);
+    }
+
+    /// Whether something stands over the Viewer that has the keys for itself.
+    pub fn set_covered(&mut self, is_covered: bool) {
+        self.editor.set_covered(is_covered);
+    }
+
+    /// How loud the user hears clips, and what else holds for every clip the editor opens.
+    pub fn set_playback(&mut self, playback: Playback) {
+        self.editor.set_playback(playback);
+    }
+
+    /// The film of the open clip stands still.
+    pub fn pause(&mut self) {
+        self.editor.pause();
+    }
+
+    /// Lets the pictures of the open clip go; they are made anew when they are drawn next.
+    pub fn forget_pictures(&mut self) {
+        self.editor.forget_pictures();
+    }
+
+    /// Whether the user closed it since the last time; the app tells the add-ons.
+    pub fn take_closed(&mut self) -> bool {
+        std::mem::take(&mut self.has_closed)
     }
 
     /// The pointer left the card of clip `id`, or the library deleted it: a prefetched copy of it
@@ -357,16 +444,11 @@ impl Stage {
         }
     }
 
-    /// The open clip's collections by hand, for the Viewer's side panel.
-    pub fn set_collections(&mut self, library: &Library) {
-        let Some(id) = self.editor.clip().map(|entry| entry.id) else { return };
-        if let Some(entry) = library.entry(id) {
-            self.editor.set_organizer(
-                library.viewer_tags(),
-                library.viewer_collections(),
-                entry,
-                library.is_here(id),
-            );
+    /// What add-ons wrote into the open clip, for what the stage makes of it.
+    pub fn follow(&mut self, library: &Library) {
+        let id = self.editor.clip().map(|entry| entry.id);
+        if let Some(entry) = id.and_then(|id| library.entry(id)) {
+            self.editor.follow(entry);
         }
     }
 
@@ -382,15 +464,17 @@ impl Stage {
     }
 
     /// Draws the open stage into `ui`, and the export card with the toasts above it into the
-    /// room it leaves for them (UL-14); the editor's actions for the shell.
-    pub fn show(
+    /// room it leaves for them (UL-14); the editor's actions for the shell. `painter` draws what
+    /// add-ons add, also at the note about a clip of `library` that was saved.
+    pub fn show<'a>(
         &mut self,
         ui: &mut egui::Ui,
         (toasts, exports): (&mut Toasts, &mut Exports),
+        (mut painter, library): (Painter<'a>, &'a Library),
     ) -> Vec<EditorAction> {
-        let shown = self.editor.show(ui, toasts);
+        let shown = self.editor.show(ui, toasts, Some(painter.borrowed()));
         self.wake_held_close(ui.ctx());
-        exports.show_with(ui.ctx(), toasts, shown.toasts);
+        exports.show_with(ui, (toasts, Notes::new(painter, library)), shown.toasts);
         shown.actions
     }
 

@@ -78,7 +78,6 @@
     "clip": "Clip anterior o siguiente",
     "favourite": "Favorito",
     "rename": "Cambiar nombre",
-    "collection": "Agregar a colección",
     "delete": "Eliminar el clip",
     "trim_view": "Recorte y vista",
     "trim": "Recortar",
@@ -139,10 +138,12 @@
     "ten_bit": "Un clip de 10 bits no se puede exportar con su overlay.",
     "no_decoder": "Esta PC no tiene un decoder para el video del clip.",
     "no_input": "No se pudieron leer los datos de inputs del clip.",
-    "nothing": "El overlay no muestra nada en este clip. Activa Mouse o Teclas e inténtalo de nuevo.",
+    "nothing": "El overlay no muestra nada en este clip. Activa {parts} e inténtalo de nuevo.",
     "no_encoder": "El encoder de NVIDIA no está disponible. Puede que otro programa lo esté usando o que el driver de la gráfica sea muy viejo.",
     "disk_full": "La unidad está llena. Libera espacio e inténtalo de nuevo.",
     "source": "No se pudo leer el clip. Puede estar dañado o ya no estar en su carpeta.",
+    "film": "La imagen “{title}” sobre el clip ya no está o no se puede leer. Quítala del clip o vuelve a agregarla.",
+    "renamed": "Otro clip recibió el nombre de este clip durante la exportación. Inténtalo de nuevo.",
     "no_worker": "Backspin Recorder.exe hace la exportación y no se inició. Debe estar junto a Backspin.exe.",
     "no_name": "Todos los nombres para el clip nuevo están ocupados en su carpeta. Cambia el nombre de algunos clips o muévelos e inténtalo de nuevo.",
     "details": "El clip nuevo se escribió, pero sus detalles no. Revisa la unidad e inténtalo de nuevo.",
@@ -163,7 +164,7 @@
   },
   "remove_input": {
     "title": "¿Quitar los datos de inputs de “{title}”?",
-    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip, y con ellos su overlay. El video se queda. Esto no se puede deshacer.",
+    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip. El video se queda. Esto no se puede deshacer.",
     "yes": "Quitar datos"
   },
   "copy": {
@@ -216,7 +217,7 @@
     "denied": "Windows no dejó que Backspin cambiara los archivos del clip. Puede que otro programa los tenga abiertos.",
     "unwritten": "Backspin no pudo cambiar los archivos del clip. Revisa la unidad e inténtalo de nuevo.",
     "trim_names": "Todos los nombres para el clip recortado están ocupados en su carpeta. Cambia el nombre de algunos clips o muévelos e inténtalo de nuevo.",
-    "trim_details": "El clip recortado se escribió, pero sus detalles no. Revisa la unidad e inténtalo de nuevo.",
+    "trim_details": "No se pudo guardar el clip recortado. Revisa la unidad e inténtalo de nuevo.",
     "read_back": "Al releer la parte conservada, no coincidió con lo escrito, así que el clip quedó como estaba. Revisa la unidad e inténtalo de nuevo.",
     "held": "Otro programa tiene abierto el clip. Ciérralo ahí e inténtalo de nuevo.",
     "changed": "El clip cambió mientras se cortaba. Ábrelo de nuevo y córtalo otra vez.",
@@ -234,13 +235,14 @@
     "trimmed": "{open, select, true {Se recortó “{title}”.} other {Se recortó el clip.}}",
     "input_removed": "{open, select, true {Se quitaron los datos de inputs de “{title}”.} other {Se quitaron los datos de inputs del clip.}}",
     "deleted": "{open, select, true {Se eliminó “{title}” de forma permanente.} other {Se eliminó el clip de forma permanente.}}",
+    "stayed": "{open, select, true {«{title}» cambió después de que decidieras eliminarlo, así que su archivo se queda.} other {El clip cambió después de que decidieras eliminarlo, así que su archivo se queda.}}",
+    "away": "{open, select, true {Ahora no se puede acceder a la carpeta de «{title}», así que no se eliminó nada.} other {Ahora no se puede acceder a la carpeta del clip, así que no se eliminó nada.}}",
     "kept": "{open, select, true {Windows conservó “{title}”. Puede que otro programa tenga abiertos sus archivos.} other {Windows conservó el clip. Puede que otro programa tenga abiertos sus archivos.}}"
   },
   "not_changed": {
     "rename": "{open, select, true {No se pudo cambiar el nombre de “{title}”.} other {No se pudo cambiar el nombre del clip.}} {reason}",
     "favourite": "{open, select, true {No se pudieron cambiar los favoritos para “{title}”.} other {No se pudieron cambiar los favoritos para el clip.}} {reason}",
     "trim": "{open, select, true {No se pudo recortar “{title}”; está como estaba.} other {No se pudo recortar el clip; está como estaba.}} {reason}",
-    "tags": "{open, select, true {No se pudieron cambiar las etiquetas de “{title}”.} other {No se pudieron cambiar las etiquetas del clip.}} {reason}",
     "label": "{open, select, true {No se pudo etiquetar “{title}”.} other {No se pudo etiquetar el clip.}} {reason}",
     "delete": "{open, select, true {No se pudo eliminar “{title}”.} other {No se pudo eliminar el clip.}} {reason}",
     "overlay": "{open, select, true {No se pudo guardar el overlay de “{title}”.} other {No se pudo guardar el overlay del clip.}} {reason}",
@@ -274,7 +276,7 @@
       "other_busy": "Otro clip se está guardando con el overlay.",
       "changing": "El clip se está cambiando.",
       "is_off": "Activa el overlay para guardarlo.",
-      "no_part": "Activa Mouse o Teclas para guardarlo.",
+      "no_part": "Activa {parts} para guardarlo.",
       "loading": "Los datos de inputs todavía se están cargando.",
       "unreadable": "Los datos de inputs no se pueden leer.",
       "saved": "Guardado con el overlay como clip nuevo.",
@@ -284,7 +286,8 @@
       "tip": "Escribir un clip nuevo con el overlay en la imagen. Esto recodifica el video; el clip en sí queda como está.",
       "reencodes": "Recodifica el video en un clip nuevo.",
       "percent": "{part}%",
-      "cancel_tip": "Detener el guardado. No se conserva nada de él."
+      "cancel_tip": "Detener el guardado. No se conserva nada de él.",
+      "or": "{before} o {next}"
     },
     "look_of": "Estilo de",
     "this_clip": "Este clip",
@@ -297,14 +300,15 @@
     "switch_key": "Overlay de inputs (T)",
     "picture": "Imagen del clip con el overlay",
     "name": "Overlay",
-    "show": "Mostrar el overlay de inputs en este clip",
-    "mouse": "Mouse",
-    "mouse_look": "Estilo del mouse",
-    "mouse_customize": "Personalizar el overlay del mouse",
-    "keys": "Teclas",
-    "keys_look": "Estilo de las teclas",
-    "keys_customize": "Personalizar el overlay de teclas",
-    "no_keys": "No hay datos de teclas en este clip"
+    "stays": "Las subidas aún no incluyen imágenes.",
+    "use_for": "Usar para…",
+    "used_for": "Usado para {name}",
+    "undo": "Deshacer",
+    "undo_tip": "Recuperar los estilos de antes",
+    "not_used_for": "No se pudo usar este estilo en otros clips. {reason}",
+    "settings": "Ajustes",
+    "settings_for": "Ajustes de {name}",
+    "settings_of_all": "Ajustes de Todos los juegos"
   },
   "menu": {
     "rename": "Cambiar nombre",
@@ -321,27 +325,6 @@
     "said_editing": "Izquierda y Derecha cambian de clip. Espacio reproduce o pausa. I y O marcan el inicio y el fin. Esc vuelve atrás.",
     "said": "Izquierda y Derecha cambian de clip. Espacio reproduce o pausa. I y O marcan el inicio y el fin. Esc vuelve a los clips."
   },
-  "organize": {
-    "auto": "Auto",
-    "auto_tip": "{collection} · Incluido automáticamente por una regla de colección",
-    "find_tag": "Buscar o crear etiqueta",
-    "find_collection": "Buscar o crear colección",
-    "tags": "Etiquetas",
-    "collections": "Colecciones",
-    "all": "Todas",
-    "all_tags": "Todas las etiquetas",
-    "all_collections": "Todas las colecciones",
-    "done": "Listo",
-    "done_tags": "Listo, etiquetas",
-    "done_collections": "Listo, colecciones",
-    "add_tags": "Agregar etiquetas",
-    "create": "Crear colección",
-    "commas": "Separa las etiquetas con comas.",
-    "parent": "Usa Principal / Nombre para una subcolección.",
-    "limit": "Límite alcanzado · {most} etiquetas",
-    "limit_chars": "Hasta {most} caracteres por etiqueta",
-    "limit_clip": "Hasta {most} etiquetas por clip"
-  },
   "viewer": {
     "export": "Exportar",
     "mix": "Mezcla al escuchar",
@@ -352,10 +335,14 @@
     "full_screen": "Pantalla completa",
     "upload_again": "Subir de nuevo",
     "back_to_details": "Volver a los detalles del clip",
-    "undo": "Deshacer (Ctrl+Z)",
     "size": "Tamaño",
     "saved_by": "Guardado por",
     "delete_key": "Eliminar clip (Supr)",
-    "copy_key": "Copiar archivo (Ctrl+C)"
+    "copy_key": "Copiar archivo (Ctrl+C)",
+    "details": "Detalles",
+    "pages": "Qué muestra este panel"
+  },
+  "lane": {
+    "from": "De {addon}"
   }
 }

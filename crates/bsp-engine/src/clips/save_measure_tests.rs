@@ -5,12 +5,13 @@
 //! `tmp/save-io-measure/`. The save writes no picture: the recorder decodes no
 //! video.
 //!
-//! `cargo test --release -p bsp-engine --lib save_measure -- --ignored --nocapture --test-threads=1`
+//! `cargo test --release -p bsp-engine --lib save_measure -- --ignored --nocapture
+//! --test-threads=1`
 //!
 //! - **Packets.** 144 fps with a keyframe each second. A keyframe is ffmpeg's `testsrc2` frame
 //!   padded by a padding OBU to three average frames, a delta frame a temporal delimiter and a
-//!   padding OBU, so the bytes are those of 100 Mbit/s and the file is a valid stream. AAC packets of
-//!   512 bytes, 1024 samples at 48 kHz (192 kbit/s).
+//!   padding OBU, so the bytes are those of 100 Mbit/s and the file is a valid stream. AAC packets
+//!   of 512 bytes, 1024 samples at 48 kHz (192 kbit/s).
 //! - **The ring** holds them as the session's does (`crate::ring`, Packet bytes), in each storage
 //!   mode (`BSP_SAVE_IO_RING=memory` or `ssd` for one of them): in SSD mode its file lies
 //!   in the measurement's local folder, and the fill runs at four times real time so the spill
@@ -42,11 +43,12 @@ use bsp_model::time::{Clock, ManualClock, QpcClock, TimeSpan, Timestamp, WallTim
 use bsp_model::units::{ByteSize, FrameRate};
 use bsp_ring::{FrameKind, ReplayRing};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, NewClipPath};
 use bsp_testkit::count_allocations;
 
 use crate::clips::check;
-use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread, sourced};
+use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread, Progress, sourced};
 use crate::clips::platform::begin_background_mode;
 use crate::clips::platform::probes::{
     end_background_mode, process_io, thread_cpu, thread_priorities,
@@ -218,9 +220,11 @@ fn draft(n: i64) -> Draft {
         game_name: "Counter-Strike 2".to_owned(),
         kind: ClipKind::Manual,
         created,
+        moment: (Timestamp::default(), created),
         bitrate: None,
         title: None,
         facets: Vec::new(),
+        known: crate::clips::known::Ext::new(),
         events: &[],
     }
 }
@@ -233,9 +237,11 @@ fn job(ring: &mut ReplayRing, stream: &Stream1440, paths: &AppPaths, n: i64) -> 
         tracks: stream.tracks.clone(),
         draft: draft(n),
         events: Vec::new(),
+        labels: Vec::new(),
         input: None,
-        paths: paths.clone(),
+        library: Catalogue::of(paths),
         utc_offset_minutes: 0,
+        end_missing: None,
     }
 }
 
@@ -381,11 +387,12 @@ fn per_write(writes: u64, bytes: u64) -> String {
 /// the report, the disk thread's CPU time and priorities, the process's write calls and bytes.
 fn save_on_disk_thread(job: ClipJob) -> String {
     let (sender, results) = mpsc::channel();
-    let disk = DiskThread::spawn(move |report| {
-        let ok = matches!(&report, DiskReport::Clip { result: Ok(_), .. });
-        sender.send((ok, thread_cpu(), thread_priorities())).unwrap();
-    })
-    .unwrap();
+    let report = move |report| {
+        if let DiskReport::Clip { result, .. } = &report {
+            sender.send((result.is_ok(), thread_cpu(), thread_priorities())).unwrap();
+        }
+    };
+    let disk = DiskThread::spawn(report, Progress::default()).unwrap();
     let clock = QpcClock;
     let io = process_io();
     let start = clock.now();
@@ -393,7 +400,7 @@ fn save_on_disk_thread(job: ClipJob) -> String {
     let (ok, cpu, (priority, memory)) = results.recv().unwrap();
     let wall = clock.now().since(start);
     let after = process_io();
-    disk.join();
+    drop(disk);
     assert!(ok, "the clip saved");
     let writes = per_write(
         after.WriteOperationCount - io.WriteOperationCount,
@@ -423,10 +430,11 @@ fn save_in_steps(job: ClipJob, mode: Mode) -> String {
             out.push(format!("{name} {:.0}/{:.0} ms {allocations} allocs", ms(wall), ms(cpu)));
         };
         let samples = clip_samples(&job.snapshot, &job.tracks);
-        let mut sidecar = sidecar::draft(&job.draft, &job.tracks);
+        let mut sidecar = sidecar::draft(&job.draft, &job.tracks, job.snapshot.start());
         let local = job.draft.created.with_offset_minutes(0);
-        let NewClipPath { video_path: path, .. } =
-            library::new_clip_path_or_fallback(&job.paths, &sidecar, local).unwrap();
+        let NewClipPath { name, .. } =
+            library::new_clip_path_or_fallback(&job.library.paths(), &sidecar, local).unwrap();
+        let path = name.video().to_owned();
         let specs = job.tracks.all();
         let (tracks, mut source) = sourced(&specs, &samples, &job.snapshot);
         let mut summary = None;
@@ -442,7 +450,7 @@ fn save_in_steps(job: ClipJob, mode: Mode) -> String {
             let written =
                 Written { duration: summary.duration, bytes: summary.bytes, samples: &counts };
             sidecar::complete(&mut sidecar, &job.tracks, &written, true);
-            library::write_new(&sidecar, &path).unwrap();
+            library::write_new(&job.library, &sidecar, &path).unwrap();
         });
         assert!(!library::picture::picture_path(&path).exists(), "the save writes no picture");
         let (priority, memory) = thread_priorities();
@@ -520,7 +528,7 @@ fn save_measure_clip() {
         }
         drop(ring);
         if let Some(spill) = spill {
-            spill.join();
+            spill.leave().join().unwrap();
         }
     }
 }
@@ -538,15 +546,17 @@ fn record_in_real_time(stream: &Stream1440, paths: &AppPaths, mode: Mode) -> Str
     draft.kind = ClipKind::Recording;
     let parts = WriterParts {
         video: video_out,
-        audio: audio_out,
+        audio: vec![audio_out],
         specs: Arc::new(specs),
         draft,
-        paths: paths.clone(),
+        library: Catalogue::of(paths),
         utc_offset_minutes: 0,
         markers: Arc::default(),
         rate_changed: Arc::default(),
         facets: Arc::default(),
+        known: Arc::default(),
         input: None,
+        pictures_ended: Box::new(|_| {}),
     };
     let writer = thread::spawn(move || {
         if mode == Mode::Background {

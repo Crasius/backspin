@@ -12,16 +12,24 @@
 //! - **What is kept.** [`InputCapture::keep`] tells the log what the session records
 //!   (`bsp_input::Capture`: nothing while no session records input) and whether the recorded game
 //!   is in front. The capture's `depth` switch passes through for the log's gate; this thread
-//!   reads no press depth (that is the `bsp-analog` thread's, `crate::analog`). The log
+//!   reads no press depth (that is the `bsp-analog` thread's, `crate::input::analog`). The log
 //!   drops every report outside both, every key outside the capture set and everything while
 //!   its typing guard holds (`bsp_input::log`, What is kept). The window thread calls `keep` on
 //!   every change and from its 100 ms foreground poll, which also lets the log close a resting
 //!   mouse's last bin.
+//! - **Never another program's.** Between two polls the user may have switched away, and back, so
+//!   with every report that came alone and every read of the queue the capture asks, before it
+//!   keeps one, whether the game has been in front since the queue was last empty ([`Front`]).
+//!   When it has not, or nobody can say, those reports are dropped and what the track holds is
+//!   released. The gate opens again with the first moment at which the queue is empty and the
+//!   game was seen in front before it ([`InputCapture::emptied`]): at a poll, or two reads after
+//!   the return, 4 ms.
 //! - **Cost on the window thread (PL-01, PL-03).** A report is one call into the log: a few
 //!   additions and at most a handful of atomic stores, no lock, no allocation, no clock read
-//!   beyond the stamp (`tests/steady_state.rs`). The log was allocated once, before the window
-//!   thread started. What the thread pays for is its wake-ups: one per drain while input is
-//!   kept, whatever the mouse's polling rate.
+//!   beyond the stamp (`tests/steady_state.rs`); a read of the queue asks for the foreground
+//!   once. The log was allocated once, before the window
+//!   thread started. What the thread pays for is its wake-ups: one per drain while reports
+//!   come, whatever the mouse's polling rate, and none while nothing moves.
 //! - **The session's numbers.** While a session records, the capture counts the mouse reports
 //!   it kept and the gaps between their stamps ([`GAP_BOUNDS_US`]); when the session ends,
 //!   [`InputCapture::keep`] returns a [`SessionSummary`] with them, the log's counters and the
@@ -33,18 +41,24 @@
 //!   ([`DrainStats`]). The
 //!   line names the depth samples the log took in the session too; the keyboard's reports, their
 //!   gaps and the `bsp-analog` thread's CPU time are that thread's own line
-//!   (`crate::analog::DepthSummary`), which shares the gap buckets and the CPU share below.
+//!   (`crate::input::analog::DepthSummary`), which shares the gap buckets and the CPU share below.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_input::{Capture, KeyReport, LogReader, LogStats, LogWriter, MouseReport};
 use bsp_model::time::{TimeSpan, Timestamp};
 
+pub mod analog;
 mod drain;
+mod front;
 
-pub(crate) use drain::spread;
 pub use drain::{DRAIN_PERIOD, DrainStats, RawBatch, RawQueue, RawReport};
+pub(crate) use drain::{Rest, spread};
+#[cfg(test)]
+pub(crate) use front::Shown;
+pub use front::{Foreground, Front, SHORTEST_VISIT_ELSEWHERE};
 
 /// The upper bounds of the gap histogram's buckets in microseconds (ours); one more bucket holds
 /// every longer gap. A mouse at 8 kHz reports every 125 µs, at 4 kHz every 250 µs, at 2 kHz
@@ -120,6 +134,14 @@ pub struct RawKey {
 pub struct InputCapture {
     writer: LogWriter,
     reader: LogReader,
+    front: Arc<Front>,
+    /// Something is recorded, and the last poll saw the game in front.
+    records: bool,
+    /// The gate: what the queue holds from here on is the game's, if the next look agrees (module
+    /// doc, Never another program's).
+    keeps: bool,
+    /// When the queue was last empty: a report that is read next came after that.
+    emptied: Timestamp,
     session: Option<Session>,
     /// The latest time it heard of: the span of the next drain's stamps starts here.
     since: Timestamp,
@@ -128,36 +150,69 @@ pub struct InputCapture {
 impl InputCapture {
     /// The capture over the log's writer; `reader` is a clone of the reader the engine gets, for
     /// the log's counters.
-    pub const fn new(writer: LogWriter, reader: LogReader) -> Self {
-        Self { writer, reader, session: None, since: Timestamp::from_hns(0) }
+    pub const fn new(writer: LogWriter, reader: LogReader, front: Arc<Front>) -> Self {
+        let zero = Timestamp::from_hns(0);
+        let (records, keeps, session) = (false, false, None);
+        Self { writer, reader, front, records, keeps, emptied: zero, session, since: zero }
+    }
+
+    /// Reports came, the last one by `at`: nothing of them is kept unless the game was in front
+    /// all the time they can have come in (module doc, Never another program's).
+    fn look(&mut self, at: Timestamp) {
+        let is_game = self.records && self.front.is_game_since(self.emptied);
+        if !is_game {
+            self.set_gate(at, false);
+        }
+    }
+
+    /// The queue was empty at `at`: whatever is read next came after that.
+    pub fn emptied(&mut self, at: Timestamp) {
+        self.emptied = at;
+        if self.records && !self.keeps && self.front.was_game_since(at) {
+            self.set_gate(at, true);
+        }
+    }
+
+    fn set_gate(&mut self, at: Timestamp, keeps: bool) {
+        if std::mem::replace(&mut self.keeps, keeps) != keeps {
+            self.writer.set_focus(at, keeps);
+            if let Some(session) = &mut self.session {
+                session.focus(at, keeps);
+            }
+        }
     }
 
     /// One mouse report that came as a message of its own, stamped `at`.
     pub fn mouse(&mut self, at: Timestamp, raw: RawMouse) {
         self.since = self.since.max(at);
+        self.look(at);
         self.push_mouse(at, raw, Arrival::Message);
     }
 
     /// One keyboard report that came as a message of its own, stamped `at`.
     pub fn key(&mut self, at: Timestamp, raw: RawKey) {
         self.since = self.since.max(at);
+        self.look(at);
         self.push_key(at, raw);
     }
 
-    /// The `reports` one read of the queue brought at `now`, oldest first: each gets its stamp
+    /// The `reports` one read of the queue brought by `now`, oldest first: each gets its stamp
     /// (submodule `drain`, Stamps) and goes the way of a report that came alone; `each` then
     /// hears it with its stamp, for the bindings. A read that brought nothing lets the time
-    /// pass.
+    /// pass; `more` when the queue may hold reports it did not bring.
     pub fn drained(
         &mut self,
         now: Timestamp,
-        reports: &[RawReport],
+        (reports, more): (&[RawReport], bool),
         mut each: impl FnMut(Timestamp, RawReport),
     ) {
         if let Some(session) = &mut self.session {
             session.drain.drains += 1;
             let brought = u64::try_from(reports.len()).unwrap_or(u64::MAX);
             session.drain.largest = session.drain.largest.max(brought);
+        }
+        if !reports.is_empty() {
+            self.look(now);
         }
         for (index, report) in reports.iter().enumerate() {
             let at = spread(self.since, now, index, reports.len());
@@ -168,6 +223,18 @@ impl InputCapture {
             each(at, *report);
         }
         self.since = self.since.max(now);
+        if !more {
+            self.emptied(now);
+        }
+    }
+
+    /// A report ended the drain's rest at `at`: the stamps of the next drain start here
+    /// (submodule `drain`, Rest).
+    pub fn woke(&mut self, at: Timestamp) {
+        self.since = self.since.max(at);
+        if let Some(session) = &mut self.session {
+            session.drain.rests += 1;
+        }
     }
 
     /// The window thread woke for a message and found none ([`DrainStats::idle_wakes`]).
@@ -199,27 +266,31 @@ impl InputCapture {
     }
 
     /// What is kept from `at` on (module doc, What is kept), and the passing of time for the
-    /// log. `thread_cpu` reads the CPU time the calling thread has used; it is called only when
-    /// a session starts or ends. The summary of the session that ended with this call, if one
-    /// did.
+    /// log; `front` is the recorded game's process while it is in front. The gate opens with the
+    /// next [`Self::emptied`]. `thread_cpu` reads the CPU time the calling thread has used; it is
+    /// called only when a session starts or ends. The summary of the session that ended with this
+    /// call, if one did.
     pub fn keep(
         &mut self,
         at: Timestamp,
         capture: Capture,
-        in_front: bool,
+        front: Option<u32>,
         thread_cpu: impl FnOnce() -> Duration,
     ) -> Option<SessionSummary> {
         self.since = self.since.max(at);
+        if let Some(game) = front {
+            self.front.follow(game);
+        }
         self.writer.set_capture(at, capture);
-        self.writer.set_focus(at, in_front);
+        self.records = front.is_some() && capture != Capture::OFF;
+        self.look(at);
         self.writer.tick(at);
         if capture == Capture::OFF {
             let session = self.session.take()?;
             return Some(session.end(at, thread_cpu(), self.reader.stats()));
         }
         let stats = self.reader.stats();
-        let session = self.session.get_or_insert_with(|| Session::start(at, thread_cpu(), stats));
-        session.focus(at, in_front);
+        self.session.get_or_insert_with(|| Session::start(at, thread_cpu(), stats));
         None
     }
 }
@@ -249,7 +320,7 @@ struct Session {
 }
 
 impl Session {
-    const fn start(at: Timestamp, cpu: Duration, stats: LogStats) -> Self {
+    fn start(at: Timestamp, cpu: Duration, stats: LogStats) -> Self {
         Self {
             started: at,
             cpu,
@@ -259,7 +330,7 @@ impl Session {
             reports: 0,
             last_report: None,
             gaps: [0; GAP_BUCKETS],
-            drain: DrainStats { drains: 0, largest: 0, by_message: 0, idle_wakes: 0 },
+            drain: DrainStats::default(),
         }
     }
 
@@ -367,10 +438,11 @@ impl fmt::Display for SessionSummary {
         let drain = &self.drain;
         write!(
             f,
-            "; drained every {} ms: {} drains, {} reports in the largest, {} reports by message, \
-             {} wake-ups without a message; ",
+            "; drained every {} ms: {} drains, {} rests, {} reports in the largest, {} reports by \
+             message, {} wake-ups without a message; ",
             DRAIN_PERIOD.as_millis(),
             drain.drains,
+            drain.rests,
             drain.largest,
             drain.by_message,
             drain.idle_wakes,

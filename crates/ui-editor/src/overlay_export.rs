@@ -1,8 +1,8 @@
 //! "Export with overlay" as the editor sees it: the third save, the only one that re-encodes. The
-//! whole clip is written again with the overlay's parts burnt into its picture.
+//! whole clip is written again with the overlay's parts and its films burnt into its picture.
 //!
 //! - **The plan** (`crate::logic::export::OverlayExportPlan`) is decided before anything runs: the new
-//!   clip's sidecar and name, and the overlay as the clip shows it now.
+//!   clip's sidecar and name, and the overlay and the films as the clip shows them now.
 //! - **The work is the app's** ([`Exporter`]): the editor links no decoder loop and no encoder.
 //!   The app starts the recorder's binary as a worker and follows it; here it is a function that
 //!   takes the job ([`OverlayExport`]) and the watch and returns when the export has ended.
@@ -11,21 +11,25 @@
 //!   through the way the exporter registered ([`ExportWatch::on_cancel`]).
 //! - **A failure has a kind** ([`ExportFailure`]) with the user's sentence (UW-03).
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
 use bsp_model::clip::InputOverlay;
+use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
+use bsp_store::library::ClipName;
 
 /// One export, as the app's exporter is asked for it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct OverlayExport {
+    pub clip: ClipId,
     /// The clip's video; its input track lies beside it.
     pub source: PathBuf,
-    /// The new file: a free name in the clip's folder.
-    pub destination: PathBuf,
+    /// The new clip's, a free one in the clip's folder: whoever writes it holds it too.
+    pub name: ClipName,
     pub overlay: InputOverlay,
 }
 
@@ -37,7 +41,7 @@ pub struct ExportDone {
 }
 
 /// Why an export did not finish (module doc).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportFailure {
     /// The user's Cancel.
     Cancelled,
@@ -50,6 +54,10 @@ pub enum ExportFailure {
     DiskFull,
     /// The clip could not be read.
     Source,
+    /// The picture or video of this title over the clip is gone, or does not read.
+    Film(String),
+    /// Another clip had its name while it was read.
+    Renamed,
     /// The recorder's program, which does the export, is not beside the app or did not start.
     NoWorker,
     /// Every name for the new clip is taken in its folder.
@@ -62,17 +70,16 @@ pub enum ExportFailure {
 }
 
 impl ExportFailure {
-    /// The user's sentence: what happened and, where there is one, the way out (UW-03).
-    pub fn sentence(self) -> &'static str {
-        match self {
+    /// The user's sentence: what happened and, where there is one, the way out (UW-03). `parts`
+    /// are the parts of an overlay by name, "Mouse or Keys".
+    pub fn sentence(&self, parts: &str) -> Cow<'static, str> {
+        let words = match self {
             Self::Cancelled => t!("overlay_export.cancelled"),
             Self::FullChroma => t!("overlay_export.full_chroma"),
             Self::TenBit => t!("overlay_export.ten_bit"),
             Self::NoDecoder => t!("overlay_export.no_decoder"),
             Self::NoInput => t!("overlay_export.no_input"),
-            Self::NothingToDraw => {
-                t!("overlay_export.nothing")
-            }
+            Self::NothingToDraw => return t!("overlay_export.nothing", parts).into(),
             Self::NoEncoder => {
                 t!("overlay_export.no_encoder")
             }
@@ -80,6 +87,8 @@ impl ExportFailure {
             Self::Source => {
                 t!("overlay_export.source")
             }
+            Self::Film(title) => return t!("overlay_export.film", title).into(),
+            Self::Renamed => t!("overlay_export.renamed"),
             Self::NoWorker => {
                 t!("overlay_export.no_worker")
             }
@@ -91,7 +100,8 @@ impl ExportFailure {
             }
             Self::Refused => t!("overlay_export.refused"),
             Self::Other => t!("overlay_export.other"),
-        }
+        };
+        words.into()
     }
 }
 

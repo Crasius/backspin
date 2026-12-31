@@ -1,0 +1,20 @@
+[package]
+name = "my-addon"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+# Its name and what it is good for stand in `locales`, in every language.
+[package.metadata.backspin]
+icon = "star"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true

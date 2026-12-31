@@ -10,10 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_model::collection::{CollectionId, Collections, Edit};
-use bsp_store::addons::UsableAddons;
 use bsp_store::library::{ClipEntry, Trigger};
-use bsp_store::retention::Limits;
+use bsp_store::retention::{Limits, UsableAddons};
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -49,7 +47,6 @@ fn a_shot_start_changes_no_file_in_its_clips_folder() {
     let before = files(paths.clips_dir());
     let parts: Parts = world.parts().without_clip_writes();
     let (writes, editor_files) = (Arc::clone(&parts.writes), Arc::clone(&parts.editor_files));
-    let collections = Arc::clone(&parts.collections);
     let delete = parts.delete;
     let mut stage = world.start_with(parts);
     stage.settle();
@@ -98,22 +95,19 @@ fn a_shot_start_changes_no_file_in_its_clips_folder() {
 
     // What no page offers yet, or only retention does.
     let entry = &entries[1];
-    let one = std::slice::from_ref(entry);
-    assert!(writes.set_tags(entry, &["ace".to_owned()], None).is_err(), "tags");
-    assert!(writes.set_favourite(entry, true, None).is_err(), "favourite");
-    assert!(writes.rename(entry, "Renamed", None).is_err(), "rename");
-    let none = Collections::default();
-    assert!(collections.save_definitions(&none).is_err(), "collections file");
-    let add = Edit::Add(CollectionId::from_u128(1));
-    assert!(collections.edit_membership(entry, add, &none).is_err(), "membership");
+    assert!(writes.set_favourite(entry, true).is_err(), "favourite");
+    assert!(writes.rename(entry, "Renamed").is_err(), "rename");
     assert!(writes.delete(entry, Trigger::Owner).is_err(), "delete");
-    assert!(writes.write_picture(&entry.video_path, b"jpeg").is_err(), "picture");
+    assert!(writes.write_picture(entry.id, &entry.video_path, b"jpeg").is_err(), "picture");
     assert!(editor_files.update_sidecar(entry, &mut |s| s.favourite = true).is_err(), "sidecar");
     assert!(editor_files.rename(entry, "Renamed").is_err(), "the editor's rename");
-    assert!(editor_files.delete(one, Trigger::Owner).is_err(), "the editor's delete");
+    assert!(editor_files.delete(entry, Trigger::Owner).is_err(), "the editor's delete");
     let (usable, moving) = (UsableAddons::default(), PathBuf::new());
     let limits = Limits { usable, moving, rule: String::new() };
-    assert!(delete(one, &limits).is_err(), "retention's delete");
+    assert!(
+        delete(&stage.library(), std::slice::from_ref(entry), &limits).is_err(),
+        "retention's delete"
+    );
 
     assert_eq!(files(paths.clips_dir()), before, "the clips folder as it was, byte for byte");
     stage.audit("library after a shot start's refused writes");

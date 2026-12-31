@@ -3,13 +3,15 @@ use std::fs;
 
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
+use bsp_store::library::ClipFiles;
 
 use super::*;
+use crate::Objects;
 use crate::TargetId;
 use crate::transfer::test_support::Bench;
 
 fn sidecar() -> Sidecar {
-    serde_json::from_str(Bench::SIDECAR).unwrap()
+    serde_json::from_str(&Bench::sidecar()).unwrap()
 }
 
 /// What the keeping of copies writes into a sidecar asks for no upload, what the user changes does,
@@ -44,23 +46,24 @@ fn only_what_is_here_and_changed_is_behind() {
     let size = ByteSize::from_bytes(100);
     let own = sidecar();
     let mark = digest(&own);
+    let files = ClipFiles::default();
     let mut entry =
-        ClipEntry { id: own.id, sidecar: own, video_path, sidecar_path, size, modified };
+        ClipEntry { id: own.id, sidecar: own, video_path, sidecar_path, size, modified, files };
     let mut copy = CloudCopy {
         target: TargetId::new("r2").unwrap(),
         object: "cs2/clip.mp4".to_owned(),
         beside: BTreeMap::new(),
         sent: BTreeMap::new(),
+        objects: Objects::default(),
         size,
         file_modified: modified,
         etag: String::new(),
         crc64nvme: None,
         uploaded: modified,
         verified: true,
+        left: Vec::new(),
     };
-    let names = |entry: &ClipEntry, copy: &CloudCopy, is_here| -> Vec<&str> {
-        behind(entry, copy, is_here).into_iter().map(|(extension, _)| extension).collect()
-    };
+    let names = behind;
     assert_eq!(names(&entry, &copy, true), [PICTURE, INPUT, SIDECAR], "an older copy");
     let sent = [(PICTURE, 20), (INPUT, 30), (SIDECAR, mark)];
     copy.sent = sent.map(|(extension, mark)| (extension.to_owned(), mark)).into();
@@ -77,6 +80,8 @@ fn only_what_is_here_and_changed_is_behind() {
     fs::remove_file(&input).unwrap();
     fs::remove_file(&picture).unwrap();
     assert_eq!(names(&entry, &copy, false), [SIDECAR], "what was lost here stays there");
+    let unproven = CloudCopy { verified: false, ..copy.clone() };
+    assert!(names(&entry, &unproven, false).is_empty(), "no word of a copy without a proof");
     entry.modified = WallTime::from_unix_millis(TimeSpan::from_secs(1).as_millis());
     assert!(names(&entry, &copy, true).is_empty(), "it goes with its new video");
 }

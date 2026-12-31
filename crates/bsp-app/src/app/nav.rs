@@ -9,10 +9,9 @@
 //! lead to the library with the keyboard focus it had (UI-13).
 //!
 //! # Add-ons
-//! The settings' sidebar ends with Add-ons, the list of the installed add-ons
-//! ([`Page::Addons`], `addons::ui::list`), and under it one item per page an add-on that runs
-//! brings into the settings ([`Page::Addon`], `addons::ui::page`). They are history entries like
-//! the sections.
+//! The settings' sidebar ends with Add-ons, the list of the installed add-ons ([`Page::Addons`],
+//! `host::manage`), and under it one item per page an add-on brings into the settings
+//! ([`Page::OwnSettings`], `host::pages`). They are history entries like the sections.
 //!
 //! # Settings sections
 //! Each [`Section`] is one of ui-settings' eight pages; Back and Forward come back to a page where
@@ -20,9 +19,8 @@
 //! `Page::Settings(ui_settings::open_export(..))`, Export with that preset chosen, as a history
 //! entry like a sidebar item.
 //!
-//! A game's page on Games and the overlay editor stand in a section's place and are no history
-//! entries either: Back leaves them first, the editor for the page it opened from and a game's
-//! page for the gallery, as their ways back do (`ui_settings::SettingsPage::back`).
+//! A game's page on Games stands in a section's place and is no history entry either: Back leaves
+//! it first, for the gallery, as its way back does (`ui_settings::SettingsPage::back`).
 //!
 //! Each page is one object for the app's lifetime and is drawn in a part of the frame of its own,
 //! so it keeps its scroll offset while another shows. Moving through the history moves no
@@ -30,6 +28,8 @@
 
 use egui::{Context, Key, KeyboardShortcut, Modifiers, PointerButton};
 use ui_theme::surfaces;
+
+use super::host::Slot;
 
 /// Entries kept; the oldest go first (our own bound).
 const MAX_ENTRIES: usize = 64;
@@ -45,9 +45,12 @@ pub enum Page {
     Settings(Section),
     /// The Add-ons page (module doc, Add-ons).
     Addons,
-    /// An add-on's page in the settings: the add-on at this place of the host's list
-    /// (`Addons::listed`).
-    Addon(usize),
+    /// An add-on's page in the navigation (`host::pages`).
+    Own(Slot),
+    /// An add-on's page in the settings (`host::pages`).
+    OwnSettings(Slot),
+    /// The settings of an add-on that brings no page for them (`host::manage::values`).
+    OneAddon(Slot),
 }
 
 /// The pages visited, oldest first, and the one shown.
@@ -95,19 +98,11 @@ impl History {
         Some(self.current())
     }
 
-    /// The add-on at `at` of the host's list is gone: its page leaves the history, and the pages of
-    /// the add-ons behind it move up with the list. The page shown is not one of them.
-    pub fn forget_addon(&mut self, at: usize) {
-        let is_its = |page: &Page| *page == Page::Addon(at);
+    /// An add-on is gone, and `is_its` page leaves the history with it. The page shown is not one
+    /// of them.
+    pub fn forget(&mut self, is_its: impl Fn(&Page) -> bool) {
         self.at -= self.entries[..self.at].iter().filter(|page| is_its(page)).count();
         self.entries.retain(|page| !is_its(page));
-        for page in &mut self.entries {
-            if let Page::Addon(place) = page
-                && *place > at
-            {
-                *place -= 1;
-            }
-        }
     }
 
     /// Carries out the user's `choice`.
@@ -164,6 +159,7 @@ pub fn read_input(ctx: &Context, section: Section) -> Option<Move> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::host::Slot;
     use super::{History, MAX_ENTRIES, Move, Page, Section};
 
     #[test]
@@ -193,17 +189,18 @@ mod tests {
 
     #[test]
     fn an_uninstalled_add_on_leaves_the_history_and_the_others_move_up() {
+        let page = |at| Page::OwnSettings(Slot::nth(at));
         let mut history = History::new(Page::Library);
-        for page in [Page::Addon(0), Page::Addon(2), Page::Addon(1), Page::Addons, Page::Addon(2)] {
+        for page in [page(0), page(2), page(1), Page::Addons, page(2)] {
             history.open(page);
         }
         history.back();
-        history.forget_addon(1);
+        history.forget(|own| *own == page(1));
         assert_eq!(history.current(), Page::Addons);
-        assert_eq!(history.forward(), Some(Page::Addon(1)), "the third is the second now");
+        assert_eq!(history.forward(), Some(page(2)));
         history.back();
-        assert_eq!(history.back(), Some(Page::Addon(1)));
-        assert_eq!(history.back(), Some(Page::Addon(0)));
+        assert_eq!(history.back(), Some(page(2)));
+        assert_eq!(history.back(), Some(page(0)));
     }
 
     #[test]

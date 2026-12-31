@@ -57,7 +57,8 @@ pub enum Tone {
 }
 
 impl Tone {
-    fn color(self, palette: &Palette) -> Color32 {
+    /// The colour of `self` in `palette`.
+    pub fn color(self, palette: &Palette) -> Color32 {
         match self {
             Self::Neutral => palette.text_secondary,
             Self::Accent => palette.accent,
@@ -143,6 +144,18 @@ pub fn tag_chip(ui: &mut Ui, tag: &str, ground: TagGround) -> TagChip {
     }
     let chip = if elided { chip.on_hover_text(tag) } else { chip };
     TagChip { chip, remove: remove.on_hover_text(name) }
+}
+
+/// The width of a [`tag_chip`] of `tag` where there is room, for rows that plan theirs.
+pub fn tag_width(ui: &Ui, tag: &str) -> f32 {
+    let words = crate::elide::width(ui, tag, TypeRole::Chip.font());
+    TAG_LEFT + words + TAG_GAP + REMOVE + TAG_RIGHT
+}
+
+/// The width of a [`suggestion_chip`] of `label` where there is room.
+pub fn suggestion_width(ui: &Ui, label: &str) -> f32 {
+    let words = crate::elide::width(ui, label, TypeRole::Chip.font());
+    PLUS + PLUS_GAP + words + 2.0 * CHIP_PADDING
 }
 
 /// A suggestion (`.sug`): the plus and `label` on an outline, in the tint colour, named
@@ -244,6 +257,65 @@ pub fn badge(ui: &mut Ui, label: &str, tone: Tone) -> Response {
         ui.painter().galley(at, galley, palette.text_primary);
     }
     response
+}
+
+/// A word on its own ("Ranked", "Victory"): the badge's pill, with an icon in the tone's colour in
+/// place of the dot when it has one, and neither while the tone is neutral.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Word<'a> {
+    pub text: &'a str,
+    pub icon: Option<icons::Icon>,
+    pub tone: Tone,
+}
+
+impl Word<'_> {
+    /// The width of the mark before the words, with its gap.
+    fn mark(&self) -> f32 {
+        match (self.icon, self.tone) {
+            (Some(_), _) if self.text.is_empty() => tokens::ICON_SMALL,
+            (Some(_), _) => tokens::ICON_SMALL + tokens::SPACE_XS,
+            (None, Tone::Neutral) => 0.0,
+            (None, _) => DOT + DOT_GAP,
+        }
+    }
+
+    fn galley(&self, ui: &Ui, room: f32) -> std::sync::Arc<egui::Galley> {
+        let ink = theme::palette(ui.ctx()).text_primary;
+        text::line(ui, self.text, TypeRole::Chip.font(), ink, room)
+    }
+
+    /// The size [`Self::show`] takes where there is room.
+    pub fn size(&self, ui: &Ui) -> egui::Vec2 {
+        let words = self.galley(ui, f32::INFINITY).size().x;
+        vec2((2.0 * BADGE_PADDING + self.mark() + words).ceil(), BADGE_HEIGHT)
+    }
+
+    /// Draws it, its words cut to the room `ui` has.
+    pub fn show(&self, ui: &mut Ui) -> Response {
+        let size = self.size(ui);
+        let size = vec2(size.x.min(ui.available_width()), size.y);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, self.text));
+        let galley = self.galley(ui, size.x - 2.0 * BADGE_PADDING - self.mark());
+        let is_cut = galley.elided;
+        if ui.is_rect_visible(rect) {
+            let palette = theme::palette(ui.ctx());
+            ui.painter().rect_filled(rect, tokens::RADIUS_PILL, palette.raise);
+            let left = rect.left() + BADGE_PADDING;
+            let mark = pos2(left, rect.center().y);
+            if let Some(icon) = self.icon {
+                let size = tokens::ICON_SMALL;
+                let center = mark + vec2(size / 2.0, 0.0);
+                crate::glyph::paint(ui, icon, center, size, self.tone.color(&palette));
+            } else if self.tone != Tone::Neutral {
+                let center = mark + vec2(DOT / 2.0, 0.0);
+                ui.painter().circle_filled(center, DOT / 2.0, self.tone.color(&palette));
+            }
+            let at = pos2(left + self.mark(), rect.center().y - galley.size().y / 2.0);
+            ui.painter().galley(at, galley, palette.text_primary);
+        }
+        if is_cut { response.on_hover_text(self.text) } else { response }
+    }
 }
 
 /// A count in a light pill ("3", "99+"); `name` says what it counts, for screen readers

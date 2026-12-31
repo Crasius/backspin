@@ -5,7 +5,7 @@ use bsp_model::units::HdrLevels;
 
 use super::tests::{device, texture, thumbnail_range};
 use super::*;
-use crate::{PoolTexture, ToneState};
+use crate::ToneState;
 
 #[test]
 #[ignore = "measure: the thumbnail pass's GPU time; a D3D11 device on the high-performance adapter"]

@@ -1,10 +1,10 @@
 //! The picture: inside the picture panel ([`Frame::Panel`], the panel drawn by
-//! [`super::parts::panels`]), or alone over the whole stage in full screen ([`Frame::Bare`]); the
+//! [`super::parts::panel`]), or alone over the whole stage in full screen ([`Frame::Bare`]); the
 //! clip in it as large as its aspect allows ("contain", UL-11; the panel's ground shows beside a
 //! clip of another aspect; a clip only slivers off the panel's aspect covers it, `ui_player::fit`),
 //! its skeleton while it opens, and the state of a clip that does not play, with its reason and its
 //! ways out (UW-08). A click plays or pauses, a double-click in the panel enters full screen; in
-//! full screen it stays two clicks. Over the clip stands its input overlay's mouse pad
+//! full screen it stays two clicks. Over the clip stand the layers of its input overlay
 //! (`super::overlay::parts`), drawn live and never part of the video.
 //!
 //! In the Viewer the picture drags the clip's file out as a file: a press that moves past egui's
@@ -26,7 +26,8 @@
 //! another cell, and nothing is decoded for it.
 
 use bsp_i18n::t;
-use egui::{Color32, Id, Rect, Response, Sense, Ui, pos2};
+use bsp_store::library::ClipEntry;
+use egui::{Color32, CornerRadius, Id, Rect, Response, Sense, Ui, pos2};
 use ui_player::{FailReason, PlayerState, fit};
 use ui_theme::theme::tokens;
 use ui_widgets::controls::filmstrip;
@@ -93,7 +94,6 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
     if let Reveal::Waiting { since } = stage.session.reveal {
         let opened = since.unwrap_or(now);
         stage.session.reveal = Reveal::Waiting { since: Some(opened) };
-        stage.player.update();
         let has_frame = stage.player.shown().is_some() || stage.firsts.has(&first);
         let waited = now - opened;
         if has_frame || waited >= REVEAL_WAIT {
@@ -120,7 +120,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
         clipped.painter().image(held.texture.id(), place, uv, Color32::WHITE);
         is_held = true;
     }
-    stage.player.show(&mut clipped, place_in);
+    stage.player.show(&mut clipped, place_in, CornerRadius::ZERO);
     // What shows is decided after the show took what the decode thread sent: the frame that brings
     // the first picture draws the overlay over it too. Nothing asks for the next frame of a paused
     // clip, so the pad stayed away until the pointer moved.
@@ -155,14 +155,20 @@ fn drags_out(ui: &Ui, surface: &Response) -> bool {
     true
 }
 
+/// Whether the clip of `entry` leaves room in `rect` beside it, which the ambient fill takes.
+pub(super) fn has_room_beside(entry: &ClipEntry, rect: Rect) -> bool {
+    let video = &entry.sidecar.video;
+    let place = fit(rect, video.width.max(1), video.height.max(1));
+    (rect.width() - place.width()).abs() >= 1.0 || (rect.height() - place.height()).abs() >= 1.0
+}
+
 /// The ambient fill in `rect` beside a clip of another aspect (module doc).
 fn ambient(ui: &Ui, stage: &mut Stage<'_>, rect: Rect) {
-    let video = &stage.session.entry.sidecar.video;
-    let (width, height) = (video.width.max(1), video.height.max(1));
-    let place = fit(rect, width, height);
-    if (rect.width() - place.width()).abs() < 1.0 && (rect.height() - place.height()).abs() < 1.0 {
+    if !has_room_beside(&stage.session.entry, rect) {
         return;
     }
+    let video = &stage.session.entry.sidecar.video;
+    let (width, height) = (video.width.max(1), video.height.max(1));
     let key = StripKey::of(&stage.session.entry, stage.strip_height);
     let at = stage.session.fraction(stage.player.position());
     let held = stage.strips.drawn(&key, (stage.tick.pass, stage.tick.now));

@@ -24,17 +24,12 @@ pub(crate) fn video_pts(frame: i64) -> Timestamp {
     Timestamp::from_hns(frame * HNS_PER_SEC / FPS)
 }
 
-fn audio_pts(packet: i64) -> Timestamp {
+pub(crate) fn audio_pts(packet: i64) -> Timestamp {
     Timestamp::from_hns(packet * AUDIO_PACKET_SAMPLES * HNS_PER_SEC / 48_000)
 }
 
 fn salt(kind: PacketKind) -> u64 {
-    match kind {
-        PacketKind::Video(_) => 0,
-        PacketKind::Audio(AudioTrackKind::Game) => 1,
-        PacketKind::Audio(AudioTrackKind::System) => 2,
-        PacketKind::Audio(AudioTrackKind::Microphone) => 3,
-    }
+    u64::try_from(kind.stream()).unwrap()
 }
 
 /// The bytes of the packet of `kind` at `pts`, so every packet can be checked after a snapshot:
@@ -62,6 +57,9 @@ pub(crate) enum Mode {
     Ssd,
 }
 
+/// The RAM limit of the tests' rings in SSD mode, in blocks.
+const RAM_BLOCKS: u64 = 24;
+
 pub(crate) const MODES: [Mode; 2] = [Mode::Memory, Mode::Ssd];
 
 /// The ring file of the tests: slots in RAM, which take only the aligned transfers an
@@ -70,12 +68,14 @@ pub(crate) struct MemoryStore {
     slots: Vec<Mutex<Vec<u8>>>,
     /// Every write fails while set.
     pub(crate) failing: AtomicBool,
+    /// The slots of the failed writes, in order.
+    pub(crate) failed: Mutex<Vec<u32>>,
 }
 
 impl MemoryStore {
     fn new(slots: u32) -> Arc<Self> {
         let slots = (0..slots).map(|_| Mutex::new(Vec::new())).collect();
-        Arc::new(Self { slots, failing: AtomicBool::new(false) })
+        Arc::new(Self { slots, failing: AtomicBool::new(false), failed: Mutex::default() })
     }
 
     /// The slots that were written at least once.
@@ -104,6 +104,7 @@ fn check_aligned(bytes: &[u8]) -> io::Result<()> {
 impl SlotStore for MemoryStore {
     fn write(&self, slot: u32, bytes: &[u8]) -> io::Result<()> {
         if self.failing.load(Ordering::Relaxed) {
+            self.failed.lock().unwrap_or_else(PoisonError::into_inner).push(slot);
             return Err(io::Error::other("the disk is gone"));
         }
         check_aligned(bytes)?;
@@ -130,6 +131,10 @@ pub(crate) struct TestRing {
     pub(crate) store: Option<Arc<MemoryStore>>,
     pub(crate) stalled: bool,
     pub(crate) mode: Mode,
+    /// The most RAM it may hold, whatever its drive does: SSD mode's limit.
+    pub(crate) ram: ByteSize,
+    /// What it and the rings beside it count against that.
+    pub(crate) limit: RamLimit,
 }
 
 impl TestRing {
@@ -138,7 +143,8 @@ impl TestRing {
         match mode {
             Mode::Memory => {
                 let ring = ReplayRing::new(budget, max_span);
-                Self { ring, worker: None, store: None, stalled: false, mode }
+                let limit = RamLimit::new(budget);
+                Self { ring, worker: None, store: None, stalled: false, mode, ram: budget, limit }
             }
             Mode::Ssd => Self::with_room(mode, budget, max_span, budget),
         }
@@ -155,11 +161,24 @@ impl TestRing {
         if mode == Mode::Memory {
             return Self::new(mode, budget, max_span);
         }
-        let block = ByteSize::from_bytes(u64::try_from(memory_block(budget)).unwrap());
-        let store = MemoryStore::new(spill_slots(room, block));
+        let store = MemoryStore::new(spill_slots(room, block_of(budget)));
         let shared = Arc::clone(&store);
-        let (ring, worker) = ReplayRing::with_spill(budget, max_span, shared, block);
-        Self { ring, worker: Some(worker), store: Some(store), stalled: false, mode }
+        let limit = RamLimit::new(ram_of(budget));
+        let (ring, worker) = Self::over(shared, (budget, max_span), &limit);
+        Self { worker: Some(worker), store: Some(store), stalled: false, ..ring }
+    }
+
+    /// A ring in SSD mode over `store` that shares `limit`, for a test that runs its worker itself.
+    pub(crate) fn over(
+        store: Arc<dyn SlotStore>,
+        (budget, max_span): (ByteSize, TimeSpan),
+        limit: &RamLimit,
+    ) -> (Self, SpillWorker) {
+        let (block, ram) = (block_of(budget), ram_of(budget));
+        let (ring, worker) =
+            ReplayRing::with_spill(budget, max_span, store, (block, limit.clone()));
+        let (mode, limit) = (Mode::Ssd, limit.clone());
+        (Self { ring, worker: None, store: None, stalled: true, mode, ram, limit }, worker)
     }
 
     /// Writes every block handed to the spill worker, unless stalled.
@@ -182,6 +201,16 @@ impl TestRing {
             Mode::Ssd => (u64::try_from(SPILL_QUEUE).unwrap() + 3) * heap(block),
         }
     }
+}
+
+/// The block size of the tests' rings in SSD mode, memory mode's.
+fn block_of(budget: ByteSize) -> ByteSize {
+    ByteSize::from_bytes(u64::try_from(memory_block(budget)).unwrap())
+}
+
+/// The RAM limit of the tests' rings in SSD mode.
+pub(crate) fn ram_of(budget: ByteSize) -> ByteSize {
+    ByteSize::from_bytes(RAM_BLOCKS * heap(block_of(budget).as_bytes()))
 }
 
 /// A block's heap bytes in SSD mode, its alignment padding included.
@@ -207,7 +236,7 @@ impl DerefMut for TestRing {
 pub(crate) struct Feeder {
     frame: i64,
     audio: i64,
-    key_len: usize,
+    pub(crate) key_len: usize,
     delta_len: usize,
     audio_len: usize,
     buf: Vec<u8>,
@@ -358,7 +387,7 @@ fn snapshot_starts_at_the_keyframe_at_or_before_its_start() {
         assert_eq!(older.start(), video_pts(0), "{mode:?}");
 
         let backwards = ring.snapshot(video_pts(5 * GOP), video_pts(4 * GOP), video_pts(4 * GOP));
-        assert!(backwards.is_none(), "{mode:?}: end before start");
+        assert!(backwards.is_err(), "{mode:?}: end before start");
     }
 }
 
@@ -368,9 +397,9 @@ fn snapshot_of_a_window_older_than_the_ring_is_none() {
         let mut ring = TestRing::new(mode, ByteSize::from_gib(1), TimeSpan::from_secs(3));
         let mut feeder = Feeder::new(20_000, 4_000, 300);
         feeder.push(&mut ring, 10 * GOP);
-        assert!(ring.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_none(), "{mode:?}");
+        assert!(ring.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_err(), "{mode:?}");
         let mut empty = TestRing::new(mode, ByteSize::from_gib(1), TimeSpan::from_secs(3));
-        assert!(empty.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_none(), "{mode:?}");
+        assert!(empty.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_err(), "{mode:?}");
     }
 }
 
@@ -422,7 +451,7 @@ fn snapshot_survives_eviction_of_its_range() {
         let stats = ring.stats();
         assert!(stats.blocks_held_by_snapshots > 0, "{mode:?} {stats:?}");
         let gone = ring.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP));
-        assert!(gone.is_none(), "{mode:?}: the range left the ring");
+        assert!(gone.is_err(), "{mode:?}: the range left the ring");
         assert_eq!(snapshot.packet_count(), count, "{mode:?}");
         assert_intact(&snapshot);
 
@@ -499,10 +528,7 @@ fn clear_drops_every_packet_but_keeps_its_blocks_and_counters() {
         let before = ring.stats();
         ring.clear();
         assert_eq!(ring.bytes(), ByteSize::ZERO, "{mode:?}");
-        assert!(
-            ring.snapshot(video_pts(0), feeder.newest(), feeder.newest()).is_none(),
-            "{mode:?}"
-        );
+        assert!(ring.snapshot(video_pts(0), feeder.newest(), feeder.newest()).is_err(), "{mode:?}");
         // The next generation waits for its keyframe and reuses the blocks.
         feeder.push(&mut ring, GOP - 5 + 2 * GOP);
         let after = ring.stats();
@@ -591,14 +617,14 @@ fn an_anchor_in_a_hole_takes_the_next_stretch_when_it_begins_inside_the_window()
         let next = ring.snapshot(video_pts(5 * GOP), window_end, hole).unwrap();
         assert_eq!((next.start(), next.end()), (resume, window_end), "{mode:?}");
         let before = ring.snapshot(video_pts(5 * GOP), video_pts(7 * GOP), hole);
-        assert!(before.is_none(), "{mode:?}: the window ends before the resume");
+        assert!(before.is_err(), "{mode:?}: the window ends before the resume");
 
         // Parked: the newest stretch is closed, so an anchor after it finds nothing; the
         // stretches before it still clip.
         let last = feeder.newest();
         feeder.park_and_resume_at(&mut ring, 20 * GOP);
         let after = last + TimeSpan::from_secs(1);
-        assert!(ring.snapshot(after, after + TimeSpan::from_secs(2), after).is_none(), "{mode:?}");
+        assert!(ring.snapshot(after, after + TimeSpan::from_secs(2), after).is_err(), "{mode:?}");
         let parked = ring.snapshot(video_pts(0), far(), video_pts(10 * GOP)).unwrap();
         assert_eq!((parked.start(), parked.end()), (resume, last), "{mode:?}");
         // The resume's keyframe begins the next stretch; the gap before it serves nothing.
@@ -667,6 +693,110 @@ fn clear_starts_a_first_stretch() {
         assert_eq!(ring.span(), now.since(video_pts(15 * GOP)), "{mode:?}");
         // Open again: an anchor past the newest packet is served, as before any park.
         let later = now + TimeSpan::from_secs(1);
-        assert!(ring.snapshot(video_pts(16 * GOP), later, later).is_some(), "{mode:?}");
+        assert!(ring.snapshot(video_pts(16 * GOP), later, later).is_ok(), "{mode:?}");
+    }
+}
+
+/// A packet of `kind` at `pts` with the bytes [`assert_intact`] expects.
+fn push(ring: &mut TestRing, kind: PacketKind, pts: Timestamp, len: usize) {
+    let mut buf = Vec::new();
+    fill(kind, pts, len, &mut buf);
+    match kind {
+        PacketKind::Video(frame) => ring.push_video(pts, frame, &buf),
+        PacketKind::Audio(track) => ring.push_audio(track, pts, &buf),
+    }
+    ring.settle();
+}
+
+/// The streams reach the ring at different times, so a block's bounds are each stream's own: the
+/// sound of a clip's first and last frames may lie in the blocks before and after theirs.
+#[test]
+fn a_clip_holds_its_sound_from_the_blocks_around_its_frames() {
+    let game = PacketKind::Audio(AudioTrackKind::Game);
+    let microphone = PacketKind::Audio(AudioTrackKind::Microphone);
+    let (key, delta) = (PacketKind::Video(FrameKind::Key), PacketKind::Video(FrameKind::Delta));
+    for mode in MODES {
+        let mut ring = TestRing::new(mode, ByteSize::from_mib(64), TimeSpan::from_secs(600));
+        // Two packets of this size never share a block, so every one lies in its own.
+        let block = usize::try_from(ring.block_size().as_bytes()).unwrap() * 2 / 3;
+        let at = |millis: i64| Timestamp::from_hns(millis * 10_000);
+        push(&mut ring, key, at(0), block);
+        push(&mut ring, game, at(900), block);
+        // The sound of the keyframe at 1 s comes before it, the last frame's after the next one.
+        push(&mut ring, game, at(1_010), block);
+        push(&mut ring, key, at(1_000), block);
+        push(&mut ring, delta, at(1_500), block);
+        push(&mut ring, key, at(2_000), block);
+        push(&mut ring, microphone, at(1_400), block);
+        push(&mut ring, microphone, at(2_100), block);
+
+        let clip = ring.snapshot(at(1_200), at(1_999), at(1_500)).unwrap();
+        let packets: Vec<_> = clip.iter().map(|p| (p.kind, p.pts)).collect();
+        let expected =
+            [(key, at(1_000)), (game, at(1_010)), (microphone, at(1_400)), (delta, at(1_500))];
+        assert_eq!(packets, expected, "{mode:?}");
+        assert_eq!((clip.start(), clip.end()), (at(1_000), at(1_500)), "{mode:?}");
+        assert_eq!((clip.packet_count(), clip.iter().len()), (4, 4), "{mode:?}");
+        assert_eq!(clip.bytes().as_bytes(), u64::try_from(4 * block).unwrap(), "{mode:?}");
+        assert_intact(&clip);
+    }
+}
+
+/// A block's records count from its first packet in 32 bits: a packet minutes later, as after
+/// a park, starts the next block and keeps its time.
+#[test]
+fn a_packet_minutes_after_its_block_began_keeps_its_time() {
+    for mode in MODES {
+        let mut ring = TestRing::new(mode, ByteSize::from_mib(64), TimeSpan::from_secs(3600));
+        let key = PacketKind::Video(FrameKind::Key);
+        let times = [0, 200, 220, 400, 1_000].map(|s| Timestamp::from_hns(s * HNS_PER_SEC));
+        for at in times {
+            push(&mut ring, key, at, 700);
+        }
+        let all = everything(&mut ring);
+        assert_eq!(all.iter().map(|p| p.pts).collect::<Vec<_>>(), times, "{mode:?}");
+        assert_intact(&all);
+    }
+}
+
+/// Two clips over the same blocks: the ring evicts them, starts over with another format and is
+/// parked, the clips are done in either order, and each keeps its own packets to its end.
+#[test]
+fn two_clips_of_the_same_blocks_keep_their_packets_whichever_ends_first() {
+    for mode in MODES {
+        for first_ends_first in [true, false] {
+            let case = format!("{mode:?}, first ends first: {first_ends_first}");
+            let budget = ByteSize::from_mib(8);
+            let mut ring = TestRing::new(mode, budget, TimeSpan::from_secs(600));
+            let mut feeder = Feeder::new(60_000, 12_000, 500);
+            feeder.push(&mut ring, 4 * GOP + 30);
+            let now = feeder.newest();
+            let first = ring.snapshot(video_pts(GOP), video_pts(3 * GOP), now).unwrap();
+            let second = ring.snapshot(video_pts(2 * GOP), now, now).unwrap();
+            let window =
+                |clip: &Snapshot| (clip.start(), clip.end(), clip.packet_count(), clip.bytes());
+            let (before_first, before_second) = (window(&first), window(&second));
+
+            // The ring wraps, the encoder changes its format, the game leaves the front.
+            feeder.push(&mut ring, 20 * GOP);
+            ring.clear();
+            feeder.push(&mut ring, 6 * GOP);
+            ring.park();
+            assert_eq!(window(&first), before_first, "{case}");
+            let (ends, stays, expected) = if first_ends_first {
+                (first, second, before_second)
+            } else {
+                (second, first, before_first)
+            };
+            assert_intact(&ends);
+            drop(ends);
+            feeder.push(&mut ring, 20 * GOP);
+            assert_eq!(window(&stays), expected, "{case}");
+            assert_intact(&stays);
+            drop(stays);
+            feeder.push(&mut ring, 10 * GOP);
+            assert!(ring.memory().as_bytes() <= ring.ram_limit(budget), "{case}");
+            assert_intact(&everything(&mut ring));
+        }
     }
 }

@@ -1,0 +1,83 @@
+{
+  "pick": {
+    "gone": "Esto había cambiado mientras tanto. Inténtalo de nuevo."
+  },
+  "clip": {
+    "gone": "El clip ya no existe",
+    "not_here": "El video del clip no está en esta PC",
+    "partly": "{done} de {total} clips están listos. {why}"
+  },
+  "why": {
+    "exists": "Ya hay un clip con ese nombre en su carpeta.",
+    "gone": "Sus archivos se movieron o eliminaron fuera de Backspin.",
+    "denied": "Windows no dio acceso; puede que otro programa lo tenga abierto.",
+    "bad_title": "El título no tiene caracteres válidos para un archivo.",
+    "other": "Windows informó: {detail}."
+  },
+  "storage": {
+    "not_allowed": "No permites que este add-on guarde tus clips",
+    "refused": "No permitiste que los clips vayan ahí",
+    "asks": "Backspin te pregunta primero si los clips pueden ir ahí",
+    "no_place": "Aún no hay ningún lugar configurado",
+    "no_window": "La ventana de Backspin no está abierta y hay add-ons que dibujan sobre este clip",
+    "unknown": "Este almacenamiento ya no existe."
+  },
+  "net": {
+    "not_found": "No se encontró {host}",
+    "silent": "{host} no responde",
+    "no_trust": "{host} no tiene un certificado de confianza",
+    "late": "{host} no respondió a tiempo",
+    "broke_off": "{host} interrumpió su respuesta",
+    "unsure": "{host} no dijo si llegó; revisa ahí antes de enviarlo de nuevo",
+    "not_at_home": "{host} no es una dirección a la que un complemento pueda llegar. Fuera de tu casa debe empezar con https://",
+    "sent_on": "{host} reenvía la solicitud a {to}, y ahí no puede ir",
+    "this_pc": "El programa de esta PC no responde",
+    "this_pc_late": "El programa de esta PC no respondió a tiempo"
+  },
+  "sign_in": {
+    "nobody": "Nadie ha iniciado sesión",
+    "ended": "La sesión terminó. Inicia sesión de nuevo",
+    "unfinished": "El servicio no completó el inicio de sesión. Empieza de nuevo.",
+    "not_kept": "El Administrador de credenciales de Windows no aceptó el inicio de sesión.",
+    "silent": "El servicio no responde",
+    "busy": "El servicio no puede iniciar tu sesión ahora",
+    "not_accepted": "No se aceptó el inicio de sesión. Empieza de nuevo.",
+    "cancelled": "Se canceló el inicio de sesión.",
+    "page": {
+      "done": "Has iniciado sesión",
+      "back": "Puedes cerrar esta página y volver a Backspin.",
+      "failed": "El inicio de sesión no se completó",
+      "again": "Vuelve a Backspin para ver el motivo y empieza de nuevo.",
+      "none": "No iniciaste sesión",
+      "close": "Puedes cerrar esta página. Empieza de nuevo en Backspin cuando quieras."
+    },
+    "not_finished": "El inicio de sesión no se completó: {error}.",
+    "could_not_wait": "El inicio de sesión no pudo esperar: {error}.",
+    "not_started": "El inicio de sesión no comenzó: {error}.",
+    "no_browser": "Tu navegador no se abrió: {error}.",
+    "nobody_back": "No hubo respuesta desde el navegador. Empieza de nuevo."
+  },
+  "recorder": {
+    "off": "La grabadora no está en marcha",
+    "ended": "La grabadora se cerró"
+  },
+  "setting": {
+    "not_saved": "El ajuste no se guardó"
+  },
+  "install": {
+    "none": "Esto no es un add-on: elige su archivo o el addon.json de su carpeta",
+    "no_id": "Tiene que arreglarlo su autor: `{id}` no puede ser el ID de un add-on",
+    "shipped": "{name} viene con Backspin: actívalo en Ajustes, Add-ons, y deja este de lado",
+    "in_setup": "{name} es de Backspin: añádelo con el instalador de Backspin y deja este de lado",
+    "asks_first": "{name} necesita antes tu sí: instálalo desde Backspin",
+    "damaged": "{name} no es un add-on completo: consigue su archivo otra vez",
+    "gone": "{name} ya no está ahí: elígelo de nuevo",
+    "no_room": "No hay espacio para {name}: libera espacio en la unidad e inténtalo de nuevo",
+    "not_copied": "No se pudo copiar {name}: reinicia Backspin e inténtalo de nuevo",
+    "too_large": "{name} es demasiado grande para un add-on: busca una versión más nueva",
+    "not_removed": "{name} se queda porque Windows aún tiene abierto uno de sus archivos: reinicia Backspin y desinstálalo de nuevo"
+  },
+  "shelf": {
+    "not_saved": "No se pudieron guardar tus colecciones: {error}"
+  }
+}

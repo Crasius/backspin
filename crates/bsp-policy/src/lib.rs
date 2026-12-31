@@ -49,8 +49,9 @@
 //!   after the round's end), as a decided round's group does; an event of the next round never
 //!   joins it. The fight span and the watch still decide the groups, and a streak still needs
 //!   the least count: a lost round tells nothing.
-//! - **A run is its own clip** (an event with a lead, the time its moment ran before it: a
-//!   KovaaK's highscore). It never joins the open group and nothing joins it: it is final
+//! - **A run is its own clip** (an event with a lead, the time its moment ran before it, in a
+//!   game without rounds: a KovaaK's highscore). It never joins the open group and nothing joins
+//!   it: it is final
 //!   once its post-roll has passed, whatever the fight span, the watch or the rounds. Each
 //!   highscore is one clip with its own name, also when the next run's countdown starts inside
 //!   the results the clip before holds; the two clips then share those seconds.
@@ -58,6 +59,12 @@
 //!   after the run's start (a run longer than the replay buffer) makes no clip and stays a marker
 //!   ([`PolicyStats::too_long`]); every other run's request names its start
 //!   ([`ClipRequest::holds`]), and the recorder saves it only while the ring still holds that.
+//! - **A moment with a lead in a round** (CS2's clutch, whose lead is the time since the player
+//!   was the last one alive) is a moment of that round like any other: it joins the round's
+//!   group, so its kills and it are one clip, which reaches back over its lead. It always ends
+//!   the round it stands in, so where its window would not fit the ring rule below the clip's
+//!   start is cut rather than a second clip of the round made. A lead longer than the buffer
+//!   holds is cut, too: its end is what decides it, and the buffer still has that.
 //! - **A target makes the clip**, in two ways only. A final group becomes a clip when it holds
 //!   a moment whose own target, or a target it counts as, is on (a kill while Kill is on, a
 //!   headshot while Headshot or Kill is on, a death, a round or a match won). Or a
@@ -80,9 +87,13 @@
 //!   the Kill row's): `[first.time - pre_roll(first), last.time + post_roll(last)]` when the
 //!   rolls are equal, and a later event with a longer pre-roll (a round won) reaches back
 //!   further. So a streak's seconds reach its clip through the moments it counts, in every
-//!   game alike. The lead is zero but for a run, whose event comes at its end: its pre-roll
-//!   counts from the run's start. Times are the events' own, never the time of the poll or the
+//!   game alike. The lead is zero but for a run and a moment like it, whose event comes at its
+//!   end: its pre-roll counts from its start. Times are the events' own, never the time of the poll or the
 //!   save (regression `clip_window_uses_event_time_not_save_time`).
+//! - **Two clips that share seconds share the moments in them.** A fight that is longer than a clip may
+//!   be goes on in the next one, whose pre-roll reaches back into the clip before. The next one has
+//!   every moment its window shows as a marker, also those of the clip before: who watches it sees the
+//!   kill. Whether a group makes a clip and how many kills its streak has go by its own moments.
 //! - [`TriggerPolicy::poll`] emits a final group once its last post-roll has passed, so the clip
 //!   holds the moment after the event, and finishes the open group once it is final. The ring
 //!   keeps minutes, and the ring rule above keeps the wait inside it. It emits the waiting final
@@ -96,7 +107,7 @@
 //!   `clips::budget`).
 //!
 //! Bounded (RS-ENG-03): one open group; at most 4 final groups waiting for a poll; the last 64
-//! marker-only events. Overflow drops the oldest; every drop and skip is in [`PolicyStats`]. A
+//! events that are in none of them. Overflow drops the oldest; every drop and skip is in [`PolicyStats`]. A
 //! poll drops only a waiting group that is not due yet; an event or a round start that ends the
 //! open group drops the oldest whatever its end, since only a poll tells the policy the time.
 //! Events should arrive in time order, as sources stamp them on arrival or at the frame they
@@ -130,7 +141,8 @@ pub const RING_MARGIN: TimeSpan = TimeSpan::from_secs(5);
 pub struct ClipRequest {
     pub start: Timestamp,
     pub end: Timestamp,
-    /// The group's events and the marker-only events inside the window, in time order.
+    /// Every event inside the window, in time order: the group's, the marker-only ones and those of the
+    /// clip before (module doc, Two clips that share seconds).
     pub markers: Vec<Event>,
     pub game: GameId,
     /// What the clip must hold to be saved: a run's start (module doc, A run's clip holds its
@@ -175,6 +187,8 @@ pub struct TriggerPolicy {
     decided: Option<Timestamp>,
     open: Option<Group>,
     ready: VecDeque<Group>,
+    /// Events in no group, the last ones in time order: the marker-only ones and those whose clip is
+    /// made.
     markers: VecDeque<Event>,
     /// The end of the last clip; the cooldown runs from here.
     last_end: Option<Timestamp>,
@@ -215,15 +229,15 @@ struct Group {
 
 impl Group {
     /// A group of `event` in `game` with its rule table, a round or a fight, with the clip
-    /// window `(start, end)`, cut to `limit` from its end.
+    /// window `(start, end)`, cut to `limit` from its end; `run` for a run's.
     fn new(
         (game, table, round): (GameId, Arc<RuleTable>, bool),
-        event: Event,
+        (event, run): (Event, bool),
         (start, end): (Timestamp, Timestamp),
         limit: TimeSpan,
     ) -> Self {
         let start = start.max(end - limit);
-        let (first, last, run) = (event.time, event.time, rules::is_run(&event));
+        let (first, last) = (event.time, event.time);
         let holds = run.then(|| event.time - event.lead);
         Self { game, table, events: vec![event], start, end, first, last, run, round, holds }
     }
@@ -245,6 +259,14 @@ impl Group {
         self.last = self.last.max(event.time);
         self.events.push(event);
     }
+
+    /// Cuts the window to `limit` from its end; the events before it, which are the group's no
+    /// more.
+    fn cut(&mut self, limit: TimeSpan) -> Vec<Event> {
+        self.start = self.start.max(self.end - limit);
+        let start = self.start;
+        self.events.extract_if(.., |event| event.time < start).collect()
+    }
 }
 
 impl TriggerPolicy {
@@ -258,7 +280,7 @@ impl TriggerPolicy {
             decided: None,
             open: None,
             ready: VecDeque::with_capacity(READY_CAPACITY),
-            markers: VecDeque::with_capacity(MARKER_CAPACITY),
+            markers: VecDeque::with_capacity(MARKER_CAPACITY + 1),
             last_end: None,
             stats: PolicyStats::default(),
         }
@@ -317,16 +339,24 @@ impl TriggerPolicy {
             return;
         }
         let window = rules::window(&table, &event);
-        let joins = !rules::is_run(&event)
+        // Module doc: a run in a game without rounds, else a moment that ends its round.
+        let has_lead = event.lead > TimeSpan::ZERO;
+        let in_round = !matches!(self.rounds, Rounds::Unreported) || self.decided.is_some();
+        let is_run = has_lead && !in_round;
+        let joins = !is_run
             && self.open.as_ref().is_some_and(|open| {
                 !open.run
                     && open.game == game
                     && self.reach(open).is_none_or(|reach| event.time <= reach)
-                    && open.fits(window, self.limit)
+                    && (has_lead || open.fits(window, self.limit))
             });
         if let Some(open) = self.open.as_mut().filter(|_| joins) {
             open.add(event, window);
+            let before = open.cut(self.limit);
             self.stats.merged += 1;
+            for event in before {
+                self.keep_marker(event);
+            }
             return;
         }
         self.finish_open();
@@ -337,7 +367,7 @@ impl TriggerPolicy {
             return;
         }
         let round = !matches!(self.rounds, Rounds::Unreported);
-        let group = Group::new((game, table, round), event, window, self.limit);
+        let group = Group::new((game, table, round), (event, is_run), window, self.limit);
         if group.misses_its_start() {
             self.stats.too_long += 1;
             self.keep_marker(event);
@@ -350,23 +380,42 @@ impl TriggerPolicy {
     /// groups that are due go first; only then is the open group finished, so it never pushes a
     /// due group out of the full queue (module doc).
     pub fn poll(&mut self, now: Timestamp) -> Option<ClipRequest> {
-        if let Some(request) = self.next_due(now) {
+        self.poll_heard(now, now)
+    }
+
+    /// [`Self::poll`] at `now` while the events are known only up to `heard`, since some are still
+    /// on their way: what a later one could change waits for it, but never past the time the
+    /// replay buffer would lose the clip's start.
+    pub fn poll_heard(&mut self, heard: Timestamp, now: Timestamp) -> Option<ClipRequest> {
+        if let Some(request) = self.next_due(heard, now) {
             return Some(request);
         }
-        if self.open.as_ref().is_some_and(|open| now >= self.final_at(open)) {
+        let is_final = |open: &Group| heard >= self.final_at(open) || self.leaves(open, now);
+        if self.open.as_ref().is_some_and(is_final) {
             self.finish_open();
         }
-        self.next_due(now)
+        self.next_due(heard, now)
+    }
+
+    /// Whether the replay buffer is about to lose the start of `group` at `now`.
+    fn leaves(&self, group: &Group, now: Timestamp) -> bool {
+        now >= group.start + self.limit
     }
 
     /// The next waiting final group that is due at `now`, as a request.
-    fn next_due(&mut self, now: Timestamp) -> Option<ClipRequest> {
-        if self.ready.front().is_none_or(|group| now < group.end) {
+    fn next_due(&mut self, heard: Timestamp, now: Timestamp) -> Option<ClipRequest> {
+        let is_due =
+            |group: &Group| heard >= group.end || (now >= group.end && self.leaves(group, now));
+        if !self.ready.front().is_some_and(is_due) {
             return None;
         }
         let group = self.ready.pop_front()?;
         self.stats.requests += 1;
-        Some(self.request(group))
+        let request = self.request(&group);
+        for event in group.events {
+            self.remember(event);
+        }
+        Some(request)
     }
 
     pub fn stats(&self) -> PolicyStats {
@@ -424,21 +473,26 @@ impl TriggerPolicy {
     }
 
     fn keep_marker(&mut self, event: Event) {
-        if self.markers.len() >= MARKER_CAPACITY {
+        self.stats.markers += 1;
+        self.remember(event);
+    }
+
+    /// Keeps `event` for the clips whose window holds it.
+    fn remember(&mut self, event: Event) {
+        let at = self.markers.partition_point(|own| own.time <= event.time);
+        self.markers.insert(at, event);
+        if self.markers.len() > MARKER_CAPACITY {
             self.markers.pop_front();
             self.stats.markers_dropped += 1;
         }
-        self.markers.push_back(event);
-        self.stats.markers += 1;
     }
 
-    fn request(&self, group: Group) -> ClipRequest {
-        let Group { game, events, start, end, holds, .. } = group;
+    fn request(&self, group: &Group) -> ClipRequest {
+        let Group { start, end, holds, .. } = *group;
         let inside = self.markers.iter().filter(|m| m.time >= start && m.time <= end);
-        let mut markers = events;
-        markers.extend(inside);
+        let mut markers: Vec<Event> = group.events.iter().chain(inside).copied().collect();
         markers.sort_by_key(|event| event.time);
-        ClipRequest { start, end, markers, game, holds }
+        ClipRequest { start, end, markers, game: group.game.clone(), holds }
     }
 }
 

@@ -42,7 +42,7 @@ pub(crate) fn show(
     let back = back_link(ui, page, rect);
     // The tabs stand beside the way back while the widest actions of this game's tabs fit after
     // them, so a change of tab never moves the tabs.
-    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
+    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label(page)).collect();
     let tabs_width = tabs::tabs_width(ui, &labels);
     let needed = back.width() + GAP + tabs_width + GAP + actions_width(ui, page, tile, tabs);
     let wide = needed <= rect.width();
@@ -60,9 +60,14 @@ pub(crate) fn show(
     row.spacing_mut().item_spacing.x = tokens::SPACE_S;
     if tab == Tab::AutoClips {
         rule_actions(&mut row, page, &tile.game.id, rect.width(), now);
-    } else {
+    } else if !matches!(tab, Tab::Own(_)) {
         own_actions(&mut row, page, tile, now);
     }
+}
+
+/// The row of a page an add-on has in the place of the game's: the way back.
+pub(crate) fn back_alone(ui: &Ui, page: &mut SettingsPage) {
+    back_link(ui, page, ui.max_rect());
 }
 
 /// The tabs at the top of the page while the head has no room for them (module doc); true when
@@ -98,7 +103,7 @@ fn actions_width(ui: &Ui, page: &SettingsPage, tile: &Tile, tabs: &[Tab]) -> f32
 
 /// The page's tabs; a click shows another.
 fn tab_row(ui: &mut Ui, page: &mut SettingsPage, tabs: &[Tab], tab: Tab) {
-    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
+    let labels: Vec<&str> = tabs.iter().map(|tab| tab.label(page)).collect();
     let mut selected = tabs.iter().position(|other| *other == tab).unwrap_or(0);
     let id = ui.make_persistent_id("ui-settings game tabs");
     if tabs::tabs(ui, id, &labels, &mut selected)
@@ -154,7 +159,7 @@ fn rule_actions(row: &mut Ui, page: &mut SettingsPage, game: &GameId, width: f32
         .inner;
     let others = others(page, game);
     let choices = Choices {
-        current: others.first().map(|(_, name)| name.clone()).unwrap_or_default(),
+        current: others.first().map_or_default(|(_, name)| name.clone()),
         entries: others.iter().map(|(_, name)| (name.clone(), "")).collect(),
         selected: None,
     };
@@ -191,5 +196,5 @@ fn copy_list(ui: &Ui, owner: &egui::Response, choices: &Choices) -> Option<usize
     }
     let entries: Vec<Entry<'_>> =
         choices.entries.iter().map(|(name, _)| Entry::item(name)).collect();
-    menu::context_menu(ui, owner, &entries)
+    menu::context_menu(ui, owner, entries)
 }

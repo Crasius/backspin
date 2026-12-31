@@ -34,6 +34,8 @@
 use bsp_model::event::{EventDef, Role, find};
 use serde::{Deserialize, Serialize};
 
+use crate::numbers::{Numbers, Payload};
+
 /// `labels/<clip stem>.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,6 +45,12 @@ pub struct LabelFile {
     /// The labelled window `[start, end]` in seconds from the clip's start.
     pub window_s: [f64; 2],
     pub events: Vec<Label>,
+    /// What the game pushed, for a profile that reads numbers (`crate::numbers`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub payloads: Vec<Payload>,
+    /// The numbers the review read off the frames, for the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<Numbers>,
 }
 
 impl LabelFile {
@@ -277,6 +285,8 @@ mod tests {
             clip: "clip.mp4".to_owned(),
             window_s: [0.0, 60.0],
             events: vec![label(KILL, 5.0, false), label(kind, 12.0, false)],
+            payloads: Vec::new(),
+            numbers: Vec::new(),
         };
         assert_eq!(file(ASSIST).resolve(game("the-finals")), Ok(()));
         for (id, reason) in [

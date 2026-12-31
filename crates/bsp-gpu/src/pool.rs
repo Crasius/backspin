@@ -1,18 +1,16 @@
-//! Fixed-size texture pools: the capture textures the engine copies each WGC surface into, and
-//! the NV12 textures the conversion writes and NVENC reads.
+//! Fixed-size texture pools: the NV12 or AYUV textures the conversion writes and NVENC reads.
 //!
 //! - **Capacity** is fixed at creation, 1 to 32 slots (one bit each in a free mask). The textures
-//!   are created then and only again when the frame size changes ([`TexturePool::resize`]).
-//!   Suggested capacities: 4 capture slots (the pacer holds the last
-//!   frame for duplication, one is being converted, one is being copied) and 4 output slots (the
-//!   encoder queue budget of 2, PL-07, one being converted, one in NVENC).
+//!   are created then and only again when the frame size changes or the device makes them another
+//!   way ([`TexturePool::resize`]).
+//!   Suggested capacity: 4 slots (the encoder queue budget of 2, PL-07, one being converted, one
+//!   in NVENC).
 //! - **Acquire never blocks and never allocates**: a compare-and-swap on the free mask and one
 //!   `Arc` count increment. The [`Lease`] returns its slot when dropped, on whatever thread the
-//!   frame ended up (capture callback, conversion, encoder).
-//! - **Overflow policy**: an exhausted pool returns `None` and counts it ([`TexturePool::exhausted`]).
-//!   The caller applies the queue policy of PL-02: the capture side drops the new frame (the
-//!   pacer repeats the last one), the conversion side drops the oldest unencoded frame, whose
-//!   lease then frees an output slot.
+//!   frame ended up.
+//! - **Overflow policy**: an exhausted pool returns `None` and counts it
+//!   ([`TexturePool::exhausted`]). The caller applies the queue policy of PL-02 (`bsp-engine`,
+//!   `frame::pacing`: the slot repeats the last frame).
 //! - **Resize** builds a new generation of textures; leases of the old generation keep their
 //!   textures alive and return into the old free mask, which dies with the last of them. The
 //!   generation number lets NVENC drop its registrations of textures that are gone.
@@ -33,14 +31,16 @@ use crate::size::checked;
 /// The most slots a pool can hold (bits of the free mask).
 pub const MAX_SLOTS: usize = 32;
 
-/// A texture kind a pool can hold. Implemented by [`crate::CaptureTexture`] and
-/// [`crate::OutputTexture`].
+/// A texture kind a pool can hold, [`crate::OutputTexture`].
 pub trait PoolTexture: Sized + Send + Sync {
     /// The pixel format choice of the kind.
     type Format: Copy + Eq + std::fmt::Debug + Send + Sync;
 
     /// Creates one texture of the kind.
     fn create(device: &GpuDevice, size: FrameSize, format: Self::Format) -> Result<Self, GpuError>;
+
+    /// Whether [`Self::create`] would still make this one the same way.
+    fn is_current(&self, device: &GpuDevice) -> bool;
 }
 
 /// A fixed set of same-sized textures handed out as [`Lease`]s (module doc).
@@ -103,9 +103,10 @@ impl<T: PoolTexture> TexturePool<T> {
         Some(Lease { shared: Arc::clone(&self.shared), index })
     }
 
-    /// Recreates the textures when `size` differs from the current one; returns whether it did.
+    /// Recreates the textures when `size` differs from the current one or `device` makes them
+    /// another way by now; returns whether it did.
     pub fn resize(&mut self, device: &GpuDevice, size: FrameSize) -> Result<bool, GpuError> {
-        if size == self.shared.size {
+        if size == self.shared.size && self.textures().iter().all(|t| t.is_current(device)) {
             return Ok(false);
         }
         self.shared = Arc::new(Self::generation(device, size, self.format, self.capacity)?);

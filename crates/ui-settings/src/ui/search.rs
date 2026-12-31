@@ -5,16 +5,17 @@
 //! switches the setting, and About's Activity opens the activity log. A game page's rows show with
 //! Open instead, since they belong to a game (Open shows the page and empties the search). The
 //! sidebar keeps the pages that hold a result ([`pages`]). "Move clips" is on no page of the table's:
-//! its result opens the add-on page that has it ([`finds_move`]).
+//! its result opens the add-on page that has it ([`finds_move`]). The keys of add-ons from
+//! elsewhere come last, live as on the page Keys.
 
 use bsp_i18n::{Text, t, text};
 use egui::Ui;
 use ui_theme::theme::tokens;
 
-use super::bind;
+use super::bind::{self, addon_keys};
 use super::card::{self, Words};
 use super::table::{self, GroupDef, RowDef};
-use crate::page::{Action, Page, SettingsPage};
+use crate::page::{Action, AddonKey, Page, SettingsPage};
 
 const EMPTY_HINT: Text = text!("search.hint");
 
@@ -26,12 +27,23 @@ pub(crate) fn pages(page: &SettingsPage, query: &str) -> Vec<Page> {
     Page::ALL
         .into_iter()
         .filter(|which| {
-            table::GROUPS
-                .iter()
-                .filter(|group| group.page == *which)
-                .any(|group| group.rows.iter().any(|row| table::matches(page, group, row, &query)))
+            let is_found = |own: &AddonKey| is_key(own, &query);
+            let has_key = *which == Page::Keys && page.added.keys.iter().any(is_found);
+            has_key
+                || table::GROUPS.iter().filter(|group| group.page == *which).any(|group| {
+                    group.rows.iter().any(|row| table::matches(page, group, row, &query))
+                })
         })
         .collect()
+}
+
+/// Whether the query finds the key of an add-on: by what it does, whose it is, and as the keys of
+/// Backspin's own by their group and page.
+fn is_key(own: &AddonKey, query: &str) -> bool {
+    let (title, page) = (addon_keys::TITLE, Page::Keys.title());
+    let places = [title.get(), title.source(), page.get(), page.source()].join(" ");
+    let words = format!("{} {} {places}", own.label, own.addon).to_lowercase();
+    query.split_whitespace().all(|word| words.contains(word))
 }
 
 /// Whether the `query` finds "Move clips" (module doc).
@@ -74,7 +86,15 @@ pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, query: &str, now: f64) 
             }
         });
     }
-    if !found {
+    let has_keys = page.added.keys.iter().any(|own| is_key(own, query));
+    if has_keys {
+        if found {
+            ui.add_space(super::LINE_GAP);
+        }
+        let title = format!("{}, {}", Page::Keys.label(), addon_keys::TITLE.get());
+        addon_keys::group(ui, page, &title, |own| is_key(own, query));
+    }
+    if !(found || has_keys) {
         card::card(ui, None, |ui, card| {
             let words = t!("search.none", query);
             card.row(

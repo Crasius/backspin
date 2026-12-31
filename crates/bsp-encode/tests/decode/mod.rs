@@ -3,14 +3,11 @@
 //! system memory. No decoder on the CPU, not even in a test: a stream the adapter's decoder
 //! refuses fails the test, and nothing stands in for it.
 
-use bsp_decode::{Decoded, Decoder, Gpu};
+use bsp_decode::{Decoder, Gpu, Room};
 use bsp_gpu::AdapterChoice;
-use bsp_media::codec::sample_of;
-use bsp_media::{Frame, Plane, VideoConfig};
+use bsp_media::codec::{Units, sample_of};
+use bsp_media::{Frame, FrameData, Plane, VideoConfig};
 use bsp_model::clip::VideoCodec;
-
-/// Frames NVDEC's pool holds at once: each frame is copied down before the next sample goes in.
-const POOL: usize = 4;
 
 /// Decodes `packets`, one session's packets in decode order under its `header`, on the adapter
 /// `luid` and hands every frame to `each` with its index in the stream. Every frame has the size
@@ -28,32 +25,20 @@ pub fn frames<'a>(
         usize::try_from(info.width).expect("width"),
         usize::try_from(info.height).expect("height"),
     );
-    let gpu = Gpu::of(AdapterChoice::Luid(luid)).expect("the encoding adapter has a decoder");
+    let gpu = Gpu::of(AdapterChoice::Luid(luid)).expect("the adapter that encodes");
+    // Each picture is copied down before the next one is decoded.
+    let room = Room { held: 1, is_reordered: false };
     let mut decoder =
-        Decoder::open(&gpu, &config, POOL).expect("the GPU's decoder takes the stream");
+        Decoder::open(&gpu, &config, room).expect("the GPU's decoder takes the stream");
     decoder.prime().expect("prime the decoder");
-    let expected = packets.len();
-    let mut count = 0_usize;
-    let mut take = |frame: Decoded| {
-        let frame = frame.into_host().expect("the frame in system memory");
-        assert_eq!((frame.width(), frame.height()), size, "{codec:?}: the frame's size");
-        each(usize::try_from(frame.pts()).expect("an index"), &frame);
-        count += 1;
-    };
-    let (mut scratch, mut sample) = (Vec::new(), Vec::new());
+    let mut units = Units::default();
     for (index, packet) in packets.enumerate() {
-        sample.clear();
-        sample.extend_from_slice(sample_of(codec, packet, &mut scratch));
-        let pts = i64::try_from(index).expect("an index");
-        decoder.send(&mut sample, pts).expect("the decoder takes the sample");
-        while let Some(frame) = decoder.receive().expect("receive") {
-            take(frame);
-        }
+        let sample = FrameData::of(index, sample_of(codec, packet, &mut units).to_vec());
+        let frame = decoder.send(&sample, true).expect("the decoder takes the sample");
+        let frame = frame.expect("its picture").into_host().expect("it in system memory");
+        assert_eq!((frame.width(), frame.height()), size, "{codec:?}: the frame's size");
+        each(index, &frame);
     }
-    while let Some(frame) = decoder.drain().expect("drain") {
-        take(frame);
-    }
-    assert_eq!(count, expected, "{codec:?}: the GPU decoded every packet");
 }
 
 /// The luma planes of `wanted` (ascending frame indices) of the stream, as a player shows them.

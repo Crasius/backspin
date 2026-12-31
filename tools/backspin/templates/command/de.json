@@ -1,0 +1,8 @@
+{
+  "addon": {
+    "name": "My addon",
+    "description": "Wozu es gut ist, in einem Satz."
+  },
+  "look_back": "Einen älteren Clip zeigen",
+  "none": "Es gibt keinen älteren."
+}

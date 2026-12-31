@@ -8,12 +8,13 @@ use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_library::{Action, AddonAsk, DELETE_REMOTE, Live, Offer, SettingsSection, Upload};
+use ui_library::{Action, AddonAsk, DELETE_REMOTE, Live, Offer, SettingsSection, Storage, Upload};
 
 use crate::grid::plain;
 use crate::support::{self, App, Clip, FakeCopies, Scratch, WINDOW, choose, settle};
@@ -27,7 +28,7 @@ fn id(n: u128) -> ClipId {
 }
 
 /// Gives `entry` a copy on [`LABEL`] that stands for its video.
-fn copy(entry: &ClipEntry) {
+fn copy(paths: &AppPaths, entry: &ClipEntry) {
     let copy = ClipCopy {
         addon: AddonId::cloud_s3(),
         label: LABEL.to_owned(),
@@ -39,19 +40,20 @@ fn copy(entry: &ClipEntry) {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    library::update_sidecar(entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+    library::update_sidecar(&Catalogue::of(paths), entry, |sidecar| sidecar.copies.push(copy))
+        .unwrap();
 }
 
 /// Round 1 only on this PC, Round 2 also on the copy, Round 3 only on the copy.
 fn library(paths: &AppPaths) {
     Clip::new(1).write(paths);
-    copy(&Clip::new(2).write(paths));
+    copy(paths, &Clip::new(2).write(paths));
     let only = Clip::new(3).write(paths);
-    copy(&only);
+    copy(paths, &only);
     // Its picture stays beside its sidecar when the video leaves, as the recorder wrote it.
     let grey = vec![120; usize::try_from(PICTURE_WIDTH * 459 * 4).unwrap()];
     let jpeg = picture::encode(PICTURE_WIDTH, 459, &grey, Stamp::of(&only)).unwrap();
-    picture::write_picture(&only.video_path, &jpeg).unwrap();
+    picture::write_picture(&Catalogue::of(paths), only.id, &only.video_path, &jpeg).unwrap();
     std::fs::remove_file(&only.video_path).unwrap();
 }
 
@@ -124,7 +126,7 @@ fn each_card_says_where_its_clip_is_and_what_runs_on_it() {
     for (theme, name) in [(Theme::Dark, "library-places"), (Theme::Light, "library-places-light")] {
         ui_theme::theme::activate(&harness.ctx, theme);
         harness.run();
-        if let Some(path) = ui_theme::test_support::shots::save(&mut harness, name).unwrap() {
+        if let Some(path) = ui_theme::test_support::shots::save(&harness, name).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }
@@ -164,7 +166,7 @@ fn a_clip_whose_add_on_is_not_there_says_so_and_leads_to_the_add_ons() {
     );
     assert!(!actions.iter().any(|action| matches!(action, Action::Open(_))), "{actions:?}");
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-needs-addon").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-needs-addon").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }
@@ -194,8 +196,8 @@ fn the_clip_menu_holds_the_add_ons_entries_and_hands_the_pick_to_the_app() {
         clip: id(1),
         addon: AddonId::cloud_s3().as_str().to_owned(),
         action: "upload_now".to_owned(),
-        choice: None,
-        then_delete: false,
+        then_delete: None,
+        job: None,
     };
     assert_eq!(asks, [expected]);
     harness.get_by_label_contains("Round 2,").click_secondary();
@@ -209,16 +211,15 @@ fn the_clip_menu_holds_the_add_ons_entries_and_hands_the_pick_to_the_app() {
 
 /// With a multi-selection both the upload and Bring back are in the menu as soon as one selected
 /// clip offers either, whichever clip the menu opened on. Round 1 offers the upload, Round 2 (up
-/// already) neither, Round 3 (only on its copy) Bring back, and nobody answered for Round 4. Each
-/// pick asks for the clips that offer it and for the unanswered one, whose add-on decides; an entry
-/// for one clip stays with its clip.
+/// already) neither, Round 3 (only on its copy) Bring back, and Round 4 has nothing. Each pick asks
+/// for the clips that offer it and for no other; an entry for one clip stays with its clip.
 #[test]
 fn a_selected_clips_menu_holds_the_upload_and_bring_back_of_the_selection() {
     let scratch = Scratch::new("places-selection-both");
     Clip::new(4).write(&scratch.paths());
     let mut copies = copies();
     let back = Offer { for_selection: true, ..offer("bring_back", "Move back to this PC") };
-    copies.offers.insert(id(3), vec![back]);
+    copies.offers.extend([(id(3), vec![back]), (id(4), Vec::new())]);
     let mut harness = started(&scratch, Some(copies));
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.run();
@@ -241,15 +242,13 @@ fn a_selected_clips_menu_holds_the_upload_and_bring_back_of_the_selection() {
     let picked = |harness: &mut Harness<'_, App>, on: u128, entry: &str| {
         choose(harness, on, entry);
         let asks = addon_asks(harness.state_mut());
-        assert!(asks.iter().all(|ask| ask.choice.is_none()), "{asks:?}");
         let mut clips: Vec<(u128, String)> =
             asks.into_iter().map(|ask| (ask.clip.as_u128(), ask.action)).collect();
         clips.sort_unstable();
         clips
     };
-    let on = |action: &str, clips: [u128; 2]| clips.map(|clip| (clip, action.to_owned()));
-    assert_eq!(picked(&mut harness, 3, "Upload now"), on("upload_now", [1, 4]));
-    assert_eq!(picked(&mut harness, 1, "Move back to this PC"), on("bring_back", [3, 4]));
+    assert_eq!(picked(&mut harness, 3, "Upload now"), [(1, "upload_now".to_owned())]);
+    assert_eq!(picked(&mut harness, 1, "Move back to this PC"), [(3, "bring_back".to_owned())]);
     assert_eq!(picked(&mut harness, 2, "Remove from this PC"), [(2, "remove_from_pc".to_owned())]);
     // Outside the selection a menu holds its own clip's entries only.
     harness.key_press(egui::Key::Escape);
@@ -257,6 +256,122 @@ fn a_selected_clips_menu_holds_the_upload_and_bring_back_of_the_selection() {
     harness.get_by_label_contains("Round 2,").click_secondary();
     harness.run();
     assert!(harness.query_by_role_and_label(Role::MenuItem, "Upload now").is_none());
+}
+
+/// The storages "NAS" and "S3", as their add-ons name them.
+fn two_storages() -> Vec<Storage> {
+    let storage = |id: &str, name: &str| Storage {
+        id: id.to_owned(),
+        addon: format!("{id}-addon"),
+        name: name.to_owned(),
+    };
+    vec![storage("nas", "NAS"), storage("s3", "S3")]
+}
+
+/// What the storage `id` offers as its upload.
+fn upload_to(id: &str, name: &str) -> Offer {
+    let addon = id.to_owned();
+    Offer { addon, ..offer("upload_now", &format!("Upload to {name}")) }
+}
+
+/// Of a clip on this PC and one only on a copy, each storage gets the one it can take: Round 1 lies
+/// here and nowhere else, Round 3 only on the copy, which the NAS brings back.
+#[test]
+fn the_uploads_of_all_storages_stand_together_and_each_gets_the_clips_it_can_take() {
+    let scratch = Scratch::new("places-uploads");
+    let mut copies = FakeCopies { storages: two_storages(), ..FakeCopies::default() };
+    let back = Offer {
+        addon: "nas".to_owned(),
+        for_selection: true,
+        ..offer("bring_back", "Bring back to this PC")
+    };
+    copies.offers.insert(id(1), vec![upload_to("nas", "the NAS"), upload_to("s3", "S3")]);
+    copies.offers.insert(id(2), Vec::new());
+    copies.offers.insert(id(3), vec![back]);
+    let mut harness = started(&scratch, Some(copies));
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.run();
+    let open = |harness: &mut Harness<'_, App>| {
+        harness.get_by_label_contains("Round 3,").click_secondary();
+        harness.run();
+        harness.get_by_role_and_label(Role::MenuItem, "Uploads").hover();
+        harness.run();
+    };
+    let picked = |harness: &mut Harness<'_, App>, entry: &str| {
+        harness.state_mut().take_actions();
+        harness.get_by_role_and_label(Role::MenuItem, entry).click();
+        harness.run();
+        let asks = addon_asks(harness.state_mut()).into_iter();
+        asks.map(|ask| (ask.addon, ask.clip.as_u128())).collect::<Vec<_>>()
+    };
+    for (name, storage) in [("NAS", "nas"), ("S3", "s3")] {
+        open(&mut harness);
+        assert_eq!(picked(&mut harness, name), [(storage.to_owned(), 1)]);
+    }
+    open(&mut harness);
+    let on_three = [("nas".to_owned(), 3)];
+    assert_eq!(picked(&mut harness, "Bring back to this PC"), on_three, "beside the group");
+
+    // Alone, it says all of it itself.
+    harness.state_mut().copies.as_mut().unwrap().storages.pop();
+    choose(&mut harness, 1, "Upload to the NAS");
+}
+
+/// A storage that is on and has not answered yet has its line, and its upload comes into that.
+#[test]
+fn a_storage_that_is_slow_keeps_its_line_and_moves_nothing() {
+    let scratch = Scratch::new("places-slow");
+    let mut copies = FakeCopies { storages: two_storages(), ..FakeCopies::default() };
+    copies.slow = vec!["nas".to_owned()];
+    copies.offers.insert(id(1), vec![upload_to("s3", "S3")]);
+    let mut harness = started(&scratch, Some(copies));
+    harness.get_by_label_contains("Round 1,").click_secondary();
+    harness.run();
+    harness.get_by_role_and_label(Role::MenuItem, "Uploads").hover();
+    harness.run();
+    let rests = |harness: &Harness<'_, App>| {
+        let own = harness.get_by_role_and_label(Role::MenuItem, "NAS");
+        (own.accesskit_node().is_disabled(), own.rect())
+    };
+    let (is_resting, rect) = rests(&harness);
+    assert!(is_resting);
+    let copies = harness.state_mut().copies.as_mut().unwrap();
+    copies.slow.clear();
+    copies.offers.get_mut(&id(1)).unwrap().push(upload_to("nas", "the NAS"));
+    harness.run();
+    assert_eq!(rests(&harness), (false, rect));
+    harness.state_mut().take_actions();
+    harness.get_by_role_and_label(Role::MenuItem, "NAS").click();
+    harness.run();
+    let asks = addon_asks(harness.state_mut());
+    assert_eq!(asks.iter().map(|ask| ask.addon.as_str()).collect::<Vec<_>>(), ["nas"]);
+}
+
+/// The storages are asked as the button goes down, once for the menu.
+#[test]
+fn the_storages_are_asked_before_the_menu_opens_and_once() {
+    let scratch = Scratch::new("places-asked");
+    let mut harness = started(&scratch, Some(copies()));
+    harness.state_mut().take_actions();
+    let asked = |harness: &mut Harness<'_, App>| {
+        let actions = harness.state_mut().take_actions().into_iter();
+        actions.filter(|action| matches!(action, Action::AskOffers(_))).count()
+    };
+    let pos = support::card_rect(&harness, 2).center();
+    let press = |harness: &Harness<'_, App>, pressed: bool| {
+        let (button, modifiers) = (egui::PointerButton::Secondary, egui::Modifiers::NONE);
+        harness.event(egui::Event::PointerButton { pos, button, pressed, modifiers });
+    };
+    harness.event(egui::Event::PointerMoved(pos));
+    harness.step();
+    assert_eq!(asked(&mut harness), 0, "not while the pointer only passes");
+    press(&harness, true);
+    harness.step();
+    assert_eq!(asked(&mut harness), 1);
+    press(&harness, false);
+    harness.run();
+    assert!(harness.query_by_role_and_label(Role::MenuItem, "Remove from this PC").is_some());
+    assert_eq!(asked(&mut harness), 0, "the menu that opened asks no more");
 }
 
 /// No limit on the selection the add-ons are asked about: the menu of a selection of 40 clips asks
@@ -307,7 +422,8 @@ fn delete_can_take_the_copy_along_and_waits_for_the_add_on_first() {
     let asks = addon_asks(harness.state_mut());
     assert_eq!(asks.len(), 1, "{asks:?}");
     let ask = &asks[0];
-    assert_eq!((ask.clip, ask.action.as_str(), ask.then_delete), (id(2), DELETE_REMOTE, true));
+    assert_eq!((ask.clip, ask.action.as_str()), (id(2), DELETE_REMOTE));
+    assert_eq!(ask.then_delete.as_deref(), harness.state().library.entry(id(2)));
     assert!(harness.state().library.is_here(id(2)), "the clip here waits for the copy's delete");
 }
 
@@ -340,7 +456,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     assert!(harness.query_by_label(&stay).is_some(), "off at first, and it says so");
     assert!(harness.query_by_label_contains("are deleted from this PC permanently").is_some());
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-delete-many").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-delete-many").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }
@@ -350,7 +466,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     let gone = format!("The 2 copies on {PLACE} are deleted permanently too.");
     assert!(harness.query_by_label(&gone).is_some(), "the warning shows while the box is on");
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-delete-many-on").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-delete-many-on").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }
@@ -359,7 +475,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     settle(&mut harness);
     let mut asks: Vec<_> = addon_asks(harness.state_mut())
         .into_iter()
-        .map(|ask| (ask.clip.as_u128(), ask.action, ask.then_delete))
+        .map(|ask| (ask.clip.as_u128(), ask.action, ask.then_delete.is_some()))
         .collect();
     asks.sort_unstable();
     assert_eq!(asks, [2, 3].map(|clip| (clip, DELETE_REMOTE.to_owned(), true)));

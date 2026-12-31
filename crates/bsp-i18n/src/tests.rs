@@ -1,8 +1,11 @@
 use crate::catalog::{Catalog, Text};
-use crate::check::{calls_in, faults};
+use backspin_words::check::calls_in;
+use backspin_words::{By, Tongue, rules};
+
+use crate::check::faults;
 use crate::kept::Kept;
 use crate::language::{LANGUAGES, Language, in_english, inside, language, set_language};
-use crate::message::{Message, Value};
+use crate::message::{Message, Value, forms, said};
 use crate::number;
 
 static WORDS: Catalog = Catalog::new(&[
@@ -87,6 +90,15 @@ fn plain_values_keep_their_digits_and_quotes_hold_signs() {
     assert_eq!(written("{year, number}", "de", &values), "2.026");
     assert_eq!(written("It isn't '{'this'}' # {year}", "en", &values), "It isn't {this} # 2026");
     assert_eq!(written("it''s", "en", &[]), "it's");
+    assert_eq!(written("'{''s}'", "en", &[]), "{'s}", "two in a quote are one");
+}
+
+#[test]
+fn a_message_from_outside_is_filled_in_the_language_in_use_or_said_as_it_is() {
+    let shown = |message: &str| said(message, &[("shown", 1_200_u32.into()), ("key", "W".into())]);
+    set_language(of("de"));
+    assert_eq!(shown("{shown, plural, one {# Taste} other {# Tasten}}, {key}"), "1.200 Tasten, W");
+    assert_eq!(shown("{shown, date}"), "{shown, date}");
 }
 
 #[test]
@@ -100,6 +112,29 @@ fn a_message_that_does_not_read_says_why() {
     assert_eq!(why("{n, plural, other {#"), "a case is not closed");
 }
 
+/// An add-on has no room for Unicode's data; what it has instead says the same.
+#[test]
+fn the_rules_of_add_ons_are_those_of_unicode() {
+    let amounts = (0..=1_300).chain([1_000_000, 1_000_001, 2_000_000, 21_000_000]);
+    let whole = amounts.flat_map(|n: i64| [n.to_string(), (-n).to_string()]);
+    let parted = (0..=40).flat_map(|n| [format!("{}.{}", n / 10, n % 10), format!("{n}.50")]);
+    let digits: Vec<String> = whole.chain(parted).collect();
+    for language in &LANGUAGES {
+        assert_eq!(rules::signs(language.tag), (language.decimal, language.group));
+        for by in [By::Amount, By::Rank] {
+            let mut own = rules::forms(language.tag, by).to_vec();
+            let mut theirs = forms(language, by);
+            own.sort_unstable();
+            theirs.sort_unstable();
+            assert_eq!(own, theirs, "{} {by:?}", language.tag);
+            for digits in &digits {
+                let own = rules::form(language.tag, by, digits);
+                assert_eq!(own, language.form(by, digits), "{} {by:?} {digits}", language.tag);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_tag_with_a_region_finds_its_language() {
     let tag = |wanted| Language::of_tag(wanted).map(|language| language.tag);
@@ -111,9 +146,8 @@ fn a_tag_with_a_region_finds_its_language() {
 
 #[test]
 fn the_check_names_every_fault() {
-    let en = r#"{ "a": { "save": "Save {name}", "gone": "Gone" }, "n": "{n, plural, one {#} other {#}}" }"#;
-    let de =
-        r#"{ "a": { "save": "Speichern {nam}", "new": "Neu" }, "n": "{n, plural, other {#}}" }"#;
+    let en = r#"{ "a": { "save": "Save {name}", "gone": "Gone", "count": "{n}" }, "n": "{n, plural, one {#} other {#}}" }"#;
+    let de = r#"{ "a": { "save": "Speichern {nam}", "new": "Neu", "count": "{n}" }, "n": "{n, plural, other {#}}" }"#;
     let code = r#"
         // t!("comment")
         let a = t!("a.save", name = list(1, ")")); format!("{a}");
@@ -122,6 +156,7 @@ fn the_check_names_every_fault() {
         );
         const C: Text = text!("a.none");
         let d = kept!("n", k = 1);
+        let e = message!("a.count"); my_text!("a.other");
     "#;
     let mut found = faults(&[("en", en), ("de", de)], &calls_in(code));
     found.sort();
@@ -134,7 +169,7 @@ fn the_check_names_every_fault() {
             "de: `a.gone` is missing",
             "de: `a.new` is not in en",
             "de: `a.save` takes {\"nam\"}, en takes {\"name\"}",
-            "de: `n` has an amount without `one`",
+            "de: `n` has an amount without `one`; `de` needs one {..} other {..}",
             "en: no code says `a.gone`",
         ]
     );

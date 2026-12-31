@@ -15,6 +15,8 @@
 //!   game waits, its retargets end nothing, and it gets its run back when the user switches to
 //!   it or a game exits.
 //! - One game moment is one marker for each source with two runs.
+//! - The buffer of the run that takes the capture finds room beside a parked one whose drive
+//!   stands still.
 //! - The status names every run, the holder first, and publishes a change of the list at once.
 
 use std::io::Write;
@@ -24,12 +26,15 @@ use bsp_events::stats_files::StatsUpdate;
 use bsp_model::control::RunningGame;
 use bsp_model::event::EventSource;
 use bsp_model::game::GameId;
-use bsp_model::time::{Clock, TimeSpan};
+use bsp_model::time::{Clock, HNS_PER_SEC, TimeSpan, Timestamp};
+use bsp_model::units::ByteSize;
+use bsp_ring::{FrameKind, RamLimit, ReplayRing, SlotStore};
 
-use super::detect_tests::{Harness, KILL, at, detected, moments, near, settings};
+use super::detect_tests::{Harness, KILL, at, detected, live_on, moments, near, settings};
 use super::push_tests::{cs2, installed, post};
-use super::stats_tests::{highscore, post as post_stats, watch};
+use super::sources::stats_tests::{highscore, post as post_stats, watch};
 use super::{Scope, clips};
+use crate::ring::SharedRing;
 use crate::test_kinds::declared;
 
 fn finals() -> GameId {
@@ -127,6 +132,45 @@ fn a_push_payload_of_the_game_behind_makes_no_clip_and_in_front_its_own_clip() {
     let folder = harness.control.paths.game_dir(&cs2_id()).unwrap();
     let saved = harness.saved_files();
     assert_eq!(saved[0].parent(), Some(folder.as_path()), "CS2's own clips folder");
+    harness.end();
+}
+
+/// A drive that takes nothing.
+struct Standing;
+
+impl SlotStore for Standing {
+    fn write(&self, _slot: u32, _bytes: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::TimedOut.into())
+    }
+
+    fn read(&self, _slot: u32, _buf: &mut [u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::TimedOut.into())
+    }
+}
+
+/// Regression: the parked game's buffer kept all the RAM that waits for a drive which stands
+/// still, and the game in front found no block for its own.
+#[test]
+fn the_run_that_takes_the_capture_finds_room_beside_a_parked_buffer_whose_drive_stands_still() {
+    let mut harness = Harness::with_runs("runs-room", Scope::default(), settings());
+    harness.see(&finals(), 1);
+    harness.see(&cs2_id(), 2);
+    let (ram, block) = (ByteSize::from_mib(2), ByteSize::from_bytes(64 << 10));
+    let limit = RamLimit::new(ram);
+    let (budget, span) = (ByteSize::from_mib(16), TimeSpan::from_secs(60));
+    let layout = (block, limit.clone());
+    let (mut ring, _standing) = ReplayRing::with_spill(budget, span, Arc::new(Standing), layout);
+    let frame = vec![7; 60_000];
+    for n in 0..60_i64 {
+        let kind = if n % 4 == 0 { FrameKind::Key } else { FrameKind::Delta };
+        ring.push_video(Timestamp::from_hns(n * HNS_PER_SEC / 4), kind, &frame);
+    }
+    let half = ram.as_bytes() / 2;
+    assert!(limit.held().as_bytes() > half + half / 2, "{}", limit.held());
+    let run = harness.control.run_of(&finals()).unwrap();
+    harness.control.runs[run].live = Some(live_on(Arc::new(SharedRing::of(ring))));
+    hand_to(&mut harness, &cs2_id(), 20);
+    assert!(limit.held().as_bytes() <= half, "{}", limit.held());
     harness.end();
 }
 

@@ -1,36 +1,39 @@
 //! The input overlay on the fixture clip with a synthetic input track beside it
-//! (`bsp_input::synthetic`): the lane and the section only with input data; T and the two switches;
+//! (`bsp_input::synthetic`): the lane and the add-ons' lines only with input data; T and the switches;
 //! the pad moved by a drag, sized by its corner and by the keys, with the sidecar holding the
 //! place; a click on the pad that still plays; a preset and the inspector's values through a
 //! reopen; both saves carrying the track and the look; idle frames; the clip audit. The
 //! accessibility check runs on every frame of every walkthrough
 //! (`ui_theme::test_support::install`).
 
-use bsp_input::look::{Look, MousePreset, Rgb, TrailMode};
 use bsp_model::clip::InputOverlay;
-use bsp_model::clip::overlay::{MousePart, MouseStyle};
+use bsp_model::clip::overlay::{
+    File, MouseLook as Look, MousePart, MousePreset, MouseStyle, Place, Rgb, TrailMode,
+};
+use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, read_entry};
 use egui::accesskit::{Role, Toggled};
+use egui::epaint::ClippedShape;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Labels, Mode, OverlayShown};
-use ui_overlay::rules::{Extent, moved, pad_rect};
+use ui_overlay::rules::{Extent, moved, part_rect};
 use ui_overlay::snap::Snap;
 use ui_player::PlayerState;
 use ui_theme::test_support::clip_audit::{self, WINDOWS, Window};
-use ui_theme::test_support::{repaint_sources, shots};
+use ui_theme::test_support::{repaint_sources, shapes_now, shots};
 
 use crate::fixture;
-use crate::rig::{BOARD, Rig, Setup};
+use crate::overlays::{MOUSE, filed, keys_of};
+use crate::rig::{BOARD, Rig, Setup, Shell};
 use crate::shots::{self as boards, CAPTION, EVENTS};
 
 /// The pad's name, as screen readers hear it.
 const PAD: &str = "Mouse overlay. The arrows move it, Shift and the arrows size it.";
 const HANDLE: &str = "Size the mouse overlay";
 const LANE_SWITCH: &str = "Input overlay";
-const SECTION_SWITCH: &str = "Show the input overlay on this clip";
 pub(crate) const CUSTOMIZE: &str = "Customize the mouse overlay";
 pub(crate) const CUSTOMIZE_KEYS: &str = "Customize the keys overlay";
 
@@ -68,8 +71,23 @@ pub(crate) fn written(rig: &mut Rig) -> ClipEntry {
 }
 
 /// The clip's own overlay in its sidecar on disk.
-pub(crate) fn on_disk(rig: &mut Rig) -> Option<InputOverlay> {
-    written(rig).sidecar.overlay
+pub(crate) fn on_disk(rig: &mut Rig) -> Option<File> {
+    written(rig).sidecar.overlay.as_ref().map(filed)
+}
+
+/// Where the pad stands on `picture` at `place`.
+pub(crate) fn pad_rect(place: Place, picture: Rect) -> Rect {
+    part_rect(place, pad_extent(), picture)
+}
+
+/// The pad's box: a square.
+fn pad_extent() -> Extent {
+    Extent::of([1.0; 2], MousePart::default().place.height)
+}
+
+/// Whether the pad is on the picture.
+fn has_pad(rig: &Rig) -> bool {
+    shown(rig).layer(MOUSE).rect.is_some()
 }
 
 pub(crate) fn picture(rig: &Rig) -> Rect {
@@ -77,7 +95,7 @@ pub(crate) fn picture(rig: &Rig) -> Rect {
 }
 
 pub(crate) fn pad(rig: &Rig) -> Rect {
-    shown(rig).pad.expect("the pad is drawn")
+    shown(rig).layer(MOUSE).rect.expect("the pad is drawn")
 }
 
 fn button(rig: &mut Rig, pos: Pos2, pressed: bool) {
@@ -132,13 +150,14 @@ pub(crate) fn near(a: Pos2, b: Pos2) -> bool {
 }
 
 #[test]
-fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
+fn the_lane_and_what_draws_from_input_are_there_only_for_a_clip_with_input_data() {
     let mut plain = Rig::open("overlay-plain", Labels::Off);
     let sidecar = std::fs::read(&plain.entry.sidecar_path).unwrap();
     assert!(plain.shell().editor().overlay().is_none());
     assert_eq!(plain.places().lane, Rect::NOTHING, "no lane");
-    assert!(plain.harness.query_by_role_and_label(Role::Heading, "Overlay").is_none());
-    assert!(plain.harness.query_by_label(LANE_SWITCH).is_none());
+    assert!(plain.harness.query_by_role_and_label(Role::Button, "Add: Picture").is_some());
+    let mut lines = [LANE_SWITCH, CUSTOMIZE, CUSTOMIZE_KEYS].into_iter();
+    assert!(lines.all(|name| plain.harness.query_by_label(name).is_none()));
     plain.press(Key::T);
     plain.harness.run_steps(3);
     assert!(plain.last_update().is_none(), "T writes nothing on a clip without input data");
@@ -159,7 +178,7 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
     assert!(places.controls.top() >= places.lane.bottom() + 8.0, "under the lane");
     let head = rig.harness.get_by_role_and_label(Role::Heading, "Overlay").rect();
     let size = rig.harness.get_by_label_contains("Size: ").rect();
-    let tags = rig.harness.get_by_role_and_label(Role::Label, "Tags").rect();
+    let tags = rig.harness.get_by_role_and_label(Role::Heading, "Tags").rect();
     assert!(
         size.bottom() < head.top() && head.bottom() < tags.top(),
         "overlay stays reachable above tags"
@@ -170,7 +189,7 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
     assert!(places.lane.expand(2.0).contains_rect(lane_switch), "{lane_switch:?}");
     assert!((lane_switch.left() - places.lane.left()).abs() < 0.5, "at the lane's left end");
     let state = shown(&rig);
-    assert!(!state.is_on && !state.is_own && state.pad.is_none(), "off until switched on");
+    assert!(!state.is_on && !state.is_own && !has_pad(&rig), "off until switched on");
 
     // Trim keeps the lane and the pad's layer; the section is the Viewer's.
     rig.press(Key::E);
@@ -184,7 +203,7 @@ fn the_lane_and_the_section_are_there_only_for_a_clip_with_input_data() {
 }
 
 #[test]
-fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
+fn t_and_the_switches_turn_the_layers_on_and_off_and_the_sidecar_holds_it() {
     let mut rig = open("overlay-toggle");
     assert_eq!(on_disk(&mut rig), None, "nothing of its own yet");
 
@@ -199,17 +218,19 @@ fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
     assert!((drawn.center() - pad_rect(own.mouse.place, picture(&rig)).center()).length() < 0.5);
 
     click(&mut rig, Role::Switch, LANE_SWITCH);
-    assert!(!shown(&rig).is_on && shown(&rig).pad.is_none(), "the lane's switch: off");
+    assert!(!shown(&rig).is_on && !has_pad(&rig), "the lane's switch: off");
     assert_eq!(on_disk(&mut rig).map(|overlay| overlay.on), Some(false));
     assert!(rig.harness.query_by_label(LANE_SWITCH).is_some(), "the lane stays, dimmed");
 
-    click(&mut rig, Role::Switch, SECTION_SWITCH);
-    assert!(shown(&rig).is_on && shown(&rig).pad.is_some(), "the section's switch: on");
-    assert_eq!(on_disk(&mut rig).map(|overlay| overlay.on), Some(true));
-
-    // The Mouse part's own switch takes the pad away and leaves the layer on.
+    // One switched on in the list shows alone: the user saw the others off.
     click(&mut rig, Role::Switch, "Mouse");
-    assert!(shown(&rig).is_on && shown(&rig).pad.is_none());
+    assert!(shown(&rig).is_on && has_pad(&rig), "the line's switch: on");
+    let own = on_disk(&mut rig).expect("its own");
+    assert!(own.on && own.mouse.on && !own.keys.on, "and the keys stay away");
+
+    // Off again it leaves the layer on.
+    click(&mut rig, Role::Switch, "Mouse");
+    assert!(shown(&rig).is_on && !has_pad(&rig));
     assert_eq!(on_disk(&mut rig).map(|overlay| overlay.mouse.on), Some(false));
     click(&mut rig, Role::Switch, "Mouse");
 
@@ -227,7 +248,50 @@ fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
     assert!(!shown(&rig).is_on, "T in Trim");
     rig.press(Key::T);
     rig.harness.run_steps(2);
-    assert!(shown(&rig).pad.is_some(), "the pad over Trim's picture");
+    assert!(has_pad(&rig), "the pad over Trim's picture");
+}
+
+/// Regression: every clip counted as one with a layer, and a clip with one had its page drawn 144 times a
+/// second.
+#[test]
+fn the_page_is_drawn_with_every_picture_only_while_the_user_arranges_a_layer() {
+    let mut rig = open_on("overlay-watched");
+    let step = |rig: &Rig| rig.shell().editor().player().watched();
+    assert_eq!(step(&rig).map(|marks| marks.over), Some(vec![]), "a clip that stands");
+    rig.press(Key::Space);
+    rig.settle("the drawings ahead", |shell| {
+        shell.editor().player().watched().is_some_and(|marks| !marks.over.is_empty())
+    });
+    rig.started();
+    let page = rig.harness.output().shapes.clone();
+    // With the soft edge of what the pad draws.
+    let within = pad(&rig).expand(8.0);
+    let on_pad = |page: &[ClippedShape]| {
+        let mut shapes = shapes_now(page);
+        shapes.retain(|own| within.contains_rect(own.shape.visual_bounding_rect()));
+        shapes
+    };
+    let index = |shell: &Shell| shell.editor().player().shown().map(|shown| shown.index);
+    let (first, before) = (index(rig.shell()), on_pad(&page));
+    rig.clock.advance(TimeSpan::from_millis(400));
+    rig.settle("a later picture", |shell| index(shell) > first);
+    let after = on_pad(&page);
+    assert!(!after.is_empty() && after != before, "a page drawn before goes on with the pictures");
+    assert_eq!(after, on_pad(&rig.harness.output().shapes), "as one that is drawn now");
+    rig.press(Key::Space);
+    rig.harness.run_steps(2);
+    click(&mut rig, Role::Button, CUSTOMIZE);
+    assert_eq!(step(&rig), None, "its look is under the user's hands");
+    rig.press(Key::Escape);
+    rig.press(Key::T);
+    rig.harness.run_steps(2);
+    assert_eq!(step(&rig).map(|marks| marks.over), Some(vec![]), "the layer is off");
+    let mut plain = Rig::open("no-overlay-watched", Labels::Off);
+    let mut all = OverlaySettings::default();
+    all.set_for_all(InputOverlay { on: true, ..InputOverlay::default() });
+    plain.follow(&all);
+    plain.harness.run_steps(2);
+    assert!(step(&plain).is_some(), "on for all clips, and this one has nothing to show");
 }
 
 #[test]
@@ -255,8 +319,8 @@ fn a_drag_moves_the_pad_its_corner_sizes_it_and_a_click_on_it_still_plays() {
     assert!(near(pad(&rig).center(), target), "under the pointer: {:?}", pad(&rig));
     assert_eq!(rig.shell().actions.len(), writes, "no write while the button is down");
     release_at(&mut rig, target);
-    let snap = Snap { other: shown(&rig).keys.rect, is_on: true };
-    let wanted = moved(place, Extent::PAD, target, picture, snap).0;
+    let snap = Snap { other: keys_of(&shown(&rig)).rect, is_on: true };
+    let wanted = moved(place, pad_extent(), target, picture, snap).0;
     assert_eq!(on_disk(&mut rig).map(|overlay| overlay.mouse.place), Some(wanted), "the sidecar");
     let grown = pad(&rig).size() - start.size();
     assert!(grown.length() < 0.01, "a move keeps the size: {grown:?}");
@@ -363,6 +427,7 @@ fn overlay_settings_use_the_second_card_and_back_keeps_the_cut() {
 #[test]
 fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
     let mut rig = open_on("overlay-look");
+    click(&mut rig, Role::Button, CUSTOMIZE);
     rig.harness.get_by_label("Mouse look").click();
     rig.harness.run_steps(3);
     rig.harness.get_by_label("Ink").click();
@@ -370,8 +435,7 @@ fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
     let style = |rig: &mut Rig| on_disk(rig).map(|overlay| overlay.mouse.style);
     assert_eq!(style(&mut rig), Some(MouseStyle::Preset(MousePreset::Ink)), "the preset");
 
-    // The inspector: a value of the user's own makes the look Custom.
-    click(&mut rig, Role::Button, CUSTOMIZE);
+    // A value of the user's own makes the look Custom.
     let scope = rig.harness.get_by_label("Look of").rect();
     assert!(rig.places().aside.contains_rect(scope), "inside the details card: {scope:?}");
     assert!(!rig.places().picture.intersects(scope), "the picture stays clear");
@@ -431,10 +495,12 @@ fn a_preset_and_the_inspectors_values_come_back_when_the_clip_opens_again() {
 #[test]
 fn both_saves_carry_the_input_track_and_the_look() {
     let mut rig = open_on("overlay-saves");
+    click(&mut rig, Role::Button, CUSTOMIZE);
     rig.harness.get_by_label("Mouse look").click();
     rig.harness.run_steps(3);
     rig.harness.get_by_label("Heat").click();
     rig.harness.run_steps(3);
+    rig.press(Key::Escape);
     let own = on_disk(&mut rig).expect("its own");
     let whole = std::fs::read(input_path(rig.clip_path())).unwrap();
 
@@ -451,7 +517,7 @@ fn both_saves_carry_the_input_track_and_the_look() {
     rig.press(Key::Enter);
     rig.settle("the new clip", |shell| shell.library.len() == 2 && !shell.editor().is_busy());
     let new = rig.shell().library[1].clone();
-    assert_eq!(new.sidecar.overlay, Some(own.clone()), "the look goes along");
+    assert_eq!(new.sidecar.overlay.as_ref().map(filed), Some(own.clone()), "the look goes along");
     let cut = std::fs::read(input_path(&new.video_path)).expect("the new clip's track");
     assert!(cut.len() < whole.len(), "cut to the kept part: {} of {}", cut.len(), whole.len());
     let (header, track) = bsp_input::file::read(&mut std::io::Cursor::new(&cut)).unwrap();
@@ -469,16 +535,17 @@ fn both_saves_carry_the_input_track_and_the_look() {
             && editor.player().shown().is_some()
             && editor.overlay().is_some_and(|overlay| overlay.is_ready())
     });
-    // The first frame with both the picture and the track draws the pad: nothing asks for the
-    // next frame of a paused clip, and a pad left for it stayed away until the pointer moved.
-    assert!(shown(&rig).pad.is_some(), "the pad on the first frame with picture and track");
+    // The first frame with both the picture and the track asks for the pad and its answer draws it:
+    // nothing else asks for the next frame of a paused clip, and a pad left for it stayed away until
+    // the pointer moved.
     rig.settle("the pad's trail", |shell| overlay_of(shell.editor()).is_traced());
+    assert!(has_pad(&rig), "the pad once picture and track are there");
     let entry = written(&mut rig);
-    assert_eq!(entry.sidecar.overlay, Some(own), "the look stays");
+    assert_eq!(entry.sidecar.overlay.as_ref().map(filed), Some(own), "the look stays");
     assert_eq!(entry.sidecar.duration, new.sidecar.duration);
     let own_cut = std::fs::read(input_path(rig.clip_path())).expect("the clip's track");
     assert_eq!(own_cut, cut, "the same cut as the new clip's");
-    assert!(shown(&rig).is_on && shown(&rig).pad.is_some(), "and shows on the cut clip");
+    assert!(shown(&rig).is_on && has_pad(&rig), "and shows on the cut clip");
     let stray: Vec<_> = std::fs::read_dir(rig.dir.path())
         .unwrap()
         .filter_map(|file| file.ok().map(|file| file.file_name().to_string_lossy().into_owned()))
@@ -491,20 +558,23 @@ fn both_saves_carry_the_input_track_and_the_look() {
 fn idle_frames_ask_for_nothing_and_build_no_mesh() {
     let mut rig = open_on("overlay-idle");
     rig.harness.run_steps(3);
-    let before = shown(&rig);
-    assert!(before.triangles > 2, "the plate and the trail: {}", before.triangles);
+    let drawn = |rig: &Rig| (shown(rig).layer(MOUSE), keys_of(&shown(rig)));
+    let before = drawn(&rig);
+    let triangles = before.0.triangles;
+    assert!(triangles > 2, "the plate and the trail: {triangles}");
     rig.harness.run_steps(3);
     assert_eq!(repaint_sources(&rig.harness.ctx), Vec::<String>::new(), "idle");
-    assert_eq!(shown(&rig).builds, before.builds, "a paused frame draws the mesh it has");
-    assert_eq!(shown(&rig).keys.caps.len(), 26, "the keyboard is on the picture too");
-    assert_eq!(shown(&rig).keys.builds, before.keys.builds, "and it draws the caps it has");
+    let after = drawn(&rig);
+    assert_eq!(after.0.builds, before.0.builds, "a paused frame draws the mesh it has");
+    assert_eq!(after.1.caps.len(), 26, "the keyboard is on the picture too");
+    assert_eq!(after.1.builds, before.1.builds, "and it draws the caps it has");
 
     // A step shows another frame's trail: one build for it.
     rig.press(Key::Period);
     rig.settle_on(1);
     rig.harness.run_steps(2);
-    assert_eq!(shown(&rig).builds, before.builds + 1);
-    assert_eq!(shown(&rig).keys.builds, before.keys.builds + 1);
+    let after = drawn(&rig);
+    assert_eq!((after.0.builds, after.1.builds), (before.0.builds + 1, before.1.builds + 1));
     assert_eq!(repaint_sources(&rig.harness.ctx), Vec::<String>::new(), "idle again");
 
     // Playing asks only for the video's frames; the overlay rides on them.
@@ -520,13 +590,6 @@ fn idle_frames_ask_for_nothing_and_build_no_mesh() {
             "{sources:?}"
         );
     }
-}
-
-/// Scrolls the button `name` into view and clicks it.
-fn reach(rig: &mut Rig, name: &str) {
-    rig.harness.get_by_role_and_label(Role::Button, name).scroll_to_me();
-    rig.rest();
-    click(rig, Role::Button, name);
 }
 
 #[test]
@@ -549,11 +612,11 @@ fn the_overlays_states_fit_every_window_in_german() {
 fn audit_overlay(index: usize, windows: &[Window], tag: &str) {
     let mut rig = open_on(&format!("overlay-audit-{tag}-{index}"));
     let mut found = rig.audit(tag, "viewer with the overlay", windows);
-    reach(&mut rig, CUSTOMIZE);
+    rig.reach(Role::Button, CUSTOMIZE);
     found.extend(rig.audit(tag, "viewer customizing", windows));
     rig.press(Key::Escape);
     rig.settle_on_label(CUSTOMIZE_KEYS);
-    reach(&mut rig, CUSTOMIZE_KEYS);
+    rig.reach(Role::Button, CUSTOMIZE_KEYS);
     let at = rig.harness.get_by_label("Back to clip details").rect();
     assert!(rig.places().aside.contains_rect(at));
     found.extend(rig.audit(tag, "viewer customizing the keys", windows));
@@ -601,15 +664,14 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     rig.harness.run_steps(2);
     rig.settle("the pad's trail", |shell| overlay_of(shell.editor()).is_traced());
     let shoot = |rig: &mut Rig, what: &str| {
-        let shot = shots::save(&mut rig.harness, &format!("Overlay-{what}-{palette}")).unwrap();
+        let shot = shots::save(&rig.harness, &format!("Overlay-{what}-{palette}")).unwrap();
         if let Some(path) = shot {
             println!("shot {}", path.display());
         }
     };
-    let state = shown(&rig);
-    let drawn = state.pad.expect("the pad on the picture");
+    let (drawn, triangles) = (pad(&rig), shown(&rig).layer(MOUSE).triangles);
     assert!(rig.places().picture.contains_rect(drawn), "on the picture: {drawn:?}");
-    assert!(state.triangles > 100, "the plate and its trail: {}", state.triangles);
+    assert!(triangles > 100, "the plate and its trail: {triangles}");
     shoot(&mut rig, "viewer");
 
     move_to(&mut rig, drawn.center());
@@ -619,7 +681,7 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     rig.harness.remove_cursor();
     rig.harness.run_steps(2);
 
-    reach(&mut rig, CUSTOMIZE);
+    rig.reach(Role::Button, CUSTOMIZE);
     rig.harness.remove_cursor();
     rig.harness.run_steps(2);
     assert!(rig.harness.query_by_label("Look of").is_some());
@@ -628,10 +690,10 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     rig.harness.run_steps(2);
 
     // The keyboard's tab on the picked look (Fill, Left hand) with the press depth of the frame.
-    let keys = shown(&rig).keys;
+    let keys = keys_of(&shown(&rig));
     assert_eq!(keys.caps.len(), 26, "Left hand");
-    assert!(keys.is_live && keys.caps.iter().any(|cap| cap.depth > 0.3 && cap.depth < 0.5));
-    reach(&mut rig, CUSTOMIZE_KEYS);
+    assert!(keys.caps.iter().any(|cap| cap.depth > 0.3 && cap.depth < 0.5));
+    rig.reach(Role::Button, CUSTOMIZE_KEYS);
     rig.harness.remove_cursor();
     rig.harness.run_steps(2);
     shoot(&mut rig, "keys-inspector");
@@ -648,7 +710,7 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     rig.press(Key::E);
     rig.harness.run_steps(3);
     assert_eq!(rig.shell().editor().mode(), Mode::Trim);
-    assert!(shown(&rig).pad.is_some(), "the pad over Trim's picture");
+    assert!(has_pad(&rig), "the pad over Trim's picture");
     shoot(&mut rig, "trim");
 }
 

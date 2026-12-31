@@ -2,7 +2,7 @@ use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::game::GameId;
 use bsp_store::library::ClipEntry;
 
-use super::{Field, Filter, Pick, Search, search_text};
+use super::{Field, Filter, Own, Pick, Search, search_text};
 use crate::logic::moment::Moment;
 use crate::logic::tests::{clip, kill, valued};
 
@@ -118,6 +118,11 @@ fn the_whole_filter_persists_but_the_search_does_not_and_any_saved_state_loads()
     let fields: Vec<Field> = before.fields().collect();
     assert_eq!(fields, [Field::Game, Field::Tag, Field::Favourites]);
     assert_eq!(before.game, Some(GameId::new("cs2")));
+    // The collection it had picked itself is a line of whoever has the collections now.
+    let before: Filter = serde_json::from_str(r#"{"collection":"01J9ZQK3M7"}"#).unwrap();
+    assert_eq!(before.own, Some(Own::new("", "01J9ZQK3M7")));
+    let after: Filter = serde_json::from_str(&serde_json::to_string(&before).unwrap()).unwrap();
+    assert_eq!(after, before);
     let old: Filter = serde_json::from_str(r#"{"shelf":{"game":"cs2"},"chip":"auto"}"#).unwrap();
     assert_eq!(old, Filter::default(), "a state of the old rail loads as the whole library");
     let empty: Filter = serde_json::from_str("{}").unwrap();

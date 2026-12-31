@@ -21,8 +21,8 @@
 //! `target`) and its credential, so renaming a target keeps all three together.
 //!
 //! **Measured or set by hand** ([`NetworkLimits`]). The uploader measures the line
-//! ([`LineMeasurement`]; `docs/architecture.md`, Cloud, Measuring the line), on as many connections
-//! as the uploads use (one connection carried 121 Mbit/s on a line ten times as fast). The
+//! ([`LineMeasurement`]; `docs/architecture.md`, Cloud, Measuring the line), on 16 connections
+//! (one connection carried 121 Mbit/s on a line ten times as fast). The
 //! measurement is what the bucket took, so still a floor of the line's speed:
 //! - **The rate limit** is the user's alone; a limit not set by hand ([`HandSet`]) is none,
 //!   and `normalized` clears one an earlier version derived.
@@ -43,6 +43,8 @@ use bsp_model::clip::ClipKind;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 use serde::{Deserialize, Serialize};
+
+use crate::target::Proof;
 
 /// Characters a [`TargetId`] keeps at most (our own bound: it is part of a credential's name,
 /// `Backspin/cloud/<target id>`).
@@ -259,9 +261,7 @@ pub struct S3Target {
     /// `https://<host>`, without a trailing slash; one typed without a scheme gets `https://`
     /// (`crate::target::s3::endpoint::with_scheme`).
     pub endpoint: String,
-    /// The region signed for; empty takes the one the endpoint names, else `us-east-1`. The
-    /// settings page writes the endpoint's own for a provider with a pattern
-    /// (`crate::target::s3::endpoint::region_of`).
+    /// The region signed for; empty takes the one the endpoint names, else `us-east-1`.
     pub region: String,
     pub bucket: String,
     /// The folder in the bucket the objects go under, without slashes at its ends; empty is
@@ -340,6 +340,9 @@ pub struct TargetCheck {
     pub can_delete: bool,
     /// The target stores a full-object CRC64NVME, so an upload sends it and checks it.
     pub stores_crc64nvme: bool,
+    /// What proves an upload in parts; the test of an earlier build did not look.
+    #[serde(default)]
+    pub proof: Proof,
 }
 
 /// When the uploads may use the line.
@@ -396,9 +399,6 @@ pub struct LineMeasurement {
     pub interface: u64,
     /// The rate the target took an upload at.
     pub upload: Bitrate,
-    /// The rate a copy in the cloud was read at; `None` until there is a verified copy to read.
-    #[serde(default)]
-    pub download: Option<Bitrate>,
 }
 
 impl NetworkLimits {
@@ -525,7 +525,9 @@ impl Default for CloudPlayback {
 }
 
 impl CloudPlayback {
-    fn normalized(self) -> Self {
+    /// Within what a cache can hold.
+    #[must_use]
+    pub fn normalized(self) -> Self {
         Self {
             cache_budget: self.cache_budget.clamp(ByteSize::from_mib(512), ByteSize::from_gib(512)),
         }

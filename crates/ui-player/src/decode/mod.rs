@@ -25,7 +25,8 @@
 //!   reopen, and the output unparks it when the sound has work for it: a segment taken on, rings to
 //!   top up (`audio::mixer`, The decode thread's wake). It wakes the UI (`Wake`) only for a result
 //!   the UI waits for: the clip opened or failed, the frame a seek asked for, the first frame of a
-//!   play, a full output channel. With the feature `test-support` it wakes for every output it
+//!   play, a full output channel, a sound that ended or whose device failed: from then on the
+//!   player's clock goes on without it. With the feature `test-support` it wakes for every output it
 //!   sends: a test that drives the clock has no timer that draws a played frame when it is due, so
 //!   a frame that comes after its time wakes the test instead (`worker::awaited`).
 //! - **Closing.** Dropping the handle drops the command channel and unparks the thread; it notices
@@ -35,6 +36,7 @@
 
 mod clip;
 pub use clip::{ClipSource, FileBytes};
+pub(crate) mod reel;
 mod sound;
 mod track;
 mod video;
@@ -42,7 +44,7 @@ mod worker;
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::Thread;
 
@@ -51,10 +53,16 @@ use bsp_model::time::{Clock, TimeSpan};
 
 use crate::audio::shared::Shared;
 use crate::render::Picture;
+use crate::share::Share;
 use crate::state::{ClipInfo, FailReason};
 
 /// Frames decoded ahead of the UI's due queue while playing. Our budget: four frames hide the
 /// decoder's jitter and cost 22 MB at 1440p.
+///
+/// The thread wakes for each frame that leaves the queue. Four at a wake cost less of the processor, 15.5
+/// in place of 21.5 ms a second at AV1 1440p144. But a card runs what one device asks for in order: the
+/// frames' copies wait for their decoding, and behind them the picture that is due and the page. So 53 of
+/// 3,371 pictures came late, and a page that draws without a pause got 200 frames a second in place of 233.
 pub(crate) const LEAD: usize = 4;
 /// Frames before a paused exact seek's target kept for stepping back. Our budget.
 pub(crate) const BEHIND: usize = 6;
@@ -62,12 +70,17 @@ pub(crate) const BEHIND: usize = 6;
 pub(crate) const AHEAD: usize = 3;
 /// The UI's step ring: the target and its neighbours.
 pub(crate) const RING: usize = BEHIND + AHEAD + 1;
-/// Outputs in flight to the UI: one paused seek's target and neighbours fit with room to spare.
-const OUTPUTS: usize = 16;
-/// Frames of a clip's decoder held at once: everything the player can hold (the output channel,
-/// the step ring, the due queue's lead) and room for the frames of one step on this thread. It
-/// bounds NVDEC's pool in video memory (`bsp_decode::Decoder::open`).
-pub(crate) const POOL_FRAMES: usize = OUTPUTS + RING + LEAD + 4;
+/// Outputs in flight to the UI. Each frame among them is a picture held beside those of the ring, and the
+/// player takes them as soon as the channel is full, so a seek is as fast with 4 as with 16 \[measured\].
+const OUTPUTS: usize = 4;
+/// Frames of a clip's decoder held at once at most: a full output channel, the step ring, one frame
+/// each on this thread, on its way to the film and there, and one to spare. A play holds fewer: its
+/// lead, the ring's three later frames and those on their way. It bounds the textures the decoder makes
+/// as they are needed (`bsp_gpu::PictureArray`), 100 MB at 1440p and 265 MB in 4:4:4; a play from the
+/// start makes nine.
+pub(crate) const POOL_FRAMES: usize = OUTPUTS + RING + 4;
+// No clip opens with more.
+const _: () = assert!(POOL_FRAMES <= bsp_gpu::MAX_SLOTS);
 
 /// How the clip's sound reaches the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,11 +104,13 @@ pub(crate) enum Command {
     /// Paused, or playing backwards: show sample `target`; `exact` also decodes its stepping
     /// neighbours.
     Show { generation: u64, target: usize, exact: bool },
-    /// Play the video from sample `from`, as fast as the UI takes it; at normal play the sound
-    /// too.
-    Play { generation: u64, from: usize, sound: Option<SoundFrom> },
-    /// Stop decoding ahead; the frames in flight come back as neighbours.
-    Pause { generation: u64 },
+    /// Play the video from sample `from`, as fast as the UI takes it, or none for a player that rests; at
+    /// normal play the sound too.
+    Play { generation: u64, from: Option<usize>, sound: Option<SoundFrom> },
+    /// Stop decoding ahead.
+    Pause,
+    /// Let go of the decoder and its graphics device until the next show or play.
+    Rest,
 }
 
 /// Where the sound of a play starts: at `at`, as segment `epoch`.
@@ -108,6 +123,9 @@ pub(crate) struct SoundFrom {
 pub(crate) enum Output {
     Opened(Box<Opened>),
     Failed(FailReason),
+    /// The decoder's graphics device is gone, or none can be had at the moment. The decoder is too; the
+    /// clip is not, and the next show or play opens another one.
+    CardGone,
     Frame(Delivered),
 }
 
@@ -142,6 +160,10 @@ pub(crate) struct Progress {
     position_hns: AtomicI64,
     /// Play frames sent and not yet off the UI's due queue.
     pending: AtomicUsize,
+    /// No played frame waits for its time: the next one is waited for.
+    is_hungry: AtomicBool,
+    /// Frames of a play the decoder worked on, whether or not they went to the UI.
+    decoded: AtomicU64,
 }
 
 impl Progress {
@@ -153,12 +175,31 @@ impl Progress {
         TimeSpan::from_hns(self.position_hns.load(Ordering::Relaxed))
     }
 
+    /// Says whether a played frame is waited for. It is before the last look into the channel and until
+    /// one is queued, so none slips past a player that goes to sleep.
+    pub(crate) fn set_hungry(&self, is_hungry: bool) {
+        self.is_hungry.store(is_hungry, Ordering::SeqCst);
+    }
+
+    fn is_hungry(&self) -> bool {
+        self.is_hungry.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn pending(&self) -> usize {
         self.pending.load(Ordering::Acquire)
     }
 
     fn restart(&self) {
         self.pending.store(0, Ordering::Release);
+    }
+
+    fn has_decoded(&self) {
+        self.decoded.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many frames of a play were decoded since the last call.
+    pub(crate) fn take_decoded(&self) -> u64 {
+        self.decoded.swap(0, Ordering::Relaxed)
     }
 
     fn sent(&self) {
@@ -219,7 +260,7 @@ impl DecodeThread {
     pub(crate) fn spawn(
         clip: ClipSource,
         sound: Sound,
-        gpu: Option<Gpu>,
+        (gpu, share): (Option<Gpu>, Share),
         clock: Arc<dyn Clock>,
         wake: Wake,
     ) -> io::Result<Self> {
@@ -234,7 +275,7 @@ impl DecodeThread {
                 // Declared first, so it counts out after the thread's own values are dropped.
                 #[cfg(feature = "test-support")]
                 let _counted_out_last = counted;
-                let start = worker::Start { clip, sound, gpu, clock, wake };
+                let start = worker::Start { clip, sound, gpu, share, clock, wake };
                 worker::run(start, inbox, outbox, &shared);
             })?;
         Ok(Self { commands: Some(commands), outputs, thread: handle.thread().clone(), progress })

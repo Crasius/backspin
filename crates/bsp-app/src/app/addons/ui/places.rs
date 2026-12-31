@@ -1,31 +1,37 @@
 //! The places off this PC that keep copies of the clips, for Storage's "Where clips go"
-//! (`ui_settings::Place`): every installed add-on with the `target` capability, by its name in
-//! the order of the names, so no id is written here. The user reads of places, never of add-ons.
+//! (`ui_settings::Place`): every storage of this PC, by its name in the order of the names. The
+//! user reads of places, never of add-ons.
 //!
-//! - **The line of a place** ([`state`]) comes from its add-on's link first and from the status it
-//!   pushed only while that link is ready: the link keeps the last status of an add-on that ended,
-//!   and it says nothing about now. A place that is switched on but not installed any more is known
-//!   by the label its copies carry.
-//! - **A pick** ([`run`]) switches the place on and opens its page. A place that was on goes off
+//! - **The line of a place** ([`state`]) comes from its link first and from the status it pushed
+//!   only while that link is ready: the link keeps the last status of a storage that ended, and it
+//!   says nothing about now. A place that is switched on but not installed any more is known by the
+//!   label its copies carry.
+//! - **A pick** ([`run`]) switches the place on and opens its page, as soon as the host, which a
+//!   first pick starts, knows it ([`Kept::opens`](super::Kept)). A place that was on goes off
 //!   only when every clip still plays without it ([`only_there`]); until the library read the
 //!   clips, nothing goes off. A place that stays on also goes on taking clips, and the toast says
-//!   so. Its uploads cannot rest instead: an add-on forgets its pause when it ends
-//!   (`bsp_addon::message::ToAddon::Pause`), and the recorder starts it again, so a lasting rest
-//!   would be a setting the user never sees. A place that is missing here goes off by the same
+//!   so. Its uploads cannot rest instead: a storage forgets its pause when it ends
+//!   (`bsp_ipc::storage::message::ToStorage::Pause`), and the host starts it again, so a lasting
+//!   rest would be a setting the user never sees. A place that is missing here goes off by the same
 //!   rule, without a toast: one that stays keeps its line.
 //! - The places are built while a settings page shows, in the app's logic, so the page and the
 //!   sidebar's search draw what holds in that frame.
 
-use bsp_addon::message::status::{Activity, Space, Status};
+use std::sync::Arc;
+
+use backspin_contract::link::ToHost;
+use backspin_contract::place::Place as Contributes;
 use bsp_i18n::{Text, language, t, text};
+use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
+use bsp_store::packages::{self, Missing};
 use egui::Context;
 use ui_settings::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 
 use super::super::link::LinkState;
-use super::settings_pages;
+use super::super::{Standing as Stands, Storage};
 use crate::app::App;
 use crate::app::actions::navigate;
 use crate::app::nav::{Move, Page};
@@ -34,7 +40,16 @@ const NEW_STAY: Text = text!("places.new_stay");
 
 /// Hands the settings their places while one of their pages shows (module doc).
 pub fn follow(app: &mut App, ctx: &Context) {
-    if app.history.current() != Page::Library {
+    let page = app.history.current();
+    if app.addons_kept.opens.as_ref().is_some_and(|(_, from)| *from != page) {
+        app.addons_kept.opens = None;
+    }
+    if app.host.places.is_known()
+        && let Some((id, _)) = app.addons_kept.opens.take()
+    {
+        open(app, ctx, id.as_str());
+    }
+    if page != Page::Library {
         // The library takes its scans as it shows; here its clips are counted without it.
         let now = ctx.input(|input| input.time);
         app.library.take_news((&app.background, &mut app.toasts), now);
@@ -44,48 +59,41 @@ pub fn follow(app: &mut App, ctx: &Context) {
 }
 
 pub fn places(app: &App) -> Vec<Place> {
-    let switches = &app.settings.settings().addons;
-    let mut places: Vec<Place> = Vec::new();
-    for found in app.addons.listed() {
-        let Ok(manifest) = &found.manifest else { continue };
-        let Some(id) = AddonId::new(&manifest.id) else { continue };
-        if manifest.targets().next().is_none() {
-            continue;
-        }
-        let name = manifest.name_in(language().tag).to_owned();
-        let standing = match (switches.enabled(&manifest.id), found.runs_here()) {
-            (false, true) => Standing::Off,
-            (false, false) => continue,
-            (true, false) => Standing::Missing(cannot_run(&name)),
-            (true, true) => {
-                let link = app.addons.link(&manifest.id).map(|link| link.state());
-                Standing::On(state(link.as_ref(), app.addons.status(&manifest.id).as_ref()))
+    let place = |own: &Storage| {
+        let standing = match own.standing {
+            Stands::Off => Standing::Off,
+            Stands::Broken => Standing::Missing(t!("places.cannot_run", name = &own.name)),
+            Stands::Unset => {
+                let words = format!("{} {NEW_STAY}", sentence(t!("places.not_set_up")));
+                Standing::On(PlaceState { words, tone: PlaceTone::Quiet, fix: PlaceFix::Open })
+            }
+            Stands::On => {
+                let link = app.addons.link(own.id.as_str()).map(|link| link.state());
+                Standing::On(state(link.as_ref(), app.addons.status(own.id.as_str()).as_ref()))
             }
         };
-        places.push(Place { id, name, standing });
-    }
-    places.sort_by(|a, b| a.name.cmp(&b.name));
-    for id in switches.switched_on() {
-        if places.iter().any(|place| place.id == *id) {
+        Place { id: own.id.clone(), name: own.name.clone(), standing }
+    };
+    let mut places: Vec<Place> = app.addons.storages().iter().map(place).collect();
+    for own in &app.addons_kept.missing {
+        let id = packages::name_in_sidecars(&own.id);
+        let stored = app.addons_kept.storage.lines().iter();
+        let Some(stored) = stored.clone().find(|stored| stored.addon.as_str() == id) else {
+            continue;
+        };
+        let (id, name) = (stored.addon.clone(), stored.label.clone());
+        if places.iter().any(|place| place.id == id) {
             continue;
         }
-        let stored = app.addons_kept.storage.lines().iter().find(|stored| stored.addon == *id);
-        let Some(name) = stored.map(|stored| stored.label.clone()) else { continue };
-        let is_folder = |found: &bsp_store::addons::Discovered| {
-            found.folder.file_name().is_some_and(|name| name == id.as_str())
-        };
-        let words = if app.addons.listed().iter().any(is_folder) {
-            cannot_run(&name)
+        let words = if own.is_damaged {
+            t!("places.cannot_run", name = &name)
         } else {
             t!("places.not_installed", name = &name)
         };
-        places.push(Place { id: id.clone(), name, standing: Standing::Missing(words) });
+        places.push(Place { id, name, standing: Standing::Missing(words) });
     }
+    places.sort_by(|a, b| a.name.cmp(&b.name));
     places
-}
-
-fn cannot_run(name: &str) -> String {
-    t!("places.cannot_run", name = name)
 }
 
 /// What a place that is on does now, from its link and, while that is ready, its last status
@@ -167,37 +175,63 @@ pub fn run(app: &mut App, ctx: &Context, asked: PlaceAsked) {
         PlaceAsked::Open(id) => {
             open(app, ctx, id.as_str());
         }
-        PlaceAsked::StartAgain(id) => app.addons.restart(id.as_str()),
+        PlaceAsked::StartAgain(id) => start_again(app, id.as_str()),
     }
 }
 
-/// Opens the page the add-on `id` brings into the settings; whether it brings one.
+/// Starts the storage `id` again: its add-on, and the link to its engine.
+pub fn start_again(app: &App, id: &str) {
+    if let Some(own) = app.addons.storage(id) {
+        app.host.places.send(ToHost::Reload { addon: own.addon.clone() });
+        app.addons.restart(id);
+    }
+}
+
+/// Opens the page the storage `id` brings into the settings; whether it brings one.
 pub fn open(app: &mut App, ctx: &Context, id: &str) -> bool {
-    let at = app.addons.listed().iter().position(|found| found.id() == Some(id));
-    let pages = settings_pages(&app.addons);
-    let Some(at) = at.filter(|at| pages.iter().any(|(place, ..)| place == at)) else {
-        return false;
-    };
+    let Some(page) = page_of(app, id) else { return false };
     app.settings_query.clear();
-    navigate(app, ctx, Move::Open(Page::Addon(at)));
+    navigate(app, ctx, Move::Open(page));
     true
 }
 
+/// The page the storage `id` brings into the settings.
+fn page_of(app: &mut App, id: &str) -> Option<Page> {
+    let addon = app.addons.storage(id)?.addon.clone();
+    let pages = app.host.places.at(&Contributes::Settings, None);
+    let page = pages.iter().find(|page| page.addon == addon)?;
+    Some(Page::OwnSettings(app.host.slot(&addon, &page.contribution.id)))
+}
+
+/// The storage whose page in the settings `page` is.
+pub fn storage_on(app: &App, page: Page) -> Option<&Storage> {
+    let Page::OwnSettings(slot) = page else { return None };
+    let (addon, _) = app.host.name_of(slot);
+    app.addons.storages().iter().find(|own| own.addon == addon)
+}
+
 /// The page with "Move clips" while the settings' search finds it.
-pub fn found_move(app: &App) -> Option<Page> {
+pub fn found_move(app: &mut App) -> Option<Page> {
     app.settings.finds_move(&app.settings_query).then(|| page_with_clips(app))
 }
 
-/// The page with "Move clips": that of the add-on that holds the most clips, else the Add-ons
+/// The page with "Move clips": that of the storage that holds the most clips, else the Add-ons
 /// page.
-pub fn page_with_clips(app: &App) -> Page {
-    let id = app.addons_kept.storage.fullest();
-    let is_its = |at: &usize| {
-        app.addons.listed().get(*at).and_then(|found| found.id()) == id.map(AddonId::as_str)
-    };
-    let pages = settings_pages(&app.addons);
-    let at = pages.into_iter().map(|(at, ..)| at).find(|at| id.is_some() && is_its(at));
-    at.map_or(Page::Addons, Page::Addon)
+pub fn page_with_clips(app: &mut App) -> Page {
+    let id = app.addons_kept.storage.fullest().cloned();
+    id.and_then(|id| page_of(app, id.as_str())).unwrap_or(Page::Addons)
+}
+
+/// Switches the storage `id` on or off.
+fn switch(app: &mut App, id: &AddonId, is_on: bool) {
+    if let Some(own) = app.addons.storage(id.as_str()) {
+        app.host.places.switch(&own.addon, is_on);
+        return;
+    }
+    let is_it = |own: &mut Missing| packages::name_in_sidecars(&own.id) == id.as_str();
+    for own in app.addons_kept.missing.extract_if(.., is_it) {
+        app.host.places.switch(&own.id, false);
+    }
 }
 
 fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {
@@ -222,7 +256,7 @@ fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {
             app.toasts.info(now, t!("places.stays_on", name = name, why = why));
         } else {
             stay.retain(|id| *id != place.id);
-            app.settings.set_addon(place.id.clone(), false, now);
+            switch(app, &place.id, false);
         }
     }
     let is_missing = |place: &&Place| matches!(place.standing, Standing::Missing(_));
@@ -231,27 +265,23 @@ fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {
         let is_here = |entry: &ClipEntry| app.library.is_here(entry.id);
         let alone = only_there(app.library.entries(), is_here, (&place.id, &others));
         if alone == 0 && !app.library.is_loading() {
-            app.settings.set_addon(place.id.clone(), false, now);
+            switch(app, &place.id, false);
         }
     }
-    if let Some(id) = &picked {
-        app.settings.set_addon(id.clone(), true, now);
-    }
-    // Its page needs its link, so the host follows the switches in this frame.
-    app.follow_addons();
     if let Some(id) = picked {
-        open(app, ctx, id.as_str());
+        switch(app, &id, true);
+        app.addons_kept.opens = Some((id, app.history.current()));
     }
 }
 
 /// How many of `entries` would not play any more without the add-on `id`: their video is not on
 /// this PC, `id` holds a copy, and none of `others` holds one that stands for the clip and plays.
 fn only_there(
-    entries: &[ClipEntry],
+    entries: &[Arc<ClipEntry>],
     is_here: impl Fn(&ClipEntry) -> bool,
     (id, others): (&AddonId, &[&AddonId]),
 ) -> usize {
-    let needs = |entry: &&ClipEntry| {
+    let needs = |entry: &&Arc<ClipEntry>| {
         let copies = &entry.sidecar.copies;
         let held = copies.iter().any(|c| c.addon == *id && (c.stands_for_video || c.plays));
         let elsewhere =
@@ -263,7 +293,7 @@ fn only_there(
 
 #[cfg(test)]
 mod tests {
-    use bsp_addon::message::status::{FailedClip, Problem};
+    use bsp_ipc::storage::message::status::{FailedClip, Problem};
 
     use super::*;
 

@@ -19,6 +19,9 @@ pub(super) const SEPARATOR_HEIGHT: f32 = 1.0 + 2.0 * tokens::MENU_PAD;
 /// of the export menu.
 pub(super) const HEAD_HEIGHT: f32 = tokens::SPACE_S + LINE + GAP_6;
 pub(super) const NOTE_HEIGHT: f32 = GAP_6 + LINE + GAP_6;
+/// The words over some of the items: 6 above, a 16 px line, 2 below.
+pub(super) const CAPTION_HEIGHT: f32 = GAP_6 + LINE + 2.0;
+pub(super) const CAPTION_TOP: f32 = GAP_6;
 /// Above the head line's words.
 pub(super) const HEAD_TOP: f32 = tokens::SPACE_S;
 const LINE: f32 = 16.0;
@@ -55,10 +58,11 @@ pub(super) struct Needs {
     pub has_sub: bool,
 }
 
-/// One row of a menu as measured: an item or a separator.
+/// One row of a menu as measured: an item, a caption by its width, or a separator.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Row {
     Item(Needs),
+    Caption(f32),
     Separator,
 }
 
@@ -162,12 +166,16 @@ pub(super) fn size(shape: &Shape) -> Vec2 {
         height += HEAD_HEIGHT;
     }
     for row in &shape.rows {
-        let Row::Item(needs) = row else {
-            height += SEPARATOR_HEIGHT;
-            continue;
+        let (words, tall) = match row {
+            Row::Item(needs) => (needs.label + trailing(needs, &slots).width, ITEM_HEIGHT),
+            Row::Caption(words) => (*words, CAPTION_HEIGHT),
+            Row::Separator => {
+                height += SEPARATOR_HEIGHT;
+                continue;
+            }
         };
-        width = width.max(2.0 * ITEM_PADDING + icon + needs.label + trailing(needs, &slots).width);
-        height += ITEM_HEIGHT;
+        width = width.max(2.0 * ITEM_PADDING + icon + words);
+        height += tall;
     }
     if let Some(note) = shape.note {
         width = width.max(2.0 * ITEM_PADDING + note);
@@ -216,6 +224,55 @@ pub(super) fn place_sub(parent: Rect, row: Rect, size: Vec2, window: Rect) -> Re
     let x =
         if right + size.x <= room.right() { right } else { parent.left() + SUB_OVERLAP - size.x };
     inside(Rect::from_min_size(pos2(x, row.top() - MENU_PADDING), size), room)
+}
+
+/// The size a menu that needs `size` opens with: no larger than there is room in `window`.
+pub(super) fn within(size: Vec2, window: Rect) -> Vec2 {
+    size.min(window.shrink(WINDOW_MARGIN).size())
+}
+
+/// Where a menu that opened at `rect` stands now: there, while `window` still has that place.
+pub(super) fn kept(rect: Rect, window: Rect) -> Rect {
+    let size = within(rect.size(), window);
+    inside(Rect::from_min_size(rect.min, size), window.shrink(WINDOW_MARGIN))
+}
+
+/// The slots of a menu that is `width` wide and needs `needed`: where values came that it was not
+/// opened for, their columns take what the longest label leaves, or half a row.
+pub(super) fn fitted(shape: &Shape, needed: f32, width: f32) -> Slots {
+    let slots = slots(&shape.rows, shape.has_icons);
+    if needed <= width || slots.columns.is_none() {
+        return slots;
+    }
+    let (mut label, mut widest, mut others) = (0.0_f32, [0.0_f32; 2], 0.0_f32);
+    for row in &shape.rows {
+        let Row::Item(needs) = row else { continue };
+        let [first, second] = needs.columns.unwrap_or_default();
+        widest = [widest[0].max(first), widest[1].max(second)];
+        label = label.max(needs.label);
+        // No room, but the gaps beside them.
+        let bare = Slots { columns: slots.columns.map(|_| [f32::EPSILON; 2]), ..slots };
+        others = others.max(trailing(needs, &bare).width);
+    }
+    let icon = if shape.has_icons { icons::SIZE + ICON_GAP } else { 0.0 };
+    let row = width - 2.0 * (MENU_PADDING + ITEM_PADDING) - icon;
+    let room = ((row - label).max(row / 2.0) - others).max(0.0);
+    let first = widest[0].min(room / 2.0);
+    Slots { columns: Some([first, widest[1].min(room - first)]), ..slots }
+}
+
+/// Whether a pointer that left an item at `from` is on its way to `sub`, the menu that item opened:
+/// it is inside the triangle between them.
+pub(super) fn is_on_the_way(from: Pos2, now: Pos2, sub: Rect) -> bool {
+    let near = if from.x < sub.left() { sub.left() } else { sub.right() };
+    let far = near - from.x;
+    let part = (now.x - from.x) / far;
+    // One that opened over its own item has no way to it.
+    if sub.x_range().contains(from.x) || !(0.0..=1.0).contains(&part) || part == 0.0 {
+        return false;
+    }
+    let edge = |y: f32| from.y + (y - from.y) * part;
+    (edge(sub.top())..=edge(sub.bottom())).contains(&now.y)
 }
 
 fn inside(rect: Rect, room: Rect) -> Rect {

@@ -31,7 +31,7 @@
 //!   borrows the locked buffer (PL-03, checked by the GPU allocation test).
 //! - Thread: NVENC wants the sequence-header query on the thread that encodes, and the raw
 //!   pointers make the session neither `Send` nor `Sync`, so it is created and used on the
-//!   encoder thread only.
+//!   engine's video thread only.
 //! - Typed refusals: a refused named level is `EncodeError::LevelRefused`, a rate control the
 //!   session takes neither in the stream nor with a reset `EncodeError::RateChangeNeedsReopen`.
 
@@ -43,6 +43,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 
+use super::choice::NvencChoice;
 use super::event::CompletionEvent;
 use super::inputs::Inputs;
 use super::nvenc_sys::{
@@ -107,32 +108,7 @@ impl Backend for NvencSession {
     /// Opens a session on `device` for `config` (validated by the facade); checks the codec, the
     /// size and (for P010) 10-bit support first, each with its own error.
     fn open(device: &ID3D11Device, config: EncoderConfig) -> Result<Self, EncodeError> {
-        let (session, support, preset, with_map) = Self::open_session(device, &config)?;
-        let qp_map = with_map.then(|| {
-            let mut map = qp::map(config.codec, FrameSize::new(config.width, config.height));
-            map.fill(qp::deltas(config.codec, &config.regions));
-            map
-        });
-        let mode =
-            if support.async_encode { CompletionMode::Events } else { CompletionMode::Blocking };
-        let mut encoder = Self {
-            session,
-            slots: Vec::with_capacity(config.queue_depth),
-            ring: SlotRing::new(config.queue_depth),
-            inputs: Inputs::new(&config),
-            eos_event: None,
-            config,
-            preset,
-            support,
-            qp_map,
-            mode,
-            frame_index: 0,
-            flushed: false,
-            _device: device.clone(),
-        };
-        encoder.create_slots()?;
-        encoder.keep_level()?;
-        Ok(encoder)
+        Self::open_as(device, config, NvencChoice::OURS)
     }
 
     fn config(&self) -> &EncoderConfig {
@@ -295,7 +271,7 @@ impl Backend for NvencSession {
         self.flushed = true;
     }
 
-    /// NVENC wants this query on the encoder thread.
+    /// NVENC wants this query on the thread that encodes.
     fn sequence_header(&self) -> Result<Vec<u8>, EncodeError> {
         let mut buffer = [0_u8; NV_MAX_SEQ_HDR_LEN];
         let len = self.session.sequence_params(&mut buffer)?;
@@ -304,6 +280,52 @@ impl Backend for NvencSession {
 }
 
 impl NvencSession {
+    /// [`Backend::open`] with a preset of the caller's choice; the recorder opens
+    /// [`NvencChoice::OURS`].
+    pub(in crate::platform) fn open_as(
+        device: &ID3D11Device,
+        config: EncoderConfig,
+        choice: NvencChoice,
+    ) -> Result<Self, EncodeError> {
+        let (session, support, preset, with_map) = Self::open_session(device, &config, choice)?;
+        let qp_map = with_map.then(|| {
+            let mut map = qp::map(config.codec, FrameSize::new(config.width, config.height));
+            map.fill(qp::deltas(config.codec, &config.regions));
+            map
+        });
+        let mode =
+            if support.async_encode { CompletionMode::Events } else { CompletionMode::Blocking };
+        let mut encoder = Self {
+            session,
+            slots: Vec::with_capacity(config.queue_depth),
+            ring: SlotRing::new(config.queue_depth),
+            inputs: Inputs::new(&config),
+            eos_event: None,
+            config,
+            preset,
+            support,
+            qp_map,
+            mode,
+            frame_index: 0,
+            flushed: false,
+            _device: device.clone(),
+        };
+        encoder.create_slots()?;
+        encoder.keep_level()?;
+        let rc = &encoder.preset.preset_cfg.rc_params;
+        tracing::info!(
+            "NVENC opened {} at {}x{}, {:?}, P{}, multi pass {}, rate control flags {:#x}",
+            config.codec.label(),
+            config.width,
+            config.height,
+            config.rate_control,
+            choice.preset,
+            rc.multi_pass,
+            rc.flags
+        );
+        Ok(encoder)
+    }
+
     /// An initialized session for `config`: opened for a QP delta map, or, where NVENC refuses
     /// that, a second session without one (`false`), which records as before the regions
     /// existed. A refusal of the config's named level ([`refuses_level`]) goes to the caller as
@@ -312,12 +334,13 @@ impl NvencSession {
     fn open_session(
         device: &ID3D11Device,
         config: &EncoderConfig,
+        choice: NvencChoice,
     ) -> Result<(Session, setup::Support, Box<NvEncPresetConfig>, bool), EncodeError> {
         let session = Session::open(device)?;
-        let support = setup::check_support(&session, config)?;
-        let mut preset = setup::encode_config(&session, config, true)?;
+        let support = setup::check_support(&session, config, choice)?;
+        let mut preset = setup::encode_config(&session, config, choice)?;
         let Err(refused) = setup::initialize(&session, config, &mut preset, support) else {
-            return Ok((session, support, preset, true));
+            return Ok((session, support, preset, choice.qp_map));
         };
         if config.level.is_some() && refuses_level(&refused) {
             let detail = refused.to_string();
@@ -326,7 +349,8 @@ impl NvencSession {
         tracing::warn!(%refused, "NVENC did not open with a QP delta map; opening without one");
         drop(session);
         let session = Session::open(device)?;
-        let mut preset = setup::encode_config(&session, config, false)?;
+        let without_map = NvencChoice { qp_map: false, ..choice };
+        let mut preset = setup::encode_config(&session, config, without_map)?;
         setup::initialize(&session, config, &mut preset, support)?;
         Ok((session, support, preset, false))
     }

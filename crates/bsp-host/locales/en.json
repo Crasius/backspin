@@ -1,0 +1,83 @@
+{
+  "pick": {
+    "gone": "This had changed meanwhile. Try it again."
+  },
+  "clip": {
+    "gone": "The clip is gone",
+    "not_here": "The clip's video is not on this PC",
+    "partly": "{done} of {total} clips are done. {why}"
+  },
+  "why": {
+    "exists": "A clip with that name is already in its folder.",
+    "gone": "Its files were moved or deleted outside Backspin.",
+    "denied": "Windows denied access; another program may have it open.",
+    "bad_title": "The title has no characters a file name can use.",
+    "other": "Windows reported: {detail}."
+  },
+  "storage": {
+    "not_allowed": "You do not let this add-on keep your clips",
+    "refused": "You did not let clips go there",
+    "asks": "Backspin asks you first whether clips may go there",
+    "no_place": "No place is set up yet",
+    "no_window": "Backspin's window is not open, and add-ons draw over this clip",
+    "unknown": "This storage is not there any more."
+  },
+  "net": {
+    "not_found": "{host} was not found",
+    "silent": "{host} does not answer",
+    "no_trust": "{host} has no certificate to trust",
+    "late": "{host} did not answer in time",
+    "broke_off": "{host} broke off its answer",
+    "unsure": "{host} did not say whether it arrived; look there before you send it again",
+    "not_at_home": "{host} is no address an add-on may reach. Outside your home it must begin with https://",
+    "sent_on": "{host} sends the request on to {to}, where it may not go",
+    "this_pc": "The program on this PC does not answer",
+    "this_pc_late": "The program on this PC did not answer in time"
+  },
+  "sign_in": {
+    "nobody": "Nobody is signed in",
+    "ended": "The sign-in ended. Sign in again",
+    "unfinished": "The service did not finish the sign-in. Start it again.",
+    "not_kept": "Windows' Credential Manager did not take the sign-in.",
+    "silent": "The service does not answer",
+    "busy": "The service cannot sign you in now",
+    "not_accepted": "The sign-in was not accepted. Start it again.",
+    "cancelled": "The sign-in was cancelled.",
+    "page": {
+      "done": "You are signed in",
+      "back": "You can close this page and go back to Backspin.",
+      "failed": "The sign-in did not finish",
+      "again": "Go back to Backspin to see why, and start it again.",
+      "none": "You did not sign in",
+      "close": "You can close this page. Start again in Backspin when you like."
+    },
+    "not_finished": "The sign-in did not finish: {error}.",
+    "could_not_wait": "The sign-in could not wait: {error}.",
+    "not_started": "The sign-in did not start: {error}.",
+    "no_browser": "Your browser did not open: {error}.",
+    "nobody_back": "Nobody came back from the browser. Start again."
+  },
+  "recorder": {
+    "off": "The recorder does not run",
+    "ended": "The recorder ended"
+  },
+  "setting": {
+    "not_saved": "The setting was not saved"
+  },
+  "install": {
+    "none": "This is no add-on: pick its file, or the addon.json in its folder",
+    "no_id": "Its author has to mend it: `{id}` cannot be the id of an add-on",
+    "shipped": "{name} comes with Backspin: switch it on under Settings, Add-ons, and leave this one out",
+    "in_setup": "{name} comes with Backspin: add it with the Backspin setup, and leave this one out",
+    "asks_first": "{name} needs your yes first: install it from Backspin",
+    "damaged": "{name} is no whole add-on: get its file again",
+    "gone": "{name} is not there any more: pick it again",
+    "no_room": "There is no room for {name}: free some space on the drive and try it again",
+    "not_copied": "{name} could not be copied: restart Backspin and try it again",
+    "too_large": "{name} is too large for an add-on: look for a newer version of it",
+    "not_removed": "{name} stays, because Windows still holds one of its files: restart Backspin and uninstall it again"
+  },
+  "shelf": {
+    "not_saved": "Could not save your collections: {error}"
+  }
+}

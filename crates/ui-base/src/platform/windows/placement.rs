@@ -1,5 +1,5 @@
 //! Brings the main window back where it was closed: reads the window's placement and puts the
-//! hidden window back before eframe shows it. The user's settings keep the [`WindowPlacement`] (the
+//! hidden window back before it is shown. The user's settings keep the [`WindowPlacement`] (the
 //! app persists it; `bsp-model` has no field for it yet).
 //!
 //! - All rects are screen coordinates in physical pixels; the process is per-monitor DPI aware
@@ -10,11 +10,11 @@
 //! - Moving the hidden window onto a monitor with another DPI makes winit rescale it
 //!   (`WM_DPICHANGED`); the rect is set again afterwards, now without a DPI change.
 //! - A maximized window opens maximized, behind the foreground window, and is never activated
-//!   (UI-11). That takes a step after eframe's first show: `SW_SHOWMAXIMIZED` activates the window
+//!   (UI-11). That takes a step after its first show: `SW_SHOWMAXIMIZED` activates the window
 //!   even with `WS_EX_NOACTIVATE`, and winit's first show of a window maximized while hidden
 //!   restores it (`SW_SHOWNOACTIVATE`) and maximizes it again with `SW_MAXIMIZE`, which activates
 //!   as well. So [`PlacedWindow::restore`] puts the hidden window at its restored rect and cloaks
-//!   it; once eframe has shown it, [`PlacedWindow::finish_restore`] minimizes it with
+//!   it; once it is shown, [`PlacedWindow::finish_restore`] minimizes it with
 //!   `WPF_RESTORETOMAXIMIZED` and shows it with `SW_SHOWNOACTIVATE`, which brings it back maximized
 //!   on its monitor without activation, at the rect Windows computes, with the restored rect kept
 //!   for the Restore button. The flag is documented for `SW_SHOWMINIMIZED`, which activates; with
@@ -28,7 +28,7 @@
 
 use std::cell::Cell;
 
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -159,7 +159,7 @@ fn centered(width: i32, height: i32, work_area: ScreenRect) -> ScreenRect {
     )
 }
 
-/// What the restored window still needs once eframe has shown it (module doc).
+/// What the restored window still needs once it is shown (module doc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AfterShow {
     /// Nothing: it opened restored, or its maximize is done.
@@ -178,9 +178,9 @@ pub struct PlacedWindow {
 }
 
 impl PlacedWindow {
-    /// The Win32 window of `creation`; `None` in tests, which have no real window.
-    pub fn of(creation: &eframe::CreationContext<'_>) -> Option<Self> {
-        let RawWindowHandle::Win32(handle) = creation.window_handle().ok()?.as_raw() else {
+    /// The Win32 window behind `window`; `None` in tests, which have no real window.
+    pub fn of(window: &impl HasWindowHandle) -> Option<Self> {
+        let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
         Some(Self::new(handle.hwnd.get() as HWND))
@@ -209,7 +209,7 @@ impl PlacedWindow {
         }
     }
 
-    /// Every drawn pass: once eframe has shown the window, maximizes it as [`Self::restore`]
+    /// Every drawn pass: once the window is shown, maximizes it as [`Self::restore`]
     /// asked, without activating it, and lifts the cloak when a frame at the maximized size is
     /// on screen (module doc). Asks for the frames it waits for; does nothing once done.
     pub fn finish_restore(&self, ctx: &egui::Context) {
@@ -231,7 +231,7 @@ impl PlacedWindow {
         ctx.request_repaint();
     }
 
-    /// Whether eframe has shown the window and [`Self::finish_restore`] will not move it now: it
+    /// Whether the window is shown and [`Self::finish_restore`] will not move it now: it
     /// is done, or the window started minimized, where no pass draws until the user restores it.
     pub fn is_up(&self) -> bool {
         // SAFETY: a state query on this app's live window; no pointers.
@@ -579,7 +579,7 @@ mod activation_tests {
         unsafe { GetActiveWindow() }
     }
 
-    /// eframe's frames: each runs the pass that finishes the restore.
+    /// The window's frames: each runs the pass that finishes the restore.
     fn frames(ctx: &egui::Context, window: &PlacedWindow, count: usize) {
         for _ in 0..count {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -625,9 +625,9 @@ mod activation_tests {
         assert!(!restored.is_maximized && !is_visible(app), "hidden and restored until shown");
         let ctx = egui::Context::default();
         frames(&ctx, &placed, 1);
-        assert!(!is_zoomed(app) && is_cloaked(app), "waits for eframe's first show");
+        assert!(!is_zoomed(app) && is_cloaked(app), "waits for the first show");
         assert!(!placed.is_up(), "not shown yet");
-        // eframe's first show of a window built `with_active(false)` (winit 0.30).
+        // The first show of a window built `with_active(false)` (winit 0.30).
         // SAFETY: shows the test's own window without activating it.
         unsafe { ShowWindow(app, SW_SHOWNOACTIVATE) };
         assert!(is_visible(app) && !placed.is_up(), "the maximize is still due");

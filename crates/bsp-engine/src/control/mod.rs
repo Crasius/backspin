@@ -1,8 +1,8 @@
 //! The control thread (crate doc, Threads): owns the runs of the running games ([`run`]: each
 //! game's session, settings, policy, events and replay buffer, whose stages run while it holds
 //! the capture and are parked otherwise),
-//! decides which run holds the capture ([`run::front`]), and everything else that is not on the frame
-//! path. It wakes on its channel, at the latest every 250 ms while a
+//! decides which run holds the capture ([`run::front`]), and everything else that is not on the
+//! frame path. It wakes on its channel, at the latest every 250 ms while a
 //! game runs and every watcher scan (1.5 s) otherwise, and on each wake:
 //!
 //! - takes a new input log's reader from its slot ([`Shared::input`]; `crate::clips::input`);
@@ -25,40 +25,41 @@
 //!
 //! The session state machine ([`session`]) decides what each input does to a run; [`effects`]
 //! carries out its effects on the holder's pipeline ([`live`]) and the recordings, and hands the
-//! capture from run to run; [`clips`] saves clips, routes each event to the run of the game its
-//! source names and takes the disk thread's reports; [`stats`] runs the stats-files sources of
-//! the runs' games; [`report`] fetches a finished match's report and cuts its clips;
-//! [`log_tail`] runs their log sources, whose facts are the runs' match facts
-//! (`run::facts`: the mode gate and the rounds every source's events obey); [`games`] keeps the
-//! catalog and the detected games in step; [`integrations`] tells what each game's sources do now;
-//! [`meter`] runs the Audio page's microphone meter while the app asks for it; [`scope`] holds
-//! which processes and games the engine sees (all of them, but in a test) and where it reads the
-//! focus; [`settings`] keeps each run on its game's settings.
+//! capture from run to run; [`clips`] saves clips ([`cuts`]: once their last moment is there),
+//! routes each event to the run of the game its source names and takes the disk thread's reports;
+//! [`sources`] runs what hears the games beside their pictures (stats files, logs, match reports)
+//! and tells what each game's sources do now;
+//! [`games`] keeps the catalog and the detected games in step;
+//! [`addons`] takes what the add-ons say and want; [`meter`] runs the Audio page's microphone meter
+//! while the app asks for it; [`scope`] holds which processes and games the engine sees (all of
+//! them, but in a test) and where it reads the focus; [`settings`] keeps each run on its game's
+//! settings.
 //!
 //! **Commands** act on the holder's run: the hotkeys, the tray and the app act on the game in
 //! front, and the recorder's status is the holder's. A manual clip, a bookmark and the
 //! toggles without a run fail with "No game is running".
 
+mod addons;
 mod clips;
 mod effects;
 mod games;
-mod integrations;
+mod late;
 mod live;
-mod log_tail;
 mod meter;
-mod report;
 mod run;
 mod scope;
 mod session;
 mod settings;
-mod stats;
+mod sources;
 mod ticks;
 
+pub(crate) use addons::Mailbox;
+pub use addons::{AddonDoor, RunBook, TellHost};
 pub(crate) use run::front::MAX_RUNS;
 pub(crate) use scope::Scope;
 #[cfg(test)]
 pub(crate) use {
-    live::probe,
+    live::{Live, probe, stages},
     scope::{ScriptedFocus, TestStages},
 };
 
@@ -69,17 +70,13 @@ mod games_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
-mod log_tail_tests;
-#[cfg(test)]
 mod poll_tests;
 #[cfg(test)]
 mod push_tests;
 #[cfg(test)]
 mod runs_tests;
-#[cfg(test)]
-mod stats_tests;
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -91,37 +88,45 @@ use bsp_events::poll::PollUpdate;
 use bsp_events::report::ReportUpdate;
 use bsp_events::stats_files::StatsUpdate;
 use bsp_input::LogReader;
-use bsp_integration::GsiPayload;
+use bsp_integration::Said;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::{MicLevel, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus};
+use bsp_model::detect::Counts;
 use bsp_model::event::Event;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
-use bsp_model::ids::ClipId;
+use bsp_model::ids::{ClipId, RecordingId};
 use bsp_model::settings::{RateControl, RecordingSettings, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 use crate::clips::budget::DailyBudget;
-use crate::clips::disk::{DiskReport, DiskThread};
+use crate::clips::disk::HANGS_AFTER;
+use crate::clips::disk::writes::{Writes, Written};
 use crate::clips::facets::FacetLog;
+use crate::clips::known::{Ext, Known};
 use crate::clips::sidecar::Draft;
 use crate::clock::SharedClock;
 use crate::devices::Devices;
+use crate::engine::{GameCodes, HostSide, Kept};
 use crate::gsi::Gsi;
 use crate::health::HealthMonitor;
+use crate::holds::Hold;
 use crate::platform;
 use crate::poll::Polls;
 use crate::recording::RecordingRun;
-use crate::recording::writer::RecordingOutcome;
 use crate::stats::StageCounters;
 use crate::stats_files::{Arrival, StatsWatch};
 
-use self::integrations::Integrations;
+use self::clips::cuts;
 use self::run::Run;
 use self::run::front::Front;
 use self::session::Input;
+use self::sources::integrations::{self, Integrations};
+use self::sources::push::Payloads;
+use self::sources::{log_tail, polls, report, stats};
 
 /// The control channel's bound (crate doc, Queues).
 pub(crate) const CONTROL_MESSAGES: usize = 64;
@@ -135,8 +140,8 @@ pub(crate) enum ControlMessage {
     /// New settings wait in [`Shared::settings`].
     Settings,
     Command(PipelineCommand),
-    /// A payload of a push integration, stamped on arrival.
-    Gsi(Box<GsiPayload>, Timestamp),
+    /// What the code of a push game said of a payload, stamped on the payload's arrival.
+    Gsi(GameId, Box<Said>, Timestamp),
     /// An update of a poll source's thread, stamped on arrival (`crate::poll`).
     Poll(Box<PollUpdate>, Timestamp),
     /// An update of the stats thread, stamped on arrival (`crate::stats_files`).
@@ -149,13 +154,25 @@ pub(crate) enum ControlMessage {
     /// An event of the HUD detector of a run of the game, stamped with its frame's time
     /// (`crate::detect`).
     Detected(GameId, Event),
-    Disk(DiskReport),
-    Recording {
+    /// The numbers the HUD detector of a run of the game read, with the name of the form they
+    /// stand in (`crate::detect`, Numbers).
+    Counted(GameId, Counts, Arc<str>),
+    /// What a source heard, with its hold until it is taken (`crate::holds`).
+    Late(Box<ControlMessage>, Hold),
+    /// A clip or a recording was written; only a wake-up, [`Writes`] holds the result.
+    Written,
+    /// The pictures of recording `run` ended before it did, with the one of `at`; it waits for the
+    /// sound of then (`crate::recording::writer`, End).
+    PicturesEnded {
         run: u64,
-        outcome: RecordingOutcome,
+        at: Timestamp,
     },
+    /// A thread answered a cut; only a wake-up, the cut holds the answers ([`cuts`]).
+    Cut,
     /// A level of the microphone meter ([`meter`]).
     MicLevel(MicLevel),
+    /// The add-on host said something; only a wake-up ([`addons`]).
+    Addons,
     /// Windows said the colour of the holder's display changed; only a wake-up, the colour
     /// watch holds the news ([`ticks`], Display colour).
     Colour,
@@ -169,6 +186,8 @@ pub(crate) struct Shared {
     pub(crate) settings: Mutex<Option<Settings>>,
     /// The newest hand-over of the input log not yet taken; a newer one replaces an older one.
     pub(crate) input: Mutex<Option<InputHandOver>>,
+    /// What the add-on host said and the control thread has not taken yet ([`addons`]).
+    pub(crate) addons: Mutex<Mailbox>,
     pub(crate) devices: Devices,
     /// Rung after each write of `status`, for the e2e tests' wait (`Engine::await_status`).
     #[cfg(test)]
@@ -179,12 +198,13 @@ pub(crate) struct Shared {
 pub(crate) struct InputHandOver(pub(crate) Option<LogReader>);
 
 impl Shared {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(devices: Devices) -> Self {
         Self {
             status: Mutex::new(PipelineStatus::default()),
             settings: Mutex::new(None),
             input: Mutex::new(None),
-            devices: Devices::default(),
+            addons: Mutex::default(),
+            devices,
             #[cfg(test)]
             published: std::sync::Condvar::new(),
         }
@@ -200,21 +220,16 @@ pub(crate) struct ControlStart {
     pub(crate) sender: SyncSender<ControlMessage>,
     pub(crate) receiver: Receiver<ControlMessage>,
     pub(crate) scope: Scope,
+    pub(crate) host: HostSide,
 }
 
-/// Starts the control thread, which starts the disk thread.
+/// Starts the control thread, and the disk thread with the program's first engine.
 pub(crate) fn spawn(start: ControlStart) -> std::io::Result<JoinHandle<()>> {
-    let ControlStart { paths, clock, sink, shared, sender, receiver, scope } = start;
-    let reports = sender.clone();
-    let disk = DiskThread::spawn(move |report| {
-        // A closed channel is the engine's end; nobody waits for the report any more.
-        let _closed = reports.send(ControlMessage::Disk(report));
-    })?;
+    let ControlStart { paths, clock, sink, shared, sender, receiver, scope, host } = start;
+    let left = host.kept.writes.listen(sender.clone())?;
     thread::Builder::new().name("bsp-engine control".to_owned()).spawn(move || {
-        // Probe the GPUs before any session runs, so `gpus()` answers from the cache.
-        let _gpus = shared.devices.gpus();
-        let mut control = Control::new(paths, clock, sink, shared, sender, disk);
-        control.scope = scope;
+        let mut control = Control::new(paths, clock, sink, shared, sender, host);
+        (control.scope, control.finishing) = (scope, left);
         games::rebuild_catalog(&mut control);
         control.run(&receiver);
     })
@@ -230,6 +245,8 @@ struct Control {
     /// The data folders without the settings' clips folder.
     base_paths: AppPaths,
     paths: AppPaths,
+    /// The recorder's hold of the library, for every thread that writes a clip.
+    library: Arc<Catalogue>,
     /// The settings as the recorder sent them ([`settings`], Effective settings).
     sent: Option<Settings>,
     /// The reader of the recorder's input log, once it handed one over (`crate::clips::input`).
@@ -238,6 +255,8 @@ struct Control {
     scope: Scope,
     /// The listed and the recorded detected games ([`games::rebuild_catalog`]).
     catalog: GameCatalog,
+    /// Which games it was made of (`bsp_games::generation`).
+    games: u64,
     /// Every detected game the engine and the recorder know, with the user's switches.
     detected: Vec<DetectedGame>,
     /// Made with the first settings, which follow the recorder's detected games, so the first
@@ -245,7 +264,8 @@ struct Control {
     watcher: Option<GameWatcher>,
     /// The switched-off game the watcher sees now ([`games::follow_switched_off`]).
     switched_off: Option<GameId>,
-    /// One run per running game, at most [`run::front::MAX_RUNS`], in the order they began ([`run`]).
+    /// One run per running game, at most [`run::front::MAX_RUNS`], in the order they began
+    /// ([`run`]).
     runs: Vec<Run>,
     /// The running games whose run a third game ended, with their latest sighting, in the order
     /// they began to wait (`run::front`, Room; [`ticks`], Watcher).
@@ -254,14 +274,27 @@ struct Control {
     front: Front,
     /// The holder's running recording and its number.
     recording: Option<(u64, RecordingRun)>,
-    /// Stopped recordings whose writer has not reported yet.
+    /// Stopped recordings whose writer has not reported yet, those of the engine before too.
     finishing: Vec<(u64, RecordingRun)>,
-    /// The number of the last recording started.
-    last_recording: u64,
     /// What the games' sources stated of their sessions, for the clips' facets.
     facets: FacetLog,
     budget: DailyBudget,
-    disk: DiskThread,
+    /// What is being written (`crate::clips::disk::writes`).
+    writes: Writes,
+    /// [`HANGS_AFTER`]; a test's own is none.
+    patience: TimeSpan,
+    /// The games' code, wherever it runs.
+    codes: GameCodes,
+    /// The payloads of the push games on their way through their code ([`sources::push`]).
+    payloads: Payloads,
+    /// The clips that wait for their last moment ([`cuts`]).
+    cuts: cuts::Cuts,
+    /// What waits for something a game said before it ([`late`]).
+    late: late::Late,
+    /// What add-ons say is true of the running games ([`crate::clips::known`]).
+    known: Known,
+    /// What the add-ons want of the recorder ([`addons`]).
+    addons: addons::Addons,
     gsi: Gsi,
     polls: Polls,
     stats: StatsWatch,
@@ -287,9 +320,13 @@ impl Control {
         sink: PipelineSink,
         shared: Arc<Shared>,
         sender: SyncSender<ControlMessage>,
-        disk: DiskThread,
+        host: HostSide,
     ) -> Self {
+        let HostSide { codes, tell, kept: Kept { runs, writes } } = host;
         let now = clock.now();
+        let late = late::Late::default();
+        let payloads =
+            Payloads::new(sender.clone(), clock.clone(), Arc::clone(&codes), late.holds.clone());
         let wake = sender.clone();
         // A full channel wakes the thread anyway; the watch keeps the news for that wake.
         let colour = ColourWatch::new(move || {
@@ -301,11 +338,13 @@ impl Control {
             shared,
             sender,
             counters: Arc::new(StageCounters::default()),
+            library: Catalogue::of(&paths),
             paths: paths.clone(),
             base_paths: paths,
             sent: None,
             input: None,
             scope: Scope::default(),
+            games: bsp_games::generation(),
             catalog: bsp_games::catalog(),
             detected: Vec::new(),
             watcher: None,
@@ -315,10 +354,16 @@ impl Control {
             front: Front::default(),
             recording: None,
             finishing: Vec::new(),
-            last_recording: 0,
             facets: FacetLog::default(),
             budget: DailyBudget::default(),
-            disk,
+            writes,
+            patience: HANGS_AFTER,
+            codes,
+            payloads,
+            cuts: cuts::Cuts::default(),
+            late,
+            known: Known::default(),
+            addons: addons::Addons::new(tell, runs),
             gsi: Gsi::default(),
             polls: Polls::default(),
             stats: StatsWatch::default(),
@@ -337,28 +382,60 @@ impl Control {
 
     fn run(mut self, receiver: &Receiver<ControlMessage>) {
         loop {
-            let message = match self.wait() {
-                Some(wait) => receiver.recv_timeout(wait),
-                None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
+            let message = self.receive(receiver);
+            late::release(&mut self);
+            games::follow_changed(&mut self);
+            addons::take(&mut self, addons::Until::Piece);
             match message {
                 Ok(ControlMessage::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
-                Ok(message) => self.handle(message),
+                Ok(message) => {
+                    // Whatever else waits: what an add-on said in the step this came in, or before
+                    // the key.
+                    if let Some(until) = addons::before(&message) {
+                        addons::take(&mut self, until);
+                    }
+                    self.arrive(message);
+                }
                 Err(RecvTimeoutError::Timeout) => {}
             }
             self.take_input();
             self.take_settings();
+            self.take_written();
+            late::release(&mut self);
             ticks::tick(&mut self);
             effects::follow_device(&mut self);
+            addons::follow_games(&mut self);
         }
         self.shutdown(receiver);
     }
 
+    /// The next message, at once or a timeout while something of the add-ons waits.
+    fn receive(
+        &self,
+        receiver: &Receiver<ControlMessage>,
+    ) -> Result<ControlMessage, RecvTimeoutError> {
+        let message = match self.wait() {
+            _ if addons::waits(self) => receiver.try_recv().map_err(|error| match error {
+                TryRecvError::Empty => RecvTimeoutError::Timeout,
+                TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+            }),
+            Some(wait) => receiver.recv_timeout(wait),
+            None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        if matches!(message, Ok(ControlMessage::Addons)) {
+            addons::woken(self);
+        }
+        message
+    }
+
     /// How long to wait for a message: no limit before the first settings, a quarter second
-    /// while a game runs, the next watcher scan otherwise.
+    /// while a game runs, less when a clip waits no longer than that, the next watcher scan
+    /// otherwise.
     fn wait(&self) -> Option<Duration> {
         self.sent.as_ref()?;
-        Some(if self.runs.is_empty() { scan_wait() } else { GAME_WAIT })
+        let wait = if self.runs.is_empty() { scan_wait() } else { GAME_WAIT };
+        let until = self.cuts.until().map(|until| std_duration(until.since(self.clock.now())));
+        Some(until.map_or(wait, |left| left.min(wait)))
     }
 
     /// The place of the run of `game`.
@@ -369,6 +446,11 @@ impl Control {
     /// The place of the run that holds the capture.
     fn holder(&self) -> Option<usize> {
         self.front.holder().and_then(|game| self.run_of(game))
+    }
+
+    /// The recording that runs, which is the holder's.
+    fn recording_id(&self) -> Option<RecordingId> {
+        self.runs.iter().find_map(|run| run.session.recording_id())
     }
 
     /// The run that holds the capture, as a test reads it.
@@ -384,22 +466,35 @@ impl Control {
         &mut self.runs[at]
     }
 
+    /// Takes `message`, now or when it need not wait any more ([`late`]).
+    fn arrive(&mut self, message: ControlMessage) {
+        if let Some(message) = late::must_wait(self, message) {
+            self.handle(message);
+        }
+    }
+
     fn handle(&mut self, message: ControlMessage) {
         match message {
-            ControlMessage::Settings | ControlMessage::Colour | ControlMessage::Shutdown => {}
+            ControlMessage::Late(message, hold) => late::take(self, *message, hold.at()),
+            ControlMessage::Settings
+            | ControlMessage::Addons
+            | ControlMessage::Colour
+            | ControlMessage::Written
+            | ControlMessage::Shutdown => {}
+            ControlMessage::Cut => cuts::follow(self),
             ControlMessage::Command(command) => self.command(&command),
-            ControlMessage::Gsi(payload, at) => clips::gsi_payload(self, &payload, at),
-            ControlMessage::Poll(update, at) => clips::poll_update(self, &update, at),
+            ControlMessage::Gsi(game, said, at) => clips::gsi_said(self, &game, *said, at),
+            ControlMessage::Poll(update, at) => polls::update(self, &update, at),
             ControlMessage::Stats(update, arrival) => stats::update(self, *update, arrival),
             ControlMessage::Log(update, arrival) => log_tail::update(self, *update, arrival),
             ControlMessage::Report(update, number, arrival) => {
                 report::arrived(self, *update, number, arrival);
             }
             ControlMessage::Detected(game, event) => clips::detected(self, &game, event),
-            ControlMessage::Disk(report) => clips::disk_report(self, report),
-            ControlMessage::Recording { run, outcome } => {
-                effects::recording_ended(self, run, outcome);
+            ControlMessage::Counted(game, counts, form) => {
+                clips::counted(self, &game, (counts, &form));
             }
+            ControlMessage::PicturesEnded { run, at } => effects::pictures_ended(self, run, at),
             ControlMessage::MicLevel(level) => {
                 if self.mic_meter.is_running() {
                     (self.sink)(PipelineEvent::MicLevel(level));
@@ -411,12 +506,30 @@ impl Control {
     fn command(&mut self, command: &PipelineCommand) {
         let what = command.label();
         let result = match command {
-            PipelineCommand::SaveClip { length, at } => clips::save_manual(self, *length, *at),
+            PipelineCommand::SaveClip { length, at } => cuts::save_manual(self, *length, *at),
             PipelineCommand::ToggleReplayBuffer => self.toggle(Input::ToggleBuffer, what),
-            PipelineCommand::ToggleRecording { at } => {
-                self.toggle(Input::ToggleRecording { at: *at }, what)
+            PipelineCommand::StartRecording { at } => match self.recording_id() {
+                Some(_) => Ok(()),
+                None => self.toggle(Input::ToggleRecording { at: *at }, what),
+            },
+            PipelineCommand::StopRecording { id, at } => {
+                if self.recording_id() == Some(*id) {
+                    addons::user_stops(self, *at);
+                    self.toggle(Input::ToggleRecording { at: *at }, what)
+                } else {
+                    tracing::info!("the recording to stop is over already");
+                    Ok(())
+                }
             }
-            PipelineCommand::Bookmark { at } => clips::bookmark(self, *at),
+            PipelineCommand::ToggleRecording { at } => {
+                if addons::user_takes_over(self) {
+                    Ok(())
+                } else {
+                    addons::freeze(self, *at);
+                    self.toggle(Input::ToggleRecording { at: *at }, what)
+                }
+            }
+            PipelineCommand::Bookmark { at } => clips::bookmark(self, *at, None),
             PipelineCommand::RememberedGames(remembered) => {
                 games::take_remembered(self, remembered);
                 Ok(())
@@ -446,6 +559,24 @@ impl Control {
         let next = self.shared.settings.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(new) = next {
             settings::apply(self, &new);
+        }
+    }
+
+    /// Everything written since the last look, once the first settings said whom to tell.
+    fn take_written(&mut self) {
+        while self.sent.is_some()
+            && let Some(written) = self.writes.take()
+        {
+            self.written(written);
+        }
+    }
+
+    fn written(&mut self, written: Written) {
+        match written {
+            Written::Disk(report) => clips::disk_report(self, report),
+            Written::Recording(number, outcome) => {
+                effects::recording_ended(self, number, outcome);
+            }
         }
     }
 
@@ -487,50 +618,63 @@ impl Control {
             RateControl::Bitrate(rate) => Some(rate),
             RateControl::Preset(_) | RateControl::Quality(_) => None,
         };
+        let moment = (self.clock.now(), self.clock.wall_now());
         Draft {
             id: ClipId::new(&self.clock),
             game: game.clone(),
             game_name: self.catalog.name_of(game).to_owned(),
             kind,
-            created: self.clock.wall_now(),
+            created: moment.1,
+            moment,
             bitrate,
             title: None,
             facets: Vec::new(),
+            known: Ext::new(),
             events: self.scope.integration(game).map_or(&[], |game| game.events),
         }
     }
 
-    /// Ends every run, finishes a running recording and the queued clips, and takes their
-    /// reports until the last one of each thread: every recording writer reports its outcome,
-    /// the disk thread its end, also after a panic (`crate::recording`, `crate::clips::disk`).
+    /// Ends every run and takes the results of its recording and of the queued clips, for
+    /// [`HANGS_AFTER`] from here at most: what a drive then still holds is the next engine's to hear
+    /// of (`crate::clips::disk`, A drive that hangs).
     fn shutdown(mut self, receiver: &Receiver<ControlMessage>) {
+        let until = self.clock.now() + self.patience;
         for run in &self.runs {
             tracing::info!("stopping the session of {}", run.game().as_str());
         }
+        late::end(&mut self);
         effects::end_runs(&mut self);
         self.polls.stop();
         self.stats.stop();
         self.log.stop();
-        self.disk.close();
-        while !self.finishing.is_empty() || !self.disk.has_ended() {
-            match receiver.recv() {
-                Ok(ControlMessage::Disk(report)) => clips::disk_report(&mut self, report),
-                Ok(ControlMessage::Recording { run, outcome }) => {
-                    effects::recording_ended(&mut self, run, outcome);
-                }
-                Ok(_) => {}
-                Err(_) => break,
+        loop {
+            self.take_written();
+            // An engine that got no settings queued nothing and takes nothing.
+            if self.finishing.is_empty() && (self.writes.is_idle() || self.sent.is_none()) {
+                break;
+            }
+            let left = until.since(self.clock.now()).max(TimeSpan::ZERO);
+            // Whatever comes only wakes it.
+            if left == TimeSpan::ZERO || receiver.recv_timeout(std_duration(left)).is_err() {
+                tracing::error!(
+                    "a drive hangs: what is being written goes on without this session"
+                );
+                break;
             }
         }
+        self.writes.leave(std::mem::take(&mut self.finishing));
         self.gsi.stop();
+        self.payloads.stop();
         let now = self.clock.now();
         ticks::publish_status(&mut self, now, false);
-        let Self { disk, .. } = self;
-        disk.join();
     }
 }
 
 fn scan_wait() -> Duration {
-    let hns = u64::try_from(bsp_capture::SCAN_INTERVAL.as_hns()).unwrap_or(15_000_000);
-    Duration::from_nanos(hns.saturating_mul(100))
+    std_duration(bsp_capture::SCAN_INTERVAL)
+}
+
+/// `span` as the standard library's waits take it; none for one that has passed.
+pub(crate) fn std_duration(span: TimeSpan) -> Duration {
+    Duration::from_nanos(u64::try_from(span.as_hns()).unwrap_or(0).saturating_mul(100))
 }

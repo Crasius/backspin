@@ -9,16 +9,26 @@
 //! instead (why, and what ends it) where that fits. Its words end in an ellipsis where they would
 //! not fit, and a row that leaves them less than [`WORDS_ROOM`] keeps only its icon and "Try
 //! again" as an icon.
+//!
+//! **Panels of add-ons.** While an add-on has something to say beside this clip, tabs under the
+//! facts switch between the clip's own details and its panel ([`pages`]); where the tabs do not fit
+//! they are one dropdown. The choice holds from clip to clip, and a clip the chosen panel has
+//! nothing for shows its details. A panel whose add-on has colours of its own wears them, down to
+//! the ground between the tabs and the foot (`ui_view::looks`).
 
+use backspin_contract::place::Content;
 use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{Color32, Rect, Sense, Stroke, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole, viewer};
 use ui_theme::theme::{self, icons};
+use ui_view::looks;
 use ui_widgets::controls::buttons::{self, Button};
+use ui_widgets::controls::{dropdown, tabs};
 
 use super::super::act::Intent;
+use super::super::adds::{self, Stands};
 use super::super::parts::{self, SIDE_PAD};
 use super::super::{Stage, overlay, presets};
 use crate::logic::keys::Command;
@@ -45,20 +55,28 @@ pub struct CopyLine {
     pub retry: bool,
 }
 
-/// The panel in `rect` (module doc): its head, its info rows, the side panel's rows through
-/// `rows` in the room between, and its foot.
+/// How high the row of the buttons below the panel is, in a panel this wide.
+pub(super) fn foot_height(width: f32) -> f32 {
+    viewer::PANEL_FOOT - inset(width)
+}
+
+/// On the narrow card the pinned rows leave room to read a complete group of controls.
+fn inset(width: f32) -> f32 {
+    if width < viewer::PANEL { tokens::SPACE_S } else { 0.0 }
+}
+
+/// The panel in `rect` (module doc): its head, its info rows, and the side panel's rows through
+/// `rows` in the room below.
 pub(in super::super) fn show(
     ui: &mut Ui,
     stage: &mut Stage<'_>,
     rect: Rect,
     rows: impl FnOnce(&mut Ui, &mut Stage<'_>, Rect),
 ) {
-    let inner = rect.shrink(1.0);
-    // On the narrow card the pinned rows leave room to read a complete group of controls.
-    let compact = rect.width() < viewer::PANEL;
-    let inset = if compact { tokens::SPACE_S } else { 0.0 };
+    let inner = rect.shrink(1.0).with_max_y(rect.bottom());
+    let inset = inset(rect.width());
     let head = Rect::from_min_size(inner.min, vec2(inner.width(), viewer::PANEL_HEAD - inset));
-    if let Some(part) = stage.session.overlay.as_ref().and_then(|overlay| overlay.edit.selected) {
+    if let Some(part) = overlay::selected(stage) {
         let back = ui_widgets::layout::panel::page_head_in(ui, head, |ui| {
             let back = Button::secondary(t!("hint.back"))
                 .with_icon(icons::CARET_LEFT)
@@ -81,12 +99,10 @@ pub(in super::super) fn show(
         overlay::inspector::show(ui, stage, Rect::from_min_max(start, rect.max), part);
         return;
     }
-    let foot_top = (inner.bottom() - (viewer::PANEL_FOOT - inset)).max(head.bottom());
-    let foot = Rect::from_min_max(pos2(inner.left(), foot_top), inner.max);
     head_row(ui, stage, head.shrink2(vec2(SIDE_PAD - tokens::SPACE_S, 0.0)));
     let title = Rect::from_min_size(head.left_bottom(), vec2(inner.width(), tokens::BAR_CONTROL));
     ui_widgets::within(ui, title, |ui| super::name(ui, stage, title.height()));
-    let gap = if compact { 0.0 } else { tokens::SPACE_XS };
+    let gap = if inset > 0.0 { 0.0 } else { tokens::SPACE_XS };
     let mut top = title.bottom() + gap;
     let row = |top: f32| {
         Rect::from_min_size(
@@ -107,14 +123,74 @@ pub(in super::super) fn show(
     }
     let palette = theme::palette(ui.ctx());
     let line = Stroke::new(1.0, palette.line);
-    let between = Rect::from_min_max(
-        pos2(inner.left(), top + tokens::SPACE_S + 2.0 * gap),
-        pos2(inner.right(), foot.top()),
-    );
+    let mut between =
+        Rect::from_min_max(pos2(inner.left(), top + tokens::SPACE_S + 2.0 * gap), inner.max);
+    let mut chosen = None;
+    if !stage.here.panels.is_empty() {
+        let row = Rect::from_min_size(between.min, vec2(between.width(), tabs::TAB_HEIGHT));
+        chosen = pages(ui, stage, row.shrink2(vec2(SIDE_PAD - tokens::SPACE_M, 0.0)));
+        between.min.y = row.bottom() + 1.0;
+    }
     ui.painter().hline(inner.shrink(SIDE_PAD).x_range(), between.top() - 0.5, line);
-    rows(ui, stage, between.expand2(vec2(1.0, 0.0)));
-    ui.painter().hline(inner.shrink(SIDE_PAD).x_range(), foot.top() + 0.5, line);
-    foot_row(ui, stage, foot.shrink2(vec2(SIDE_PAD - tokens::SPACE_S, 0.0)));
+    match chosen {
+        Some(chosen) => added(ui, stage, chosen, between),
+        None => rows(ui, stage, between.expand2(vec2(1.0, 0.0))),
+    }
+}
+
+/// The pages of the panel in `row` (module doc, Panels of add-ons): the panel chosen, by its place,
+/// or `None` for the clip's own details.
+fn pages(ui: &mut Ui, stage: &mut Stage<'_>, row: Rect) -> Option<usize> {
+    let panels = &stage.here.panels;
+    let at = stage
+        .panel
+        .as_ref()
+        .and_then(|name| panels.iter().position(|panel| adds::name_of(&panel.added) == *name));
+    let titles = panels.iter().map(|panel| panel.added.contribution.title.as_str());
+    let labels: Vec<&str> = std::iter::once(t!("viewer.details")).chain(titles).collect();
+    let mut selected = at.map_or(0, |at| at + 1);
+    let changed = ui_widgets::within(ui, row, |ui| {
+        if tabs::tabs_width(ui, &labels) <= row.width() {
+            return tabs::tabs(ui, ui.scope_id().with("viewer pages"), &labels, &mut selected);
+        }
+        let look = dropdown::Look::Panel(row.width());
+        dropdown::choose(ui, look, &labels, &mut selected, t!("viewer.pages"))
+    });
+    let chosen = selected.checked_sub(1).filter(|at| *at < panels.len());
+    if changed {
+        *stage.panel =
+            chosen.and_then(|at| panels.get(at)).map(|panel| adds::name_of(&panel.added));
+    }
+    chosen
+}
+
+/// The add-on's panel at place `at`, scrolling in `rect` when it is higher.
+fn added(ui: &mut Ui, stage: &mut Stage<'_>, at: usize, rect: Rect) {
+    let Some(Stands { added, content }) = stage.here.panels.get(at) else { return };
+    let (Some(Content::View(node)), Some(painter)) = (content.as_deref(), &mut stage.painter)
+    else {
+        return;
+    };
+    let about = adds::about(stage.session.entry.id);
+    let places = painter.places;
+    let has_ground = places.look_of(&added.addon).is_some();
+    let draw = |ui: &mut Ui| {
+        if has_ground {
+            ui.painter().rect_filled(rect, 0, theme::palette(ui.ctx()).panel);
+        }
+        ui.push_id(adds::name_of(added), |ui| {
+            super::detail_scroll(ui, rect, about.clone(), false).show(ui, |ui| {
+                let own = (&**added, &about, node);
+                super::added::under(
+                    ui,
+                    painter,
+                    own,
+                    (rect.width(), vec2(SIDE_PAD, tokens::SPACE_M)),
+                );
+            });
+        });
+    };
+    ui_widgets::within(ui, rect, |ui| looks::dressed(places, ui, &added.addon, draw));
 }
 
 /// Position, favourite and close. The file actions have their own row at the foot.
@@ -135,12 +211,11 @@ fn head_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
                 (TypeRole::Body.font(), palette.text_secondary),
                 room,
             );
-            let undo = Button::icon(icons::ARROW_COUNTER_CLOCKWISE, t!("viewer.undo")).head();
-            if stage.session.organizer.undo.is_some()
-                && ui.available_width() >= right + GAP + undo.width(ui)
-                && undo.show(ui).clicked()
-            {
-                stage.intents.push(Intent::Undo);
+            for (tool, button) in super::added::tools(stage.here) {
+                let is_room = ui.available_width() >= right + GAP + button.width(ui);
+                if is_room && button.show(ui).clicked() {
+                    super::added::click(ui, stage, &tool);
+                }
             }
             push_right(ui, right);
             if favourite.show(ui).clicked() {
@@ -288,12 +363,11 @@ fn copy_line(ui: &mut Ui, line: &CopyLine, words_room: Option<f32>) -> bool {
     line.retry && try_again(is_compact).show(ui).clicked()
 }
 
-/// Delete at the left, Copy and Show in folder at the right (module doc).
-fn foot_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
+/// The buttons below the panel: Delete at the left, Copy and Show in folder at the right.
+pub(super) fn foot_row(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     ui_widgets::within(ui, rect, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            ui.add_space(tokens::SPACE_S);
             let delete =
                 Button::icon(icons::TRASH, t!("viewer.delete_key")).bar().named(t!("menu.delete"));
             if delete.show(ui).clicked() {

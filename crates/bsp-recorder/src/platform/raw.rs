@@ -31,6 +31,7 @@ use windows::Win32::UI::Input::{
     GetRawInputBuffer, GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE,
     RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetQueueStatus, QS_RAWINPUT};
 
 use super::size_u32;
 use super::window::WindowEvent;
@@ -94,13 +95,18 @@ pub(crate) fn read_raw_input(
     }
     let filled = usize::try_from(read).unwrap_or(0).min(size_of_val(&data));
     let report = report_at(&data, filled, 0)?.0?;
+    take(report, at, input);
+    binding_event(at, report)
+}
+
+/// Hands `report`, which came as a message of its own at `at`, to the capture.
+pub(super) fn take(report: RawReport, at: Timestamp, input: Option<&mut InputCapture>) {
     if let Some(input) = input {
         match report {
             RawReport::Mouse(raw) => input.mouse(at, raw),
             RawReport::Key(raw) => input.key(at, raw),
         }
     }
-    binding_event(at, report)
 }
 
 /// Windows' queue of Raw Input reports for the calling thread (module doc).
@@ -138,6 +144,18 @@ impl RawQueue for WinRawQueue {
         // A buffer without room for one more structure may have left reports in the queue.
         Ok(room - used < ONE * WORD)
     }
+
+    fn waits(&mut self) -> bool {
+        waits()
+    }
+}
+
+/// Whether a Raw Input report waits in the calling thread's queue.
+pub(super) fn waits() -> bool {
+    // SAFETY: a constant flag; the call reads the calling thread's own queue. The high word names
+    // what is in the queue now [docs: `GetQueueStatus`].
+    let status = unsafe { GetQueueStatus(QS_RAWINPUT) };
+    (status >> 16) & QS_RAWINPUT.0 != 0
 }
 
 /// Puts the reports of the first `count` structures in `buffer` into `batch` and says how many

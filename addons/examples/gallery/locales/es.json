@@ -1,0 +1,10 @@
+{
+  "addon": {
+    "name": "Galería",
+    "description": "Un ejemplo: cada pieza para complementos, cada una con el código más corto que la crea."
+  },
+  "settings": {
+    "posts_aces": "Publicar cada ace",
+    "channel": "Nombre del canal"
+  }
+}

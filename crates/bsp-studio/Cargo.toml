@@ -1,0 +1,33 @@
+[package]
+name = "bsp-studio"
+description = "What add-ons make from clips: joined videos, copies to share, changed sound, drawn pictures. Asks the export worker and puts the result into the library."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin-contract.workspace = true
+bsp-draw.workspace = true
+# The worker's jobs and words.
+bsp-ipc.workspace = true
+# Reads a clip's sound; the worker writes it.
+bsp-media.workspace = true
+bsp-model.workspace = true
+# The new clip's sidecar, picture and input track.
+bsp-store.workspace = true
+# Drawn pictures as JPEG with full colour, so small red words stay sharp.
+image.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# An export worker that is a thread (tests/studio.rs).
+bsp-ipc = { workspace = true, features = ["test-support"] }
+bsp-media = { workspace = true, features = ["test-support"] }
+bsp-model = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }

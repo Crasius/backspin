@@ -2,6 +2,7 @@
 //! tries after a return, and the bounded resume of a recording.
 
 use bsp_model::game::GameId;
+use bsp_model::ids::RecordingId;
 use bsp_model::stats::RecorderState;
 use bsp_model::time::{TimeSpan, Timestamp};
 
@@ -16,7 +17,8 @@ fn buffering(game: &str) -> RecorderState {
 }
 
 fn recording(game: &str) -> RecorderState {
-    RecorderState::Recording { game: GameId::new(game), buffering: true, elapsed: TimeSpan::ZERO }
+    let (game, id) = (GameId::new(game), RecordingId(1));
+    RecorderState::Recording { game, id, buffering: true, elapsed: TimeSpan::ZERO }
 }
 
 /// Regression: nothing handled sleep, resume or a lock.

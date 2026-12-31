@@ -10,6 +10,7 @@
 //! under a page's head shows no ring over the head.
 
 use egui::{Context, Event, Id, Key, Painter, Rect, Response, Stroke, StrokeKind, Ui};
+use ui_theme::keys;
 use ui_theme::theme::{self, Palette, tokens};
 
 /// Adds the focus rings to `ctx`.
@@ -119,23 +120,20 @@ fn paint_for_focused_widget(ctx: &Context) {
     if !is_visible(ctx) {
         return;
     }
-    let Some(id) = ctx.memory(egui::Memory::focused) else {
+    let Some(own) = keys::focused(ctx) else {
         return;
     };
-    let has_own_ring = drawn_ring(ctx) == Some(id);
-    if has_own_ring || egui::TextEdit::load_state(ctx, id).is_some() {
+    let has_own_ring = drawn_ring(ctx) == Some(own.id);
+    if has_own_ring || egui::TextEdit::load_state(ctx, own.id).is_some() {
         return;
     }
-    let Some(response) = ctx.read_response(id) else {
-        return;
-    };
-    if !response.interact_rect.is_positive() {
+    if !own.interact_rect.is_positive() {
         return;
     }
-    let clip = ring_clip(response.rect, response.interact_rect);
-    let painter = ctx.layer_painter(response.layer_id).with_clip_rect(clip);
-    paint(&painter, response.rect, &theme::palette(ctx));
-    ctx.data_mut(|data| data.insert_temp(drawn_id(), id));
+    let clip = ring_clip(own.rect, own.interact_rect);
+    let painter = ctx.layer_painter(own.layer_id).with_clip_rect(clip);
+    paint(&painter, own.rect, &theme::palette(ctx));
+    ctx.data_mut(|data| data.insert_temp(drawn_id(), own.id));
 }
 
 /// Where the default ring may show around a widget at `rect` whose visible part is `shown`: in the

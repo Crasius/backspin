@@ -1,5 +1,5 @@
-//! The overlay editor page (one canvas, its stages as tabs): the input overlay's places, sizes,
-//! looks and own caps for all games or for one game, edited the way a clip's are in the editor
+//! The overlay editor page (one canvas, its stages as tabs): what lies over the clips of all games or of
+//! one game, the layers of add-ons and the user's own pictures, edited the way a clip's are in the editor
 //! (`ui_overlay`: one implementation for both).
 //!
 //! - **The row** ("Overlay editor") has one button, "Open"; the table keeps no slider of the
@@ -11,12 +11,21 @@
 //!   whether a game follows All games or has its own look, with "Reset" (`ui_overlay::whose`); Undo
 //!   and Redo at the right. Under it three cards: the picture takes all the room left of the
 //!   inspector and above the tray; the tray under it is the stage switch and what the stage works
-//!   on (`ui_overlay::tray`: Layout, Keys, Background); the inspector at the right holds the
-//!   selected part's rows (`ui_overlay::panel`).
+//!   on (`ui_overlay::tray`: Layout, Keys, Background); the inspector at the right holds the list of all
+//!   that lies over the picture, the clip's own list too (`ui_overlay::list`), and under it the selected
+//!   part's rows (`ui_overlay::panel`). Inside a layer's pieces the list is away.
+//! - **The parts** are the layers add-ons draw over the clips of the edited scope
+//!   (`crate::page::SettingsPage::layers`) and the pictures of its look. Without a layer and a kind of picture
+//!   to add there is no row and no page.
+//! - **From a clip** the page opens on the part picked there ([`open_overlay`]), and its way back leads to
+//!   that clip again ([`Action::BackToClip`]).
+//! - **A picture's file** goes to the one place many clips read it from (`bsp_store::library::films::shelf`).
+//!   One that no look names any more stays while this page or a clip is open, whose Undo may bring it back
+//!   ([`pictures::tidy_pictures`]).
 //! - **The picture** is the canvas (`ui_overlay::canvas`). Behind the parts stands the scope's
-//!   backdrop ([`super::backdrop`]), chosen in the Background stage. On the picture the mouse pad
-//!   and the keyboard play the demo track (`ui_overlay::demo`) in a loop, so the trail moves and
-//!   the caps go down while the user moves them.
+//!   backdrop ([`super::backdrop`]), chosen in the Background stage. On the picture the layers draw
+//!   the demo track (`ui_overlay::demo`) in a loop, so the mouse pad's trail moves and the
+//!   keyboard's caps go down while the user moves them.
 //! - **Whose overlay.** A game follows All games until the first change on its page makes the
 //!   look its own; the head's line turns to "Own look" at that moment, and its "Reset" makes the
 //!   game follow again (as the row "Own look for this game" does). A clip with a look of its own
@@ -33,57 +42,41 @@
 //!   asks for frames only while the page shows and motion is on; under reduced motion the
 //!   picture holds one moment and asks for none.
 
+pub(crate) mod cards;
+pub(crate) mod head;
+pub(crate) mod pictures;
+
 use bsp_i18n::{Text, t, text};
 use bsp_model::clip::InputOverlay;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
-use egui::{
-    Align, Id, Key, Layout, Rect, ScrollArea, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder,
-    Vec2, pos2, vec2,
-};
-use ui_overlay::canvas::{Frame, Ground, Stage};
+use egui::{Id, Key, Rect, TextureHandle, Ui, UiBuilder, Vec2, pos2, vec2};
+use ui_overlay::adding::Adding;
 use ui_overlay::demo::Demo;
 use ui_overlay::history::History;
-use ui_overlay::whose::{self, Line};
-use ui_overlay::{Ctx, Editing, Part, Target};
-use ui_theme::text;
-use ui_theme::theme::tokens::{self, TypeRole};
-use ui_theme::theme::{self, motion};
-use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::dropdown;
+use ui_overlay::layers::Layers;
+use ui_overlay::stills::Stills;
+use ui_overlay::{Ctx, Editing, Part, Target, film, tray};
+use ui_theme::theme::motion;
+use ui_theme::theme::tokens;
+use ui_view::{Painter, Places};
 use ui_widgets::layout::panel;
 
-use super::regions::fitted;
 use crate::logic::backdrop::{self, Backdrops, Shown};
 use crate::logic::fields::Field;
-use crate::page::{Page, SettingsPage};
+use crate::page::{Action, Page, SettingsPage};
 use crate::save::When;
 use crate::ui::about::activity::Dialog;
 use crate::ui::bind::backdrop::{ClipList, Loader, picker, sources};
 use crate::ui::{PAD_SIDE, PAD_TOP, controls, table};
 
-/// The inspector card's width and padding and the gap between the cards.
-const INSPECTOR: f32 = tokens::POPOVER_WIDTH;
-const CARD_PAD: f32 = ui_overlay::panel::PAD;
-const BETWEEN: f32 = tokens::SPACE_L;
-/// The tray's share of the body's height, held between its least and its most (ours).
-const TRAY_SHARE: f32 = 0.26;
 /// The row's button and its name for screen readers.
 pub(crate) const OPEN: Text = text!("button.open");
 pub(crate) const EDIT: Text = text!("overlay.edit");
 /// The picture, as screen readers name it.
 pub(crate) const PICTURE: Text = text!("overlay.picture");
-/// The head's words (module doc, The page).
-pub(crate) const OVERLAY_FOR: Text = text!("overlay.for");
-pub(crate) const ALL_GAMES: Text = text!("overlay.all_games");
-pub(crate) const UNDO: Text = text!("button.undo");
-pub(crate) const REDO: Text = text!("button.redo");
-/// A game's line while it follows all games, and its reset's name.
-const FOLLOWS_ALL: Text = text!("overlay.follows");
-pub(crate) const RESET_GAME: Text = text!("overlay.reset_game");
-
 /// What one undo step keeps: the overlays and the backdrops (module doc, One saving rule).
 #[derive(Clone, Debug, PartialEq)]
 struct Kept {
@@ -91,7 +84,6 @@ struct Kept {
     backdrops: Backdrops,
 }
 
-/// The page between frames (module doc).
 /// Where the way back leads.
 #[derive(Clone, Debug, Default)]
 enum WayBack {
@@ -100,6 +92,8 @@ enum WayBack {
     Page(Page),
     /// A game's page, by the game's name.
     Game(String),
+    /// The clip whose inspector opened the page.
+    Clip,
 }
 
 impl WayBack {
@@ -108,10 +102,12 @@ impl WayBack {
             Self::Search => t!("overlay.search"),
             Self::Page(page) => page.label(),
             Self::Game(name) => name,
+            Self::Clip => t!("overlay.back_clip"),
         }
     }
 }
 
+/// The page between frames (module doc).
 #[derive(Default)]
 pub(crate) struct Board {
     state: Dialog,
@@ -123,11 +119,13 @@ pub(crate) struct Board {
     back: WayBack,
     /// The scope list: `None` for all games, then each game of the gallery with its name.
     scopes: Vec<(Option<GameId>, String)>,
+    /// The games that do not follow the look of all games, as the head names them.
+    keep: head::Keep,
     /// The game whose overlay the page edits; `None` edits the default for all games.
     game: Option<GameId>,
     edit: Editing<OverlaySettings>,
     history: History<Kept>,
-    /// The demo track while the page shows.
+    /// What the demo track holds while the page shows.
     demo: Option<Demo>,
     /// The input time of the page's first frame: the loop's start.
     opened: Option<f64>,
@@ -140,12 +138,23 @@ pub(crate) struct Board {
     scrub: Option<(ClipId, TimeSpan)>,
     /// A clip was picked this frame: the strip takes the focus.
     is_strip_new: bool,
+    /// The pictures of the looks shown, and the one on its way into the look of a game or of all games.
+    stills: Stills<TextureHandle>,
+    adding: Adding<Option<GameId>>,
 }
 
 impl Board {
-    fn open(&mut self, game: Option<GameId>) {
+    /// Opens for `game`'s overlay, the first of `layers` selected.
+    fn open(&mut self, game: Option<GameId>, layers: &Layers) {
         *self = Self { state: Dialog::Opening, game, demo: Demo::new(), ..Self::default() };
-        self.edit.select(Part::Mouse);
+        if let Some(first) = layers.iter().next() {
+            self.edit.select(first.part);
+        }
+    }
+
+    /// Whether its way back leads to a clip.
+    pub(crate) fn is_from_clip(&self) -> bool {
+        matches!(self.back, WayBack::Clip)
     }
 
     /// Whether the page is open or opens on its next frame.
@@ -153,10 +162,10 @@ impl Board {
         self.state != Dialog::Closed
     }
 
-    /// The keyboard on the picture as the last frame drew it; for the walkthroughs.
+    /// The layer `part` on the picture as the last frame drew it; for the walkthroughs.
     #[cfg(test)]
-    pub(crate) fn keys_shown(&self) -> ui_overlay::keys::KeysShown {
-        self.edit.keys.shown()
+    pub(crate) fn layer_shown(&self, part: ui_overlay::Part) -> ui_overlay::drawn::LayerShown {
+        self.edit.shown(part)
     }
 
     /// The zoom over Fit the picture rests at or moves to; for the walkthroughs.
@@ -167,7 +176,7 @@ impl Board {
 
     /// The stage shown; for the walkthroughs.
     #[cfg(test)]
-    pub(crate) fn stage(&self) -> Stage {
+    pub(crate) fn stage(&self) -> ui_overlay::canvas::Stage {
         self.edit.stage()
     }
 
@@ -213,6 +222,28 @@ impl Target for Scope<'_> {
     }
 }
 
+/// Follows what the add-ons that are on draw over the clips of the scope the page shows: the open
+/// overlay page's, a game's page's, or all games'.
+pub(crate) fn follow(page: &mut SettingsPage, which: Page, query: &str, places: &Places) {
+    let is_game = which == Page::Games && table::normalized(query).is_none();
+    let game = if page.view.overlay.is_open() {
+        page.view.overlay.game.as_ref()
+    } else {
+        page.view.game.as_ref().filter(|_| is_game)
+    };
+    page.layers.follow(places, game.map(GameId::as_str), true);
+}
+
+/// Opens the page on `part` of what lies over the clips of `game`, or of all games, from the inspector of a clip
+/// (module doc, From a clip); the page the shell shows for it.
+pub fn open_overlay(page: &mut SettingsPage, game: Option<GameId>, part: Part) -> Page {
+    let board = &mut page.view.overlay;
+    board.open(game, &Layers::default());
+    board.back = WayBack::Clip;
+    board.edit.select(part);
+    Page::Recording
+}
+
 /// The row's control (module doc, The row).
 pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage) -> Option<When> {
     if controls::button(ui, OPEN.get(), EDIT.get()) {
@@ -220,7 +251,7 @@ pub(crate) fn row(ui: &mut Ui, page: &mut SettingsPage) -> Option<When> {
         if let Some(game) = &game {
             page.art.forget_still(game);
         }
-        page.view.overlay.open(game);
+        page.view.overlay.open(game, &page.layers);
     }
     // The page saves what it changes.
     None
@@ -233,6 +264,7 @@ pub(crate) fn show(
     ui: &mut Ui,
     page: &mut SettingsPage,
     (which, query): (Page, &str),
+    painter: &mut Painter<'_>,
     now: f64,
 ) -> bool {
     let board = &mut page.view.overlay;
@@ -244,7 +276,8 @@ pub(crate) fn show(
     }
     let board = &page.view.overlay;
     let under = if which == Page::Games { page.view.game.as_ref() } else { None };
-    if board.from != Some(which) || board.under.as_ref() != under {
+    let is_left = board.from != Some(which) || board.under.as_ref() != under;
+    if is_left || !has_parts(&page.layers) {
         page.view.overlay = Board::default();
         page.backdrop.clear();
         return false;
@@ -254,29 +287,39 @@ pub(crate) fn show(
     let is_closed = match &game {
         Some(game) => {
             page.show_game(game);
-            page.in_game(|page| draw(ui, page, still.as_ref(), now))
+            page.in_game(|page| draw(ui, page, still.as_ref(), painter, now))
         }
-        None => draw(ui, page, None, now),
+        None => draw(ui, page, None, painter, now),
     };
     if is_closed {
-        page.view.overlay = Board::default();
-        page.backdrop.clear();
+        close(page);
     } else {
         page.view.overlay.state = Dialog::Open;
     }
     true
 }
 
+/// Leaves the page by its way back.
+pub(crate) fn close(page: &mut SettingsPage) {
+    if page.view.overlay.is_from_clip() {
+        page.request(Action::BackToClip);
+    }
+    page.view.overlay = Board::default();
+    page.backdrop.clear();
+}
+
+/// Whether there is something to lie over a clip (module doc, The parts).
+pub(crate) fn has_parts(layers: &Layers) -> bool {
+    !layers.is_empty() || !layers.films().is_empty()
+}
+
 /// What the page keeps from where it opened: the page and game under it, the way back's words
 /// and the scope list.
 fn first_frame(page: &mut SettingsPage, (which, query): (Page, &str)) {
     let under = if which == Page::Games { page.view.game.clone() } else { None };
-    let name_of = |game: &GameId| {
-        page.texts
-            .tile(game)
-            .map_or_else(|| game.as_str().to_owned(), |tile| tile.game.name.clone())
-    };
+    let name_of = |game: &GameId| page.texts.name(game).to_owned();
     let back = match &under {
+        _ if page.view.overlay.is_from_clip() => WayBack::Clip,
         Some(game) => WayBack::Game(name_of(game)),
         None if table::normalized(query).is_some() => WayBack::Search,
         None => WayBack::Page(which),
@@ -310,7 +353,13 @@ enum Asked {
 }
 
 /// The page; true when the user left it.
-fn draw(ui: &mut Ui, page: &mut SettingsPage, still: Option<&TextureHandle>, now: f64) -> bool {
+fn draw(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    still: Option<&TextureHandle>,
+    painter: &mut Painter<'_>,
+    now: f64,
+) -> bool {
     let egui_ctx = ui.ctx().clone();
     let is_new = page.view.overlay.state == Dialog::Opening;
     let is_moving = motion::is_on(&egui_ctx);
@@ -321,6 +370,7 @@ fn draw(ui: &mut Ui, page: &mut SettingsPage, still: Option<&TextureHandle>, now
     let recorded = page.recording().input_keys;
     let offset_minutes = page.utc_offset_minutes;
     page.backdrop.take(&egui_ctx);
+    pictures::follow(page, &egui_ctx);
 
     // The app's page head over the cards (module doc, The page).
     let room = ui.available_rect_before_wrap();
@@ -330,7 +380,8 @@ fn draw(ui: &mut Ui, page: &mut SettingsPage, still: Option<&TextureHandle>, now
     let inner = body.shrink2(vec2(f32::from(PAD_SIDE), f32::from(PAD_TOP)));
     let mut ui = ui.new_child(UiBuilder::new().id_salt("ui-settings overlay page").max_rect(room));
     ui.spacing_mut().item_spacing = Vec2::ZERO;
-    let asked = head(&mut ui, page, head_rect, is_new).or_else(|| undo_keys(&ui));
+    page.view.overlay.keep.follow(&page.draft.overlay, &page.texts);
+    let asked = head::show(&mut ui, page, head_rect, is_new).or_else(|| undo_keys(&ui));
     // An open list takes Escape first: the head's scope list consumes it as it draws, and a
     // popup of egui's own is still open (module doc, One saving rule).
     let escapes =
@@ -347,22 +398,25 @@ fn draw(ui: &mut Ui, page: &mut SettingsPage, still: Option<&TextureHandle>, now
     let ground = behind(&egui_ctx, &mut page.backdrop, (board.scrub, game.as_ref()), still);
     let mut scope = Scope { overlay: &mut page.draft.overlay, game: game.as_ref() };
     let is_given_up = closes_list || (escapes && ui_overlay::escape(&mut board.edit, &mut scope));
-    let cards = layout(inner);
+    let cards = cards::layout(inner, board.edit.stage());
 
     let seconds = now - *board.opened.get_or_insert(now);
-    let at_ms = Demo::at_ms(seconds, !is_moving);
+    let moment = Demo::moment(seconds, !is_moving);
     board.sliders.clear();
     let mut ctx = Ctx {
         target: scope,
         edit: &mut board.edit,
-        source: board.demo.as_ref().map(Demo::source),
-        at_ms,
+        layers: &page.layers,
+        source: board.demo.as_ref().map(|demo| demo.source(painter.places, moment)),
+        plays: None,
+        films: film::Shown { at: None, screens: &mut board.stills },
+        pictures: &mut *painter.pictures,
         sliders: &mut board.sliders,
         now,
         recorded: Some(recorded),
     };
-    picture(&mut ui, &mut ctx, cards.picture, ground.texture.as_ref());
-    if let Some(body) = ui_overlay::tray::show(&mut ui, &mut ctx, cards.tray, true) {
+    cards::picture(&mut ui, &mut ctx, cards.picture, ground.texture.as_ref());
+    if let Some(body) = tray::show(&mut ui, &mut ctx, cards.tray, true) {
         let room = sources::Room {
             loader: &mut page.backdrop,
             list: &mut board.list,
@@ -372,7 +426,9 @@ fn draw(ui: &mut Ui, page: &mut SettingsPage, still: Option<&TextureHandle>, now
         };
         sources::show(&mut ui, room, body, is_held);
     }
-    inspector(&mut ui, &mut ctx, cards.inspector);
+    if let Some(wants) = cards::inspector(&mut ui, &mut ctx, &board.adding, cards.inspector) {
+        board.adding.ask((wants, game.clone()), (page.pick_picture)(&egui_ctx));
+    }
     clip_list(&egui_ctx, page, (cards.picture, ground.clip), offset_minutes);
     page.backdrop.dispatch(&egui_ctx);
 
@@ -456,11 +512,6 @@ fn walk_history(page: &mut SettingsPage, start: &Kept, is_held: bool, asked: Opt
     }
 }
 
-/// The words of a scope in the list: "All games" or its game's name.
-fn scope_words<'a>(scope: Option<&GameId>, name: &'a str) -> &'a str {
-    if scope.is_some() { name } else { ALL_GAMES.get() }
-}
-
 /// The name of `game` in the scope list.
 fn name<'a>(scopes: &'a [(Option<GameId>, String)], game: &'a GameId) -> &'a str {
     scopes
@@ -481,101 +532,6 @@ fn switch(page: &mut SettingsPage, to: Option<GameId>) {
     board.history = History::default();
     board.list = None;
     board.scrub = None;
-}
-
-/// The head (module doc, The page): the way back, "Overlay for" and the scope list, the line, Undo
-/// and Redo; what the user asked of it.
-fn head(ui: &mut Ui, page: &SettingsPage, rect: Rect, is_new: bool) -> Option<Asked> {
-    let palette = theme::palette(ui.ctx());
-    let board = &page.view.overlay;
-    let mut asked = None;
-    let back = controls::back_link(ui, rect, board.back.words(), "ui-settings overlay back");
-    if is_new {
-        back.request_focus();
-    }
-    if back.clicked() {
-        asked = Some(Asked::Back);
-    }
-    let mut left = back.rect.right() + tokens::SPACE_XL;
-    let label = text::line(
-        ui,
-        OVERLAY_FOR.get(),
-        TypeRole::Label.font(),
-        palette.text_primary,
-        f32::INFINITY,
-    );
-    let label_width = label.size().x;
-    ui.painter().galley(
-        pos2(left, rect.center().y - label.size().y / 2.0),
-        label,
-        palette.text_primary,
-    );
-    left += label_width + tokens::SPACE_S;
-
-    let options: Vec<&str> =
-        board.scopes.iter().map(|(scope, name)| scope_words(scope.as_ref(), name)).collect();
-    let mut chosen = board.scopes.iter().position(|(scope, _)| *scope == board.game).unwrap_or(0);
-    let list = Rect::from_min_max(pos2(left, rect.top()), pos2(rect.right(), rect.bottom()));
-    let (picked, list_right) = ui_widgets::within(ui, list, |ui| {
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let picked = dropdown::choose(
-                ui,
-                dropdown::Look::Header,
-                &options,
-                &mut chosen,
-                OVERLAY_FOR.get(),
-            );
-            (picked, ui.min_rect().right())
-        })
-        .inner
-    });
-    if picked && let Some((scope, _)) = board.scopes.get(chosen) {
-        asked = Some(Asked::Scope(scope.clone()));
-    }
-
-    let undo = Button::subtle(UNDO.get()).head();
-    let redo = Button::subtle(REDO.get()).head();
-    let buttons = undo.width(ui) + redo.width(ui) + tokens::SPACE_XS;
-    let line_rect = Rect::from_min_max(
-        pos2(list_right + tokens::SPACE_L, rect.top()),
-        pos2(rect.right() - buttons - tokens::SPACE_L, rect.bottom()),
-    );
-    if whose::line(ui, line_rect, scope_line(page)) {
-        asked = Some(Asked::Reset);
-    }
-
-    let ends = Rect::from_min_max(pos2(rect.right() - buttons, rect.top()), rect.max);
-    let (can_undo, can_redo) = (board.history.can_undo(), board.history.can_redo());
-    ui_widgets::within(ui, ends, |ui| {
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = tokens::SPACE_XS;
-            let undone =
-                ui.add_enabled_ui(can_undo, |ui| undo.tooltip(t!("overlay.undo_tip")).show(ui));
-            let redone =
-                ui.add_enabled_ui(can_redo, |ui| redo.tooltip(t!("overlay.redo_tip")).show(ui));
-            if undone.inner.clicked() {
-                asked = Some(Asked::Undo);
-            } else if redone.inner.clicked() {
-                asked = Some(Asked::Redo);
-            }
-        });
-    });
-    asked
-}
-
-/// Whose overlay the page shows, beside the scope list.
-fn scope_line(page: &SettingsPage) -> Line<'static> {
-    let overlay = &page.draft.overlay;
-    match &page.view.overlay.game {
-        Some(game) if overlay.game_has_own(game) => {
-            Line::Own { reset: t!("button.reset"), name: RESET_GAME.get() }
-        }
-        Some(_) => Line::Follows(FOLLOWS_ALL.get()),
-        None if overlay.defaults != InputOverlay::default() => {
-            Line::Own { reset: t!("button.reset"), name: whose::RESET_BUILT_IN.get() }
-        }
-        None => Line::BuiltIn,
-    }
 }
 
 /// What stands behind the parts this frame and the clip it is a frame of.
@@ -609,75 +565,4 @@ fn behind(
             Behind { texture, clip: Some(clip.id) }
         }
     }
-}
-
-/// Where the page's three cards stand (module doc, The page).
-#[derive(Clone, Copy, Debug)]
-struct Cards {
-    picture: Rect,
-    tray: Rect,
-    inspector: Rect,
-}
-
-/// The cards in `body`: the inspector at the right as high as the body, the tray under the
-/// picture at its share of the height within its least and its most, the picture above it.
-fn layout(body: Rect) -> Cards {
-    let inspector = Rect::from_min_max(pos2(body.right() - INSPECTOR, body.top()), body.max);
-    let left = Rect::from_min_max(body.min, pos2(inspector.left() - BETWEEN, body.bottom()));
-    let tray_height = (left.height() * TRAY_SHARE).clamp(tokens::TRAY_MIN, tokens::TRAY_MAX);
-    let tray = Rect::from_min_max(pos2(left.left(), left.bottom() - tray_height), left.max);
-    let picture = Rect::from_min_max(left.min, pos2(left.right(), tray.top() - BETWEEN));
-    Cards { picture, tray, inspector }
-}
-
-/// The picture card with the canvas in it (module doc, The picture).
-fn picture<T: Target>(
-    ui: &mut Ui,
-    ctx: &mut Ctx<'_, T>,
-    card: Rect,
-    still: Option<&TextureHandle>,
-) {
-    let palette = theme::palette(ui.ctx());
-    ui.painter().rect(
-        card,
-        tokens::RADIUS_MEDIUM,
-        ui_widgets::picture::PALETTE.deep,
-        Stroke::new(1.0, palette.line),
-        StrokeKind::Inside,
-    );
-    let room = card.shrink(1.0);
-    let aspect = still.map_or(vec2(16.0, 9.0), TextureHandle::size_vec2);
-    let fit = fitted(aspect, room);
-    let ground = still.map_or(Ground::Scene, Ground::Still);
-    ui_overlay::canvas::show(ui, ctx, Frame { room, fit }, (ground, PICTURE.get()));
-}
-
-/// The inspector card: the selected part's title and its sections (module doc, The page).
-fn inspector<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, card: Rect) {
-    let palette = theme::palette(ui.ctx());
-    ui.painter().rect(
-        card,
-        tokens::RADIUS_MEDIUM,
-        palette.panel,
-        Stroke::new(1.0, palette.line),
-        StrokeKind::Inside,
-    );
-    let part = match ctx.edit.stage() {
-        Stage::Keys => Part::Keys,
-        Stage::Layout | Stage::Background => ctx.edit.selected.unwrap_or(Part::Mouse),
-    };
-    ui_widgets::within(ui, card.shrink(CARD_PAD), |ui| {
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        ui_overlay::panel::title(ui, part);
-        // The gutter keeps the scroll bar off the rows' values (UL-06).
-        let margin = ui_widgets::layout::scroll::with_gutter(egui::Margin::ZERO);
-        // Stepping in or out starts the rows at their top.
-        let visits = ctx.edit.canvas.visits();
-        let rows = ScrollArea::vertical().id_salt(("ui-settings overlay rows", visits));
-        rows.content_margin(margin).show(ui, |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            ui.set_width(ui.available_width());
-            ui_overlay::panel::sections(ui, ctx, part, true);
-        });
-    });
 }

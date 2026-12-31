@@ -1,4 +1,4 @@
-//! The context menu of rows, cards and buttons It opens on a secondary click at the pointer; on
+//! The context menu of rows, cards and buttons. It opens on a secondary click at the pointer; on
 //! Shift+F10 or the Menu key while its owner has the keyboard focus ([`open_below`]), or from the
 //! click of a dropdown or a More button ([`toggle_below`]), it opens below the owner with its first
 //! item focused. It opens at its final place inside the window: its size comes from this frame's
@@ -14,11 +14,25 @@
 //!
 //! **Sub menus** (the clip's Export with one entry per preset): an item with [`Entry::submenu`]
 //! shows a caret and opens its entries beside it when the pointer comes onto it, on its click, on
-//! Right or Enter; Left and Escape close the sub menu and give the focus back to its item, a second
-//! Escape closes the menu. [`open_sub_below`] opens a menu with one sub menu open and its first
-//! entry focused (the X key). An item with [`Entry::variants`] is a choice itself as well: its click
-//! and Enter pick it, and its sub menu, which opens on the pointer and on Right, holds the other
-//! ways to do the same ("Share link" with a quality).
+//! Right or Enter; Left and Escape close the sub menu and give the focus back to its item, a last
+//! Escape closes the menu. A sub menu can have sub menus again, as deep as the entries go; the keys
+//! go to the deepest that is open. [`open_sub_below`] opens a menu with one sub menu open and its
+//! first entry focused (the X key). An item with [`Entry::variants`] is a choice itself as well: its
+//! click and Enter pick it, and its sub menu, which opens on the pointer and on Right, holds the
+//! other ways to do the same ("Share link" with a quality).
+//!
+//! **On the way to a sub menu** the pointer crosses the items beside the one that opened it. While
+//! it moves inside the triangle from that item to the sub menu's near side (`layout`), they neither
+//! light up nor open anything; one that rests there for `PATIENCE` means the item under it.
+//!
+//! **An open menu never moves**: it keeps the place and the size it opened with, so what the pointer
+//! is on stays under it. Words that come later and are longer are cut with an ellipsis and whole in
+//! the tooltip. An open sub menu belongs to its item's words and stays with them. Which entries
+//! there are is the caller's to keep while the menu is open. A menu that opens under a pointer that
+//! rests opens nothing beside it until the pointer moves.
+//!
+//! **A menu higher than the window scrolls**, and so does one that got more entries than it opened
+//! with; the arrow keys bring the item they go to into sight.
 //!
 //! **Values and digits** (the export menu): an item can carry two value columns
 //! ([`Entry::columns`], what a preset makes of this clip) and a digit ([`Entry::digit`]) drawn as a
@@ -39,273 +53,88 @@
 //! caret are 12 px in the secondary ink, the note line in the faint ink; a menu with values is at
 //! least 312 wide.
 
+mod entry;
 mod layout;
 mod panel;
 #[cfg(test)]
 mod tests;
 
-use egui::{Context, Id, Key, Modifiers, Rect, Response, Ui};
+use egui::{Context, Id, Key, Modifiers, Pos2, Rect, Response, Ui};
 use ui_theme::pointer::Outside;
-use ui_theme::theme::icons::{self, Action, Icon};
 use ui_theme::theme::motion;
 
+pub use self::entry::{Entry, Item, Menu, OnPick, Pick, State, digit_pick};
 use self::layout::Anchor;
 use self::panel::{Drawn, Panel, measure, panel};
 
 /// The key caps of the digits 1 to 9.
 const DIGITS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-/// One row of a menu.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Entry<'a> {
-    Item(Item<'a>),
-    Separator,
-}
+/// How long the pointer rests on the way to a sub menu until the item under it counts, in seconds.
+const PATIENCE: f32 = 0.3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Item<'a> {
-    pub icon: Option<Icon>,
-    pub label: &'a str,
-    pub shortcut: Option<&'a str>,
-    pub is_enabled: bool,
-    /// A destructive action (Delete clip), in the error colour.
-    pub is_danger: bool,
-    /// An option that is on or off ([`Entry::check`]): a check mark while on, and the state for
-    /// screen readers.
-    pub is_checked: Option<bool>,
-    /// Why a disabled item is disabled: its tooltip and its description for screen readers.
-    pub why: Option<&'a str>,
-    /// Two values after the label ("720p60", "20 MB"); an empty one leaves its column blank.
-    pub columns: Option<[&'a str; 2]>,
-    /// 1 to 9: the digit that picks the item, drawn as a key cap.
-    pub digit: Option<u8>,
-    /// The menu that opens beside the item; the item itself is then no choice, unless
-    /// `on_pick` makes it one.
-    pub sub: Option<&'a Menu<'a>>,
-    /// How the item stands, at its right end.
-    pub state: Option<State<'a>>,
-    pub on_pick: OnPick,
-}
-
-/// What a pick of an item does besides being reported.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum OnPick {
-    /// It closes the menu; one with a sub menu opens that and is no choice.
-    #[default]
-    Close,
-    /// It closes the menu, also for an item with a sub menu ([`Entry::variants`]).
-    CloseAsVariant,
-    /// It leaves the menu open ([`Entry::stays_open`]).
-    Stay,
-}
-
-/// How an item stands (`Entry::state`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State<'a> {
-    Word(&'a str),
-    /// A word that warns.
-    Warning(&'a str),
-    /// A spinner; the words are for screen readers.
-    Busy(&'a str),
-}
-
-impl<'a> State<'a> {
-    pub(super) const fn words(self) -> &'a str {
-        match self {
-            Self::Word(words) | Self::Warning(words) | Self::Busy(words) => words,
-        }
-    }
-}
-
-/// A menu with its optional head line (left and right words) and note line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Menu<'a> {
-    pub head: Option<[&'a str; 2]>,
-    pub entries: &'a [Entry<'a>],
-    pub note: Option<&'a str>,
-}
-
-impl<'a> Menu<'a> {
-    pub const fn new(entries: &'a [Entry<'a>]) -> Self {
-        Self { head: None, entries, note: None }
-    }
-
-    /// A head line above the entries: what is taken, on the left and the right ("Kept part,
-    /// 0:28.70", "Game, Microphone").
-    #[must_use]
-    pub const fn head(self, left: &'a str, right: &'a str) -> Self {
-        Self { head: Some([left, right]), ..self }
-    }
-
-    /// A note line under the entries ("Re-encodes a copy into the Exports folder.").
-    #[must_use]
-    pub const fn note(self, note: &'a str) -> Self {
-        Self { note: Some(note), ..self }
-    }
-
-    fn sub_of(&self, entry: usize) -> Option<&'a Menu<'a>> {
-        match self.entries.get(entry) {
-            Some(Entry::Item(item)) => item.sub,
-            _ => None,
-        }
-    }
-
-    /// Whether the menu closes with `pick`.
-    fn closes(&self, pick: Pick) -> bool {
-        let item = self.entries.get(pick.entry);
-        pick.sub.is_some()
-            || !matches!(item, Some(Entry::Item(item)) if item.on_pick == OnPick::Stay)
-    }
-
-    /// Whether a pick of `entry` itself chooses it: one without a sub menu, or one whose sub
-    /// menu holds its variants.
-    fn chooses(&self, entry: usize) -> bool {
-        matches!(self.entries.get(entry), Some(Entry::Item(item)) if item.sub.is_none() || item.on_pick == OnPick::CloseAsVariant)
-    }
-}
-
-/// What was chosen: the entry, and the entry of its sub menu when it has one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Pick {
-    pub entry: usize,
-    pub sub: Option<usize>,
-}
-
-impl<'a> Entry<'a> {
-    /// An item without an icon; [`Self::with_icon`] adds one.
-    pub const fn item(label: &'a str) -> Self {
-        Self::Item(Item {
-            icon: None,
-            label,
-            shortcut: None,
-            is_enabled: true,
-            is_danger: false,
-            is_checked: None,
-            why: None,
-            columns: None,
-            digit: None,
-            sub: None,
-            state: None,
-            on_pick: OnPick::Close,
-        })
-    }
-
-    /// An option that is on or off: a check mark in the icon's place while on.
-    pub const fn check(label: &'a str, is_on: bool) -> Self {
-        let icon = if is_on { Some(icons::CHECK) } else { None };
-        match Self::item(label) {
-            Self::Item(item) => Self::Item(Item { icon, is_checked: Some(is_on), ..item }),
-            Self::Separator => Self::Separator,
-        }
-    }
-
-    /// The item of `action`: its icon, label and shortcut.
-    pub fn action(action: Action) -> Self {
-        let (icon, label, shortcut) = action.parts();
-        match Self::item(label) {
-            Self::Item(item) => Self::Item(Item { icon: Some(icon), shortcut, ..item }),
-            Self::Separator => Self::Separator,
-        }
-    }
-
-    /// The item with `icon` before its label.
-    #[must_use]
-    pub const fn with_icon(self, icon: Icon) -> Self {
-        match self {
-            Self::Item(item) => Self::Item(Item { icon: Some(icon), ..item }),
-            Self::Separator => Self::Separator,
-        }
-    }
-
-    #[must_use]
-    pub fn shortcut(self, shortcut: &'a str) -> Self {
-        self.map(|item| Item { shortcut: Some(shortcut), ..item })
-    }
-
-    #[must_use]
-    pub fn enabled(self, is_enabled: bool) -> Self {
-        self.map(|item| Item { is_enabled, ..item })
-    }
-
-    /// Disabled, and why (a tooltip; the description a screen reader reads).
-    #[must_use]
-    pub fn disabled_because(self, why: &'a str) -> Self {
-        self.map(|item| Item { is_enabled: false, why: Some(why), ..item })
-    }
-
-    #[must_use]
-    pub fn danger(self) -> Self {
-        self.map(|item| Item { is_danger: true, ..item })
-    }
-
-    /// Two values after the label, in the menu's columns; `""` leaves one blank.
-    #[must_use]
-    pub fn columns(self, first: &'a str, second: &'a str) -> Self {
-        self.map(|item| Item { columns: Some([first, second]), ..item })
-    }
-
-    /// The digit 1 to 9 that picks the item; any other number shows and picks nothing.
-    #[must_use]
-    pub fn digit(self, digit: u8) -> Self {
-        let digit = (1..=9).contains(&digit).then_some(digit);
-        self.map(|item| Item { digit, ..item })
-    }
-
-    /// The menu that opens beside the item.
-    #[must_use]
-    pub fn submenu(self, menu: &'a Menu<'a>) -> Self {
-        self.map(|item| Item { sub: Some(menu), ..item })
-    }
-
-    /// The menu beside the item holds other ways to do what the item does when it is picked
-    /// itself (module doc, Sub menus).
-    #[must_use]
-    pub fn variants(self, menu: &'a Menu<'a>) -> Self {
-        self.map(|item| Item { sub: Some(menu), on_pick: OnPick::CloseAsVariant, ..item })
-    }
-
-    /// How the item stands, at its right end, in the place of a shortcut.
-    #[must_use]
-    pub fn state(self, state: State<'a>) -> Self {
-        self.map(|item| Item { state: Some(state), ..item })
-    }
-
-    /// Picking the item leaves the menu open.
-    #[must_use]
-    pub fn stays_open(self) -> Self {
-        self.map(|item| Item { on_pick: OnPick::Stay, ..item })
-    }
-
-    fn map(self, change: impl FnOnce(Item<'a>) -> Item<'a>) -> Self {
-        match self {
-            Self::Item(item) => Self::Item(change(item)),
-            Self::Separator => Self::Separator,
-        }
-    }
-}
-
-/// The entry an enabled item with `digit` stands at.
-pub fn digit_pick(entries: &[Entry<'_>], digit: u8) -> Option<usize> {
-    entries.iter().position(
-        |entry| matches!(entry, Entry::Item(item) if item.is_enabled && item.digit == Some(digit)),
-    )
-}
-
-/// Where an open menu stands, which item takes the focus next and which sub menu is open.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// An open menu and the sub menus that are open in it.
+#[derive(Debug, Clone, PartialEq)]
 struct Open {
+    /// The pass it opened in ([`opening`]).
+    since: u64,
     anchor: Anchor,
+    /// Where it stands since it opened (module doc, An open menu never moves).
+    rect: Option<Rect>,
+    /// Where the pointer was as it opened: until it moves from there it means nothing in the menu.
+    rests_at: Option<Pos2>,
+    /// The open sub menus, each beside an item of the one before.
+    subs: Vec<Sub>,
+    /// The item of the deepest that takes the focus next, by its place among the items.
     focus: Option<usize>,
-    sub: Option<SubOpen>,
-    /// The entry the pointer was on last frame: a sub menu follows the pointer when it comes
-    /// onto another item, not every frame it rests there.
-    pointed: Option<usize>,
+    /// The item the sub menus followed the pointer to last, by the depth of its menu and its entry:
+    /// they follow when it comes onto another one, not every frame it rests there.
+    followed: Option<(usize, usize)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct SubOpen {
+#[derive(Debug, Clone, PartialEq)]
+struct Sub {
+    /// Its item in the menu before it, and that one's words ([`Sub::find`]).
     entry: usize,
-    focus: Option<usize>,
+    name: Id,
+    /// Where the pointer was on the item last.
+    from: Option<Pos2>,
+    rect: Option<Rect>,
+}
+
+impl Open {
+    fn at(ctx: &Context, anchor: Anchor, focus: Option<usize>) -> Self {
+        let since = ctx.cumulative_pass_nr();
+        Self { since, anchor, rect: None, rests_at: None, subs: Vec::new(), focus, followed: None }
+    }
+
+    /// The menu the pointer crosses on its way to the sub menu that is open in it, by its depth.
+    fn crossed(&self, ctx: &Context) -> Option<usize> {
+        let (now, rested) = ctx
+            .input(|input| (input.pointer.latest_pos(), input.pointer.time_since_last_movement()));
+        let now = now?;
+        let rects = std::iter::once(self.rect).chain(self.subs.iter().map(|sub| sub.rect));
+        let depth = rects.enumerate().filter(|(_, rect)| rect.is_some_and(|own| own.contains(now)));
+        let depth = depth.last()?.0;
+        let sub = self.subs.get(depth)?;
+        let is_crossing = layout::is_on_the_way(sub.from?, now, sub.rect?) && rested < PATIENCE;
+        if is_crossing {
+            ctx.request_repaint_after_secs(PATIENCE - rested);
+        }
+        is_crossing.then_some(depth)
+    }
+
+    /// The entry of the menu at `depth`.
+    fn pick(&self, depth: usize, entry: usize) -> Pick {
+        let way = self.subs.iter().take(depth).map(|sub| sub.entry);
+        Pick(way.chain(std::iter::once(entry)).collect())
+    }
+
+    /// `sub` is open beside the menu at `depth`, and nothing else.
+    fn goes_into(&mut self, depth: usize, sub: Option<Sub>) {
+        self.subs.truncate(depth);
+        self.subs.extend(sub);
+    }
 }
 
 impl Anchor {
@@ -323,6 +152,30 @@ fn menu_id(owner: &Response) -> Id {
     owner.id.with("context menu")
 }
 
+impl Sub {
+    /// The sub menu of the item of `menu` at `entry`, about to open; none where it has none.
+    fn of(menu: &Menu<'_>, entry: usize, from: Option<Pos2>) -> Option<Self> {
+        let item = menu.item(entry).filter(|item| item.sub.is_some())?;
+        Some(Self { entry, name: name_of(item.label), from, rect: None })
+    }
+
+    /// Where its item stands in `menu` now; nowhere once it is gone.
+    fn find(&self, menu: &Menu<'_>) -> Option<usize> {
+        let is_it = |entry: &Entry<'_>| match entry {
+            Entry::Item(item) => item.sub.is_some() && name_of(item.label) == self.name,
+            _ => false,
+        };
+        if menu.entries.get(self.entry).is_some_and(is_it) {
+            return Some(self.entry);
+        }
+        menu.entries.iter().position(is_it)
+    }
+}
+
+fn name_of(label: &str) -> Id {
+    Id::unique(("menu item", label))
+}
+
 fn item_id(menu: Id, index: usize) -> Id {
     menu.with(index)
 }
@@ -331,22 +184,26 @@ fn sub_menu_id(menu: Id) -> Id {
     menu.with("sub")
 }
 
-fn store(ui: &Ui, owner: &Response, open: Open) {
-    ui.data_mut(|data| data.insert_temp(menu_id(owner), Some(open)));
+fn store(ui: &Ui, owner: &Response, open: Option<Open>) {
+    ui.data_mut(|data| data.insert_temp(menu_id(owner), open));
+}
+
+fn opened(ui: &Ui, owner: &Response) -> Option<Open> {
+    ui.data(|data| data.get_temp::<Option<Open>>(menu_id(owner))).flatten()
 }
 
 /// Opens the menu of `owner` below it with its first item focused: Shift+F10 and the Menu key.
 /// The focus ring shows on the item when the keyboard opened it.
 pub fn open_below(ui: &Ui, owner: &Response) {
-    let open = Open { anchor: Anchor::Below(owner.rect), focus: Some(0), sub: None, pointed: None };
-    store(ui, owner, open);
+    store(ui, owner, Some(Open::at(ui.ctx(), Anchor::Below(owner.rect), Some(0))));
 }
 
-/// Opens the menu of `owner` below it with the sub menu of `entry` open and its first entry
-/// focused: a key that goes straight to a sub menu (X, Export's presets).
-pub fn open_sub_below(ui: &Ui, owner: &Response, entry: usize) {
-    let sub = Some(SubOpen { entry, focus: Some(0) });
-    store(ui, owner, Open { anchor: Anchor::Below(owner.rect), focus: None, sub, pointed: None });
+/// Opens the menu of `owner` below it with the sub menu of the item `label` open and its first
+/// entry focused: a key that goes straight to a sub menu (X, Export's presets).
+pub fn open_sub_below(ui: &Ui, owner: &Response, label: &str) {
+    let sub = Sub { entry: 0, name: name_of(label), from: None, rect: None };
+    let open = Open::at(ui.ctx(), Anchor::Below(owner.rect), Some(0));
+    store(ui, owner, Some(Open { subs: vec![sub], ..open }));
     crate::focus::use_keyboard(ui.ctx());
 }
 
@@ -357,26 +214,32 @@ pub fn toggle_below(ui: &Ui, owner: &Response) {
         open_below(ui, owner);
         return;
     }
-    let id = menu_id(owner);
-    motion::hide(ui.ctx(), id.with("reveal"));
-    ui.data_mut(|data| data.insert_temp::<Option<Open>>(id, None));
+    motion::hide(ui.ctx(), menu_id(owner).with("reveal"));
+    store(ui, owner, None);
 }
 
 /// Whether the menu of `owner` is open.
 pub fn is_open(ui: &Ui, owner: &Response) -> bool {
-    ui.data(|data| data.get_temp::<Option<Open>>(menu_id(owner))).flatten().is_some()
+    opened(ui, owner).is_some()
 }
 
 /// Opens the menu of `owner` when asked and draws it while open; the index of the entry chosen
-/// this frame. A choice in a sub menu is not reported here: a menu with sub menus uses [`show`].
-pub fn context_menu(ui: &Ui, owner: &Response, entries: &[Entry<'_>]) -> Option<usize> {
-    show(ui, owner, &Menu::new(entries)).filter(|pick| pick.sub.is_none()).map(|pick| pick.entry)
+/// this frame. A menu with sub menus uses [`show`].
+pub fn context_menu<'a>(
+    ui: &Ui,
+    owner: &Response,
+    entries: impl Into<Vec<Entry<'a>>>,
+) -> Option<usize> {
+    match *show(ui, owner, &Menu::new(entries))?.0 {
+        [entry] => Some(entry),
+        _ => None,
+    }
 }
 
-/// Opens `menu` of `owner` when asked and draws it while open, with its sub menu, head and
-/// note lines; what was chosen this frame.
-pub fn show(ui: &Ui, owner: &Response, menu: &Menu<'_>) -> Option<Pick> {
-    let id = menu_id(owner);
+/// Opens the menu of `owner` when asked. While it is open, a number of its own that a later opening
+/// does not have: whoever keeps what stands in it knows by that whether it is still the same one.
+/// [`show`] asks for it too.
+pub fn opening(ui: &Ui, owner: &Response) -> Option<u64> {
     let keyboard = owner.has_focus()
         && ui.input_mut(|input| {
             input.consume_key(Modifiers::SHIFT, Key::F10)
@@ -385,15 +248,21 @@ pub fn show(ui: &Ui, owner: &Response, menu: &Menu<'_>) -> Option<Pick> {
     if owner.secondary_clicked()
         && let Some(at) = owner.interact_pointer_pos()
     {
-        let open = Open { anchor: Anchor::Pointer(at), focus: None, sub: None, pointed: None };
-        store(ui, owner, open);
+        store(ui, owner, Some(Open::at(ui.ctx(), Anchor::Pointer(at), None)));
     } else if keyboard {
         open_below(ui, owner);
         crate::focus::use_keyboard(ui.ctx());
     }
-    let open = ui.data(|data| data.get_temp::<Option<Open>>(id)).flatten()?;
-    let (chosen, still_open) = draw(ui, owner, id, open, menu);
-    ui.data_mut(|data| data.insert_temp(id, still_open));
+    opened(ui, owner).map(|open| open.since)
+}
+
+/// Opens `menu` of `owner` when asked and draws it while open, with its sub menus, head and
+/// note lines; what was chosen this frame.
+pub fn show(ui: &Ui, owner: &Response, menu: &Menu<'_>) -> Option<Pick> {
+    opening(ui, owner)?;
+    let open = opened(ui, owner)?;
+    let (chosen, still_open) = draw(ui, owner, menu_id(owner), open, menu);
+    store(ui, owner, still_open);
     chosen
 }
 
@@ -419,50 +288,43 @@ fn take_keys(ctx: &Context) -> Keys {
     })
 }
 
-/// The open sub menu as drawn this frame: its panel, rect, menu and the entry that opened it.
-struct SubDrawn<'a> {
-    drawn: Drawn,
+/// A menu as drawn this frame, the main one or a sub menu.
+struct Shown<'m, 'a> {
+    menu: &'m Menu<'a>,
     rect: Rect,
-    menu: &'a Menu<'a>,
-    entry: usize,
+    drawn: Drawn,
 }
 
-/// Draws the open menu and its sub menu; what was chosen and the menu's state for the next frame.
+/// Draws the open menu and its sub menus; what was chosen and what is open in the next frame.
 fn draw(
     ui: &Ui,
     owner: &Response,
     id: Id,
-    open: Open,
+    mut open: Open,
     menu: &Menu<'_>,
 ) -> (Option<Pick>, Option<Open>) {
     let ctx = ui.ctx();
-    let shape = measure(ui, menu);
-    let rect = layout::place(open.anchor, layout::size(&shape), ctx.content_rect());
-    let opacity = motion::progress(ctx, id.with("reveal"), true, motion::REVEAL);
-    let lit = open.sub.map(|sub| sub.entry);
-    let focus = if open.sub.is_some() { None } else { open.focus };
-    let slots = layout::slots(&shape.rows, shape.has_icons);
-    let main = panel(ui, &Panel { id, rect, menu, slots, lit, focus }, opacity);
-    let mut next = Open { focus: None, pointed: main.pointed, ..open };
-    let mut chosen = follow_pointer(ctx, menu, &main, open.pointed, &mut next);
-    let sub = draw_sub(ui, (id, rect, opacity), menu, &main, &mut next);
-    if let Some(sub) = &sub
-        && let Some(index) = sub.drawn.clicked
-    {
-        chosen = Some(Pick { entry: sub.entry, sub: Some(index) });
+    if open.rect.is_none() {
+        open.rests_at = ctx.pointer_latest_pos();
+    }
+    let crossed = open.crossed(ctx);
+    let shown = draw_all(ui, (id, crossed), &mut open, menu);
+    open.focus = None;
+    let mut chosen = clicked(ctx, &shown, &mut open);
+    if chosen.is_none() {
+        follow_pointer(ctx, &shown, crossed, &mut open);
     }
     let keys = take_keys(ctx);
-    chosen = steer(ctx, keys, (menu, &main, sub.as_ref()), &mut next).or(chosen);
-    let escaped = keys.escape && sub.is_none();
-    let outside = Outside::read(ctx);
-    let trigger = open.anchor.trigger();
-    let closed_outside = outside.closes(rect, trigger)
-        && sub.as_ref().is_none_or(|sub| outside.closes(sub.rect, trigger));
+    chosen = steer(ctx, keys, &shown, &mut open).or(chosen);
+    let escaped = keys.escape && shown.len() == 1;
+    let (outside, trigger) = (Outside::read(ctx), open.anchor.trigger());
+    let closed_outside = shown.iter().all(|own| outside.closes(own.rect, trigger));
     if closed_outside {
         ctx.request_repaint();
     }
-    if chosen.is_none_or(|pick| !menu.closes(pick)) && !closed_outside && !escaped {
-        return (chosen, Some(next));
+    let closes = |pick: &Pick| shown.first().is_none_or(|own| own.menu.closes(pick));
+    if !chosen.as_ref().is_some_and(closes) && !closed_outside && !escaped {
+        return (chosen, Some(open));
     }
     motion::hide(ctx, id.with("reveal"));
     // Back to the owner after a keyboard close, so Tab goes on from where the menu opened.
@@ -472,85 +334,132 @@ fn draw(
     (chosen, None)
 }
 
-/// The pointer coming onto an item opens its sub menu or closes the open one; a click on an item
-/// is the choice, or opens the sub menu of one that is none (focused from the keyboard).
-fn follow_pointer(
-    ctx: &Context,
-    menu: &Menu<'_>,
-    main: &Drawn,
-    was_pointed: Option<usize>,
-    next: &mut Open,
-) -> Option<Pick> {
-    if main.pointed.is_some() && main.pointed != was_pointed {
-        next.sub = main
-            .pointed
-            .and_then(|entry| menu.sub_of(entry).map(|_| SubOpen { entry, focus: None }));
+/// Draws `menu` and every sub menu that is open in it, each at the place it opened at. One whose
+/// item is gone is closed.
+fn draw_all<'m, 'a>(
+    ui: &Ui,
+    (id, crossed): (Id, Option<usize>),
+    open: &mut Open,
+    menu: &'m Menu<'a>,
+) -> Vec<Shown<'m, 'a>> {
+    let window = ui.ctx().content_rect();
+    let opacity = motion::progress(ui.ctx(), id.with("reveal"), true, motion::REVEAL);
+    let mut all: Vec<Shown<'m, 'a>> = Vec::new();
+    let (mut id, mut menu) = (id, menu);
+    loop {
+        let depth = all.len();
+        let entry = open.subs.get(depth).and_then(|sub| sub.find(menu));
+        match (open.subs.get_mut(depth), entry) {
+            (Some(sub), Some(entry)) => sub.entry = entry,
+            _ => open.subs.truncate(depth),
+        }
+        let shape = measure(ui, menu);
+        let needed = layout::size(&shape);
+        let size = layout::within(needed, window);
+        // The sub menu this one is, and the one it is in.
+        let own = depth.checked_sub(1).and_then(|at| Some((open.subs.get_mut(at)?, all.get(at)?)));
+        let (placed, first) = match own {
+            Some((sub, parent)) => {
+                let row = parent.drawn.row_of(sub.entry).unwrap_or(parent.rect);
+                (&mut sub.rect, layout::place_sub(parent.rect, row, size, window))
+            }
+            None => (&mut open.rect, layout::place(open.anchor, size, window)),
+        };
+        let rect = layout::kept(*placed.get_or_insert(first), window);
+        let panel_of = Panel {
+            id,
+            rect,
+            menu,
+            height: needed.y,
+            slots: layout::fitted(&shape, needed.x, rect.width()),
+            lit: entry,
+            focus: if entry.is_none() { open.focus } else { None },
+            is_crossed: crossed == Some(depth),
+        };
+        let drawn = panel(ui, &panel_of, opacity);
+        all.push(Shown { menu, rect, drawn });
+        let Some(sub) = entry.and_then(|entry| menu.sub_of(entry)) else { return all };
+        (id, menu) = (sub_menu_id(id), sub);
     }
-    let entry = main.clicked?;
+}
+
+/// A click on an item is the choice, or opens the sub menu of one that is none (focused from the
+/// keyboard).
+fn clicked(ctx: &Context, shown: &[Shown<'_, '_>], open: &mut Open) -> Option<Pick> {
+    let mut all = shown.iter().enumerate();
+    let (depth, entry) = all.find_map(|(depth, own)| Some((depth, own.drawn.clicked?)))?;
+    let menu = shown.get(depth)?.menu;
     if menu.chooses(entry) {
-        return Some(Pick { entry, sub: None });
+        return Some(open.pick(depth, entry));
     }
-    let focus = crate::focus::is_visible(ctx).then_some(0);
-    next.sub = Some(SubOpen { entry, focus });
+    let from = ctx.pointer_latest_pos();
+    open.goes_into(depth, Sub::of(menu, entry, from));
+    open.focus = crate::focus::is_visible(ctx).then_some(0);
+    ctx.request_repaint();
     None
 }
 
-/// Draws the sub menu `next` holds open beside its item.
-fn draw_sub<'a>(
-    ui: &Ui,
-    (id, rect, opacity): (Id, Rect, f32),
-    menu: &Menu<'a>,
-    main: &Drawn,
-    next: &mut Open,
-) -> Option<SubDrawn<'a>> {
-    let open_sub = next.sub?;
-    let sub_menu = menu.sub_of(open_sub.entry)?;
-    let row = main.rows.iter().find(|(entry, _)| *entry == open_sub.entry);
-    let row = row.map_or(rect, |(_, row)| *row);
-    let shape = measure(ui, sub_menu);
-    let sub_rect = layout::place_sub(rect, row, layout::size(&shape), ui.ctx().content_rect());
-    let panel_of = Panel {
-        id: sub_menu_id(id),
-        rect: sub_rect,
-        menu: sub_menu,
-        slots: layout::slots(&shape.rows, shape.has_icons),
-        lit: None,
-        focus: open_sub.focus,
-    };
-    let drawn = panel(ui, &panel_of, opacity);
-    next.sub = Some(SubOpen { focus: None, ..open_sub });
-    Some(SubDrawn { drawn, rect: sub_rect, menu: sub_menu, entry: open_sub.entry })
-}
-
-/// The keys in the menu that has them: the arrows move, a digit picks; Right opens the focused
-/// item's sub menu, Left and Escape close it and give the focus back to its item.
-fn steer(
-    ctx: &Context,
-    keys: Keys,
-    (menu, main, sub): (&Menu<'_>, &Drawn, Option<&SubDrawn<'_>>),
-    next: &mut Open,
-) -> Option<Pick> {
-    if let Some(sub) = sub {
-        next.sub = Some(SubOpen { entry: sub.entry, focus: arrow_focus(ctx, &sub.drawn.items) });
-        if keys.left || keys.escape {
-            next.focus = main.position_of(sub.entry);
-            next.sub = None;
-            ctx.request_repaint();
-        }
-        let index = digit_pick(sub.menu.entries, keys.digit?)?;
-        return Some(Pick { entry: sub.entry, sub: Some(index) });
+/// The pointer coming onto an item opens its sub menu and closes the one that stood beside another
+/// item of that menu; not while it only crosses them (module doc).
+fn follow_pointer(ctx: &Context, shown: &[Shown<'_, '_>], crossed: Option<usize>, open: &mut Open) {
+    let from = ctx.pointer_latest_pos();
+    if open.rests_at.is_some() && open.rests_at == from {
+        return;
     }
-    next.focus = arrow_focus(ctx, &main.items);
-    let focused = main.items.iter().find(|(id, _, _)| ctx.memory(|memory| memory.has_focus(*id)));
-    if keys.right
-        && let Some((_, _, entry)) = focused
-        && menu.sub_of(*entry).is_some()
-    {
-        next.sub = Some(SubOpen { entry: *entry, focus: Some(0) });
+    open.rests_at = None;
+    let mut all = shown.iter().enumerate();
+    let Some(at) = all.find_map(|(depth, own)| Some((depth, own.drawn.pointed?))) else { return };
+    let (depth, entry) = at;
+    let is_opener = open.subs.get(depth).is_some_and(|sub| sub.entry == entry);
+    if is_opener && let Some(sub) = open.subs.get_mut(depth) {
+        sub.from = from;
+    }
+    if open.followed == Some(at) || crossed == Some(depth) {
+        return;
+    }
+    open.followed = Some(at);
+    let before = open.subs.len();
+    if is_opener {
+        open.subs.truncate(depth + 1);
+    } else {
+        open.goes_into(depth, shown.get(depth).and_then(|own| Sub::of(own.menu, entry, from)));
+    }
+    if (before, open.subs.len()) != (0, 0) {
         ctx.request_repaint();
     }
-    let entry = digit_pick(menu.entries, keys.digit?)?;
-    menu.chooses(entry).then_some(Pick { entry, sub: None })
+}
+
+/// The keys in the deepest menu that is open: the arrows move, a digit picks; Right opens the
+/// focused item's sub menu, Left and Escape close the menu and give the focus back to its item.
+fn steer(ctx: &Context, keys: Keys, shown: &[Shown<'_, '_>], open: &mut Open) -> Option<Pick> {
+    let depth = shown.len().checked_sub(1)?;
+    let own = shown.get(depth)?;
+    let arrow = arrow_focus(ctx, &own.drawn.items);
+    // The pointer went into another one in this frame.
+    if open.subs.len() != depth {
+        return None;
+    }
+    open.focus = open.focus.or(arrow);
+    if (keys.left || keys.escape)
+        && let Some(sub) = open.subs.pop()
+    {
+        let parent = depth.checked_sub(1).and_then(|at| shown.get(at));
+        open.focus = parent.and_then(|own| own.drawn.position_of(sub.entry));
+        ctx.request_repaint();
+        return None;
+    }
+    let mut items = own.drawn.items.iter();
+    let focused = items.find(|(id, _, _)| ctx.memory(|memory| memory.has_focus(*id)));
+    if keys.right
+        && let Some((_, _, entry)) = focused
+        && let Some(sub) = Sub::of(own.menu, *entry, None)
+    {
+        open.subs.push(sub);
+        open.focus = Some(0);
+        ctx.request_repaint();
+    }
+    let entry = digit_pick(&own.menu.entries, keys.digit?)?;
+    own.menu.chooses(entry).then(|| open.pick(depth, entry))
 }
 
 /// The arrow keys move the focus to the next or previous enabled item, wrapping around; the

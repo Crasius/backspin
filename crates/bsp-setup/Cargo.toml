@@ -18,9 +18,10 @@ path = "src/main.rs"
 [dependencies]
 # The base's program names (`bsp_model::exe`).
 bsp-model.workspace = true
-# An add-on's manifest, read from the payload and from an installed package.
-bsp-addon.workspace = true
-# The language the user chose in the app, when its settings are there (src/language.rs).
+# An add-on's package, read from the payload and from an installed one.
+backspin-contract.workspace = true
+# The language the user chose in the app, when its settings are there (src/language.rs), and where
+# the add-ons lie.
 bsp-store.workspace = true
 bsp-i18n.workspace = true
 serde_json.workspace = true

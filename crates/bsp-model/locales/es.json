@@ -75,6 +75,10 @@
     "system": "Otras apps",
     "microphone": "Micrófono"
   },
+  "version": {
+    "before": "Versión anterior de «{title}»",
+    "after": "Versión nueva de «{title}»"
+  },
   "place": {
     "here": "En esta PC",
     "also": "En esta PC y en {label}",
@@ -94,60 +98,6 @@
       "one": "Escenario",
       "many": "Escenarios"
     }
-  },
-  "overlay": {
-    "mouse": {
-      "left": "Botón izquierdo del mouse",
-      "right": "Botón derecho del mouse",
-      "middle": "Botón central del mouse",
-      "x1": "Botón 4 del mouse",
-      "x2": "Botón 5 del mouse",
-      "up": "Rueda arriba",
-      "down": "Rueda abajo"
-    },
-    "keys": {
-      "minimal": "Mínimo",
-      "movement": "Movimiento",
-      "shooter": "Shooter",
-      "racing": "Carreras",
-      "left_hand": "Mano izquierda"
-    },
-    "trail": {
-      "wrap": "Continuo",
-      "pan": "Paneo",
-      "spring": "Resorte"
-    },
-    "speed": {
-      "off": "No",
-      "width": "Grosor",
-      "colour": "Color"
-    },
-    "behind": {
-      "none": "Ninguno",
-      "plate": "Placa",
-      "grid": "Rejilla",
-      "solid": "Sólido",
-      "blurred": "Blur"
-    },
-    "pad": {
-      "plate": "Placa",
-      "ink": "Tinta",
-      "heat": "Calor"
-    },
-    "depth": {
-      "fill": "Relleno",
-      "edge": "Borde",
-      "bar": "Barra",
-      "rail": "Riel"
-    }
-  },
-  "collection": {
-    "unknown": "Esta colección ya no existe.",
-    "empty": "Una colección necesita un nombre.",
-    "long": "El nombre de una colección tiene como máximo {most} caracteres.",
-    "taken": "“{name}” ya está aquí.",
-    "cycle": "Una colección no puede ir dentro de sí misma ni de una de sus subcolecciones.",
-    "nameless": "Colección"
   },
   "level": {
     "silent": "Habla para ver el nivel.",

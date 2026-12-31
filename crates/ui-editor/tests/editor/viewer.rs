@@ -14,7 +14,7 @@ use ui_editor::{EditorAction, Labels, Mode, Neighbour, OpenClip, Shows};
 use ui_player::PlayerState;
 
 use crate::fixture;
-use crate::rig::{BOARD, Rig, Setup};
+use crate::rig::{BOARD, Rig, Setup, TALL_BOARD};
 
 const NAME: &str = "Clip name";
 /// The key hint line under the card, as screen readers hear it.
@@ -95,6 +95,7 @@ fn field_value(rig: &Rig, name: &str) -> Option<String> {
 fn the_viewer_has_the_boards_parts_and_no_trim_controls() {
     let (mut rig, _) = viewer("viewer-parts");
     rig.settle("the three strips", |shell| shell.editor().held_strips() == 3);
+    rig.settle_on_label("Collections");
     for words in ["Counter-Strike 2, today 22:20", "2 of 3", "0:00 / 0:03", HINT] {
         assert!(rig.harness.query_by_label(words).is_some(), "{words}");
     }
@@ -153,7 +154,7 @@ fn the_viewer_stands_over_the_scrim_with_two_cards_and_the_chevrons_beside_the_c
     let (rig, _) = viewer("viewer-overlay");
     let places = rig.places();
     let around = places.around;
-    assert!(around.is_wide);
+    assert!(around.margins.is_wide);
     assert_eq!(places.aside.y_range(), around.card.y_range());
     assert!(places.aside.top() > around.scrim.top() + 56.0);
     assert!(around.scrim.contains_rect(around.card));
@@ -252,6 +253,30 @@ fn a_paused_clip_opens_the_next_paused() {
     assert_eq!(rig.shell().editor().player().state(), PlayerState::Ready, "paused as it was");
 }
 
+/// Regression: a clip that was to play on after the one before, and whose file did not open, stood still once it
+/// did.
+#[test]
+fn try_again_plays_a_clip_that_was_to_play_and_leaves_a_paused_one_paused() {
+    for plays in [true, false] {
+        let (mut rig, next) = viewer("viewer-try-again");
+        if plays {
+            rig.press(Key::Space);
+        }
+        let video = next.entry.video_path.clone();
+        let away = video.with_extension("away");
+        std::fs::rename(&video, &away).unwrap();
+        open_next(&mut rig, &next);
+        rig.settle_on_label("Try again");
+        std::fs::rename(&away, &video).unwrap();
+        rig.harness.get_by_role_and_label(Role::Button, "Try again").click();
+        rig.harness.step();
+        rig.settle("its picture", |shell| shell.editor().player().shown().is_some());
+        rig.harness.run_steps(2);
+        let expected = if plays { PlayerState::Playing } else { PlayerState::Ready };
+        assert_eq!(rig.shell().editor().player().state(), expected);
+    }
+}
+
 /// Whether the moment row `name` is the lit one.
 fn is_lit(rig: &Rig, name: &str) -> bool {
     let row = rig.harness.get_by_role_and_label(Role::Button, name);
@@ -263,7 +288,7 @@ fn is_lit(rig: &Rig, name: &str) -> bool {
 /// 26.4 s, headshot 32.5 s at 30 fps), and the row gone to is lit while paused.
 #[test]
 fn j_and_l_and_the_moments_land_two_seconds_before_and_shift_with_an_arrow_seeks_five_seconds() {
-    let mut rig = Rig::new("viewer-moments", BOARD, Setup::labels(Labels::Off));
+    let mut rig = Rig::new("viewer-moments", TALL_BOARD, Setup::labels(Labels::Off));
     let entry = fixture::board_clip(rig.dir.path(), 21, None);
     rig.open_entry(entry);
     let (kill, later_kill, later_headshot) =
@@ -469,6 +494,33 @@ fn the_panels_buttons_mark_the_favourite_copy_show_and_delete_the_clip() {
     rig.settle("the delete", |shell| shell.actions.contains(&EditorAction::Deleted(id)));
     let sidecar = rig.clip_path().with_extension("json");
     assert!(!rig.clip_path().exists() && !sidecar.exists(), "deleted for good, with its sidecar");
+}
+
+/// Regression (Astra, 30 December): the file at the clip's place is another one by the time of the delete.
+/// The editor has it then, and the next yes is for that one.
+#[test]
+fn a_clip_that_is_another_file_by_now_stays_and_the_user_hears_why() {
+    let mut rig = Rig::open("viewer-delete-changed", Labels::Off);
+    let video = rig.clip_path().to_path_buf();
+    std::fs::rename(&video, video.with_extension("before")).unwrap();
+    std::fs::write(&video, b"what another program put there").unwrap();
+    rig.harness.get_by_role_and_label(Role::Button, "Delete").click();
+    rig.harness.run_steps(3);
+    rig.harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+    rig.settle("the answer", |shell| !shell.toasts.is_empty());
+    // The message's own first frames.
+    rig.harness.run_steps(3);
+    let why = "\u{201c}Mirage\u{201d} changed after you chose to delete it, so its file stays.";
+    assert!(rig.harness.query_by_label_contains(why).is_some());
+    assert_eq!(std::fs::read(&video).unwrap(), b"what another program put there");
+    assert!(video.with_extension("json").exists());
+    rig.harness.get_by_role_and_label(Role::Button, "Delete").click();
+    rig.harness.run_steps(3);
+    rig.harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+    rig.settle("the delete", |shell| {
+        shell.actions.iter().any(|own| matches!(own, EditorAction::Deleted(_)))
+    });
+    assert!(!video.exists());
 }
 
 #[test]

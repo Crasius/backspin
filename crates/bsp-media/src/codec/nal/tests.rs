@@ -2,6 +2,7 @@ use bsp_model::clip::VideoCodec;
 
 use super::*;
 use crate::codec::av1::{Chroma, ColorDescription};
+use crate::codec::{Units, sample_of};
 
 /// NVENC's parameter sets of a 2560x1440 session at 144 fps (`tests/fixtures/README.md`).
 const H264_SETS: &[u8] = include_bytes!("../../../tests/fixtures/h264_1440p144_sets.bin");
@@ -51,7 +52,7 @@ fn hvcc_carries_profile_tier_level_and_three_arrays_and_reads_back() {
 }
 
 #[test]
-fn a_sample_holds_the_units_behind_lengths_without_sets_and_turns_back() {
+fn a_sample_holds_the_units_behind_lengths_without_sets() {
     // A keyframe as an encoder writes it: an access unit delimiter, the sets, then one slice
     // behind a three-byte start code, with a trailing zero byte.
     let slice = [0x65, 0x88, 0x84, 0x00, 0x10];
@@ -60,27 +61,50 @@ fn a_sample_holds_the_units_behind_lengths_without_sets_and_turns_back() {
     unit.extend_from_slice(&[0, 0, 1]);
     unit.extend_from_slice(&slice);
     unit.push(0);
-    let mut sample = Vec::new();
-    to_sample(VideoCodec::H264, &unit, &mut sample);
+    let sample = sample_of(VideoCodec::H264, &unit, &mut Units::default()).to_vec();
     assert_eq!(sample, [&[0, 0, 0, 5][..], &slice].concat());
     let units: Vec<&[u8]> = sample_units(&sample).map(Result::unwrap).collect();
     assert_eq!(units, [&slice[..]]);
-    to_annex_b(&mut sample).unwrap();
-    assert_eq!(sample, [&[0, 0, 0, 1][..], &slice].concat());
+}
 
-    // Two units in one sample: each length becomes a start code.
-    let mut two = [&[0, 0, 0, 2, 0x06, 0x05][..], &[0, 0, 0, 1, 0x41]].concat();
-    to_annex_b(&mut two).unwrap();
-    assert_eq!(two, [0, 0, 0, 1, 0x06, 0x05, 0, 0, 0, 1, 0x41]);
+/// Regression: the list of a frame's units grew inside the video thread for the first frame with
+/// more of them than any before. It has a fixed length, and the sample holds the others too.
+#[test]
+fn a_sample_holds_every_unit_of_a_frame_with_more_than_are_listed() {
+    for count in [1_u8, 15, 16, 17, 40] {
+        let slices: Vec<_> = (0..count).map(|slice| vec![0x65, 0x88, slice, 0xFF]).collect();
+        let mut frame = [&[0, 0, 0, 1, 0x09, 0xF0][..], H264_SETS].concat();
+        let mut expected = Vec::new();
+        for slice in &slices {
+            frame.extend([&[0, 0, 0, 1][..], slice].concat());
+            expected.extend([&[0, 0, 0, 4][..], slice].concat());
+        }
+        let mut units = Units::default();
+        let sample = sample_of(VideoCodec::H264, &frame, &mut units);
+        assert_eq!((sample.len(), sample.to_vec()), (expected.len(), expected), "{count} slices");
+    }
+}
+
+/// The search asks 64 bytes at a time; a start code is found wherever it lies, and two zeros beside
+/// each other are not one.
+#[test]
+fn a_start_code_is_found_at_every_place() {
+    for len in [3, 63, 64, 65, 66, 67, 128, 131, 200] {
+        for at in 0..=len - 3 {
+            let mut data = vec![0xA5; len];
+            data[at..at + 3].copy_from_slice(&START_CODE_PREFIX);
+            assert_eq!(start_code(&data), Some(at), "{len} bytes");
+            data[at + 2] = 2;
+            assert_eq!(start_code(&data), None, "{len} bytes, two zeros at {at}");
+        }
+    }
+    assert_eq!((start_code(&[]), start_code(&[0, 0])), (None, None));
 }
 
 #[test]
-fn a_sample_whose_lengths_do_not_add_up_is_an_error_and_stays_as_it_was() {
+fn a_sample_whose_lengths_do_not_add_up_is_an_error() {
     for broken in [&[0, 0, 0, 9, 1, 2][..], &[0, 0, 1], &[0, 0, 0, 1, 7, 0, 0]] {
-        let mut sample = broken.to_vec();
-        assert!(to_annex_b(&mut sample).is_err(), "{broken:?}");
-        assert_eq!(sample, broken);
-        assert!(sample_units(broken).any(|unit| unit.is_err()));
+        assert!(sample_units(broken).any(|unit| unit.is_err()), "{broken:?}");
     }
 }
 

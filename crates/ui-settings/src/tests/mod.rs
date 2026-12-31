@@ -9,6 +9,7 @@ mod chroma;
 mod codec;
 mod codec_test;
 mod export;
+mod films;
 mod games;
 mod german;
 mod input;
@@ -24,19 +25,22 @@ mod widths;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
+use backspin_contract::clip::Time;
+use backspin_contract::link::ToHost;
+use bsp_addon_stage::Stage;
 use bsp_ipc::{Command, IpcError, Notice};
+use bsp_model::clip::{InputOverlay, overlay as overlay_model};
 use bsp_model::control::{CodecSupport, DeviceInfo, EncodeSupport, GpuInfo};
 use bsp_model::game::{
     DetectedGame, Discovery, GameId, GameIntegration, GameSource, GameStore, SourceState,
     SourceStatus,
 };
+use bsp_model::scratch::Folder;
 use bsp_model::settings::{HotkeyAction, Settings};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
@@ -50,26 +54,20 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
 use ui_base::platform::{PickedExe, PickedFolder, PickedPicture};
 use ui_base::runtime::Background;
+use ui_view::{Painter, Places};
 
 use crate::drive::DriveCheck;
 use crate::{Action, Level, Page, RecorderLink, Section, SettingsPage, Setup};
 
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-
 /// What every test's drive has free (612 GB).
 pub(crate) const FREE: ByteSize = ByteSize::from_gib(612);
 
-/// The data folders of one test in the temp folder, removed after it.
-pub(crate) struct Scratch(PathBuf);
+/// A folder of a test's own with the data folders, which goes with it.
+pub(crate) struct Scratch(Folder);
 
 impl Scratch {
     pub(crate) fn new(test: &str) -> Self {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("ui-settings-{test}-{}-{n}", std::process::id()));
-        let _absent = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        Self(root)
+        Self(Folder::new(&format!("ui-settings-{test}")))
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -78,13 +76,6 @@ impl Scratch {
 
     pub(crate) fn paths(&self) -> AppPaths {
         AppPaths::new(self.0.join("config"), self.0.join("local"), self.0.join("clips"))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A file a failed test left open keeps the folder; the next run picks a new name.
-        let _kept = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -131,6 +122,8 @@ pub(crate) struct State {
     pub picker: Rc<FakePicker>,
     pub programs: Rc<FakePrograms>,
     pub pictures: Rc<FakePictures>,
+    /// A clip is open over the page, as far as the page is told.
+    pub is_clip_open: bool,
     /// The replay buffer's drive check (`crate::drive`): an SSD unless a test's frame says
     /// otherwise before the first one.
     pub drive: DriveCheck,
@@ -138,12 +131,11 @@ pub(crate) struct State {
     /// frame (`drive_checked` waits for it). Otherwise the answer is there from the first frame
     /// (`SsdCheck::answered`), so a test's frames do not depend on when the worker got its turn.
     pub drive_on_worker: bool,
-    /// The player's hardware decoder (`crate::playback`): one that cannot be asked, unless a
-    /// test's frame says otherwise before the first one.
-    pub playback: crate::PlaybackProbe,
     /// The frame decoder of the overlay page's backdrop: synthetic frames, never a clip
     /// (`backdrop::frames`).
     pub frames: crate::Frames,
+    /// The two overlays the app ships, at work.
+    overlays: Option<Overlays>,
     start: Option<Settings>,
 }
 
@@ -207,9 +199,15 @@ impl State {
     }
 }
 
+/// `overlay` in the shape its file has: the mouse's part and the keys' by name.
+pub(crate) fn filed(overlay: &InputOverlay) -> overlay_model::File {
+    overlay.clone().into()
+}
+
 /// The app shell's part: the workers and the page on the first frame, then `show` every frame.
 pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
-    let background = state.background.get_or_insert_with(|| Background::new(ui.ctx().clone()));
+    let background =
+        state.background.get_or_insert_with(|| Background::with_exit_wait(ui.ctx().clone(), None));
     if state.page.is_none() {
         let settings = state.start.take().unwrap_or_default();
         // 2026-11-07 13:00:00 UTC.
@@ -231,13 +229,12 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             },
             pick_picture: {
                 let pictures = Rc::clone(&state.pictures);
-                Box::new(move |_| pictures.pick())
+                Rc::new(move |_| pictures.pick())
             },
             steam: state.steam.clone(),
             about: about(),
             free_space: |_| Ok(FREE),
             buffer_drive: state.drive,
-            playback: state.playback,
             frames: Arc::clone(&state.frames),
             backdrops: crate::Backdrops::default(),
         };
@@ -248,9 +245,51 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
         state.page = Some(page);
     }
     let (which, query) = (state.which, state.query.clone());
+    let overlays = state.overlays.get_or_insert_with(|| Overlays::new(state.paths.clone()));
+    overlays.begin_frame();
+    let (mut pictures, mut parts) = (ui_view::NoPictures, ui_view::NoParts);
+    let mut painter = Painter::new(&overlays.places, &mut pictures, &mut parts);
     let page = state.page.as_mut();
-    if let Some(action) = page.and_then(|page| page.show(ui, which, &query, &state.link)) {
-        state.actions.push(action);
+    let shown = page.and_then(|page| page.show(ui, which, &query, &state.link, &mut painter));
+    state.actions.extend(shown);
+    let is_clip_open = state.is_clip_open;
+    crate::tidy_pictures(state.page_mut(), is_clip_open);
+    let Some(overlays) = &state.overlays else { return };
+    if overlays.stage.is_waiting() {
+        // As the app's line does when the host answered.
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The mouse overlay, the keyboard overlay and the user's own pictures behind the places the app has.
+struct Overlays {
+    stage: Stage,
+    places: Places,
+    /// The language they were told last.
+    language: &'static str,
+}
+
+impl Overlays {
+    fn new(paths: AppPaths) -> Self {
+        let stage = Stage::new(paths, Time(0))
+            .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse overlay", "mouse")
+            .with::<keyboard_overlay::KeyboardOverlay>(
+                "keyboard-overlay",
+                "Keyboard overlay",
+                "keyboard",
+            )
+            .with::<beside::Beside>("beside", "Pictures", "image");
+        let places = stage.places();
+        Self { stage, places, language: "en" }
+    }
+
+    fn begin_frame(&mut self) {
+        let language = bsp_i18n::language().tag;
+        if self.language != language {
+            self.language = language;
+            self.places.send(ToHost::Language(language.to_owned()));
+        }
+        self.places.begin_frame();
     }
 }
 
@@ -301,10 +340,11 @@ pub(crate) fn build(
         picker: Rc::default(),
         programs: Rc::default(),
         pictures: Rc::default(),
+        is_clip_open: false,
         drive: |_| Ok(()),
         drive_on_worker: false,
-        playback: || Err("no hardware decoder in this test".to_owned()),
         frames: backdrop::frames(),
+        overlays: None,
         start: Some(settings),
     };
     builder
@@ -513,7 +553,6 @@ pub(crate) fn feed_long_data(page: &mut SettingsPage) {
             name: "Intel(R) Arc(TM) Graphics integrated into a processor with a long name"
                 .to_owned(),
             dedicated_memory: ByteSize::ZERO,
-            driver: 0,
             encode: EncodeSupport::default(),
             is_default: false,
         },
@@ -522,7 +561,6 @@ pub(crate) fn feed_long_data(page: &mut SettingsPage) {
             name: "NVIDIA GeForce RTX 5090 Laptop GPU with an unusually long marketing name"
                 .to_owned(),
             dedicated_memory: ByteSize::from_gib(24),
-            driver: 0,
             is_default: true,
             encode: EncodeSupport {
                 av1: CodecSupport::TenBit,

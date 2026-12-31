@@ -1,17 +1,17 @@
 //! One canvas for the overlay: the picture with the parts on it, the same in the Settings' overlay
 //! page and on the clip editor's player.
 //!
-//! - **Stages, one picture**. At Layout ([`Stage::Layout`]) the mouse pad and the keyboard are
-//!   parts: a click selects one (the inspector shows it), a drag moves it, its corner handles size
-//!   it, all on the snap lines (`crate::part`). The Keys stage is reached by its tab, a
-//!   double-click on the keys or Enter on them ([`Editing::step_in`]): the same picture zooms until
-//!   the shown caps are large, the scene and the mouse pad stay under them dimmed 30 % and take no
-//!   clicks, and the caps are moved, sized, picked and hidden (`crate::arrange`). A click beside
-//!   the keys only lets the picked key go; the stage is left by its tab or Escape. At Background
-//!   (the settings') the picture is the Layout's; the tray holds the choice.
+//! - **Stages, one picture**. At Layout ([`Stage::Layout`]) the layers are parts: a click selects one
+//!   (the inspector shows it), a drag moves it, its corner handles size it, all on the snap lines
+//!   (`crate::part`). The stage of a layer's pieces ([`Stage::Pieces`]) is reached by its tab, a
+//!   double-click on the layer or Enter on it ([`Editing::step_in`]): the same picture zooms until
+//!   the shown pieces are large, the scene and the other layers stay under them dimmed 30 % and take
+//!   no clicks, and the pieces are moved, sized, picked and hidden (`crate::arrange`). A click beside
+//!   them only lets the picked one go; the stage is left by its tab or Escape. At Background (the
+//!   settings') the picture is the Layout's; the tray holds the choice.
 //! - **Zoom** is one view for every stage (`crate::view`): the wheel zooms at the pointer, a drag
 //!   on the picture's ground pans while it is zoomed. Settings draws the zoom and map on
-//!   the scene. The Viewer keeps both in its details card so no control covers a key.
+//!   the scene. The Viewer keeps both in its details card so no control covers a piece.
 //!   At Fit the parts are true to the picture.
 //! - **What is behind the parts** is the caller's ([`Ground`]): the drawn sample scene
 //!   (`crate::scene`), a still (a game's newest clip's, or the frame of a clip the settings'
@@ -22,7 +22,11 @@
 //! - **Cost.** Nothing here asks for a frame but the zoom's move, and only while it runs
 //!   (`crate::view::Camera`); under reduced motion the view changes without a move.
 
+use std::collections::HashMap;
+
+use backspin_contract::layer::UNIT;
 use bsp_i18n::{Text, t, text};
+use bsp_model::clip::InputOverlay;
 use egui::accesskit::Role;
 use egui::{
     Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
@@ -34,12 +38,14 @@ use ui_theme::theme::{self, motion, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::picture::{PALETTE as PICTURE, black, white};
 
+use crate::film::{self, Lies};
+use crate::layers::{LayerOf, Layers};
 use crate::panel::Memo;
 use crate::scene::Scene;
 use crate::view::{Camera, View};
-use crate::{Ctx, Editing, Part, Target, arrange, keys, pad, rules, snap};
+use crate::{Ctx, Editing, Part, Target, arrange, drawn, rules, snap};
 
-/// The dim over the scene inside the keys (30 %).
+/// The dim over the scene inside the pieces (30 %).
 const DIM: f32 = 0.3;
 /// The things on the picture: their distance from its edges, their height and corners, the map's
 /// size.
@@ -47,9 +53,9 @@ const INSET: f32 = tokens::SPACE_M;
 const CHIP: f32 = tokens::CONTROL_HEIGHT_SMALL;
 const CHIP_PAD: f32 = 10.0;
 const MAP: Vec2 = vec2(160.0, 90.0);
-/// The room kept around the keys when stepping in: one key unit at Fit, and the room the zoom
+/// The room kept around the pieces when stepping in: one unit at Fit, and the room the zoom
 /// chip takes above them (ours).
-pub(crate) const STEP_MARGIN_KEYS: f32 = 1.0;
+const STEP_MARGIN: f32 = 1.0;
 const ROOM_INSET: f32 = tokens::SPACE_XL;
 const ROOM_TOP: f32 = 52.0;
 /// The words of the zoom chip at Fit.
@@ -60,16 +66,20 @@ const FIT: Text = text!("zoom.fit");
 pub enum Stage {
     #[default]
     Layout,
-    Keys,
+    /// The pieces of a layer.
+    Pieces(Part),
     /// The settings' choice of what stands behind the parts.
     Background,
 }
 
 impl Stage {
-    pub fn label(self) -> &'static str {
+    pub fn label(self, layers: &Layers) -> &str {
         match self {
             Self::Layout => t!("stage.layout"),
-            Self::Keys => t!("stage.keys"),
+            Self::Pieces(part) => {
+                let pieces = layers.get(part).and_then(|own| own.pieces());
+                pieces.map_or("", |own| own.words.stage.as_str())
+            }
             Self::Background => t!("stage.background"),
         }
     }
@@ -81,21 +91,21 @@ pub struct Canvas {
     pub stage: Stage,
     pub(crate) camera: Camera,
     /// The picture fitted in its room on the last frame: what changes from the tray and the
-    /// inspector keep the caps in place on.
+    /// inspector keep the pieces in place on.
     pub fit: Option<Rect>,
     /// The visible picture on the last frame, inside its insets: where stepping in frames
-    /// the keys.
+    /// the pieces.
     pub(crate) room: Option<Rect>,
-    /// The keyboard's box on the picture at Fit on the last frame, and its key unit there.
-    pub(crate) keys_at_fit: Option<(Rect, f32)>,
+    /// The stage of pieces is new: the view goes to them once they are there.
+    pub(crate) wants_framing: bool,
     zoom_text: Memo<u32>,
     /// The selected part's name tag, per part (`crate::part`).
-    pub(crate) tags: [Memo<u32>; 2],
+    pub(crate) tags: HashMap<Part, Memo<u32>>,
     scene: Scene,
     map_scene: Scene,
     /// The shortcut sheet of the tray is open (`crate::tray`).
     pub is_sheet_open: bool,
-    /// Counts the steps in and out of the keys: an inspector salts its scroll with it, so each
+    /// Counts the steps in and out of the pieces: an inspector salts its scroll with it, so each
     /// stage starts at its top.
     visits: u32,
 }
@@ -114,6 +124,13 @@ impl Canvas {
     /// One more step in or out.
     pub(crate) fn visit(&mut self) {
         self.visits = self.visits.wrapping_add(1);
+    }
+
+    /// Goes to the pieces in `at_fit`, their box on the picture at `fit`, with a move.
+    fn frame_pieces(&mut self, fit: Rect, at_fit: Rect, unit: f32) {
+        let room = self.room.unwrap_or(fit);
+        let to = View::framing(fit, room, (at_fit, unit * STEP_MARGIN), unit);
+        self.camera.go(to, None, fit, 0.0);
     }
 
     /// Goes back to Fit with a move.
@@ -205,8 +222,8 @@ pub fn show<T: Target>(
     }
     zoom_and_pan(ui, ctx.edit, frame, (view, &ground_response));
     match ctx.edit.canvas.stage {
-        Stage::Layout | Stage::Background => picture_level(ui, ctx, frame, picture),
-        Stage::Keys => keys_level(ui, ctx, (frame, picture), &ground_response),
+        Stage::Layout | Stage::Background => picture_level(ui, ctx, picture),
+        Stage::Pieces(part) => pieces_level(ui, ctx, part, (frame, picture), &ground_response),
     }
     if !matches!(ground, Ground::Video) {
         zoom_chip(ui, ctx.edit, visible);
@@ -227,7 +244,7 @@ fn zoom_and_pan<B>(
     frame: Frame,
     (view, ground): (View, &Response),
 ) {
-    let is_held = edit.drag.is_some() || edit.cap_drag.is_some();
+    let is_held = edit.drag.is_some() || edit.piece_drag.is_some();
     if is_held {
         return;
     }
@@ -252,56 +269,82 @@ fn zoom_and_pan<B>(
 }
 
 /// The parts at Layout (module doc, Stages).
-fn picture_level<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, frame: Frame, picture: Rect) {
+fn picture_level<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, picture: Rect) {
     if ctx.edit.selected.is_some() {
         safe_area(ui, picture);
     }
-    let pad = pad::show(ui, ctx, picture, true);
-    let keys = keys::show(ui, ctx, picture, true);
     let enter = ui.input(|input| input.key_pressed(Key::Enter));
-    for (part, response) in [(Part::Mouse, pad), (Part::Keys, keys)] {
-        let Some(response) = response else { continue };
+    let layers = ctx.layers;
+    let selected = ctx.edit.selected;
+    let shows =
+        |own: &LayerOf, overlay: &InputOverlay| own.is_on(overlay) || selected == Some(own.part);
+    for (part, response) in lying(ui, ctx, picture, shows, true) {
         if response.clicked() || response.drag_started() {
             ctx.edit.select(part);
         }
         let steps_in = response.double_clicked() || (response.has_focus() && enter);
-        if part == Part::Keys && steps_in {
-            ctx.edit.step_in();
+        if steps_in && layers.get(part).is_some_and(|layer| layer.pieces().is_some()) {
+            ctx.edit.step_in(part);
         }
     }
-    // Where the keys stand at Fit, for the next step in.
-    let at_fit = ctx.edit.keys.rect.map(|rect| {
-        let view = View::of_picture(frame.fit, picture);
-        let share = |at: Pos2| view.to_picture(frame.fit, at);
-        let (min, max) = (share(rect.min), share(rect.max));
-        let on_fit = |share: Vec2| frame.fit.min + share * frame.fit.size();
-        let boxed = Rect::from_min_max(on_fit(min), on_fit(max));
-        let units = f32::from(ctx.edit.keys.layout.height.max(1)) / 4.0;
-        (boxed, boxed.height() / units)
-    });
-    ctx.edit.canvas.keys_at_fit = at_fit;
 }
 
-/// Inside the keys (module doc, Stages): the pad shown, the scene dimmed, the caps large.
-fn keys_level<T: Target>(
+/// All that lies over `picture`, each over the one before (`crate::film::stack`) and of the layers those that
+/// `shows` says yes to, handled by the user when `is_live`; the responses then.
+pub fn lying<T: Target>(
     ui: &mut Ui,
     ctx: &mut Ctx<'_, T>,
+    picture: Rect,
+    shows: impl Fn(&LayerOf, &InputOverlay) -> bool,
+    is_live: bool,
+) -> Vec<(Part, Response)> {
+    let layers = ctx.layers;
+    let mut pressed = Vec::new();
+    for lies in film::stack(layers, &ctx.target.overlay().films) {
+        let (part, response) = match lies {
+            Lies::Layer(part) => {
+                if !layers.get(part).is_some_and(|own| shows(own, ctx.target.overlay())) {
+                    continue;
+                }
+                (part, drawn::show(ui, ctx, part, picture, is_live))
+            }
+            Lies::Film(id) => (Part::of_film(id), film::show(ui, ctx, id, picture, is_live)),
+        };
+        pressed.extend(response.map(|response| (part, response)));
+    }
+    pressed
+}
+
+/// Inside the pieces of `part` (module doc, Stages): the other layers shown, the scene dimmed, the
+/// pieces large.
+fn pieces_level<T: Target>(
+    ui: &mut Ui,
+    ctx: &mut Ctx<'_, T>,
+    part: Part,
     (frame, picture): (Frame, Rect),
     ground: &Response,
 ) {
-    pad::show(ui, ctx, picture, false);
+    let layers = ctx.layers;
+    lying(ui, ctx, picture, |own, overlay| own.part != part && own.is_on(overlay), false);
     ui.painter().rect_filled(frame.room, 0, black(DIM));
-    let Some(extent) = keys::arrange_shown(ctx) else { return };
-    let Some(source) = ctx.source else { return };
-    let part = &ctx.target.overlay().keys;
-    let rect = rules::part_rect(part.place, extent, picture);
-    let scene = keys::Scene { source, look: part.style.look(), at_ms: ctx.at_ms };
-    ctx.edit.keys.paint(ui, scene, (rect, picture));
-    // A click beside the caps lets the picked key go; it never leaves the stage.
+    let Some(layer) = layers.get(part) else { return };
+    let place = layer.look(ctx.target.overlay()).place;
+    let extent = drawn::arrange_shown(ctx, part);
+    let rect = rules::part_rect(place, extent, picture);
+    if !drawn::paint_shown(ui, ctx, layer, (rect, picture)) {
+        return;
+    }
+    if std::mem::take(&mut ctx.edit.canvas.wants_framing) {
+        let units = f32::from(ctx.edit.drawn(part).layout.height.max(1)) / f32::from(UNIT);
+        let at_fit = rules::part_rect(place, extent, frame.fit);
+        ctx.edit.canvas.frame_pieces(frame.fit, at_fit, at_fit.height() / units);
+        ui.ctx().request_repaint();
+    }
+    // A click beside the pieces lets the picked one go; it never leaves the stage.
     if ground.clicked() {
         ctx.edit.picked = None;
     }
-    arrange::stage(ui, ctx, (picture, rect), frame.room);
+    arrange::stage(ui, ctx, layer, (picture, rect), frame.room);
 }
 
 /// The safe area the snap lines stop at, as a dashed line (module doc, The selected part).
@@ -415,7 +458,7 @@ fn map<B>(
         let share = |at: Pos2| (at - picture.min) / picture.size().max(Vec2::splat(1.0));
         Rect::from_min_max(rect.min + share(part.min) * size, rect.min + share(part.max) * size)
     };
-    for part in [edit.pad.rect, edit.keys.rect].into_iter().flatten() {
+    for part in edit.drawn.values().filter_map(|drawn| drawn.rect) {
         painter.rect_filled(on_map(part).intersect(rect), 1, white(0.45));
     }
     painter.rect_stroke(
@@ -437,7 +480,7 @@ fn map<B>(
     );
 }
 
-/// The name tag above a selected part or picked cap: `words` on the inverse fill, above `over`
+/// The name tag above a selected part or picked piece: `words` on the inverse fill, above `over`
 /// on `picture`, under it where the picture's top is too near.
 pub(crate) fn tag(ui: &Ui, over: Rect, words: &str, picture: Rect) {
     let palette = theme::palette(ui.ctx());

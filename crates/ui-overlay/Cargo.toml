@@ -1,6 +1,6 @@
 [package]
 name = "ui-overlay"
-description = "The input overlay's editing, shared by the clip editor and the settings: one canvas with the parts on a picture (the mouse pad and the keyboard), their moving and sizing, stepping into the keys and zoom, the tray and the inspector's sections, and the demo track the settings' picture plays."
+description = "The input overlay's editing, shared by the clip editor and the settings: one canvas with the layers of add-ons on a picture, their moving and sizing, stepping into their pieces and zoom, the tray and the inspector's sections."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,15 +14,30 @@ workspace = true
 doctest = false
 
 [dependencies]
+backspin-contract.workspace = true
 bsp-i18n.workspace = true
-bsp-model.workspace = true
-# The trail and key models, their mesh, the companion file the demo track goes through.
+# What the sample's track holds (`demo`).
 bsp-input.workspace = true
-ui-theme.workspace = true
-ui-widgets.workspace = true
+bsp-model.workspace = true
 egui.workspace = true
+# The pictures a user lays over their clips.
+image.workspace = true
+# A value of a look as an overlay keeps it.
+serde_json.workspace = true
+tracing.workspace = true
+# Windows' picker for a picture.
+ui-base.workspace = true
+ui-theme.workspace = true
+ui-view.workspace = true
+ui-widgets.workspace = true
 
 [dev-dependencies]
+bsp-addon-stage.workspace = true
+# A layer on the frames of an exported video.
+bsp-draw = { workspace = true, features = ["test-support"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
-bsp-input = { workspace = true, features = ["test-support"] }
+bsp-store = { workspace = true, features = ["test-support"] }
+# The two layers the app ships, as their add-ons describe them.
+keyboard-overlay.workspace = true
+mouse-overlay.workspace = true

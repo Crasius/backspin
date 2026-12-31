@@ -5,7 +5,7 @@
 //! on leaving (UW-07); and a trim an older version kept in the sidecar.
 
 use bsp_media::test_support::frames;
-use bsp_model::clip::{AudioTrackKind, ClipKind, Label, Trim};
+use bsp_model::clip::{AudioTrackKind, ClipKind, Label, Sidecar, Trim};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
@@ -52,7 +52,9 @@ fn is_asking(rig: &Rig) -> bool {
 fn names(rig: &Rig) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(rig.dir.path())
         .unwrap()
-        .map(|item| item.unwrap().file_name().into_string().unwrap())
+        .map(Result::unwrap)
+        .filter(|item| item.path().is_file())
+        .map(|item| item.file_name().into_string().unwrap())
         .collect();
     names.sort();
     names
@@ -91,6 +93,8 @@ fn trim_this_clip_asks_once_and_cuts_the_clips_own_file() {
     click(&mut rig, Role::Button, "Trim this clip");
     assert!(rig.harness.query_by_label(NO_WAY_BACK_SOUND).is_some(), "the tracks go too");
     click(&mut rig, Role::Button, "Trim clip");
+    // Each frame moves the clock, so by the time the cut clip stands open the toast may be gone.
+    rig.settle_tree("the toast", |harness| harness.query_by_label_contains("Trimmed").is_some());
     rig.settle("the cut clip open again", |shell| {
         let editor = shell.editor();
         editor.frame_count() == Some(31) && editor.player().shown().is_some()
@@ -99,7 +103,6 @@ fn trim_this_clip_asks_once_and_cuts_the_clips_own_file() {
     assert_eq!(editor.mode(), Mode::Viewer, "back in the Viewer");
     assert_eq!(editor.trim(), Some((frames(0), frames(30))), "the whole cut clip");
     assert!(!editor.has_unsaved());
-    assert!(rig.harness.query_by_label_contains("Trimmed").is_some(), "the toast says so");
 
     // The file is the kept part, under the clip's own name.
     let probe = bsp_media::probe(rig.clip_path()).unwrap();
@@ -230,6 +233,20 @@ fn save_as_new_clip_writes_the_kept_part_losslessly_with_the_kept_tracks() {
     });
     let source = bsp_store::library::read_entry(rig.clip_path()).unwrap();
     assert_eq!(source.sidecar.trim, None, "no trim goes into a sidecar");
+}
+
+/// Regression: the tags and collections come from an add-on, whose write the stage hears of a moment
+/// after the file has it, and a clip saved in that moment lacked them.
+#[test]
+fn a_tag_written_right_before_save_as_new_clip_is_in_the_new_clip() {
+    let mut rig = Rig::trim("trim-tagged", Labels::Off);
+    keep_a_second(&mut rig, 0);
+    let tag = |sidecar: &mut Sidecar| sidecar.tags = vec!["ace".to_owned()];
+    bsp_store::library::update_sidecar(&fixture::library(rig.dir.path()), &rig.entry, tag).unwrap();
+    assert!(rig.shell().editor().clip().unwrap().sidecar.tags.is_empty(), "not heard of yet");
+    click(&mut rig, Role::Button, "Save as new clip");
+    rig.settle("the new clip", |shell| shell.library.len() == 2);
+    assert_eq!(rig.shell().library[1].sidecar.tags, ["ace"]);
 }
 
 /// Regression: the free-name check looked at the video only, so a sidecar left behind under the new

@@ -7,10 +7,10 @@
 //!   every change (`ShellMail::Game`), `None` while no game runs.
 //! - **The foreground poll**: while a game runs and a game action has a key
 //!   ([`has_game_keys`]) or the session records input, a window timer of [`FOCUS_POLL`] reads
-//!   the foreground window's process; a change of [`Focus`] plans the bindings again. A poll that finds the same focus touches no
-//!   key. No timer runs otherwise, so the idle recorder still wakes only on messages. The poll
-//!   reads the foreground only (`crate::platform`, input): no hook, no `SetWinEventHook`, no
-//!   `GetAsyncKeyState` (AC-03).
+//!   the foreground window's process; a change of [`Focus`] plans the bindings again. A poll that
+//!   finds the same focus touches no key. No timer runs otherwise, so the idle recorder still wakes
+//!   only on messages. The poll reads the foreground only (`crate::platform`, input): no hook, no
+//!   `SetWinEventHook`, no `GetAsyncKeyState` (AC-03).
 //! - **Presses**: a game action acts only while the foreground belongs to the game at the press,
 //!   read again then, so a key pressed within one poll after a switch away does nothing and a
 //!   mouse binding (Raw Input takes no button from another program, so it stays registered while
@@ -23,14 +23,16 @@
 //!   and its session records the mouse, Raw Input for the mouse is registered, and for the
 //!   keyboard while its capture set is not empty; a mouse binding keeps its registration as
 //!   before. After every change and at every poll the capture hears what is recorded and
-//!   whether the game is in front ([`InputApi::keep_input`]), so nothing is kept while another
-//!   program is in front, with the poll's 100 ms of slack at a switch.
+//!   whether the game is in front ([`InputApi::keep_input`]). Between two polls it asks itself
+//!   with every report (`crate::input`, Never another program's), so nothing is kept that may have
+//!   been typed into another program.
 //! - **The drain** (`crate::input`, submodule `drain`): exactly while input is kept (a
 //!   game runs, its session records input and the game is in front) the window reads its Raw
-//!   Input queue once per [`DRAIN_PERIOD`] in place of waking for every report
-//!   ([`InputApi::set_drain`]). A bound mouse button comes through the same read then, at most
-//!   one period later. Outside of it no such timer runs and a report is a message as before:
-//!   a user whose mouse is registered for a binding alone pays what they paid.
+//!   Input queue once per [`DRAIN_PERIOD`] while reports come, in place of waking for every
+//!   one ([`InputApi::set_drain`]). A bound mouse button comes through the same read, at most one
+//!   period later.
+//!   Outside of it no such timer runs and a report is a message as before: a user whose mouse is
+//!   registered for a binding alone pays what they paid.
 //! - **Taken**: actions bound like an earlier one, keys whose last try in their binding failed,
 //!   and the mouse bindings when Raw Input failed. A key freed on purpose is not taken. The list
 //!   goes to the control thread only when it changed.
@@ -62,9 +64,9 @@ pub(crate) trait InputApi {
     fn set_poll(&mut self, every: Option<Duration>) -> io::Result<()>;
     /// The process of the foreground window, if one is in front.
     fn foreground_pid(&self) -> Option<u32>;
-    /// Tells the input capture what the session records and whether the recorded game is in
-    /// front, and lets its time pass (`crate::input::InputCapture::keep`).
-    fn keep_input(&mut self, capture: Capture, in_front: bool);
+    /// Tells the input capture what the session records and the recorded game's process while it
+    /// is in front, and lets its time pass (`crate::input::InputCapture::keep`).
+    fn keep_input(&mut self, capture: Capture, front: Option<u32>);
     /// Reads the Raw Input queue `every` so often in place of one wake-up per report, or goes
     /// back to that with `None`.
     fn set_drain(&mut self, every: Option<Duration>) -> io::Result<()>;
@@ -94,8 +96,8 @@ impl InputApi for WindowInput<'_> {
         platform::foreground_pid()
     }
 
-    fn keep_input(&mut self, capture: Capture, in_front: bool) {
-        if let Some(summary) = HiddenWindow::keep_input(capture, in_front) {
+    fn keep_input(&mut self, capture: Capture, front: Option<u32>) {
+        if let Some(summary) = self.0.keep_input(capture, front) {
             info!("input recording ended after {summary}");
         }
     }
@@ -235,7 +237,7 @@ impl Bindings {
 
     /// Frees every key, stops Raw Input, the poll and the input capture; the window thread ends.
     pub(crate) fn release(&mut self, api: &mut impl InputApi) {
-        api.keep_input(Capture::OFF, false);
+        api.keep_input(Capture::OFF, None);
         self.follow_drain(api, false);
         for action in std::mem::take(&mut self.registered).into_keys() {
             if let Err(e) = api.unregister_hotkey(hotkey_id(action)) {
@@ -260,9 +262,16 @@ impl Bindings {
     /// Tells the capture what is kept now (module doc, Recorded input), and drains the queue
     /// exactly while something is (module doc, The drain).
     fn keep_input(&mut self, api: &mut impl InputApi) {
-        let (input, in_front) = (self.session_input(), self.focus == Focus::InFront);
-        api.keep_input(input, in_front);
-        self.follow_drain(api, in_front && (input.wants_mouse() || input.wants_keys()));
+        let input = self.session_input();
+        let front = self.game.filter(|_| self.focus == Focus::InFront);
+        let drains = front.is_some() && (input.wants_mouse() || input.wants_keys());
+        if drains {
+            self.follow_drain(api, true);
+        }
+        api.keep_input(input, front);
+        if !drains {
+            self.follow_drain(api, false);
+        }
     }
 
     /// Runs the drain exactly while `wanted`. A drain that does not start leaves the reports

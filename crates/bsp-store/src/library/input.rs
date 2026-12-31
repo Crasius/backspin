@@ -3,36 +3,54 @@
 //! overlay.
 //!
 //! - **Who writes it.** The recorder: the disk thread for a clip, the recording writer fragment
-//!   by fragment for a long recording. The app's lossless saves write the cut one beside the
-//!   new video.
+//!   by fragment for a long recording. What is made of a clip gets its part of the clip's
+//!   ([`Source`]).
 //! - **The library only carries it.** A rename takes it along ([`super::rename`]), a delete
 //!   deletes it for good with the clip, and a cut swaps the cut companion in with the
-//!   video or removes one that no longer fits it ([`super::replace_video`]). A recording a
+//!   video or removes one that no longer fits it ([`super::cut_video`]). A recording a
 //!   crash left behind keeps the one beside its video. The library never reads the file: the
 //!   format's home is `bsp_input::file`, a crate of this crate's layer that it cannot name, so
 //!   the extension is stated here and a test of the engine holds the two together.
 //! - **Removed for good, or lost.** A track that is merely missing here comes back from the clip's
 //!   copy; one the user removed, or that a new video left without its times, never does. The
 //!   sidecar tells the two apart (`bsp_model::clip::Sidecar::input_removed`), and only the app
-//!   writes the mark: [`remove_input`] and [`super::replace_video`]. Nothing takes it back, because
+//!   writes the mark: [`remove_input`] and [`super::cut_video`]. Nothing takes it back, because
 //!   every companion a clip gets after it was saved is made from the one it has. So a removal
 //!   writes the mark first and deletes second: a process that dies in between leaves a marked clip
-//!   with its file, which no add-on sends or brings back, and the next scan deletes the file.
+//!   with its file. Nobody shows, sends or brings back the track of a marked clip ([`track_of`]), and the
+//!   file goes with the clip. No look deletes it: it may be one that somebody put there since.
+//! - **What is cut of a track goes with it** ([`Part`]). A part lies in its new clip's folder under
+//!   a hidden name (`.….cut`) until that clip stands there. The program that writes it holds it
+//!   all the time, so one that nobody holds was left by a program that died. Where the new clip was
+//!   published with it, the next look at the folders makes it the track of that very clip, and else gives
+//!   it a name the user sees (`super::proven`, Work under way).
 //! - **No companion is a state**, not an error: clips from before the input layer, clips of a
 //!   game whose input recording is off. A companion alone is no clip; the scan never looks at
 //!   one.
 
-use std::fs;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
 
-use super::ClipEntry;
+use bsp_model::clip::Sidecar;
+use bsp_model::ids::ClipId;
+
+#[cfg(test)]
+use super::catalogue;
+use super::catalogue::Catalogue;
 use super::lock::{self, ClipLock};
+use super::ops::file_name;
+use super::proven::{
+    self, FileIdentity, HeldClip, HeldFile, KnownFile, Noted, UnderWay, held, read_own,
+};
+use super::{ClipEntry, ClipFiles, scan};
 use crate::{at_path, atomic};
 
 /// The companion's file extension, without the dot (module doc).
 pub const EXTENSION: &str = "bspinput";
+/// The one of a [`Part`].
+const STAGED: &str = "cut";
 
 /// Where the input track of the clip whose video is `video_path` lies: `<stem>.bspinput` beside
 /// it.
@@ -40,111 +58,278 @@ pub fn input_path(video_path: &Path) -> PathBuf {
     video_path.with_extension(EXTENSION)
 }
 
-/// "Remove input data": deletes the companion of `entry` for good and takes the clip's own overlay
-/// out of its sidecar; the video stays (module doc, Removed for good). A companion that cannot be
-/// deleted, because a program holds it, leaves the clip as it was.
-pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
-    let _lock = ClipLock::take(entry.id)?;
-    let before = lock::read_now(&entry.sidecar_path, entry.id)?;
-    let sidecar = lock::change_file(&entry.sidecar_path, entry.id, |sidecar| {
-        sidecar.overlay = None;
-        sidecar.input_removed = true;
-    })?;
-    if let Err(error) = delete(&input_path(&entry.video_path)) {
-        if let Err(kept) = atomic::write_json(&entry.sidecar_path, &before) {
-            tracing::warn!("The clip stays marked as one without input: {kept}");
-        }
-        return Err(error);
-    }
-    Ok(ClipEntry { sidecar, ..entry.clone() })
+/// Where the input track of the clip of `entry` lies, unless it was removed for good (module doc).
+pub fn track_of(entry: &ClipEntry) -> Option<PathBuf> {
+    (!entry.sidecar.input_removed).then(|| input_path(&entry.video_path))
 }
 
-/// Deletes the companion a removal left when its process died (module doc, Removed for good). A
-/// clip another writer holds, or a file that cannot go, is the next scan's.
-pub(super) fn finish_removal(entry: &ClipEntry) {
-    let path = input_path(&entry.video_path);
-    if !entry.sidecar.input_removed || !path.exists() {
-        return;
+/// "Remove input data": deletes the companion of `entry` for good; the video stays, and so does what else the
+/// user chose to lie over it (module doc, Removed for good). A companion that cannot be deleted, because a
+/// program holds it, leaves the clip as it was.
+pub fn remove_input(library: &Catalogue, entry: &ClipEntry) -> io::Result<ClipEntry> {
+    let HeldClip { lock: _lock, entry: now, sidecar, .. } =
+        HeldClip::of(entry.id, &entry.video_path)?;
+    // It is written anew with the mark.
+    drop(sidecar);
+    // Held before the mark, so nothing keeps it after it.
+    let track = held(&input_path(&now.video_path))?;
+    let sidecar = lock::change_file(&now.sidecar_path, now.id, |sidecar| {
+        sidecar.input_removed = true;
+    })?;
+    let deleted = track.map_or(Ok(()), HeldFile::delete);
+    library.step(&[&now.video_path]);
+    deleted?;
+    Ok(ClipEntry { sidecar, files: ClipFiles { input: None, ..now.files }, ..now })
+}
+
+/// A clip that others are made of, by its id: its video, and its input track while that is the clip's.
+/// The user may rename the clip at any time and give its old name to another one, or remove the
+/// track, which leaves the open file readable. So each part asks for the track anew
+/// ([`Self::track`]), and again when it is published ([`write_new_with`]). Once it was not the
+/// clip's, it is nobody's. Whoever asks waits until nobody writes to the clip any more, as
+/// [`Catalogue::find`] does: a wait with an end would be taken for a clip without a track.
+#[derive(Debug)]
+pub struct Source {
+    library: Arc<Catalogue>,
+    clip: ClipId,
+    /// Its video, where it was last.
+    video: PathBuf,
+    track: Track,
+}
+
+#[derive(Debug)]
+enum Track {
+    /// The clip had none so far.
+    None,
+    Open(File),
+    /// It was removed, is another one now, or the clip is gone.
+    Lost,
+}
+
+impl Source {
+    /// The track of the clip `clip` of `library`, whose video was at `video`. Nothing is opened yet.
+    pub fn of(library: Arc<Catalogue>, clip: ClipId, video: &Path) -> Self {
+        Self { library, clip, video: video.to_owned(), track: Track::None }
     }
-    let finished = ClipLock::take_within(entry.id, Some(Duration::ZERO)).and_then(|_lock| {
-        let now = lock::read_now(&entry.sidecar_path, entry.id)?;
-        if now.input_removed { delete(&path) } else { Ok(()) }
-    });
-    if let Err(error) = finished {
-        tracing::warn!("The removed input track of clip {} is still here: {error}", entry.id);
+
+    /// Opens the clip's video and says where it lies. The clip keeps its name meanwhile, so no other
+    /// one's video is there.
+    pub fn video(&mut self) -> io::Result<(File, &Path)> {
+        let (_lock, clip) = self.library.find_locked(self.clip, &self.video)?;
+        let clip = clip.ok_or_else(|| at_path(io::ErrorKind::NotFound.into(), &self.video))?;
+        self.video = clip.entry.video_path;
+        let video = File::open(&self.video).map_err(|error| at_path(error, &self.video))?;
+        Ok((video, &self.video))
     }
+
+    /// The track, always the same open file, while the clip has it. It is read without a lock,
+    /// however long that takes.
+    pub fn track(&mut self) -> io::Result<Option<&File>> {
+        drop(self.ask()?);
+        Ok(match &self.track {
+            Track::Open(track) => Some(track),
+            Track::None | Track::Lost => None,
+        })
+    }
+
+    /// Looks whether the clip has the track. That holds as long as the caller keeps the clip's lock.
+    fn ask(&mut self) -> io::Result<ClipLock> {
+        let (lock, clip) = self.library.find_locked(self.clip, &self.video)?;
+        self.look(clip.map(|own| own.entry))?;
+        Ok(lock)
+    }
+
+    /// [`Self::ask`] of the clip as its files are now; the caller holds its lock.
+    fn look(&mut self, clip: Option<ClipEntry>) -> io::Result<()> {
+        if matches!(self.track, Track::Lost) {
+            return Ok(());
+        }
+        let Some(clip) = clip.filter(|own| !own.sidecar.input_removed) else {
+            self.track = Track::Lost;
+            return Ok(());
+        };
+        self.video = clip.video_path;
+        let path = input_path(&self.video);
+        let now = match File::open(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            now => Some(now.map_err(|error| at_path(error, &path))?),
+        };
+        match (&self.track, now) {
+            (Track::Open(own), Some(now)) if FileIdentity::of(own)? == FileIdentity::of(&now)? => {}
+            (Track::Open(_), _) => self.track = Track::Lost,
+            (_, Some(now)) => self.track = Track::Open(now),
+            (_, None) => {}
+        }
+        Ok(())
+    }
+}
+
+/// A part of a clip's input track on its way to a clip of its own (module doc): a file no one else
+/// knows, which goes with this unless the new clip got it.
+#[derive(Debug)]
+pub struct Part {
+    /// `None` once it is the clip's.
+    held: Option<HeldFile>,
+}
+
+impl Part {
+    /// An empty one for the new clip at `video`; the caller writes it to [`Self::file`].
+    pub fn new(video: &Path) -> io::Result<Self> {
+        let path = staged_path(video)?;
+        let new = HeldFile::open_to_write(&path, File::options().create_new(true));
+        Ok(Self { held: Some(new.map_err(|error| at_path(error, &path))?) })
+    }
+
+    fn held(&self) -> &HeldFile {
+        self.held.as_ref().expect("a part is held until its clip has it")
+    }
+
+    pub fn file(&self) -> &File {
+        self.held().file()
+    }
+
+    pub fn path(&self) -> &Path {
+        self.held().path()
+    }
+
+    /// Which file it is, once it is whole.
+    fn known(&self) -> io::Result<KnownFile> {
+        // The time of a file that is still open for a write is not told for good yet, unless
+        // somebody sets it \[docs: `GetFileTime`, `SetFileTime`\].
+        self.file().set_modified(self.file().metadata()?.modified()?)?;
+        KnownFile::of(self.file())
+    }
+
+    /// Gives it the name `to`, where no file may be. It still goes with this ([`Self::stays`]).
+    fn rename(&mut self, to: &Path) -> io::Result<()> {
+        let held = self.held.as_mut().expect("a part is held until its clip has it");
+        held.rename(to).map_err(|error| at_path(error, to))
+    }
+
+    /// It is its clip's.
+    fn stays(mut self) {
+        self.held = None;
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if let Some(Err(error)) = self.held.take().map(HeldFile::delete) {
+            tracing::warn!("A part of an input track stays in its clip's folder: {error}");
+        }
+    }
+}
+
+/// The name of a new [`Part`] for the clip at `video`: `.<stem>.bspinput.<process>-<number>.cut`.
+fn staged_path(video: &Path) -> io::Result<PathBuf> {
+    Ok(atomic::temp_path(&input_path(video))?.with_extension(STAGED))
+}
+
+/// The stem of the clip that the [`Part`] called `name` is for; `None` for every name [`staged_path`]
+/// does not give, which is somebody else's file.
+pub(super) fn part_of(name: &str) -> Option<&str> {
+    let (name, written) =
+        name.strip_prefix('.')?.strip_suffix(STAGED)?.strip_suffix('.')?.rsplit_once('.')?;
+    let stem = name.strip_suffix(EXTENSION)?.strip_suffix('.')?;
+    (!stem.is_empty() && is_a_writers(written)).then_some(stem)
+}
+
+/// Whether `written` is `<process>-<number>` as a hidden name of ours says who made it.
+fn is_a_writers(written: &str) -> bool {
+    let is_ours = |own: &str| own.parse::<u64>().is_ok_and(|number| number.to_string() == own);
+    written.split_once('-').is_some_and(|(process, number)| is_ours(process) && is_ours(number))
+}
+
+/// [`super::write_new`] for a clip made of the clip of `source`, with `part` as its input track. The
+/// new clip is one nothing marks as without input, so it gets the part only while the other clip
+/// has the track ([`Source`]). No one can remove the track until the new clip stands with it, and nobody
+/// changes the new clip until its own track stands: both locks are held, the one of the clip that nobody
+/// knows yet last. An error says that there is no new clip: whoever made its video takes that away then.
+/// So nothing is one once its sidecar stands.
+pub fn write_new_with(
+    sidecar: &Sidecar,
+    video: &Path,
+    (source, part): (&mut Source, Option<Part>),
+) -> io::Result<ClipEntry> {
+    let _source = source.ask()?;
+    let part = part.filter(|_| matches!(source.track, Track::Open(_)));
+    let Some(mut part) = part else {
+        if !matches!(source.track, Track::None) {
+            tracing::info!("{} gets no input track: its clip has none.", file_name(video));
+        }
+        return super::write_new(&source.library, sidecar, video);
+    };
+    // Only a look can have it, for a moment.
+    let _own = ClipLock::take_within(sidecar.id, None)?;
+    let mut clip = scan::with_video(sidecar.clone(), (video, video.with_extension("json")))?;
+    let track = part.known()?;
+    // The sidecar first: when the program dies in between, the next look gives the clip its track.
+    let under_way = UnderWay::track(clip.id, video, part.path())?;
+    if let Err(error) = atomic::write_new_json(&clip.sidecar_path, &clip.sidecar) {
+        under_way.over();
+        return Err(error);
+    }
+    #[cfg(test)]
+    catalogue::seams::at(catalogue::seams::Moment::Published);
+    match part.rename(&input_path(video)) {
+        Ok(()) => {
+            clip.files.input = Some(track);
+            under_way.over();
+        }
+        // It stays written down, so the next look tries again.
+        Err(error) => tracing::warn!("The input track of a new clip waits: {error}"),
+    }
+    part.stays();
+    source.library.step(&[video]);
+    Ok(clip)
 }
 
 /// Puts the track `bytes` a copy had back beside the video of `entry`; whether it went there. The
 /// sidecar is read again under the clip's lock: a clip whose track was removed meanwhile gets none
-/// (module doc, Removed for good), and one that has its track keeps it.
+/// (module doc, Removed for good), and one that has its track keeps it. An empty file or a folder in its place
+/// is none, and an error.
 pub fn put_back(entry: &ClipEntry, bytes: &[u8]) -> io::Result<bool> {
     let _lock = ClipLock::take(entry.id)?;
-    let path = input_path(&entry.video_path);
-    if lock::read_now(&entry.sidecar_path, entry.id)?.input_removed || path.exists() {
+    // The track may wait under a hidden name.
+    proven::end_of(entry.id, &entry.video_path)?;
+    if read_own(entry.id, &entry.video_path)?.input_removed {
         return Ok(false);
     }
-    atomic::write(&path, bytes)?;
-    Ok(true)
-}
-
-/// Deletes the file at `path`; one that is gone counts as deleted.
-fn delete(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at_path(error, path)),
-        _ => Ok(()),
+    let path = input_path(&entry.video_path);
+    match atomic::write_new(&path, bytes) {
+        Err(_) if path.metadata().is_ok_and(|own| own.is_file() && own.len() > 0) => Ok(false),
+        written => written.map(|()| true),
     }
 }
 
-/// Takes the companion along with a video that is renamed from `old_video` to `new_video`; a
-/// clip without one has nothing to take.
-pub(super) fn follow_rename(old_video: &Path, new_video: &Path) -> io::Result<()> {
-    let (old, new) = (input_path(old_video), input_path(new_video));
-    match fs::rename(&old, &new) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at_path(error, &old)),
-        _ => Ok(()),
-    }
-}
-
-/// A clip's companion while its video is replaced (`super::replace`): the cut companion in the
-/// old one's place, the old one kept beside it until the replace is through.
+/// A clip's companion while its video is cut (`super::replace`): the cut companion in the old one's
+/// place, the old one kept beside it until the replace is through. Both are held all the time.
 pub(super) struct InputSwap {
     /// The clip's companion.
     path: PathBuf,
-    /// Where the caller wrote the cut companion.
-    cut: PathBuf,
-    /// The companion before the swap, under a temp name.
-    old: Option<PathBuf>,
-    /// Whether the cut companion took the clip's name.
-    swapped: bool,
+    /// The one before the swap, and the hidden name it waits under.
+    old: Option<(HeldFile, PathBuf)>,
+    /// The cut one, and the hidden name it comes from. It goes with this until the swap is through.
+    new: Option<(Part, PathBuf)>,
 }
 
 impl InputSwap {
-    /// Moves the clip's companion aside and the one beside `replacement` into its place. A
-    /// replacement without a companion leaves the clip without one: the old track is of the old
-    /// video. On an error both companions are where they were.
-    pub(super) fn begin(video_path: &Path, replacement: &Path) -> io::Result<Self> {
-        let (path, cut) = (input_path(video_path), input_path(replacement));
-        let mut swap = Self { path, cut, old: None, swapped: false };
-        if swap.path.exists() {
-            let old = atomic::temp_path(&swap.path)?;
-            fs::rename(&swap.path, &old).map_err(|e| at_path(e, &swap.path))?;
-            swap.old = Some(old);
-        }
-        if swap.cut.exists() {
-            if let Err(error) = fs::rename(&swap.cut, &swap.path) {
-                let error = at_path(error, &swap.cut);
-                swap.undo();
-                return Err(error);
-            }
-            swap.swapped = true;
-        }
-        Ok(swap)
+    /// Holds the companion of the clip at `video_path` and `cut`, which is to take its place. Without
+    /// one the clip will have none: the old track is of the old video. Nothing has moved yet.
+    pub(super) fn of(video_path: &Path, cut: Option<Part>) -> io::Result<Self> {
+        let path = input_path(video_path);
+        let aside = atomic::temp_path(&path)?;
+        let old = held(&path)?.map(|old| (old, aside));
+        let new = cut.map(|cut| {
+            let from = cut.path().to_owned();
+            (cut, from)
+        });
+        Ok(Self { path, old, new })
     }
 
-    /// Whether the clip has a companion now.
+    /// Whether the clip will have a companion.
     pub(super) const fn has_track(&self) -> bool {
-        self.swapped
+        self.new.is_some()
     }
 
     /// Whether the clip had one before.
@@ -152,31 +337,60 @@ impl InputSwap {
         self.old.is_some()
     }
 
-    /// Puts both companions back where they were before [`InputSwap::begin`].
-    pub(super) fn undo(self) {
-        if self.swapped
-            && let Err(error) = fs::rename(&self.path, &self.cut)
-        {
-            tracing::warn!("{} stays in the clip's place: {error}", self.cut.display());
+    /// The old one and the new one as they are written down before they move, each with its hidden name.
+    pub(super) fn noted(&self) -> io::Result<[Option<(&Path, Noted)>; 2]> {
+        let old = self
+            .old
+            .as_ref()
+            .map(|(old, aside)| Ok::<_, io::Error>((&**aside, Noted::of(old.file())?)));
+        let new =
+            self.new.as_ref().map(|(new, from)| Ok::<_, io::Error>((&**from, new.known()?.noted)));
+        Ok([old.transpose()?, new.transpose()?])
+    }
+
+    /// Moves the clip's companion aside and the cut one into its place; the caller ends a failure with
+    /// [`Self::undo`].
+    pub(super) fn swap(&mut self) -> io::Result<()> {
+        if let Some((old, aside)) = &mut self.old {
+            old.rename(aside).map_err(|error| at_path(error, &self.path))?;
+            #[cfg(test)]
+            catalogue::seams::at(catalogue::seams::Moment::Moved);
         }
-        if let Some(old) = &self.old
-            && let Err(error) = fs::rename(old, &self.path)
+        if let Some((new, _)) = &mut self.new {
+            new.rename(&self.path)?;
+            #[cfg(test)]
+            catalogue::seams::at(catalogue::seams::Moment::Moved);
+        }
+        Ok(())
+    }
+
+    /// Puts the clip's companion back where it was; whether it is there. The cut one goes, under its
+    /// own name: it is still open, and on some drives its place would not be free yet.
+    pub(super) fn undo(self) -> bool {
+        if let Some((mut new, from)) = self.new
+            && new.path() == self.path
+            && let Err(error) = new.rename(&from)
         {
+            tracing::warn!("{} stays in the clip's place: {error}", from.display());
+        }
+        let Some((mut old, aside)) = self.old.filter(|(old, _)| old.path() != self.path) else {
+            return true;
+        };
+        let back = old.rename(&self.path);
+        if let Err(error) = &back {
             tracing::error!(
                 "The clip's input track before the trim is {} and could not take its name back: \
                  {error}",
-                old.display()
+                aside.display()
             );
         }
+        back.is_ok()
     }
 
-    /// The replace is through: the companion before it goes.
-    pub(super) fn finish(self) {
-        if let Some(old) = &self.old
-            && let Err(error) = fs::remove_file(old)
-        {
-            tracing::warn!("The input track before the trim stays as {}: {error}", old.display());
-        }
+    /// The replace is through; the companion before it, for nobody any more.
+    pub(super) fn finish(self) -> Option<HeldFile> {
+        self.new.into_iter().for_each(|(new, _)| new.stays());
+        self.old.map(|(old, _)| old)
     }
 }
 

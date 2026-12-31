@@ -5,8 +5,8 @@ paths:
   - "crates/bsp-events/**"
   - "crates/bsp-recorder/**"
   - "crates/bsp-cloud/**"
-  - "crates/addon-*/**"
-  - "crates/bsp-addon*/**"
+  - "crates/bsp-storage/**"
+  - "crates/bsp-host/**"
   - "crates/bsp-app/src/main.rs"
   - "crates/*/src/platform/**"
 ---

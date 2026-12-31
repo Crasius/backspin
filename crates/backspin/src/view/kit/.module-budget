@@ -1,0 +1,1 @@
+One module per component of the kit: each file holds its function, its words for authors and its examples, so adding one is adding a file and a line in mod.rs, and a sub-folder would only hide which components there are.

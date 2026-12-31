@@ -17,6 +17,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::Moment;
 use bsp_store::library::{self, ClipEntry};
 use ui_library::PictureSource;
@@ -138,7 +139,8 @@ impl Clip {
 
     /// Its video and sidecar in the game's folder.
     pub fn write(&self, paths: &AppPaths) -> ClipEntry {
-        library::write_new(&self.sidecar(), &self.video(paths, None)).unwrap()
+        library::write_new(&Catalogue::of(paths), &self.sidecar(), &self.video(paths, None))
+            .unwrap()
     }
 
     /// Prepare a fixture before the app starts. No reader can see a partial file here.
@@ -210,6 +212,7 @@ impl Clip {
                 at: TimeSpan::from_secs(at),
                 source: EventSource::GameApi,
                 confidence: Confidence::CERTAIN,
+                label: None,
             })
             .collect();
         let mut sidecar = Sidecar {
@@ -220,6 +223,7 @@ impl Clip {
             game_name: self.game_name.clone(),
             kind: self.kind,
             created: WallTime::from_unix_millis(NEWEST_MS - self.minutes_ago * 60_000),
+            began: None,
             duration,
             video,
             audio: Vec::new(),
@@ -234,7 +238,9 @@ impl Clip {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
+            ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
             rounds: Vec::new(),
             matches: Vec::new(),

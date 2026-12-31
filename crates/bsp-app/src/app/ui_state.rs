@@ -2,33 +2,40 @@
 //! zoom, whether the frame statistics show, the library's filter with its game's sub-filters (its
 //! search does not persist; a kept moment of a shape this build cannot read is no moment and never
 //! fails the file, `ui_library::logic::moment`), the editor's volume and mute per kind of track,
-//! the library's collections rail and the collections whose wall leaves out their sub-collections,
-//! the player's listening volume, mute and speed, and the overlay page's backdrop per scope (never
-//! the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read once at start
-//! through `bsp_store::json_file` (a damaged file gives the defaults and a line in the activity
-//! log) and written on a worker whenever a kept value changed. Each write carries its number and
-//! writes only while no newer one has: changes in quick succession (a held Down on the listening
-//! volume) start writes that may finish in any order, and the file keeps the newest. The window's
-//! placement counts once the window rested for [`PLACEMENT_REST`] after a move or resize, and in
-//! the pass that closes it.
+//! the library's rail and how each game's clips are grouped, the player's listening volume, mute
+//! and speed, the add-ons whose way of showing a part of the app the user picked and the tab of each
+//! part, and the overlay page's backdrop per scope (never the recorder's `settings.json`). One JSON file,
+//! `AppPaths::ui_state_file`, read once at start through `bsp_store::json_file` (a damaged file
+//! gives the defaults and a line in the activity log) and written on a worker whenever a kept value
+//! changed. Each write carries its number and writes only while no newer one has: changes in quick
+//! succession (a held Down on the listening volume) start writes that may finish in any order, and
+//! the file keeps the newest. The window's placement counts once the window rested for
+//! [`PLACEMENT_REST`] after a move or resize, and in the pass that closes it.
 
+mod picks;
+
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
-use bsp_model::collection::CollectionId;
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
 use ui_base::platform::{PlacedWindow, WindowPlacement};
 use ui_base::runtime::Spawner;
-use ui_editor::{Playback, TrackLevel};
+use ui_editor::{Editor, Playback, TrackLevel};
 use ui_library::logic::filter::Filter;
-use ui_library::{Library, Sources};
+use ui_library::{Choices, Library, Sources};
 use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
+use ui_view::Pick;
+use ui_view::looks::Chosen;
+
+use picks::Picks;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one thing the user left as it is")]
 pub struct UiState {
     pub window: Option<WindowPlacement>,
     pub ui_scale: f32,
@@ -40,13 +47,34 @@ pub struct UiState {
     pub playback: Playback,
     /// The library's details panel stays open across starts.
     pub details_open: bool,
-    /// The library's collections rail stands open (Ctrl+B).
-    pub collections_rail: bool,
-    /// The collections whose wall leaves out their sub-collections' clips.
-    pub without_sub_collections: Vec<CollectionId>,
+    /// The library's rail with the add-ons' sections stands open (Ctrl+B).
+    #[serde(alias = "collections_rail")]
+    pub library_rail: bool,
+    /// How the user wants each game's clips grouped, where they chose.
+    pub grouping: Choices,
+    /// The keys the user gave what add-ons do, the latest first (`super::host::keys`): the piece,
+    /// and the key as the contract writes it, empty for none.
+    pub addon_keys: Vec<(String, String)>,
+    /// The look of an add-on the user picked for the app; `None` is Backspin's own.
+    pub look: Option<Chosen>,
+    /// The add-on's panel beside the player, by add-on and contribution; `None` is the details.
+    pub player_panel: Option<(String, String)>,
+    pub areas: Picks,
+    /// Whose tab the user picked in each area and region with tabs ([`ui_view::Places::tabs`]).
+    pub tabs: BTreeMap<String, String>,
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
+    /// Which of the pages of several games that are one to the user was open last, by the name they
+    /// share: its add-on and contribution (`super::host::pages`).
+    pub last_pages: BTreeMap<String, (String, String)>,
+    /// The first start is through (`super::host::first`). A file from before it says nothing, and
+    /// its user needs none: only a new user has no file ([`Self::begin`]).
+    pub setup_seen: bool,
+    /// What the file says that nobody reads here goes back into it as it was: an add-on takes over
+    /// at its first start what the app kept before it.
+    #[serde(flatten)]
+    pub others: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for UiState {
@@ -59,14 +87,28 @@ impl Default for UiState {
             levels: Vec::new(),
             playback: Playback::default(),
             details_open: false,
-            collections_rail: true,
-            without_sub_collections: Vec::new(),
+            library_rail: true,
+            grouping: Choices::default(),
+            addon_keys: Vec::new(),
+            look: None,
+            player_panel: None,
+            areas: Picks::default(),
+            tabs: BTreeMap::new(),
             overlay_backdrops: Backdrops::default(),
+            last_pages: BTreeMap::new(),
+            setup_seen: true,
+            others: serde_json::Map::new(),
         }
     }
 }
 
 impl UiState {
+    /// Makes this a new user's state, whose first start is still to come. It stays so on the disk
+    /// until they are through, so a window closed before the end asks again.
+    pub fn begin(&mut self) {
+        self.setup_seen = false;
+    }
+
     /// Whether `other` keeps something this state does not: the search is not kept, so typing
     /// in it writes nothing.
     pub fn differs(&self, other: &Self) -> bool {
@@ -75,11 +117,18 @@ impl UiState {
             || self.frame_stats != other.frame_stats
             || !self.library.same_kept(&other.library)
             || self.details_open != other.details_open
-            || self.collections_rail != other.collections_rail
-            || self.without_sub_collections != other.without_sub_collections
+            || self.library_rail != other.library_rail
+            || self.grouping != other.grouping
             || !same_levels(&self.levels, &other.levels)
             || !self.playback.same(other.playback)
+            || self.addon_keys != other.addon_keys
+            || self.look != other.look
+            || self.player_panel != other.player_panel
+            || self.areas != other.areas
+            || self.tabs != other.tabs
             || self.overlay_backdrops != other.overlay_backdrops
+            || self.last_pages != other.last_pages
+            || self.setup_seen != other.setup_seen
     }
 
     /// Takes the editor's levels when the user changed one; allocates nothing otherwise.
@@ -89,22 +138,41 @@ impl UiState {
         }
     }
 
-    /// Takes the library's collections rail (open, and the collections whose wall leaves out their
-    /// sub-collections) when the user changed it; allocates nothing to keep otherwise.
-    pub fn keep_rail(&mut self, library: &Library) {
-        let (is_open, without_subs) = library.rail_state();
-        self.collections_rail = is_open;
-        if self.without_sub_collections != without_subs {
-            self.without_sub_collections = without_subs;
+    /// Takes the add-on's panel the user opened beside the player; allocates nothing while it is the
+    /// same.
+    pub fn keep_panel(&mut self, editor: &Editor) {
+        if self.player_panel.as_ref() != editor.panel() {
+            self.player_panel = editor.panel().cloned();
         }
     }
 
-    /// The library on `sources` as this state left it: its filter, its details panel and its
-    /// collections rail.
+    /// Takes what the user picked for the parts of the app, and their tabs; allocates nothing while
+    /// it is the same.
+    pub fn keep_areas(&mut self, picks: &[Pick], tabs: &BTreeMap<String, String>) {
+        if self.areas.in_force != picks {
+            self.areas.in_force = picks.to_vec();
+        }
+        if self.tabs != *tabs {
+            self.tabs.clone_from(tabs);
+        }
+    }
+
+    /// Takes the library's rail and the grouping of its games when the user changed them; allocates
+    /// nothing otherwise.
+    pub fn keep_library(&mut self, library: &Library) {
+        self.library_rail = library.is_rail_open();
+        if self.grouping != *library.grouping() {
+            self.grouping.clone_from(library.grouping());
+        }
+    }
+
+    /// The library on `sources` as this state left it: its filter, its details panel, its
+    /// rail and the grouping of its games.
     pub fn library(&self, sources: Sources) -> Library {
         Library::new(sources, self.library.clone())
             .with_details_open(self.details_open)
-            .with_rail(self.collections_rail, self.without_sub_collections.clone())
+            .with_rail(self.library_rail)
+            .with_grouping(self.grouping.clone())
     }
 }
 
@@ -249,6 +317,7 @@ mod tests {
     use bsp_store::json_file;
 
     use super::{UiState, write};
+    use crate::app::parts::Parts;
     use crate::app::walkthrough::World;
 
     #[test]
@@ -269,6 +338,21 @@ mod tests {
         assert_eq!(kept(), 0.25_f32.to_bits(), "a newer one writes");
     }
 
+    /// Regression: the file written when the window closed on the first question counted as an
+    /// answer, and it never came again.
+    #[test]
+    fn who_closes_the_window_before_the_first_start_is_through_is_asked_again() {
+        let world = World::new("ui-state-first");
+        let is_asked = || !Parts::for_user(world.scratch.paths()).ui_state.value.setup_seen;
+        let file = world.scratch.paths().ui_state_file();
+        assert!(is_asked(), "a new user");
+        let closed = UiState { setup_seen: false, ..UiState::default() };
+        write(&file, &closed, (1, &Mutex::new(0)));
+        assert!(is_asked(), "the window was closed on the question");
+        std::fs::write(&file, "{}").unwrap();
+        assert!(!is_asked(), "a user from before there was a question");
+    }
+
     #[test]
     fn the_search_is_not_kept_and_the_favourites_scope_zoom_and_window_are() {
         let saved = UiState::default();
@@ -285,9 +369,48 @@ mod tests {
         let mut stats = saved.clone();
         stats.frame_stats = true;
         changes.push(stats);
+        let mut areas = saved.clone();
+        areas.areas.in_force.push(ui_view::Pick::default());
+        changes.push(areas);
         for change in changes {
             assert!(saved.differs(&change), "{change:?}");
         }
+    }
+
+    /// The name the rail had before add-ons had sections in it.
+    #[test]
+    fn a_rail_that_was_closed_before_the_add_ons_stays_closed() {
+        let state: UiState = serde_json::from_str(r#"{"collections_rail": false}"#).unwrap();
+        assert!(!state.library_rail);
+    }
+
+    #[test]
+    fn a_closed_rail_and_the_grouping_of_a_game_come_back_at_the_next_start() {
+        let world = World::new("ui-state-wall");
+        let file = world.scratch.paths().ui_state_file();
+        let sources = || {
+            let parts = world.parts();
+            ui_library::Sources {
+                paths: parts.paths,
+                library: parts.library,
+                clock: parts.clock,
+                utc_offset_minutes: parts.utc_offset_minutes,
+                pictures: parts.pictures,
+                writes: parts.writes,
+            }
+        };
+        let library = UiState::default().library(sources()).with_rail(false).with_grouping(
+            ui_library::Choices(
+                [("cs2".to_owned(), "matches/wall-by-match-cs2".to_owned())].into(),
+            ),
+        );
+        let mut state = UiState::default();
+        state.keep_library(&library);
+        assert!(UiState::default().differs(&state));
+        write(&file, &state, (1, &Mutex::new(0)));
+        let again = json_file::load_json::<UiState>(&file).value.library(sources());
+        assert!(!again.is_rail_open());
+        assert_eq!(again.grouping(), library.grouping());
     }
 
     #[test]
@@ -329,7 +452,8 @@ mod tests {
         ],
         "playback": {"volume": 0.4, "muted": true, "speed": 150, "snap": false, "loops": true},
         "details_open": true,
-        "overlay_backdrops": []
+        "overlay_backdrops": [],
+        "without_sub_collections": ["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]
     }"#;
 
     /// The filter's moment changed its stored shape. A file that did not decode would give the
@@ -385,6 +509,9 @@ mod tests {
         ] {
             expected.library.pick(pick);
         }
+        // Nobody here reads this one; it stays for the add-on that has the collections.
+        let subs = serde_json::json!(["01J9ZQK3M7Y8W2X4V6B8N0C1D2"]);
+        expected.others.insert("without_sub_collections".to_owned(), subs);
         let read = load(BEFORE_KINDS);
         assert_eq!(read, expected, "everything the old file kept, its multi-kill filter too");
         // Written again, it holds the moment in today's shape and reads the same.

@@ -1,0 +1,23 @@
+[package]
+name = "backspin"
+description = "The SDK for Backspin add-ons: one struct, plain methods, and every place in the app within reach."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin-contract.workspace = true
+backspin-macros.workspace = true
+backspin-words.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+quote.workspace = true
+# Reads the source for `docs/addons/reference.md`.
+syn.workspace = true

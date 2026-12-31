@@ -69,7 +69,7 @@ mod raster;
 
 use bsp_i18n::t;
 
-pub use raster::paint;
+pub use raster::{forget, paint};
 
 /// A dropdown's chevron.
 pub const SIZE_SMALL: f32 = super::tokens::ICON_SMALL;
@@ -93,8 +93,8 @@ impl Icon {
         SOURCES[usize::from(self.0)].1
     }
 
-    /// The icon whose file is `name`: how an add-on's manifest names an icon of the set
-    /// (`bsp_addon::manifest::ViewKind::Page`). `None` for a name the set does not hold.
+    /// The icon whose file is `name`: how an add-on names an icon of the set
+    /// (`backspin_contract::view::Icon`). `None` for a name the set does not hold.
     pub fn named(name: &str) -> Option<Self> {
         ALL.iter().copied().find(|icon| icon.name() == name)
     }
@@ -248,6 +248,9 @@ icon_set! {
     WARNING_CIRCLE = "warning_circle", "An error.";
     X = "x", "Close, dismiss, cancel, clear, remove.";
     X_CIRCLE = "x_circle", "Failed.";
+    // Only add-ons use these.
+    MUSIC_NOTE = "music_note", "A song.";
+    HEADPHONES = "headphones", "Something to listen to.";
 }
 
 /// The app's actions, each with its one icon and its shortcut.

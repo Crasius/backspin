@@ -1,0 +1,19 @@
+[package]
+name = "sample-clips"
+description = "Draws the clips of a demo library: abstract game scenes, one style a game, encoded as Backspin encodes. No footage of anybody."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bsp-engine = { workspace = true, features = ["drawn-video"] }
+bsp-model.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiny-skia.workspace = true

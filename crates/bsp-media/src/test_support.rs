@@ -16,11 +16,12 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
+use bsp_model::scratch::Folder;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameRate;
 
 use crate::codec::av1::{OBU_SEQUENCE_HEADER, OBU_TEMPORAL_DELIMITER, is_sync_sample, obus};
-use crate::codec::{nal, sample_of};
+use crate::codec::{Units, nal, sample_of};
 use crate::{
     AudioSpec, ClipSummary, ClipTrack, ClipWriter, Durability, FragmentWriter, RecordingSummary,
     Sample, TrackSpec, VideoSpec, Window,
@@ -156,7 +157,7 @@ impl NalFixture {
     /// The MP4 sample of every frame.
     pub fn samples(&self) -> Vec<Vec<u8>> {
         let codec = self.video.as_video().unwrap().config.codec();
-        let sample = |frame: &Vec<u8>| sample_of(codec, frame, &mut Vec::new()).to_vec();
+        let sample = |frame: &Vec<u8>| sample_of(codec, frame, &mut Units::default()).to_vec();
         self.frames.iter().map(sample).collect()
     }
 }
@@ -322,16 +323,12 @@ pub fn moof_offsets(bytes: &[u8]) -> Vec<usize> {
     walk_boxes(bytes).into_iter().filter(|(_, kind)| kind == "moof").map(|(at, _)| at).collect()
 }
 
-/// A folder under the system temp folder, removed on drop; `name` and the process id keep the
-/// tests of one run apart.
-pub struct TempDir(PathBuf);
+/// A folder of a test's own that goes with it.
+pub struct TempDir(Folder);
 
 impl TempDir {
     pub fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("bsp-fixture-{name}-{}", std::process::id()));
-        let _fresh = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(Folder::new(&format!("bsp-fixture-{name}")))
     }
 
     pub fn path(&self) -> &Path {
@@ -341,10 +338,13 @@ impl TempDir {
     pub fn join(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
-}
 
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _cleanup = fs::remove_dir_all(&self.0);
+    /// The names of what is in it, hidden or not.
+    pub fn names(&self) -> Vec<String> {
+        let all = fs::read_dir(self.path()).unwrap();
+        let mut all: Vec<_> =
+            all.map(|own| own.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort();
+        all
     }
 }

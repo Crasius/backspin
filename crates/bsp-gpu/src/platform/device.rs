@@ -5,9 +5,9 @@
 //! for the recorder, the settings' GPU row, the decoders and the export alike. A chosen GPU that
 //! is not there gives way to the high-performance adapter in [`Adapter::find`], the same for all.
 //!
-//! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or `11_0`
-//! (`cs_5_0`) and multithread protection on (the capture callback copies on the WGC thread while
-//! the conversion thread dispatches, both on the immediate context). Before the device the process
+//! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or
+//! `11_0` (`cs_5_0`) and multithread protection on (WGC works on the device on its own thread
+//! while the video thread dispatches, both on the immediate context). Before the device the process
 //! takes the GPU class [`GPU_CLASS`] here, not in the recorder's process tuning: the
 //! class is the process's ("sets the scheduling priority for a process" \[docs:
 //! `D3DKMTSetProcessSchedulingPriorityClass`\]), the encoder's contexts included \[untested\], and
@@ -15,7 +15,28 @@
 //! the tests run the one path. Every device sets the same value. The formats the conversion writes
 //! are checked here, so a missing capability fails at start with its name instead of at the first
 //! frame.
+//!
+//! **Threads.** NVIDIA's driver starts 35 threads with a device and 32 more once an encoder session
+//! runs on it, which encode commands beside the caller and wake for every submission. The recorder
+//! submits two small command buffers a frame from one thread, so they only cost it wake-ups on the
+//! processors the game wants. `D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`
+//! ("prevents multiple threads from being created" \[docs\], not recommended for general use)
+//! keeps the 32 away: a 1440p window at 144 fps recorded at 60 took 98 threads and 1,469 to 1,704
+//! context switches a second without it, 63 threads and 850 to 1,013 with it \[measured\]. The app
+//! presents, and with those threads `Present` spins inside the driver: 747 ms of CPU a second on the
+//! window's thread against 232 \[measured\].
+//!
+//! The app's device ([`GpuDevice::shared`]) writes no NV12, so a card without that format still shows
+//! the window.
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
+
+mod hold;
+#[cfg(test)]
+mod measure_tests;
+mod turn;
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_model::settings::GpuChoice;
 use bsp_model::units::ByteSize;
@@ -24,12 +45,13 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_FEATURE_DATA_FORMAT_SUPPORT2, D3D11_FEATURE_FORMAT_SUPPORT2, D3D11_FORMAT_SUPPORT,
-    D3D11_FORMAT_SUPPORT_RENDER_TARGET, D3D11_FORMAT_SUPPORT_TEXTURE2D,
-    D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW, D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE,
-    D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11Device3, ID3D11DeviceContext,
-    ID3D11Multithread,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG,
+    D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_FEATURE_DATA_FORMAT_SUPPORT2,
+    D3D11_FEATURE_FORMAT_SUPPORT2, D3D11_FORMAT_SUPPORT, D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+    D3D11_FORMAT_SUPPORT_TEXTURE2D, D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW,
+    D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+    ID3D11Device3, ID3D11DeviceContext, ID3D11Multithread,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_AYUV, DXGI_FORMAT_NV12, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM,
@@ -39,12 +61,16 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_DEVICE_HUNG,
     DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
     DXGI_ERROR_NOT_FOUND, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter1, IDXGIDevice,
-    IDXGIFactory1, IDXGIFactory4, IDXGIFactory6,
+    IDXGIDevice3, IDXGIFactory1, IDXGIFactory4, IDXGIFactory6,
 };
 use windows::core::{HRESULT, Interface};
 
+pub use hold::Hold;
+pub use turn::Turn;
+
 use super::adapter_type::is_display_only;
 use super::byte_size_of;
+use super::picture::spare::Decoders;
 use super::priority::{GpuClass, set_gpu_class};
 use crate::error::{CallContext, GpuError, created};
 
@@ -87,6 +113,8 @@ pub struct AdapterInfo {
     /// The PCI vendor id (`DXGI_ADAPTER_DESC1::VendorId`): `0x10de` NVIDIA, `0x1002` AMD,
     /// `0x8086` Intel. The encoder's backend follows it.
     pub vendor: u32,
+    /// The PCI device id (`DXGI_ADAPTER_DESC1::DeviceId`): which card of the vendor's.
+    pub device: u32,
     pub dedicated_memory: ByteSize,
     /// The version of the adapter's user-mode driver as DXGI reports it
     /// (`IDXGIAdapter::CheckInterfaceSupport`), `0` when it does not. A statement about what the
@@ -99,13 +127,17 @@ pub struct GpuDevice {
     device: ID3D11Device,
     device3: ID3D11Device3,
     context: ID3D11DeviceContext,
+    multithread: ID3D11Multithread,
     adapter: AdapterInfo,
+    /// An encoder refused an output texture for its spare rows ([`GpuDevice::refuse_spare_rows`]).
+    exact_rows: AtomicBool,
+    /// How often what was queued was sent to the card ([`GpuDevice::sent`]).
+    sent: AtomicU64,
+    decoders: Decoders,
 }
 
 /// A hardware adapter picked by an [`AdapterChoice`], without a device: its facts and its DXGI
-/// interface. The video decoders follow the adapter that records with it: NVDEC names
-/// the adapter's CUDA device from the interface, AMF and oneVPL decode on a device made with
-/// [`GpuDevice::on`].
+/// interface.
 pub struct Adapter {
     dxgi: IDXGIAdapter1,
     info: AdapterInfo,
@@ -130,6 +162,12 @@ impl Adapter {
         Ok(Self { dxgi, info })
     }
 
+    /// The adapter as it is, a software one too.
+    pub(super) fn of(dxgi: IDXGIAdapter1) -> Result<Self, GpuError> {
+        let (info, _is_software) = adapter_info(&dxgi)?;
+        Ok(Self { dxgi, info })
+    }
+
     pub fn info(&self) -> &AdapterInfo {
         &self.info
     }
@@ -138,6 +176,23 @@ impl Adapter {
     /// (`cuD3D11GetDevice`).
     pub fn dxgi(&self) -> &IDXGIAdapter1 {
         &self.dxgi
+    }
+}
+
+/// The graphics cards of the PC as they stood at one moment, for whoever keeps an answer about them.
+pub struct Topology(IDXGIFactory1);
+
+impl Topology {
+    pub fn now() -> Result<Self, GpuError> {
+        // SAFETY: no preconditions; the factory is released when it drops.
+        let factory = unsafe { CreateDXGIFactory1() }.context("CreateDXGIFactory1")?;
+        Ok(Self(factory))
+    }
+
+    /// Whether no card came or went since; one that got another driver did both.
+    pub fn is_current(&self) -> bool {
+        // SAFETY: a valid factory; the call only reads its state.
+        unsafe { self.0.IsCurrent() }.as_bool()
     }
 }
 
@@ -152,16 +207,54 @@ impl GpuDevice {
     /// decoders must not run below normal beside the UI. Everything else is as
     /// [`GpuDevice::new`] makes it.
     pub fn on(adapter: &Adapter) -> Result<Self, GpuError> {
+        let made = Self::open(adapter, FLAGS)?;
+        check_output_formats(&made.device)?;
+        Ok(made)
+    }
+
+    pub(super) fn open(
+        adapter: &Adapter,
+        flags: D3D11_CREATE_DEVICE_FLAG,
+    ) -> Result<Self, GpuError> {
         let info = adapter.info.clone();
-        let (device, context) = create_device(&adapter.dxgi)?;
+        let (device, context) = create_device(&adapter.dxgi, flags)?;
         let multithread: ID3D11Multithread =
             context.cast().context("QueryInterface(ID3D11Multithread)")?;
         // SAFETY: a valid interface; the call only sets a flag of the context. The previous
         // state it returns is irrelevant on a fresh device.
         let _was_protected = unsafe { multithread.SetMultithreadProtected(true) };
-        check_output_formats(&device)?;
         let device3: ID3D11Device3 = device.cast().context("QueryInterface(ID3D11Device3)")?;
-        Ok(Self { device, device3, context, adapter: info })
+        let exact_rows = AtomicBool::new(false);
+        Ok(Self {
+            device,
+            device3,
+            context,
+            multithread,
+            adapter: info,
+            exact_rows,
+            sent: AtomicU64::new(0),
+            decoders: Decoders::default(),
+        })
+    }
+
+    /// The app's device on the card `luid` (module doc): one for everything in the process that works
+    /// there at a time, the window, the player and the stills, since each costs tens of MB and
+    /// dozens of the driver's threads. Whoever asks keeps it alive, and with the last of them it
+    /// goes. A device the driver took away is not handed out again.
+    pub fn shared(luid: u64) -> Result<Arc<Self>, GpuError> {
+        /// The devices in use, one for each card at most.
+        static SHARED: Mutex<Vec<Weak<GpuDevice>>> = Mutex::new(Vec::new());
+        // A second one that asks meanwhile waits for this one's device instead of making its own.
+        let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.retain(|kept| kept.upgrade().is_some_and(|device| device.removal().is_none()));
+        let kept = shared.iter().filter_map(Weak::upgrade).find(|device| device.luid() == luid);
+        if let Some(device) = kept {
+            return Ok(device);
+        }
+        let adapter = Adapter::find(AdapterChoice::Luid(luid))?;
+        let device = Arc::new(Self::open(&adapter, FLAGS)?);
+        shared.push(Arc::downgrade(&device));
+        Ok(device)
     }
 
     /// The device, for WGC (`CreateDirect3D11DeviceFromDXGIDevice`) and NVENC (`device`).
@@ -169,9 +262,18 @@ impl GpuDevice {
         &self.device
     }
 
-    /// The immediate context; one thread binds compute state on it (the conversion thread).
+    /// The immediate context; one thread binds compute state on it (the video thread).
     pub fn context(&self) -> &ID3D11DeviceContext {
         &self.context
+    }
+
+    /// Keeps the other threads off the immediate context until the answer drops. Each call is
+    /// protected alone; a pass, which binds what it uses and then draws, holds the context over all
+    /// of it, or another thread's pass changes the bindings between the two. Nothing under it may
+    /// wait. The same thread may hold it again, and runs at normal priority at least while it does
+    /// ([`Hold`]).
+    pub fn hold(&self) -> Hold<'_> {
+        Hold::of(&self.multithread)
     }
 
     pub(crate) fn device3(&self) -> &ID3D11Device3 {
@@ -180,6 +282,16 @@ impl GpuDevice {
 
     pub fn adapter(&self) -> &AdapterInfo {
         &self.adapter
+    }
+
+    /// An encoder on this device refused an output texture for the rows below its picture
+    /// (`platform::texture`, module doc): every one made from now on has exactly the picture's.
+    pub fn refuse_spare_rows(&self) {
+        self.exact_rows.store(true, Ordering::Release);
+    }
+
+    pub(super) fn takes_spare_rows(&self) -> bool {
+        !self.exact_rows.load(Ordering::Acquire)
     }
 
     pub fn luid(&self) -> u64 {
@@ -206,8 +318,42 @@ impl GpuDevice {
 
     /// Submits the queued commands to the GPU without waiting for them.
     pub fn flush(&self) {
+        // Counted first: what another thread queues between the two is sent and counts as not.
+        self.sent.fetch_add(1, Ordering::Relaxed);
         // SAFETY: a valid context; Flush only submits queued commands.
         unsafe { self.context.Flush() };
+    }
+
+    /// The decoders with pictures here, and those kept for the next clip.
+    pub fn decoders(&self) -> &Decoders {
+        &self.decoders
+    }
+
+    /// For a pause: lets go of the decoders kept for the next clip, and has the driver give back the memory
+    /// it keeps for one, once the last decoder with pictures here is gone; whether there was one. NVIDIA's
+    /// keeps 200 MB of a clip in 1440p for half a minute or for good, and gives them back within 14 to
+    /// 17 ms, in which nobody else can use the device \[measured\]. The next pictures are made anew
+    /// (`IDXGIDevice3::Trim` \[docs\]).
+    pub fn tidy(&self) -> Result<bool, GpuError> {
+        if !self.decoders.clear() {
+            return Ok(false);
+        }
+        let device: IDXGIDevice3 = self.device.cast().context("QueryInterface(IDXGIDevice3)")?;
+        // SAFETY: a live device; the call changes nothing of its state.
+        unsafe { device.Trim() };
+        Ok(true)
+    }
+
+    /// How often what was queued was sent to the card, as far as the callers told: something queued
+    /// when it stood at a number is sent once it stands higher.
+    pub(crate) fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    /// The caller's thread just gave a texture this device wrote to an engine beside it, an encoder,
+    /// which got the writing before it sent to the card, and with it everything queued.
+    pub fn sent_by_reader(&self) {
+        self.sent.fetch_add(1, Ordering::Relaxed);
     }
 
     /// `None` while the device works; why it stopped once the driver reset or removed it. Cheap
@@ -284,7 +430,7 @@ pub fn list_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
     Ok(hardware_adapters(&factory)?.into_iter().map(|(_, info)| info).collect())
 }
 
-fn hardware_adapters(
+pub(super) fn hardware_adapters(
     factory: &IDXGIFactory1,
 ) -> Result<Vec<(IDXGIAdapter1, AdapterInfo)>, GpuError> {
     let mut adapters = Vec::new();
@@ -360,13 +506,25 @@ fn adapter_info(adapter: &IDXGIAdapter1) -> Result<(AdapterInfo, bool), GpuError
         name,
         luid: luid_to_u64(desc.AdapterLuid),
         vendor: desc.VendorId,
+        device: desc.DeviceId,
         dedicated_memory: ByteSize::from_bytes(memory),
         driver,
     };
     Ok((info, software))
 }
 
-fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), GpuError> {
+/// How every device on a card is made (module doc): WGC's surfaces are BGRA8, and the decoders and
+/// encoders ask for the video interface.
+const FLAGS: D3D11_CREATE_DEVICE_FLAG = D3D11_CREATE_DEVICE_FLAG(
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
+        | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0
+        | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS.0,
+);
+
+fn create_device(
+    adapter: &IDXGIAdapter1,
+    flags: D3D11_CREATE_DEVICE_FLAG,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), GpuError> {
     let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
     let mut device = None;
     let mut context = None;
@@ -378,7 +536,7 @@ fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceC
             adapter,
             D3D_DRIVER_TYPE_UNKNOWN,
             HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            flags,
             Some(&levels),
             D3D11_SDK_VERSION,
             Some(&raw mut device),

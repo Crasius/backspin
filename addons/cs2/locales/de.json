@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "Counter-Strike 2",
+    "description": "Auto-Clips deiner Multi-Kills und Clutches."
+  },
+  "may": {
+    "game": "um Kills und andere Momente zu bemerken"
+  }
+}

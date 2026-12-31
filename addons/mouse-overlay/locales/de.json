@@ -1,0 +1,78 @@
+{
+  "addon": {
+    "name": "Mausspur",
+    "description": "Zeichnet über dem Clip, wie sich deine Maus bewegt hat."
+  },
+  "look": "Aussehen der Maus",
+  "part": {
+    "mouse": "Maus",
+    "pad": "Maus-Overlay. Pfeiltasten verschieben es, mit Umschalt ändern sie die Größe.",
+    "size_pad": "Größe des Maus-Overlays ändern"
+  },
+  "may": {
+    "input": "um zu zeichnen, wie sich deine Maus bewegt hat"
+  },
+  "overlay": {
+    "pad": {
+      "plate": "Platte",
+      "ink": "Tinte",
+      "heat": "Hitze"
+    },
+    "trail": {
+      "wrap": "Umlauf",
+      "pan": "Mitlauf",
+      "spring": "Feder"
+    },
+    "speed": {
+      "off": "Aus",
+      "width": "Breite",
+      "colour": "Farbe"
+    },
+    "behind": {
+      "none": "Keiner",
+      "plate": "Platte",
+      "grid": "Raster"
+    }
+  },
+  "search": "look platte tinte heat spur",
+  "customize": "Maus-Overlay anpassen",
+  "mouse": {
+    "place": "Platz",
+    "size": "Größe",
+    "movement": "Bewegung",
+    "trail": "Spur",
+    "backdrop": "Hintergrund",
+    "sensitivity": "Sensitivität",
+    "sensitivity_name": "Automatische Sensitivität",
+    "auto": "Auto",
+    "mode": "Modus",
+    "counts": "Counts über das Pad",
+    "padding": "Rand",
+    "length": "Länge",
+    "length_name": "Länge der Spur",
+    "line": "Linie",
+    "line_name": "Breite der Linie",
+    "speed": "Tempo",
+    "clicks": "Klicks",
+    "clicks_name": "Klicks zeigen",
+    "colour": "Farbe",
+    "line_colour_name": "Farbe der Linie",
+    "opacity": "Deckkraft",
+    "kind": "Art",
+    "plate_colour_name": "Farbe der Platte",
+    "strength": "Stärke",
+    "strength_name": "Stärke der Platte",
+    "corners": "Ecken",
+    "corners_name": "Ecken der Platte"
+  },
+  "colour": {
+    "white": "Weiß",
+    "blue": "Blau",
+    "amber": "Bernstein",
+    "green": "Grün",
+    "red": "Rot",
+    "violet": "Violett",
+    "black": "Schwarz",
+    "graphite": "Graphit"
+  }
+}

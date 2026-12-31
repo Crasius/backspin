@@ -113,10 +113,8 @@ fn an_assist_in_two_parts_is_read_whole() {
         let x = usize::from(x);
         if x < left {
             pieces[0].get(u16::try_from(x).unwrap(), y)
-        } else if x >= left + apart {
-            pieces[1].get(u16::try_from(x - left - apart).unwrap(), y)
         } else {
-            false
+            x >= left + apart && pieces[1].get(u16::try_from(x - left - apart).unwrap(), y)
         }
     });
     let with_split_mask = |drop_gap: bool| {

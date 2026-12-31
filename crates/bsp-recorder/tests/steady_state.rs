@@ -13,8 +13,10 @@ use bsp_input::{Capture, InputLog};
 use bsp_model::settings::RecordingSettings;
 use bsp_model::time::{ManualClock, WallTime};
 use bsp_model::time::{TimeSpan, Timestamp};
-use bsp_recorder::analog::{Asked, Collection, HidApi, OpenError, Parts, Reader, Reports, Wait};
-use bsp_recorder::input::{InputCapture, RawBatch, RawKey, RawMouse, RawReport};
+use bsp_recorder::input::analog::{
+    Asked, Collection, HidApi, OpenError, Parts, Reader, Reports, Wait,
+};
+use bsp_recorder::input::{Front, InputCapture, RawBatch, RawKey, RawMouse, RawReport};
 use bsp_testkit::{CountingAllocator, count_allocations};
 
 #[global_allocator]
@@ -58,6 +60,17 @@ fn extra(t: i64) -> Option<RawReport> {
     fight.or(typed)
 }
 
+/// The process of the recorded game.
+const GAME: u32 = 40;
+
+fn front() -> Arc<Front> {
+    // Its clock stands: no look comes too late.
+    let clock = ManualClock::new(Timestamp::default(), WallTime::default());
+    let front = Front::new(Arc::new(clock), Box::new(|| Some(GAME)));
+    front.follow(GAME);
+    Arc::new(front)
+}
+
 /// The switch to another window and back, and the poll every 100 ms, at millisecond `t`.
 fn poll(capture: &mut InputCapture, t: i64, in_front: &mut bool) {
     match t % 4000 {
@@ -66,8 +79,10 @@ fn poll(capture: &mut InputCapture, t: i64, in_front: &mut bool) {
         _ => {}
     }
     if t % 100 == 0 {
-        let ended = capture.keep(at_us(t * 1000), recorded(), *in_front, || Duration::ZERO);
+        let ended =
+            capture.keep(at_us(t * 1000), recorded(), in_front.then_some(GAME), || Duration::ZERO);
         assert_eq!(ended, None, "the session runs on");
+        capture.emptied(at_us(t * 1000));
     }
 }
 
@@ -101,7 +116,7 @@ fn drain(capture: &mut InputCapture, batch: &mut RawBatch, t: i64, in_front: &mu
         }
     }
     let mut heard = 0;
-    capture.drained(at_us((t + 2) * 1000), batch.reports(), |_, _| heard += 1);
+    capture.drained(at_us((t + 2) * 1000), (batch.reports(), false), |_, _| heard += 1);
     assert_eq!(heard, batch.reports().len());
     poll(capture, t + 2, in_front);
 }
@@ -109,7 +124,7 @@ fn drain(capture: &mut InputCapture, batch: &mut RawBatch, t: i64, in_front: &mu
 #[test]
 fn the_window_threads_work_for_a_report_and_a_poll_allocates_nothing() {
     let (writer, reader) = InputLog::start(at_us(0), TimeSpan::from_secs(120));
-    let mut capture = InputCapture::new(writer, reader.clone());
+    let mut capture = InputCapture::new(writer, reader.clone(), front());
     let mut in_front = true;
     for t in 0..4000 {
         step(&mut capture, t, &mut in_front);
@@ -122,7 +137,7 @@ fn the_window_threads_work_for_a_report_and_a_poll_allocates_nothing() {
     assert_eq!(allocations, 0);
     let end = at_us((4000 + STEPS) * 1000);
     let (summary, allocations) =
-        count_allocations(|| capture.keep(end, Capture::OFF, false, || Duration::ZERO));
+        count_allocations(|| capture.keep(end, Capture::OFF, None, || Duration::ZERO));
     assert_eq!(allocations, 0, "ending a session allocates nothing either");
     let summary = summary.unwrap();
     assert!(summary.reports > 100_000, "{summary:?}");
@@ -134,7 +149,7 @@ fn the_window_threads_work_for_a_report_and_a_poll_allocates_nothing() {
 #[test]
 fn the_window_threads_drain_of_its_queue_allocates_nothing() {
     let (writer, reader) = InputLog::start(at_us(0), TimeSpan::from_secs(120));
-    let mut capture = InputCapture::new(writer, reader.clone());
+    let mut capture = InputCapture::new(writer, reader.clone(), front());
     let mut batch = RawBatch::new(64);
     let mut in_front = true;
     poll(&mut capture, 0, &mut in_front);
@@ -148,7 +163,7 @@ fn the_window_threads_drain_of_its_queue_allocates_nothing() {
     });
     assert_eq!(allocations, 0);
     let end = at_us((4002 + STEPS) * 1000);
-    let summary = capture.keep(end, Capture::OFF, false, || Duration::ZERO).unwrap();
+    let summary = capture.keep(end, Capture::OFF, None, || Duration::ZERO).unwrap();
     assert!(summary.reports > 100_000 && summary.drain.by_message == 0, "{summary:?}");
     assert!(summary.drain.drains > 6_000 && summary.drain.largest == 17, "{summary:?}");
     assert!(summary.log.mouse_samples > 13_000, "{summary:?}");
@@ -189,6 +204,7 @@ impl HidApi for RidingKeyboard {
             self.next = (self.next + 1) % self.reports.len();
             assert!(reports.push(self.reports.get(self.next).map_or(&[][..], Vec::as_slice)));
         }
+        reports.complete();
         Wait::Reports
     }
 }
@@ -213,6 +229,7 @@ fn the_analog_threads_work_for_a_report_allocates_nothing() {
         clock: Arc::new(clock),
         depth,
         log: log.clone(),
+        front: front(),
         asked: Arc::clone(&asked),
         tell: Box::new(|_| true),
         ended: Box::new(|_| {}),

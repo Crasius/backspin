@@ -12,13 +12,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use bsp_addon::message::{FromAddon, ToAddon};
+use bsp_ipc::storage::message::ToStorage;
 use bsp_media::{ByteSource, SourceIdentity};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_model::settings::{Settings, Theme};
+use bsp_model::settings::Theme;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::Queryable;
@@ -27,7 +28,6 @@ use ui_theme::test_support::wait::Wake;
 
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
-use crate::app::parts::AddonParts;
 use crate::app::preview::Remote;
 
 use super::viewer_walkthrough::viewer_shown;
@@ -115,11 +115,8 @@ struct OnACopy {
     clock: Arc<ManualClock>,
 }
 
-fn on_a_copy(name: &str) -> OnACopy {
-    const ID: &str = "cloud-s3";
-    let world = World::new(name);
-    let paths = world.scratch.paths();
-    let entry = Clip::new(2).real().write(&paths);
+/// Has `entry`'s video only in a storage from now on: where it went, for a stream that reads it from there.
+pub(super) fn leaves(world: &World, entry: &ClipEntry) -> PathBuf {
     let copy = ClipCopy {
         addon: AddonId::cloud_s3(),
         label: "Backblaze B2 \u{b7} backspin".to_owned(),
@@ -131,29 +128,32 @@ fn on_a_copy(name: &str) -> OnACopy {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
-    // The video left this PC: the stream of the walkthrough reads it from where it went.
+    bsp_store::library::update_sidecar(&world.library(), entry, |sidecar| {
+        sidecar.copies.push(copy);
+    })
+    .unwrap();
     let away = world.scratch.root.join("in-the-bucket.mp4");
     std::fs::rename(&entry.video_path, &away).unwrap();
-    let mut settings = Settings::default();
-    settings.addons.set_enabled(AddonId::cloud_s3(), true);
-    world.write_settings(&settings);
-    let dial = FakeDial::new(Arc::new(|message: &ToAddon| match message {
-        ToAddon::Hello { .. } => vec![FromAddon::Welcome {
-            contract: bsp_addon::CONTRACT,
-            manifest: Box::new(fake::manifest(ID)),
-        }],
+    away
+}
+
+fn on_a_copy(name: &str) -> OnACopy {
+    const ID: &str = "cloud-s3";
+    let world = World::new(name);
+    let entry = Clip::new(2).real().write(&world.scratch.paths());
+    let away = leaves(&world, &entry);
+    let dial = FakeDial::new(Arc::new(|message: &ToStorage| match message {
+        ToStorage::Hello { .. } => fake::hello(ID),
         _ => Vec::new(),
     }));
     let mut parts = world.parts();
-    let found = vec![super::addons_walkthrough::found(ID, "Cloud S3", bsp_addon::CONTRACT)];
-    parts.addons = AddonParts { found, dial: Arc::clone(&dial) as _ };
+    parts.addons = super::copies_walkthrough::cloud(&dial);
     let start = WallTime::from_unix_millis(super::clips::NOW_MS);
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), start));
     parts.clock = Arc::clone(&clock) as _;
     let mut stage = world.start_with(parts);
     dial.set_wake(stage.wakes.wake());
-    stage.until("the add-on to be ready", |app| {
+    stage.until("the storage to be ready", |app| {
         app.addons.link(ID).is_some_and(|link| link.state() == LinkState::Ready)
     });
     stage.settle();
@@ -188,7 +188,7 @@ fn a_rest_on_a_clip_only_on_a_copy_streams_its_cut_and_leaving_closes_the_stream
     for (theme, name) in [(Theme::Dark, "Hover-cloud-dark"), (Theme::Light, "Hover-cloud-light")] {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.harness.run();
-        shots::save(&mut stage.harness, name).unwrap();
+        shots::save(&stage.harness, name).unwrap();
     }
 
     // The pointer leaves the tile: the player lets go and the stream closes.
@@ -229,7 +229,7 @@ impl ByteSource for Reads {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
-        let block = bsp_addon::block::BLOCK;
+        let block = bsp_media::held::PIECE;
         let end = (offset / block + 1).saturating_mul(block).min(self.0.len);
         self.0.asked.fetch_max(end, Ordering::SeqCst);
         (self.0.wake)();
@@ -353,7 +353,7 @@ fn a_cloud_preview_waits_under_its_plate_until_the_piece_is_held_and_then_loops_
             {
                 ui_theme::theme::activate(&stage.harness.ctx, theme);
                 stage.harness.run();
-                shots::save(&mut stage.harness, name).unwrap();
+                shots::save(&stage.harness, name).unwrap();
             }
         }
     }
@@ -372,7 +372,7 @@ fn a_cloud_preview_waits_under_its_plate_until_the_piece_is_held_and_then_loops_
     {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.harness.run();
-        shots::save(&mut stage.harness, name).unwrap();
+        shots::save(&stage.harness, name).unwrap();
     }
 
     let rounds = play_on(&mut stage, &clock, id, 80);
@@ -411,7 +411,7 @@ fn a_copy_that_is_refused_leaves_the_picture_under_one_quiet_line() {
     {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.harness.run();
-        shots::save(&mut stage.harness, name).unwrap();
+        shots::save(&stage.harness, name).unwrap();
     }
     stage.check_frame();
 }

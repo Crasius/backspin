@@ -18,18 +18,17 @@
 //! result up again.
 //!
 //! The writes run one at a time on the app's workers ([`super::jobs`]); what shows meanwhile is
-//! pending (a new name dimmed, the favourite and the tags as asked) until the write lands or
-//! fails.
+//! pending (a new name dimmed, the favourite as asked) until the write lands or fails.
 
 use bsp_i18n::t;
 use bsp_model::clip::Label;
-use bsp_model::clip::tags;
 use bsp_model::ids::ClipId;
 use ui_player::PlayerState;
 
 use super::act::Intent;
 use super::jobs::{self, Op};
 use super::on_copy::{self, CopySave};
+use super::opening;
 use super::receive::Saving;
 use super::session::{Cut, Delete};
 use super::{Editor, EditorAction, TrackLevel, overlay};
@@ -138,9 +137,6 @@ pub(super) fn save_new(editor: &mut Editor) {
         made,
         editor.env.labels,
     );
-    if let Some(tags) = &session.pending_tags {
-        plan.sidecar.tags.clone_from(tags);
-    }
     if let Some(overlay) = &session.overlay {
         // The look as the user has it now, also while its write is on its way.
         plan.sidecar.overlay.clone_from(&overlay.own);
@@ -181,25 +177,6 @@ pub(super) fn rename(editor: &mut Editor, title: &str) {
     );
 }
 
-/// Adds the tag `raw` names, or takes it off with `is_added` false.
-pub(super) fn tags<'a>(editor: &mut Editor, raw: impl Iterator<Item = &'a str>, is_added: bool) {
-    let Some(session) = editor.session.as_mut() else { return };
-    let before = session.tags().to_vec();
-    let change = if is_added { tags::with_tag } else { tags::without_tag };
-    let after = raw.fold(before.clone(), change);
-    if after == before {
-        return;
-    }
-    session.organizer.undo = Some(super::viewer::Undo::Tags(before));
-    set_tags(editor, after);
-}
-
-pub(super) fn set_tags(editor: &mut Editor, after: Vec<String>) {
-    let Some(session) = editor.session.as_mut() else { return };
-    session.pending_tags = Some(after.clone());
-    editor.writes.push(&session.entry, Op::Tags(after), (&editor.env.spawner, &editor.done));
-}
-
 /// Adds the clip to the favourites or takes it out.
 pub(super) fn favourite(editor: &mut Editor, is_favourite: bool) {
     let Some(session) = editor.session.as_mut() else { return };
@@ -217,13 +194,9 @@ pub(super) fn file(editor: &mut Editor, intent: &Intent) {
     let Some(session) = editor.session.as_mut() else { return };
     let path = &session.entry.video_path;
     match intent {
-        Intent::Reopen => {
-            session.has_levels = false;
-            editor.opens += 1;
-            editor.player.open(path);
-        }
+        Intent::Reopen => opening::try_again(editor),
         Intent::OpenFolder => {
-            let folder = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            let folder = path.parent().map_or_default(std::path::Path::to_path_buf);
             editor.actions.push(EditorAction::OpenFolder(folder));
         }
         Intent::CopyFile => editor.actions.push(EditorAction::CopyFile(path.clone())),

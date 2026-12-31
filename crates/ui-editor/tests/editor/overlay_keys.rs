@@ -1,4 +1,4 @@
-//! The keyboard part of the input overlay: its row and its switch; a preset, the inspector's values
+//! The keyboard part of the input overlay: its line and its switch; a preset, the inspector's values
 //! and the presets of shown keys; inside the keys on the picture the shown caps moving and sizing
 //! and the key picker showing and hiding keys; the keyboard moved and sized apart from the pad; the
 //! press depth at a seek and a clip without it; the caps' boxes over a clip's frames; the typing
@@ -17,25 +17,27 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, Rect, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Labels, Mode};
-use ui_overlay::keys::{CapShown, KeysShown};
-use ui_overlay::rules::{Extent, Whose, moved, pad_rect, part_rect};
+use ui_overlay::rules::{Extent, Whose, moved, part_rect};
 use ui_overlay::snap::Snap;
 
 use crate::fixture;
 use crate::overlay::{
     CUSTOMIZE, CUSTOMIZE_KEYS, click, drag, in_keys, move_to, near, on_disk, open_on, overlay_of,
-    pad, picture, shown, written,
+    pad, pad_rect, picture, shown, written,
 };
+use crate::overlays::{CapShown, KeysShown, MOUSE, filed, home_of, keys_of};
 use crate::rig::{BOARD, Rig, Setup};
 
 /// The keyboard's name, as screen readers hear it.
 const KEYBOARD: &str = "Keyboard overlay. The arrows move it, Shift and the arrows size it.";
 const HANDLE: &str = "Size the keyboard overlay";
-/// Left hand on the board: 10 key units by 5 rows.
-const LEFT_HAND: (u16, u16) = (40, 20);
+/// The box of Left hand: 10 key units by 5 rows.
+fn left_hand() -> Extent {
+    Extent::of([10.0, 5.0], KeysPart::default().place.height)
+}
 
 fn keys(rig: &Rig) -> KeysShown {
-    shown(rig).keys
+    keys_of(&shown(rig))
 }
 
 fn grid(rig: &Rig) -> Rect {
@@ -86,13 +88,13 @@ fn told(rig: &Rig) -> Option<OverlaySettings> {
 }
 
 #[test]
-fn the_keys_row_and_its_switch_show_and_hide_the_keyboard() {
+fn the_keys_line_and_its_switch_show_and_hide_the_keyboard() {
     let mut rig = open_on("keys-switch");
     let picture = picture(&rig);
     let drawn = grid(&rig);
     assert!(picture.contains_rect(drawn), "the keyboard on the picture: {drawn:?}");
     let own = on_disk(&mut rig).expect("its own");
-    let wanted = part_rect(own.keys.place, Extent::keys(LEFT_HAND.0, LEFT_HAND.1), picture);
+    let wanted = part_rect(own.keys.place, left_hand(), picture);
     assert!(near(drawn.center(), wanted.center()) && (drawn.width() - wanted.width()).abs() < 0.5);
     let caps = keys(&rig).caps;
     assert!(caps.iter().all(|cap| drawn.expand(0.5).contains_rect(cap.rect)), "inside the grid");
@@ -101,7 +103,10 @@ fn the_keys_row_and_its_switch_show_and_hide_the_keyboard() {
 
     click(&mut rig, Role::Switch, "Keys");
     assert!(keys(&rig).rect.is_none() && keys(&rig).caps.is_empty(), "the Keys switch: off");
-    assert!(shown(&rig).is_on && shown(&rig).pad.is_some(), "the layer and the pad stay");
+    assert!(
+        shown(&rig).is_on && shown(&rig).layer(MOUSE).rect.is_some(),
+        "the layer and the pad stay"
+    );
     let own = on_disk(&mut rig).expect("its own");
     assert!(!own.keys.on && own.mouse.on && own.on);
     click(&mut rig, Role::Switch, "Keys");
@@ -110,13 +115,14 @@ fn the_keys_row_and_its_switch_show_and_hide_the_keyboard() {
     // The layer's switch takes both parts away.
     rig.press(Key::T);
     rig.harness.run_steps(2);
-    assert!(keys(&rig).rect.is_none() && shown(&rig).pad.is_none());
+    assert!(keys(&rig).rect.is_none() && shown(&rig).layer(MOUSE).rect.is_none());
 }
 
 #[test]
 fn a_preset_and_the_inspectors_values_set_the_keyboards_look() {
     let mut rig = open_on("keys-look");
     let before = keys(&rig);
+    click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
     choose(&mut rig, "Keys look", "Rail");
     let style = |rig: &mut Rig| on_disk(rig).map(|overlay| overlay.keys.style);
     assert_eq!(style(&mut rig), Some(KeysStyle::Preset(KeysPreset::Rail)), "the preset");
@@ -126,8 +132,7 @@ fn a_preset_and_the_inspectors_values_set_the_keyboards_look() {
     choose(&mut rig, "Keys look", "Fill");
     assert_eq!(style(&mut rig), Some(KeysStyle::Preset(KeysPreset::Fill)));
 
-    // The inspector's Keys tab: a value of the user's own makes the look Custom.
-    click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
+    // A value of the user's own makes the look Custom.
     let inspector = rig.harness.get_by_label("Look of").rect();
     assert!(rig.places().aside.contains_rect(inspector), "inside the details card: {inspector:?}");
     rig.harness.get_by_role_and_label(Role::Slider, "Gap between keys").focus();
@@ -139,7 +144,7 @@ fn a_preset_and_the_inspectors_values_set_the_keyboards_look() {
     rig.press(Key::ArrowRight);
     let fill = KeysPreset::Fill.look();
     let own = on_disk(&mut rig).expect("its own");
-    let custom = bsp_input::look::KeysLook { gap: fill.gap - 10, ..fill };
+    let custom = bsp_model::clip::overlay::KeysLook { gap: fill.gap - 10, ..fill };
     assert_eq!(own.keys.style, KeysStyle::Custom(custom), "one pixel less between the keys");
     assert_eq!(own.keys.size_percent(), 110, "Size is the part's, not the look's");
     assert_eq!(own.mouse, MousePart::default(), "the mouse's look stays");
@@ -318,7 +323,7 @@ fn inside_the_keys_space_widens_and_q_moves_and_both_hold() {
     drag(&mut rig, q, q + vec2(4.0 * quarter, 0.0));
     rig.harness.run_steps(2);
     assert_eq!(own_place(&mut rig, KeyPos::Q), None, "the room of W is taken");
-    let shown = on_disk(&mut rig).map(|overlay| overlay.keys.shown()).unwrap_or_default();
+    let shown = on_disk(&mut rig).map_or_default(|overlay| overlay.keys.shown());
     assert!(shown.iter().any(|cap| cap.key == CapKey::Key(KeyPos::W)), "the drop hides nothing");
     assert!(near(on_stage(&rig, "W").min, w.min), "W stays where it was");
     drag(&mut rig, q, q + vec2(20.0 * quarter, 0.0));
@@ -375,7 +380,7 @@ fn inside_the_keys_only_the_shown_caps_are_edited() {
     let d = on_stage(&rig, "D").center();
     drag(&mut rig, d, d + vec2(4.0 * quarter, 0.0));
     rig.harness.run_steps(2);
-    let f_home = bsp_input::keys::layout::home(CapKey::Key(KeyPos::F));
+    let f_home = home_of(KeyPos::F);
     assert_eq!(own_place(&mut rig, KeyPos::D), f_home, "D stands where F would");
 
     // Shift shown in the picker, the inspector's last section; picked by focus, Delete hides it
@@ -428,7 +433,7 @@ fn a_click_on_a_part_selects_it_while_the_inspector_is_open() {
 fn the_keyboard_moves_and_sizes_apart_from_the_pad() {
     let mut rig = open_on("keys-move");
     let picture = picture(&rig);
-    let extent = Extent::keys(LEFT_HAND.0, LEFT_HAND.1);
+    let extent = left_hand();
     let (start, pad_before) = (grid(&rig), pad(&rig));
     let place = KeysPart::default().place;
 
@@ -483,7 +488,6 @@ fn a_seek_shows_the_press_depth_of_its_frame_and_a_clip_without_depth_full_or_em
     // The made-up keyboard (`bsp_input::synthetic::depths`): Shift rests at 40 %; W is up at the
     // clip's start, half way down 0.4 s in and at the bottom 0.5 s in.
     let depth = |rig: &Rig, key: KeyPos| cap(rig, key).depth;
-    assert!(keys(&rig).is_live, "the clip's press depth is live");
     assert!((depth(&rig, KeyPos::LEFT_SHIFT) - 0.4).abs() < 0.02, "Shift at 40 %");
     assert!(depth(&rig, KeyPos::W) < 0.02, "W is up");
     step_to(&mut rig, 12);
@@ -501,12 +505,10 @@ fn a_seek_shows_the_press_depth_of_its_frame_and_a_clip_without_depth_full_or_em
     for index in [0, 6, 12, 15, 24] {
         step_to(&mut plain, index);
         let keys = keys(&plain);
-        assert!(!keys.is_live, "no live depth at frame {index}");
-        for cap in &keys.caps {
-            let wanted = if cap.is_down { 1.0 } else { 0.0 };
-            assert!((cap.depth - wanted).abs() < f32::EPSILON, "frame {index}: {cap:?}");
-        }
-        held += keys.caps.iter().filter(|cap| cap.is_down).count();
+        let (down, up): (Vec<_>, Vec<_>) = keys.caps.iter().partition(|cap| cap.depth > 0.5);
+        assert!(down.iter().all(|cap| cap.depth >= 1.0), "full at frame {index}: {down:?}");
+        assert!(up.iter().all(|cap| cap.depth == 0.0), "or empty at frame {index}: {up:?}");
+        held += down.len();
     }
     assert!(held > 0, "the track holds key presses");
     click(&mut plain, Role::Button, CUSTOMIZE_KEYS);
@@ -538,14 +540,13 @@ fn the_typing_guard_shows_idle_caps_and_hatches_the_lane() {
     for index in [0, 15, 22, 45] {
         step_to(&mut rig, index);
         let keys = keys(&rig);
-        assert!(keys.is_guarded, "frame {index}: the guard holds");
-        assert_eq!(keys.caps.len(), 26, "the caps stay on the picture");
-        assert!(keys.caps.iter().all(|cap| !cap.is_down && cap.depth == 0.0), "and are idle");
+        assert_eq!(keys.caps.len(), 26, "frame {index}: the caps stay on the picture");
+        let pressed: Vec<_> = keys.caps.iter().filter(|cap| cap.depth != 0.0).collect();
+        assert!(pressed.is_empty(), "frame {index}: the guard holds: {pressed:?}");
     }
     assert!(shown(&rig).hatches > 0, "the lane hatches the guard's span");
     step_to(&mut rig, 75);
-    assert!(!keys(&rig).is_guarded, "2.5 s in the guard is over");
-    assert!(cap(&rig, KeyPos::W).is_down, "and the W held then shows");
+    assert!(cap(&rig, KeyPos::W).depth >= 1.0, "2.5 s in the guard is over: the W held shows");
 }
 
 #[test]
@@ -564,7 +565,7 @@ fn applies_to_aims_the_inspector_at_the_game_or_at_all_games_and_tells_the_app()
     choose(&mut rig, "Keys layout", "Movement");
     let settings = told(&rig).expect("the app is told");
     assert!(settings.game_has_own(&game));
-    assert_eq!(settings.for_game(&game).keys.preset, CapPreset::Movement);
+    assert_eq!(filed(settings.for_game(&game)).keys.preset, CapPreset::Movement);
     assert_eq!(settings.defaults, InputOverlay::default(), "the default for all games stays");
     assert_eq!(on_disk(&mut rig), own, "and the clip's own");
 
@@ -576,8 +577,12 @@ fn applies_to_aims_the_inspector_at_the_game_or_at_all_games_and_tells_the_app()
     rig.press(Key::ArrowRight);
     rig.harness.run_steps(2);
     let settings = told(&rig).expect("the app is told");
-    assert_eq!(settings.defaults.keys.size_percent(), 105);
-    assert_eq!(settings.for_game(&game).keys.preset, CapPreset::Movement, "the game's stays");
+    assert_eq!(filed(&settings.defaults).keys.size_percent(), 105);
+    assert_eq!(
+        filed(settings.for_game(&game)).keys.preset,
+        CapPreset::Movement,
+        "the game's stays"
+    );
     click(&mut rig, Role::Button, "Reset to the built-in look");
     let settings = told(&rig).expect("the app is told");
     assert_eq!(settings.defaults, InputOverlay::default());
@@ -603,6 +608,7 @@ fn applies_to_aims_the_inspector_at_the_game_or_at_all_games_and_tells_the_app()
 fn remove_input_data_asks_once_and_deletes_the_companion_file_only() {
     let mut rig = open_on("keys-remove");
     let track = input_path(rig.clip_path());
+    let own = on_disk(&mut rig);
     let asks =
         |rig: &Rig| rig.harness.query_by_role_and_label(Role::Button, "Remove data").is_some();
     let ask = |rig: &mut Rig| {
@@ -636,10 +642,10 @@ fn remove_input_data_asks_once_and_deletes_the_companion_file_only() {
     assert!(!track.exists(), "the companion file is gone");
     assert!(rig.clip_path().exists(), "the video stays");
     let sidecar = written(&mut rig).sidecar;
-    assert_eq!(sidecar.overlay, None, "and the clip's own overlay with the data");
+    assert_eq!(sidecar.overlay.as_ref().map(filed), own, "and the clip's own look");
     assert!(sidecar.input_removed, "no copy brings it back");
     assert_eq!(rig.places().lane, Rect::NOTHING, "the lane leaves");
-    assert!(rig.harness.query_by_role_and_label(Role::Heading, "Overlay").is_none());
+    assert!(rig.harness.query_by_label(CUSTOMIZE_KEYS).is_none(), "and what draws from it");
     assert!(rig.harness.query_by_label("Look of").is_none());
     assert_eq!(rig.shell().editor().mode(), Mode::Viewer, "the clip stays open");
 }
@@ -670,7 +676,7 @@ fn the_section_is_as_high_with_its_own_look_as_without() {
 #[test]
 fn a_clip_without_its_own_overlay_shows_the_arrangement_of_all_games() {
     let mut defaults = OverlaySettings::default();
-    let mut all = defaults.defaults.clone();
+    let mut all = filed(&defaults.defaults);
     all.on = true;
     all.keys.place.x = 3_000;
     all.keys.place.y = 3_000;
@@ -678,16 +684,16 @@ fn a_clip_without_its_own_overlay_shows_the_arrangement_of_all_games() {
     let mut caps = all.keys.shown();
     caps.retain(|cap| cap.key != CapKey::Key(KeyPos::DIGIT_1));
     all.keys.caps = Some(caps);
-    defaults.set_for_all(all);
+    defaults.set_for_all(all.clone().into());
     let mut rig = Rig::new("keys-defaults", BOARD, Setup::labels(Labels::Off));
     fixture::add_input(&rig.entry, 3, 7);
-    rig.editor().set_overlay_defaults(&defaults);
+    rig.follow(&defaults);
     rig.open_entry(rig.entry.clone());
     rig.settle("the parts", |shell| overlay_of(shell.editor()).is_traced());
     let shown = shown(&rig);
     assert!(!shown.is_own, "the clip follows all games");
     assert_eq!(keys(&rig).caps.len(), 25, "the cap of 1 is hidden");
-    let expected = pad_rect(defaults.defaults.mouse.place, picture(&rig));
+    let expected = pad_rect(all.mouse.place, picture(&rig));
     assert!(near(pad(&rig).min, expected.min) && near(pad(&rig).max, expected.max));
     let at = picture(&rig).lerp_inside(vec2(0.3, 0.3));
     assert!((grid(&rig).center() - at).length() < 1.0, "{:?} at {at:?}", grid(&rig));

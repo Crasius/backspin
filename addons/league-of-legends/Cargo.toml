@@ -1,0 +1,21 @@
+[package]
+name = "league-of-legends"
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[package.metadata.backspin]
+icon = "trophy"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+backspin.workspace = true
+game-league.workspace = true
+kit-game = { path = "../kit-game" }

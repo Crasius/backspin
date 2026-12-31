@@ -10,9 +10,13 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# An export worker that is a thread, for the tests of the crates that ask one.
+test-support = []
+
 [dependencies]
-# The add-on contract's messages and block format the add-on pipes carry (src/addon.rs, data.rs).
-bsp-addon.workspace = true
+# The messages of the add-on host's pipe and their bytes (src/host.rs, frame.rs).
+backspin-contract.workspace = true
 bsp-i18n.workspace = true
 bsp-model.workspace = true
 serde.workspace = true
@@ -30,3 +34,6 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
 ] }
+
+[dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }

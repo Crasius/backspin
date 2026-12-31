@@ -46,7 +46,7 @@
 //! `WM_WTSSESSION_CHANGE` and go to the control thread as they are, which stops and starts the
 //! pipeline (`crate::control`, submodule `presence`). So does the news that a device came or
 //! went (`WM_DEVICECHANGE`), for which the `bsp-analog` thread looks for its keyboard again
-//! (`crate::analog`).
+//! (`crate::input::analog`).
 
 use std::convert::Infallible;
 use std::io;
@@ -58,6 +58,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, sync_channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use bsp_groups::Row;
 use bsp_input::Capture;
 use bsp_model::settings::{HotkeyAction, HotkeySettings};
 use bsp_model::time::Clock;
@@ -68,9 +69,10 @@ use crate::platform::{
     self, HiddenWindow, Icon, MenuWindow, NotifyIcon, WindowEvent, WindowHandle,
 };
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
+use crate::tray::added::{Added, Pages};
 use crate::tray::menu::{Menu, MenuInput, MenuOutcome};
 use crate::tray::{
-    GameSwitch, MenuCommand, TrayIcon, TrayView, icon_pixels, icon_size, open_app_balloon,
+    Balloon, GameSwitch, MenuCommand, TrayIcon, TrayView, icon_pixels, icon_size, open_app_balloon,
 };
 
 mod bindings;
@@ -87,6 +89,10 @@ pub const MAILBOX: usize = 16;
 #[derive(Debug)]
 pub enum ShellMail {
     Tray(TrayView),
+    /// What add-ons have in the menu, whenever they may have changed.
+    Added(Vec<Row<Added>>),
+    /// Something an add-on says about an entry the user picked.
+    Balloon(Balloon),
     Hotkeys(HotkeySettings),
     /// The process id of the game the pipeline runs for, on every change; `None` while no game
     /// runs (`PipelineStatus::game_pid`).
@@ -220,17 +226,35 @@ struct ShellState {
     icons: Vec<(TrayIcon, Icon)>,
     notify: NotifyIcon,
     view: Option<TrayView>,
+    /// The entries of add-ons, which stand in the menu from its next opening on.
+    added: Vec<Row<Added>>,
     /// The tray menu while it is open.
     menu: Option<OpenMenu>,
     bindings: Bindings,
     app_dir: Option<PathBuf>,
 }
 
-/// The open tray menu: its window, its layout and the game its switch names.
+/// The open tray menu: its window, its layout and what its lines name.
 struct OpenMenu {
     window: MenuWindow,
+    /// The page that stands.
     menu: Menu,
+    /// What the menu showed when it opened, as `game_switch`: either may be another one by the
+    /// time of the click.
+    pages: Pages,
     game_switch: Option<GameSwitch>,
+}
+
+impl OpenMenu {
+    /// Shows page `to`. After a key the highlight goes along; the pointer sets its own.
+    fn turn(&mut self, to: usize, is_by_key: bool) -> io::Result<()> {
+        let from = self.pages.turn(to);
+        self.menu = self.window.turn(self.pages.here())?;
+        if is_by_key {
+            self.menu.go_on(from);
+        }
+        self.window.paint(&self.menu)
+    }
 }
 
 impl ShellState {
@@ -255,6 +279,7 @@ impl ShellState {
             icons,
             notify: NotifyIcon::new(),
             view: None,
+            added: Vec::new(),
             menu: None,
             bindings: Bindings::new(),
             app_dir,
@@ -306,6 +331,8 @@ impl ShellState {
                     self.view = Some(view);
                     new_view = true;
                 }
+                Ok(ShellMail::Added(added)) => self.added = added,
+                Ok(ShellMail::Balloon(balloon)) => self.balloon(window, &balloon),
                 Ok(ShellMail::Hotkeys(hotkeys)) => {
                     let taken = self.bindings.bind(&mut WindowInput(window), hotkeys);
                     self.report_taken(taken);
@@ -344,10 +371,11 @@ impl ShellState {
     fn open_menu(&mut self, window: &HiddenWindow, x: i32, y: i32) {
         self.menu = None;
         let Some(view) = &self.view else { return };
-        match MenuWindow::open(&view.menu, x, y, window.hwnd()) {
+        let pages = Pages::new(&view.menu, &self.added);
+        match MenuWindow::open(pages.here(), x, y, window.hwnd()) {
             Ok((window, menu)) => {
                 let game_switch = view.game_switch.clone();
-                self.menu = Some(OpenMenu { window, menu, game_switch });
+                self.menu = Some(OpenMenu { window, menu, pages, game_switch });
             }
             Err(e) => warn!("the tray menu did not open: {e}"),
         }
@@ -366,25 +394,28 @@ impl ShellState {
                     warn!("the tray menu was not drawn: {e}");
                 }
             }
+            MenuOutcome::Turn(page) => {
+                if let Err(e) = open.turn(page, matches!(input, MenuInput::Key(_))) {
+                    warn!("the tray menu closes, a page of it was not drawn: {e}");
+                    self.menu = None;
+                }
+            }
             MenuOutcome::Close => {
                 info!("the tray menu closes on {input:?}");
                 self.menu = None;
             }
             MenuOutcome::Chosen(command) => {
                 info!("the tray menu closes on the choice {command:?}");
-                let game_switch = self.menu.take().and_then(|open| open.game_switch);
-                self.run_command(window, command, game_switch);
+                if let Some(open) = self.menu.take() {
+                    self.run_command(window, command, open);
+                }
             }
         }
     }
 
-    /// Runs a command the user chose in the menu; `game_switch` is the game the menu named.
-    fn run_command(
-        &self,
-        window: &HiddenWindow,
-        command: MenuCommand,
-        game_switch: Option<GameSwitch>,
-    ) {
+    /// Runs a command the user chose in the menu, about what that menu, `open` until now, named.
+    fn run_command(&self, window: &HiddenWindow, command: MenuCommand, open: OpenMenu) {
+        let OpenMenu { pages, game_switch, .. } = open;
         let at = self.clock.now();
         match command {
             MenuCommand::OpenApp => self.open_app(window),
@@ -394,9 +425,16 @@ impl ShellState {
                     self.push(ControlMsg::SetGameRecording { game, record });
                 }
             }
-            MenuCommand::SaveClip
-            | MenuCommand::ToggleReplayBuffer
-            | MenuCommand::ToggleRecording => {
+            MenuCommand::Added(index) => {
+                if let Some(own) = pages.into_entry(index) {
+                    self.push(ControlMsg::Added(Box::new(own.whose)));
+                }
+            }
+            MenuCommand::StartRecording => self.push(ControlMsg::Record { stop: None, at }),
+            MenuCommand::StopRecording(id) => {
+                self.push(ControlMsg::Record { stop: Some(id), at });
+            }
+            MenuCommand::SaveClip | MenuCommand::ToggleReplayBuffer => {
                 if let Some(action) = command.action() {
                     self.push(ControlMsg::Action { action, at, source: ActionSource::Tray });
                 }
@@ -415,10 +453,14 @@ impl ShellState {
         if let Err(e) = &started {
             warn!("Backspin was not started from the recorder's folder: {e}");
         }
-        if let Some(balloon) = open_app_balloon(&started)
-            && !self.notify.balloon(window, &balloon)
-        {
-            debug!("the balloon about the app did not show");
+        if let Some(balloon) = open_app_balloon(&started) {
+            self.balloon(window, &balloon);
+        }
+    }
+
+    fn balloon(&self, window: &HiddenWindow, balloon: &Balloon) {
+        if !self.notify.balloon(window, balloon) {
+            debug!("a balloon of the tray icon did not show");
         }
     }
 
@@ -444,6 +486,8 @@ impl ShellState {
 
 #[cfg(test)]
 mod measure_tests;
+#[cfg(test)]
+mod rest_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,7 +1,7 @@
-//! The messages of the recorder's pipe: [`Command`] from the app (and the add-ons, which only
+//! The messages of the recorder's pipe: [`Command`] from the app (and the storages, which only
 //! ask for the status), [`Notice`] from the recorder, as serde JSON inside the frames of
 //! [`crate::frame`]. [`Protocol`] ties a pipe's two message types together, so the server and the
-//! client serve this pipe ([`RecorderPipe`]) and an add-on's ([`crate::AddonPipe`]) alike.
+//! client serve this pipe ([`RecorderPipe`]) and a storage's ([`crate::StoragePipe`]) alike.
 //!
 //! Both enums are adjacently tagged (`{"type": "save_clip", "body": {...}}`), so a variant can
 //! carry a plain value (`AudioDevices([...])`), which internal tagging
@@ -12,17 +12,19 @@
 //! the app can see that and restart it. An old recorder answers [`Command::MeterMicrophone`] with
 //! a failure and sends no level, so the Audio page's bar stays empty until it restarts; it
 //! answers [`Command::AddGame`], [`Command::ListAnalogKeyboards`],
-//! [`Command::ListRunningPrograms`], [`Command::SetGameRecording`] and
-//! [`Command::TestCodecs`] with a failure as well. Its
+//! [`Command::ListRunningPrograms`], [`Command::SetGameRecording`], [`Command::TestCodecs`] and
+//! [`Command::HostRuns`] with a failure as well. Its
 //! [`Notice::Integrations`] still lists event kinds per source, which the app reads over: a
 //! game's kinds are its declarations (`bsp-games`), not part of the status. Its
 //! [`Notice::Status`] lists no running games and names no switched-off game; the fields read as
 //! empty.
 //!
-//! - [`export`]: what the app and an export worker tell each other, over the worker's standard
-//!   streams, not this pipe.
+//! - [`worker`]: what an export worker is told and tells, over its standard streams, not this pipe;
+//!   [`export`] and [`media`] have its two kinds of jobs and notices.
 
 pub mod export;
+pub mod media;
+pub mod worker;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -32,18 +34,30 @@ use bsp_model::control::{
     AnalogKeyboard, DeviceInfo, GpuInfo, MicLevel, PipelineCommand, RunningGame,
 };
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
-use bsp_model::ids::ClipId;
+use bsp_model::ids::{ClipId, RecordingId};
 use bsp_model::settings::{GpuChoice, HotkeyAction};
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::TimeSpan;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::frame::Body;
+
 /// The messages of one pipe: what its clients send, what its server sends, and the server's
 /// answer to a message it cannot decode.
 pub trait Protocol: 'static {
     type Command: Serialize + DeserializeOwned + Send + 'static;
     type Notice: Serialize + DeserializeOwned + Send + fmt::Debug + 'static;
+
+    /// How its messages are written.
+    const BODY: Body = Body::Json;
+    /// Commands a client queues before [`crate::PipeClient::send`] refuses more; the default is
+    /// our own limit.
+    const COMMANDS: usize = 32;
+    /// What the server does with a notice for a client that does not read: drop it once so many
+    /// wait (the recorder never waits on the app, and its next status says it all), or keep every
+    /// one (`None`), because each says something of its own.
+    const NOTICES: Option<usize> = Some(crate::server::OUTBOX_CAPACITY);
 
     /// The answer to a command that does not decode (another version's, or garbage); the
     /// connection stays.
@@ -72,7 +86,14 @@ pub enum Command {
         length: Option<TimeSpan>,
     },
     ToggleReplayBuffer,
-    ToggleRecording,
+    /// Start a recording; nothing while one runs. The app sends what the user meant and never a
+    /// toggle, which would do the opposite when the recorder is a step ahead.
+    StartRecording,
+    /// End this recording, the one the status showed ([`RecorderState::Recording`]); nothing when it
+    /// is over already.
+    StopRecording {
+        id: RecordingId,
+    },
     Bookmark,
     /// `settings.json` changed; read it again and apply it.
     ReloadSettings,
@@ -133,6 +154,11 @@ pub enum Command {
     TestCodecs {
         gpu: Option<GpuChoice>,
     },
+    /// The app has a line to an add-on host that runs. While a game runs the recorder has one to it
+    /// too, whether or not that game needs an add-on: add-ons hear of the game, and what they want
+    /// recorded reaches the recorder. It starts none for that. It holds until the app leaves; the
+    /// app says it again for every new host and every new recorder. Nothing is answered.
+    HostRuns,
 }
 
 impl Command {
@@ -154,7 +180,9 @@ impl Command {
         match self {
             Self::SaveClip { .. } => HotkeyAction::SaveClip.text(),
             Self::ToggleReplayBuffer => HotkeyAction::ToggleReplayBuffer.text(),
-            Self::ToggleRecording => HotkeyAction::ToggleRecording.text(),
+            Self::StartRecording | Self::StopRecording { .. } => {
+                HotkeyAction::ToggleRecording.text()
+            }
             Self::Bookmark => HotkeyAction::Bookmark.text(),
             Self::ReloadSettings => Self::APPLY_SETTINGS,
             Self::QueryStatus => text!("command.status"),
@@ -169,6 +197,7 @@ impl Command {
             Self::ListRunningPrograms => text!("command.programs"),
             Self::SetGameRecording { .. } => text!("command.record_game"),
             Self::TestCodecs { .. } => text!("command.test_codecs"),
+            Self::HostRuns => text!("command.host_runs"),
         }
     }
 }
@@ -176,6 +205,7 @@ impl Command {
 /// What the recorder tells the app.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type", content = "body")]
+#[expect(clippy::large_enum_variant, reason = "one is made, sent and gone")]
 pub enum Notice {
     /// The recorder's state, sent on [`Command::QueryStatus`] and whenever it changes.
     Status {

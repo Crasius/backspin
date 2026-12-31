@@ -40,20 +40,25 @@ mod walk;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use counting::{CountingSource, ReadLog};
-pub use file::Mp4File;
+pub use file::{FrameData, Mp4File};
 #[cfg(any(test, feature = "test-support"))]
 pub use fixture::{Half, write_rendition};
 pub use layout::Layout;
 pub use rendition::{Refusal, Rendition};
 pub use source::{ByteSource, FileSource, SourceIdentity};
 
+use std::ops::RangeInclusive;
+
 use bsp_model::time::TimeSpan;
 
 use crate::edit::Edit;
-use crate::track::{MediaTime, TrackSpec};
+use crate::track::{MediaTime, Rounding, TrackSpec, rescale};
+use file::order::Order;
 
 /// One sample in the file: where its bytes are and when it plays, in track ticks on the media
-/// timeline (0 = the track's first decode time).
+/// timeline (0 = the track's first decode time). A video whose file stores its frames in another order
+/// than they are shown in has them in the order shown (`file::order`); then the keyframes are those a
+/// decoder can start at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SampleInfo {
     pub offset: u64,
@@ -70,6 +75,8 @@ pub struct Track {
     pub spec: TrackSpec,
     pub edit: Edit,
     pub samples: Vec<SampleInfo>,
+    /// How the samples of a video lie in the file when that is not the order shown.
+    order: Option<Order>,
     movie_timescale: u32,
     /// Which file of a joined clip its samples are read from ([`Mp4File::join`]): 0, or 1 for
     /// the second.
@@ -79,6 +86,12 @@ pub struct Track {
 impl Track {
     pub fn timescale(&self) -> u32 {
         self.spec.timescale()
+    }
+
+    /// Whether its samples are stored in another order than they are shown in: copied one after the other
+    /// they make no video.
+    pub fn is_reordered(&self) -> bool {
+        self.order.is_some()
     }
 
     /// The end of the last sample in media ticks.
@@ -101,6 +114,15 @@ impl Track {
         (start, end.max(start))
     }
 
+    /// The samples that show: from the one at the presented start, which may have begun before it, to the
+    /// last one that starts before the presented end. `None` when none does.
+    pub fn presented_samples(&self) -> Option<RangeInclusive<usize>> {
+        let (start, end) = self.presented_range();
+        let last = self.sample_at(end.saturating_sub(1)).filter(|_| start < end)?;
+        let first = self.sample_at(start).unwrap_or(0);
+        (first <= last).then_some(first..=last)
+    }
+
     /// When media tick `pts` is presented, from the file's presentation start.
     pub fn presentation_time(&self, pts: i64) -> TimeSpan {
         self.spec.span(pts.saturating_add(self.shift()))
@@ -121,6 +143,21 @@ impl Track {
     /// The sample presented at media tick `pts`: the last one starting at or before it.
     pub fn sample_at(&self, pts: i64) -> Option<usize> {
         self.samples.partition_point(|s| s.pts <= pts).checked_sub(1)
+    }
+
+    /// The picture that shows `at` this time from the file's presentation start, for a video that lies
+    /// over another one: none before its first, none from its end on.
+    ///
+    /// A time comes rounded to 100 ns, so it may lie half of that before the picture it means. That half
+    /// is added before the ticks are counted, rounded down: never the picture before, also where a tick is
+    /// as long as a picture.
+    pub fn shown_at(&self, at: TimeSpan) -> Option<usize> {
+        const HALVES: u32 = 20_000_000;
+        let halves = at.as_hns().saturating_mul(2).saturating_add(1);
+        let ticks = rescale(halves, HALVES, self.timescale(), Rounding::Floor);
+        let tick = ticks.saturating_sub(self.shift());
+        let (start, end) = self.presented_range();
+        (start..end).contains(&tick).then(|| self.sample_at(tick)).flatten()
     }
 
     /// The keyframe at or before sample `index`.

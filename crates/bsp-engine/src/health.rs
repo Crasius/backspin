@@ -9,7 +9,8 @@
 //!   frozen phase of `crate::e2e_health_tests` a window that stopped presenting raised
 //!   `StuckCapture` 4.0 s after its last present). The
 //!   stuck rule covers both, and frozen content that is still drawn arrives as frames, which no
-//!   rule flags.
+//!   rule flags. A frame of which no part may be shown, a window's dragged to another shape
+//!   (`bsp_capture`'s `size`), is a frame that arrived.
 //! - **Black capture.** The checked frames (`frame::content`, at most 2 Hz) have been one colour
 //!   for [`BLACK_AFTER`] of their own time while the target is visible. A stuck capture is never
 //!   also black: a capture that delivered black frames and then stopped is stuck. The first
@@ -25,7 +26,7 @@
 //!   [`REBUILD_WINDOW`]. The issue stays shown throughout and after the budget is spent; a
 //!   capture explained by exclusive fullscreen is not rebuilt, since a new session cannot see it
 //!   either.
-//! - **Encoder.** [`RestartBudget`]: after a runtime error the encoder thread reopens the encoder
+//! - **Encoder.** [`RestartBudget`]: after a runtime error the video thread reopens the encoder
 //!   with the same configuration, at most [`MAX_RESTARTS`] times within [`RESTART_WINDOW`]. An
 //!   open that fails, or a spent budget, raises `EncoderFailed` until an open succeeds.
 //! - **Audio.** A track whose device is lost raises `AudioDeviceLost` with the track
@@ -37,6 +38,8 @@
 //!   one integration (its game not found, its file not written) is a `CommandFailed` under the
 //!   integration's label, not an issue. So is a poll source's failure (`crate::poll`): its API is
 //!   missing until a match loads, which is no issue, and anything else is reported once.
+//! - **Replay buffer's drive.** `BufferDriveBehind` for as long as the buffer has holes its drive
+//!   caused (`crate::ring::spill`, A drive that falls behind); it leaves with the last of them.
 //! - **Silent integrations.** Passed through as `crate::gsi` decides them (module doc, Silent):
 //!   `IntegrationSilent` when the running game's installed push integration sent nothing.
 //! - **Clips folder.** Passed through from the disk thread's reports, not from the tick's inputs:
@@ -71,7 +74,7 @@ pub(crate) const REBUILD_WINDOW: TimeSpan = TimeSpan::from_secs(300);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CaptureHealth {
     pub(crate) visible: bool,
-    /// The newest frame's stamp, or the session start before the first frame.
+    /// The stamp of the newest frame, shown or not, or the session start before the first one.
     pub(crate) last_frame: Timestamp,
     /// How long the checked frames have been one colour (`frame::content::ContentWatch`).
     pub(crate) uniform_for: Option<TimeSpan>,
@@ -115,6 +118,9 @@ pub(crate) struct HealthInputs<'a> {
     pub(crate) game_audio_whole_system: bool,
     /// The free space of the clips volume when it is below the threshold.
     pub(crate) disk_low: Option<ByteSize>,
+    /// What the replay buffer lost to its drive, while the holes are in it
+    /// (`bsp_ring::ReplayRing::given_up`).
+    pub(crate) buffer_lost: Option<TimeSpan>,
     pub(crate) gsi_port_in_use: Option<u16>,
     /// The running game, when its installed push integration sent nothing
     /// (`crate::gsi::Gsi::silent`).
@@ -170,6 +176,9 @@ impl HealthMonitor {
         if let Some(free) = inputs.disk_low {
             issues.push(HealthIssue::DiskLow { free });
         }
+        if let Some(lost) = inputs.buffer_lost {
+            issues.push(HealthIssue::BufferDriveBehind { lost });
+        }
         if let Some(port) = inputs.gsi_port_in_use {
             issues.push(HealthIssue::GsiPortInUse { port });
         }
@@ -197,7 +206,8 @@ impl HealthMonitor {
 fn same_issue(a: &HealthIssue, b: &HealthIssue) -> bool {
     match (a, b) {
         (HealthIssue::StuckCapture { .. }, HealthIssue::StuckCapture { .. })
-        | (HealthIssue::DiskLow { .. }, HealthIssue::DiskLow { .. }) => true,
+        | (HealthIssue::DiskLow { .. }, HealthIssue::DiskLow { .. })
+        | (HealthIssue::BufferDriveBehind { .. }, HealthIssue::BufferDriveBehind { .. }) => true,
         _ => a == b,
     }
 }

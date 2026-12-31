@@ -9,6 +9,7 @@
 //! - [`secret_field`]: the same field showing dots, for a key. Copy and Cut work on it as on any
 //!   field: egui's masked editor gives nothing to the clipboard, so the field copies the selection
 //!   itself.
+//! - [`text_area`]: the same field with several lines.
 //! - [`search_field`]: the library head's search (300 by 34 on the control fill, a 15 px magnifier,
 //!   13 px words) and Settings' sidebar search (34 high on the panel fill with the 1 px edge, the
 //!   magnifier as a 4 px glyph, the words 12 after the edge). Both show the placeholder in the dim
@@ -19,7 +20,8 @@
 //! screen readers. The accent ring is the field's focus ring (`focus::drew_own_ring`).
 
 use egui::{
-    Color32, FontId, Id, Rect, Response, Stroke, StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    Align, Color32, FontId, Id, Layout, Rect, Response, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder, Vec2, pos2, vec2,
 };
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
@@ -108,6 +110,85 @@ fn field(
     if let Some(copied) = copied {
         ui.ctx().copy_text(copied);
     }
+    if response.has_focus() {
+        crate::focus::drew_own_ring(ui.ctx(), response.id);
+    }
+    name_it(ui, &response, name);
+    response
+}
+
+/// [`text_field`] with an icon before its words: a magnifier for a search in a view.
+pub fn icon_field(
+    ui: &mut Ui,
+    text: &mut String,
+    (hint, name): (&str, &str),
+    (icon, size): (icons::Icon, Vec2),
+) -> Response {
+    let palette = theme::palette(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let id = ui.make_persistent_id(("icon field", name));
+    let has_focus = ui.memory(|memory| memory.has_focus(id));
+    let edge = frame_edge(has_focus, palette.line_strong, palette.accent);
+    ui.painter().rect(rect, tokens::RADIUS_CONTROL, palette.field, edge, StrokeKind::Inside);
+    let center = pos2(rect.left() + PAD + tokens::ICON_INLINE / 2.0, rect.center().y);
+    crate::glyph::paint(ui, icon, center, tokens::ICON_INLINE, palette.text_secondary);
+    let left = center.x + tokens::ICON_INLINE / 2.0 + ICON_GAP;
+    let inner = Rect::from_min_max(pos2(left, rect.top()), rect.max - vec2(PAD, 0.0));
+    let hint = (hint, palette.text_secondary);
+    let response = editor(ui, (id, inner), text, hint, (TypeRole::Field.font(), false));
+    if response.has_focus() {
+        crate::focus::drew_own_ring(ui.ctx(), response.id);
+    }
+    name_it(ui, &response, name);
+    response
+}
+
+/// A field of several lines, `size` large: the words wrap at its width and scroll with the caret;
+/// Enter starts a new line. The editor's response.
+pub fn text_area(
+    ui: &mut Ui,
+    text: &mut String,
+    (hint, name): (&str, &str),
+    size: Vec2,
+) -> Response {
+    let palette = theme::palette(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let id = ui.make_persistent_id(("text area", name));
+    let has_focus = ui.memory(|memory| memory.has_focus(id));
+    let edge = frame_edge(has_focus, palette.line_strong, palette.accent);
+    ui.painter().rect(rect, tokens::RADIUS_CONTROL, palette.field, edge, StrokeKind::Inside);
+    let inner = rect.shrink2(vec2(PAD, tokens::SPACE_S));
+    // Its words start at the top, whatever way the row it stands in is laid out.
+    let builder = UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min));
+    let mut inside = ui.new_child(builder);
+    let response = {
+        let ui = &mut inside;
+        ui.visuals_mut().weak_text_color = Some(palette.text_secondary);
+        let area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false);
+        area.show(ui, |ui| {
+            let font = TypeRole::Field.font();
+            // As many lines as fit: the words start at its top.
+            let line = ui.ctx().fonts_mut(|fonts| fonts.row_height(&font));
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a few lines"
+            )]
+            let rows = (inner.height() / line).round().max(1.0) as usize;
+            ui.add(
+                TextEdit::multiline(text)
+                    .id(id)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::ZERO)
+                    .font(font.clone())
+                    .text_color(palette.text_primary)
+                    .hint_text(egui::RichText::new(hint).font(font))
+                    .desired_width(ui.available_width())
+                    .desired_rows(rows),
+            )
+        })
+        .inner
+    };
     if response.has_focus() {
         crate::focus::drew_own_ring(ui.ctx(), response.id);
     }

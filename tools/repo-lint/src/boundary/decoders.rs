@@ -1,10 +1,10 @@
-//! RL020 software-decoder: every video frame is decoded by the graphics card through its
-//! vendor's SDK, never on the CPU, not as a fallback and not in tests. Two checks keep a CPU
-//! decoder out:
+//! RL020 software-decoder: every video frame is decoded by the graphics card, through Windows' D3D11
+//! video interface, never on the CPU, not as a fallback and not in tests. Two checks keep a CPU decoder
+//! out:
 //!
 //! - **What ships links none.** No package in the closure of the base ([`BASE_ROOTS`], read from
-//!   the base's graph as RL019 reads it) or of an add-on's program (every member named
-//!   `addon-*`, read from the add-ons' own graph) is a video decoder crate ([`DECODER_CRATES`],
+//!   the base's graph as RL019 reads it) or of the add-on host ([`HOST_ROOT`], read from its own
+//!   graph) is a video decoder crate ([`DECODER_CRATES`],
 //!   or a crate of a [`DECODER_FAMILIES`] prefix: their `-sys` and helper crates). The finding
 //!   names the chain from the program to the package, so one that arrives only as a transitive
 //!   dependency is caught too.
@@ -16,7 +16,7 @@
 //! own. AAC (symphonia) and JPEG (the Windows Imaging Component) are no video and stay;
 //! `tools/detect-eval` runs `ffmpeg` as a program of its own and ships nowhere.
 
-use super::base::{ADDON_PREFIX, BASE_ROOTS};
+use super::base::{BASE_ROOTS, HOST_ROOT};
 use super::links::Links;
 use crate::finding::{Finding, Rule};
 use crate::repo::Crate;
@@ -47,21 +47,9 @@ pub fn is_decoder(name: &str) -> bool {
     DECODER_CRATES.contains(&name) || DECODER_FAMILIES.iter().any(|family| name.starts_with(family))
 }
 
-/// The members whose binaries are add-ons' programs.
-pub fn addon_roots(crates: &[Crate]) -> Vec<&str> {
-    crates
-        .iter()
-        .map(|krate| krate.name.as_str())
-        .filter(|name| name.starts_with(ADDON_PREFIX))
-        .collect()
-}
-
-/// RL020 on what the programs link: the base's binaries on `base`, the add-ons' on `addons`.
-pub fn check_links(crates: &[Crate], base: &Links, addons: &Links) -> Vec<Finding> {
-    let programs = BASE_ROOTS
-        .iter()
-        .map(|root| (*root, base))
-        .chain(addon_roots(crates).into_iter().map(|root| (root, addons)));
+/// RL020 on what the programs link: the base's binaries on `base`, the add-on host on `host`.
+pub fn check_links(crates: &[Crate], base: &Links, host: &Links) -> Vec<Finding> {
+    let programs = BASE_ROOTS.iter().map(|root| (*root, base)).chain([(HOST_ROOT, host)]);
     let mut findings = Vec::new();
     for (root, links) in programs {
         let Some(krate) = crates.iter().find(|krate| krate.name == root) else { continue };
@@ -71,8 +59,8 @@ pub fn check_links(crates: &[Crate], base: &Links, addons: &Links) -> Vec<Findin
                 &format!("{}/Cargo.toml", krate.dir),
                 format!(
                     "{root} links {}; {} decodes video on the CPU. Every video frame is decoded \
-                     by the graphics card through its vendor's SDK (bsp-decode), and a clip it \
-                     cannot decode is refused with the reason",
+                     by the graphics card, through Windows' D3D11 video interface (bsp-decode), \
+                     and a clip it cannot decode is refused with the reason",
                     linked.chain.join(" -> "),
                     linked.name
                 ),
@@ -98,8 +86,8 @@ pub fn check_source(path: &str, source: &Source) -> Vec<Finding> {
                 token.line,
                 format!(
                     "{MF_DECODERS} lists Media Foundation's video decoders, which decode on the \
-                     CPU where the GPU does not take a stream; decode through bsp-decode on the \
-                     GPU's own SDK"
+                     CPU where the GPU does not take a stream; decode on the GPU through \
+                     bsp-decode"
                 ),
             )
         })
@@ -120,21 +108,13 @@ mod tests {
     }
 
     fn members() -> Vec<Crate> {
-        [
-            "bsp-app",
-            "bsp-recorder",
-            "bsp-media",
-            "bsp-decode",
-            "addon-backspin-cloud",
-            "addon-cloud-s3",
-            "addon-share",
-        ]
-        .into_iter()
-        .map(member)
-        .collect()
+        ["bsp-app", "bsp-recorder", "bsp-media", "bsp-decode", "bsp-host"]
+            .into_iter()
+            .map(member)
+            .collect()
     }
 
-    /// Today's shape: the base and the add-ons decode through bsp-decode, AAC through symphonia.
+    /// Today's shape: the base and the host decode through bsp-decode, AAC through symphonia.
     const BASE: &[(&str, &[&str])] = &[
         ("bsp-app", &["bsp-decode", "bsp-media"]),
         ("bsp-recorder", &["bsp-media"]),
@@ -142,10 +122,8 @@ mod tests {
         ("bsp-media", &["symphonia"]),
         ("symphonia", &[]),
     ];
-    const ADDONS: &[(&str, &[&str])] = &[
-        ("addon-backspin-cloud", &["bsp-decode"]),
-        ("addon-cloud-s3", &["bsp-decode"]),
-        ("addon-share", &["bsp-decode"]),
+    const HOST: &[(&str, &[&str])] = &[
+        ("bsp-host", &["bsp-decode"]),
         ("bsp-decode", &["bsp-media"]),
         ("bsp-media", &["symphonia"]),
         ("symphonia", &[]),
@@ -170,8 +148,8 @@ mod tests {
         Links::of(&graph)
     }
 
-    fn found(base: &Links, addons: &Links) -> Vec<(String, String)> {
-        check_links(&members(), base, addons)
+    fn found(base: &Links, host: &Links) -> Vec<(String, String)> {
+        check_links(&members(), base, host)
             .into_iter()
             .map(|finding| {
                 assert_eq!(finding.rule, Rule::SoftwareDecoder);
@@ -182,11 +160,11 @@ mod tests {
     }
 
     #[test]
-    fn a_decoder_crate_in_the_base_or_an_add_on_is_named_with_its_chain() {
-        let addons = Links::of(ADDONS);
+    fn a_decoder_crate_in_the_base_or_the_host_is_named_with_its_chain() {
+        let host = Links::of(HOST);
         let base = with(BASE, "bsp-media", "rav1d", &["nasm-rs"]);
         assert_eq!(
-            found(&base, &addons),
+            found(&base, &host),
             [
                 (
                     "crates/bsp-app/Cargo.toml".to_owned(),
@@ -198,17 +176,17 @@ mod tests {
                 ),
             ]
         );
-        let addons = with(ADDONS, "addon-share", "ffmpeg-next", &["ffmpeg-sys-next"]);
+        let host = with(HOST, "bsp-host", "ffmpeg-next", &["ffmpeg-sys-next"]);
         assert_eq!(
-            found(&Links::of(BASE), &addons),
+            found(&Links::of(BASE), &host),
             [
                 (
-                    "crates/addon-share/Cargo.toml".to_owned(),
-                    "addon-share links addon-share -> ffmpeg-next".to_owned()
+                    "crates/bsp-host/Cargo.toml".to_owned(),
+                    "bsp-host links bsp-host -> ffmpeg-next".to_owned()
                 ),
                 (
-                    "crates/addon-share/Cargo.toml".to_owned(),
-                    "addon-share links addon-share -> ffmpeg-next -> ffmpeg-sys-next".to_owned()
+                    "crates/bsp-host/Cargo.toml".to_owned(),
+                    "bsp-host links bsp-host -> ffmpeg-next -> ffmpeg-sys-next".to_owned()
                 ),
             ]
         );

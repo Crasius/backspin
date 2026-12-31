@@ -20,16 +20,19 @@ cbuffer Params : register(b0)
     uint2 dst_size;       // output pixels, even
     uint2 src_size;       // source texels
     float2 scale;         // source pixels per output pixel
-    float2 inv_src_size;  // 1 / src_size, for normalised sample positions
+    float2 inv_surface;   // 1 / the whole texture's size, for normalised sample positions
     uint2 taps;           // bilinear taps per output pixel and axis
     uint direct;          // 1: read texels 1:1 (native or cropped), no filtering
     uint unused;
     float4 tone;          // tone_map.hlsl's levels; x is 0 for a BGRA8 source
+    uint2 picture_at;     // where the picture begins in the output, even
+    uint2 picture_size;   // its output pixels, even; black around it
 };
 
 // BT.709 luma weights (Kr, Kg, Kb); the chroma divisors are 2 (1 - Kb) and 2 (1 - Kr).
 static const float3 LUMA_WEIGHTS = float3(0.2126, 0.7152, 0.0722);
 
+// The source's colour at the picture's pixel p.
 float3 source_rgb(uint2 p)
 {
     float3 rgb = float3(0.0, 0.0, 0.0);
@@ -42,12 +45,14 @@ float3 source_rgb(uint2 p)
         // Taps spread evenly over the pixel's footprint [p * scale, (p + 1) * scale).
         float2 start = float2(p) * scale;
         float2 step = scale / float2(taps);
+        // The texture may go on past the picture: no tap mixes in what lies there.
+        float2 last = float2(src_size) - 0.5;
         [loop] for (uint j = 0; j < taps.y; ++j)
         {
             [loop] for (uint i = 0; i < taps.x; ++i)
             {
                 float2 at = start + (float2(i, j) + 0.5) * step;
-                rgb += finite_rgb(source.SampleLevel(linear_clamp, at * inv_src_size, 0.0).rgb);
+                rgb += finite_rgb(source.SampleLevel(linear_clamp, min(at, last) * inv_surface, 0.0).rgb);
             }
         }
         rgb /= float(taps.x * taps.y);
@@ -86,10 +91,19 @@ void main(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float3 a = source_rgb(p);
-    float3 b = source_rgb(p + uint2(1, 0));
-    float3 c = source_rgb(p + uint2(0, 1));
-    float3 d = source_rgb(p + uint2(1, 1));
+    // A block lies in the picture or in a bar as a whole. Before the picture this wraps around.
+    uint2 q = p - picture_at;
+    float3 a = float3(0.0, 0.0, 0.0);
+    float3 b = a;
+    float3 c = a;
+    float3 d = a;
+    [branch] if (all(q < picture_size))
+    {
+        a = source_rgb(q);
+        b = source_rgb(q + uint2(1, 0));
+        c = source_rgb(q + uint2(0, 1));
+        d = source_rgb(q + uint2(1, 1));
+    }
 #ifdef FULL_CHROMA
     packed_plane[p] = packed_code(a);
     packed_plane[p + uint2(1, 0)] = packed_code(b);

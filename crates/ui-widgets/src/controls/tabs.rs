@@ -26,6 +26,7 @@ use ui_theme::theme::palette::mix;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, fonts, motion};
 
+use crate::keeps;
 use crate::layout::row;
 
 /// Height of a tab row and thickness of the chosen tab's line.
@@ -274,7 +275,7 @@ fn ground(ui: &mut Ui, labels: &[&str], look: Look, is_on: impl Fn(usize) -> boo
 fn arrow_step(ui: &Ui, id: Id, index: usize, count: usize) -> Option<usize> {
     let filter =
         EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
-    ui.memory_mut(|memory| memory.set_focus_lock_filter(id, filter));
+    keeps::focused(ui, id, filter);
     let (back, on) = ui.input(|input| {
         (
             input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowUp),

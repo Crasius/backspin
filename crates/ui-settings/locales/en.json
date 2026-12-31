@@ -36,7 +36,9 @@
     "detection": "Detection",
     "detection_head": "For every game",
     "presets": "Presets",
-    "export_done": "When an export is done"
+    "export_done": "When an export is done",
+    "addon_keys": "Add-ons",
+    "addon_keys_head": "Work while Backspin is in front."
   },
   "row": {
     "codec": "Codec",
@@ -80,9 +82,6 @@
     "overlay_on": "Show on clips",
     "overlay_on_hint": "T switches it for one clip.",
     "overlay_on_also": "mouse keys keyboard trail",
-    "overlay_mouse": "Mouse",
-    "overlay_mouse_also": "look plate ink heat trail",
-    "overlay_keys_also": "look fill edge rail caps keyboard",
     "overlay_edit": "Overlay editor",
     "overlay_edit_also": "edit overlay arrange move size layout caps position",
     "game_sound": "Game sound",
@@ -175,7 +174,9 @@
     "own_licence": "Backspin",
     "language": "Language",
     "language_hint": "Changes at once, without a restart.",
-    "language_also": "english deutsch german sprache translation locale"
+    "language_also": "english deutsch german sprache translation locale",
+    "look": "Colours",
+    "look_also": "colors look design"
   },
   "page": {
     "keys": "Keys",
@@ -223,6 +224,7 @@
     "by": "By"
   },
   "activity": {
+    "open_folder": "Open folder",
     "info": "Info",
     "warning": "Warning",
     "error": "Error",
@@ -341,7 +343,6 @@
     "codec_fallback": "This GPU has no {wanted} encoder, so Backspin records {used}. Choose a codec from the list.",
     "regions_off": "This GPU sharpens no regions in {codec}, so the picture is recorded evenly. Choose another codec.",
     "full_chroma_codec": "{codec} has no 4:4:4 that this GPU records and plays back, so the picture is recorded in 4:2:0.",
-    "full_chroma_unchecked": "Backspin has not checked this GPU's 4:4:4 playback with this driver yet, so the picture is recorded in 4:2:0. The next game start records 4:4:4.",
     "full_chroma_conversion": "This GPU cannot convert the picture to 4:4:4, so it is recorded in 4:2:0."
   },
   "issue": {
@@ -353,6 +354,7 @@
     "device_lost": "The {track} track lost its device.",
     "whole_system": "This Windows can't record the game on its own, so the Game track has all of your PC's sound.",
     "disk_low": "Only {free} is free on the clips drive.",
+    "buffer_drive": "The drive of the replay buffer could not keep up, so {lost} of footage are missing from it.",
     "port_in_use": "Another program uses port {port}, which the game integrations report to.",
     "key_held": "Another program holds the hotkey of {action}.",
     "folder_gone": "The clips folder {folder} cannot be written, so new clips go to {fallback}."
@@ -411,7 +413,7 @@
     "colour_blind_on": "Colour-blind on"
   },
   "report": {
-    "on_ssd": "Holds the match on the SSD: up to {gb}\u00a0GB for {min}\u00a0min.",
+    "on_ssd": "Holds the match on the SSD: up to {gb} GB for {min} min.",
     "in_memory": "Buffer in memory: only its last {length} can become clips.",
     "row": "Match data from {provider}",
     "hint": "On: clips come from {provider} after each match, through your {provider} client. Off: {live, select, true {clips come live} other {no auto clips}}.",
@@ -514,7 +516,7 @@
     "setup": "One step in Steam: {step}"
   },
   "size": {
-    "gb": "{gb, number}\u00a0GB"
+    "gb": "{gb, number} GB"
   },
   "button": {
     "close": "Close",
@@ -585,6 +587,7 @@
   },
   "overlay": {
     "edit": "Open the overlay editor",
+    "back_clip": "Clip",
     "picture": "Overlay preview",
     "for": "Overlay for",
     "all_games": "All games",

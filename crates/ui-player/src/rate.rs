@@ -12,6 +12,7 @@
 //!   its pitch by the mixer's time-stretch (`audio::stretch`); slower than half speed a
 //!   time-stretch smears words into an echo, so it is silent, and the transport says so.
 
+use backspin_contract::view::{SPEEDS, speed_near};
 use bsp_i18n::t;
 
 /// How fast and in which direction the clip plays.
@@ -87,9 +88,17 @@ impl Default for Speed {
 
 impl Speed {
     pub const NORMAL: Self = Self(100);
-    /// The speeds the transport offers, slowest first (the web's video players' steps up to 2 times).
-    pub const ALL: [Self; 7] =
-        [Self(25), Self(50), Self(75), Self(100), Self(125), Self(150), Self(200)];
+    /// The speeds the transport offers, slowest first (the web's video players' steps up to 2 times): those a
+    /// clip also has in a view of an add-on.
+    pub const ALL: [Self; SPEEDS.len()] = {
+        let mut all = [Self::NORMAL; SPEEDS.len()];
+        let mut at = 0;
+        while at < all.len() {
+            all[at] = Self(SPEEDS[at]);
+            at += 1;
+        }
+        all
+    };
     /// The slowest speed that still sounds (module doc, Sound).
     const SLOWEST_SOUND: Self = Self(50);
 
@@ -102,6 +111,16 @@ impl Speed {
     pub fn nearest(percent: u16) -> Self {
         let distance = |speed: &Self| speed.0.abs_diff(percent);
         Self::ALL.into_iter().min_by_key(distance).unwrap_or(Self::NORMAL)
+    }
+
+    /// The listed speed nearest to so many `times` the recorded one.
+    pub fn of(times: f32) -> Self {
+        Self(speed_near(times))
+    }
+
+    /// How many times as fast as it was recorded.
+    pub fn times(self) -> f32 {
+        f32::from(self.0) / 100.0
     }
 
     pub fn percent(self) -> u16 {
@@ -165,6 +184,10 @@ mod tests {
         );
         assert_eq!(Speed::nearest(110), Speed::NORMAL);
         assert_eq!(Speed::nearest(9_000), Speed::ALL[6]);
+        for speed in Speed::ALL {
+            assert_eq!(Speed::of(speed.times()), speed);
+        }
+        assert_eq!((Speed::of(-1.0), Speed::of(f32::NAN)), (Speed::ALL[0], Speed::ALL[0]));
         assert!(
             !Speed::ALL[0].has_sound() && Speed::ALL[1].has_sound() && Speed::ALL[6].has_sound()
         );

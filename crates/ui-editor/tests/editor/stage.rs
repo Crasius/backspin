@@ -95,11 +95,12 @@ fn closing_lets_go_of_the_player_and_the_strips() {
     let mut rig = Rig::open("close", Labels::Off);
     let editor = rig.shell().editor();
     assert_eq!((editor.held_strips(), editor.held_strip_cells()), (1, 16), "one strip of 16");
+    let cleared = rig.painted.lock().unwrap().clears;
     rig.editor().close();
     rig.harness.step();
     let editor = rig.shell().editor();
     assert_eq!((editor.player().state(), editor.held_strips()), (PlayerState::Empty, 0));
     assert_eq!(editor.held_strip_cells(), 0, "every cell texture went");
     assert!(editor.clip().is_none(), "the clip went");
-    assert_eq!(rig.painted.lock().unwrap().releases, 1, "the GL objects went at the next paint");
+    assert_eq!(rig.painted.lock().unwrap().clears, cleared + 1, "its picture went with it");
 }

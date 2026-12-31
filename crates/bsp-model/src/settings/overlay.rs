@@ -88,7 +88,7 @@ impl OverlaySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::clip::overlay::{CapPreset, KeysPreset, KeysStyle, MousePreset, MouseStyle};
+    use crate::clip::overlay::{CapPreset, File, KeysPreset, KeysStyle, MousePreset, MouseStyle};
     use crate::settings::Settings;
 
     #[test]
@@ -119,8 +119,9 @@ mod tests {
         assert!(overlay.game_has_own(&cs2), "equal to the default, and still its own");
         assert!(!overlay.game_has_own(&finals));
 
-        let mut wide = InputOverlay { on: true, ..InputOverlay::default() };
+        let mut wide = File { on: true, ..File::default() };
         wide.keys.preset = CapPreset::Minimal;
+        let wide = InputOverlay::from(wide);
         overlay.set_for_all(wide.clone());
         assert_eq!(overlay.for_game(&finals), &wide, "a game without its own follows");
         assert_eq!(overlay.for_game(&cs2), &InputOverlay::default(), "cs2 keeps its own");
@@ -156,8 +157,9 @@ mod tests {
         );
         let settings = serde_json::from_str::<Settings>(&file).unwrap().normalized();
         assert_eq!(settings.overlay, OverlaySettings::default());
-        assert_eq!(settings.overlay.defaults.mouse.style, MouseStyle::Preset(MousePreset::Plate));
-        assert_eq!(settings.overlay.defaults.keys.style, KeysStyle::Preset(KeysPreset::Fill));
+        let defaults = File::from(settings.overlay.defaults.clone());
+        assert_eq!(defaults.mouse.style, MouseStyle::Preset(MousePreset::Plate));
+        assert_eq!(defaults.keys.style, KeysStyle::Preset(KeysPreset::Fill));
         assert_eq!(settings.recording.frame_rate, 240, "the rest of the file loads");
         assert!(!settings.recording.input && settings.recording.input_depth);
     }

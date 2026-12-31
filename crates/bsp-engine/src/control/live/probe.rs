@@ -1,12 +1,13 @@
 //! What the control thread tells of each hand-over of the capture while a test listens
 //! (`control::effects`, Holder): the switch gap's numbers of rule `pipeline`, PL-07, which the
-//! end-to-end check of two games reads (`crate::e2e_multi_tests`), and the capture sessions the
-//! buffers started (`control::live::capture`). Test builds only; nothing but that count is kept
-//! until a test calls [`listen`].
+//! end-to-end check of two games reads (`crate::e2e_multi_tests`), and of the buffers' capture
+//! sessions (`control::live::capture`) how many started and how many frames each had out at most.
+//! Test builds only; nothing but that count is kept until a test calls [`listen`].
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use bsp_capture::{CaptureStats, CaptureTarget};
 use bsp_model::game::GameId;
 use bsp_model::time::{TimeSpan, Timestamp};
 
@@ -17,6 +18,7 @@ static LISTENING: AtomicBool = AtomicBool::new(false);
 static SWITCHES: Mutex<Vec<Switch>> = Mutex::new(Vec::new());
 static BEGUN: Mutex<Vec<Begun>> = Mutex::new(Vec::new());
 static CAPTURE_STARTS: AtomicU32 = AtomicU32::new(0);
+static MOST_OUT: Mutex<Vec<(CaptureTarget, usize)>> = Mutex::new(Vec::new());
 
 /// One hand-over: when the control thread decided it and how long it blocked for it (the
 /// park and the resume or start).
@@ -40,6 +42,7 @@ pub(crate) struct Begun {
 pub(crate) fn listen() {
     lock(&SWITCHES).clear();
     lock(&BEGUN).clear();
+    lock(&MOST_OUT).clear();
     LISTENING.store(true, Ordering::Release);
 }
 
@@ -70,6 +73,21 @@ pub(crate) fn begun(
 /// The hand-overs and begins told so far.
 pub(crate) fn told() -> (Vec<Switch>, Vec<Begun>) {
     (lock(&SWITCHES).clone(), lock(&BEGUN).clone())
+}
+
+/// The session on `target` parks or stops with `stats`.
+pub(crate) fn rests(target: CaptureTarget, stats: &CaptureStats) {
+    if LISTENING.load(Ordering::Acquire) {
+        let most = stats.lent.iter().rposition(|frames| *frames > 0).map_or(0, |others| others + 1);
+        let mut sessions = lock(&MOST_OUT);
+        sessions.retain(|(of, _)| *of != target);
+        sessions.push((target, most));
+    }
+}
+
+/// The most frames each session had out at once by its last park or its stop, added up.
+pub(crate) fn most_out() -> usize {
+    lock(&MOST_OUT).iter().map(|(_, most)| most).sum()
 }
 
 /// A buffer started a capture session.

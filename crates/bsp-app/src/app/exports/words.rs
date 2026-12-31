@@ -11,9 +11,9 @@
 //! - **A failure** is its sentence and its ways out ([`failure`]; UW-01, UW-03). Which export a way
 //!   acts on is [`target`]: the first failed one that offers it.
 
-use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
+use bsp_decode::{DecodeError, Refusal};
 use bsp_i18n::t;
-use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, SoundAsk, Undecodable, VideoAsk};
+use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, Undecodable, VideoAsk};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Plan};
 use bsp_model::time::TimeSpan;
@@ -149,7 +149,7 @@ pub fn card(queue: &Queue) -> Option<Card> {
     let (clip, preset) = (job.order.clip.clone(), job.order.preset_name.clone());
     let idle = Run::default();
     let run = if let State::Running(run) = &job.state { run } else { &idle };
-    let fraction = run.fraction(mixes(&job.order));
+    let fraction = run.fraction();
     if let Some(game) = queue.front() {
         return Some(Card::Waiting { clip, preset, game: game.to_owned(), fraction });
     }
@@ -229,11 +229,6 @@ fn row(job: &Job) -> Row {
     }
 }
 
-/// Whether the export reads and mixes the sound before it encodes.
-fn mixes(order: &Order) -> bool {
-    order.make.as_ref().is_some_and(|make| matches!(make.sound, SoundAsk::Mix { .. }))
-}
-
 /// The size a size preset's export must fit.
 fn size_limit(order: &Order) -> Option<ByteSize> {
     match order.make.as_ref()?.video {
@@ -289,20 +284,23 @@ fn file_name(file: &std::path::Path) -> String {
 fn decoder_sentence(why: Undecodable) -> &'static str {
     let error = match why {
         Undecodable::NoAdapter => DecodeError::NoAdapter,
-        Undecodable::NoBackend { vendor } => DecodeError::NoBackend { vendor },
-        // Every state of the runtime has the one sentence: update the driver.
-        Undecodable::Driver => DecodeError::Runtime(RuntimeState::Missing),
+        Undecodable::Driver { version } => DecodeError::Driver { version },
         Undecodable::Refused { codec, full_chroma, bit_depth, lacks } => {
             let why = match lacks {
                 DecodeLack::Codec => Refusal::Codec,
                 DecodeLack::FullChroma => Refusal::FullChroma,
                 DecodeLack::BitDepth => Refusal::BitDepth,
                 DecodeLack::Size => Refusal::Size,
+                DecodeLack::Chroma => Refusal::Chroma,
+                DecodeLack::Order => Refusal::Order,
+                DecodeLack::Crop => Refusal::Crop,
+                DecodeLack::Changes => Refusal::Changes,
+                DecodeLack::Kind => Refusal::Kind,
             };
             DecodeError::Refused { codec, full_chroma, bit_depth, why }
         }
-        // The sentence names neither the backend nor the call that failed.
-        Undecodable::Failed => DecodeError::Failed { backend: Backend::Nvdec, call: "", code: 0 },
+        // The sentence does not name the call that failed.
+        Undecodable::Failed => DecodeError::Failed { call: "", code: 0 },
     };
     error.sentence()
 }
@@ -334,16 +332,15 @@ pub fn failure(fault: Fault, order: &Order) -> (String, Vec<Act>) {
             plain(decoder_sentence(why), &[Act::ShowInFolder])
         }
         Fault::Worker(ExportFailure::Source) => plain(t!("exports.source"), &[Act::ShowInFolder]),
-        // A preset's export leaves an overlay out that shows nothing and makes 4:2:0 of a 4:4:4
-        // clip, and a cancelled export leaves the batch: these reach the card only from a
-        // worker of another version.
+        Fault::Worker(ExportFailure::Film(id)) => {
+            let over = order.make.as_ref().and_then(|make| make.over.as_ref());
+            let title = over.map_or("", |over| over.overlay.films.title(id));
+            (t!("exports.film", title), vec![Act::ShowInFolder])
+        }
+        // A preset's export makes 4:2:0 of a 4:4:4 clip, and a cancelled export leaves the batch:
+        // these reach the card only from a worker of another version.
         Fault::Worker(
-            ExportFailure::FullChroma
-            | ExportFailure::NoInput
-            | ExportFailure::NothingToDraw
-            | ExportFailure::Job
-            | ExportFailure::Other
-            | ExportFailure::Cancelled,
+            ExportFailure::FullChroma | ExportFailure::Other | ExportFailure::Cancelled,
         )
         | Fault::Crashed => plain(t!("exports.stopped"), &[Act::TryAgain]),
         Fault::NoWorker => plain(t!("exports.no_worker"), &[Act::TryAgain]),
@@ -379,10 +376,14 @@ fn no_codec(order: &Order) -> String {
 #[cfg(test)]
 mod tests {
     use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, Undecodable, VideoAsk};
-    use bsp_model::clip::VideoCodec;
+    use bsp_model::clip::overlay::films::FilmId;
+    use bsp_model::clip::overlay::films::test_support::picture_named;
+    use bsp_model::clip::{InputOverlay, VideoCodec};
+    use bsp_model::ids::ClipId;
     use ui_widgets::feedback::job_card::Act;
 
     use super::{Card, card, failure};
+    use crate::app::exports::layers::ForClip;
     use crate::app::exports::queue::tests::{at, done, file, order, progress};
     use crate::app::exports::queue::{Event, Fault, Order, Queue, Told};
 
@@ -437,6 +438,15 @@ mod tests {
         assert_eq!(card(&queue), Some(batch));
     }
 
+    fn with_logo(id: FilmId) -> ForClip {
+        ForClip {
+            clip: ClipId::from_u128(1),
+            source: "Ace.mp4".into(),
+            range: None,
+            overlay: InputOverlay { films: picture_named(id, "Logo"), ..InputOverlay::default() },
+        }
+    }
+
     #[test]
     fn failures_say_what_happened_and_offer_their_ways_out() {
         let discord = order("Ace");
@@ -455,7 +465,7 @@ mod tests {
         let unreadable = [
             ExportFailure::TenBit,
             ExportFailure::Undecodable(refused(DecodeLack::FullChroma)),
-            ExportFailure::Undecodable(Undecodable::Driver),
+            ExportFailure::Undecodable(Undecodable::Driver { version: 1 }),
             ExportFailure::Source,
         ];
         for reason in unreadable {
@@ -466,10 +476,20 @@ mod tests {
         assert_eq!(card, "This graphics card cannot decode HEVC in 4:4:4.");
         let card = said(ExportFailure::Undecodable(refused(DecodeLack::Size))).0;
         assert_eq!(card, "This graphics card cannot decode a picture this large.");
-        let driver = said(ExportFailure::Undecodable(Undecodable::Driver)).0;
+        let driver = said(ExportFailure::Undecodable(Undecodable::Driver { version: 1 })).0;
         assert_eq!(driver, "Update the graphics driver to play clips.");
         let failed = said(ExportFailure::Undecodable(Undecodable::Failed));
         assert_eq!(failed, ("The graphics card's decoder failed.".to_owned(), vec![Act::TryAgain]));
+        // The user's own name for what is gone.
+        let id = FilmId::from_u32(7);
+        let mut logo = order("Ace");
+        if let Some(make) = &mut logo.make {
+            make.over = Some(with_logo(id));
+        }
+        let gone = failure(Fault::Worker(ExportFailure::Film(id)), &logo);
+        let words = "The picture “Logo” over the clip is gone or can't be read. \
+                     Remove it from the clip or add it again.";
+        assert_eq!(gone, (words.to_owned(), vec![Act::ShowInFolder]));
         // The codec the graphics card lacks, and the two it may have.
         let mut av1 = order("Ace");
         if let Some(VideoAsk::Preset { codec, .. }) = av1.make.as_mut().map(|make| &mut make.video)

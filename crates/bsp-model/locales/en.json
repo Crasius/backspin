@@ -75,6 +75,10 @@
     "system": "Other apps",
     "microphone": "Microphone"
   },
+  "version": {
+    "before": "Old version of “{title}”",
+    "after": "New version of “{title}”"
+  },
   "place": {
     "here": "On this PC",
     "also": "On this PC and on {label}",
@@ -94,60 +98,6 @@
       "one": "Scenario",
       "many": "Scenarios"
     }
-  },
-  "overlay": {
-    "mouse": {
-      "left": "Left mouse button",
-      "right": "Right mouse button",
-      "middle": "Middle mouse button",
-      "x1": "Mouse button 4",
-      "x2": "Mouse button 5",
-      "up": "Wheel up",
-      "down": "Wheel down"
-    },
-    "keys": {
-      "minimal": "Minimal",
-      "movement": "Movement",
-      "shooter": "Shooter",
-      "racing": "Racing",
-      "left_hand": "Left hand"
-    },
-    "trail": {
-      "wrap": "Wrap",
-      "pan": "Pan",
-      "spring": "Spring"
-    },
-    "speed": {
-      "off": "Off",
-      "width": "Width",
-      "colour": "Colour"
-    },
-    "behind": {
-      "none": "None",
-      "plate": "Plate",
-      "grid": "Grid",
-      "solid": "Solid",
-      "blurred": "Blurred"
-    },
-    "pad": {
-      "plate": "Plate",
-      "ink": "Ink",
-      "heat": "Heat"
-    },
-    "depth": {
-      "fill": "Fill",
-      "edge": "Edge",
-      "bar": "Bar",
-      "rail": "Rail"
-    }
-  },
-  "collection": {
-    "unknown": "This collection no longer exists.",
-    "empty": "A collection needs a name.",
-    "long": "A collection's name has at most {most} characters.",
-    "taken": "\"{name}\" is already here.",
-    "cycle": "A collection cannot go inside itself or one of its own sub-collections.",
-    "nameless": "Collection"
   },
   "level": {
     "silent": "Speak to see the level.",

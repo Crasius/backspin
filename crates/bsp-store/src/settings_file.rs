@@ -103,7 +103,6 @@ fn from_sections(mut sections: Map<String, Value>) -> (Settings, Vec<String>) {
         integrations: section(take("integrations"), &mut lost),
         general: section(take("general"), &mut lost),
         library: section(take("library"), &mut lost),
-        playback: section(take("playback"), &mut lost),
         addons: section(take("addons"), &mut lost),
         overlay: section(take("overlay"), &mut lost),
         export: section(take("export"), &mut lost),
@@ -187,10 +186,7 @@ fn migrate_cloud_switch(sections: &mut Map<String, Value>) {
 /// The switch of every game's auto clips as each game's own (module doc, Older shapes).
 fn migrate_auto_clips_switch(sections: &mut Map<String, Value>) {
     let keys = |value: Option<&Value>| -> Vec<String> {
-        value
-            .and_then(Value::as_object)
-            .map(|map| map.keys().cloned().collect())
-            .unwrap_or_default()
+        value.and_then(Value::as_object).map_or_default(|map| map.keys().cloned().collect())
     };
     let own_games = keys(sections.get("per_game"));
     let Some(Value::Object(auto_clips)) = sections.get_mut("auto_clips") else { return };
@@ -443,7 +439,7 @@ mod tests {
         save(&paths, &loaded.settings).unwrap();
         let file: Value =
             serde_json::from_slice(&fs::read(paths.settings_file()).unwrap()).unwrap();
-        let auto_clips = file.pointer("/auto_clips").map(Value::to_string).unwrap_or_default();
+        let auto_clips = file.pointer("/auto_clips").map_or_default(Value::to_string);
         assert!(!auto_clips.contains("bookmark"), "{auto_clips}");
         assert_eq!(load(&paths).settings, loaded.settings, "and the next load is the same");
     }
@@ -542,10 +538,12 @@ mod tests {
     fn partial_and_newer_files_load_with_defaults_for_the_rest() {
         let scratch = Scratch::new("settings-partial");
         let paths = scratch.paths();
-        // No version (older), one field of one section, plus a section and a field we do not know.
+        // No version (older), one field of one section, plus sections and a field we do not know. In
+        // `playback` versions up to 0.7 kept what the player's decoder takes in 4:4:4.
         write_settings(
             &paths,
-            br#"{"recording":{"frame_rate":60,"av2":true},"rewind":{"on":true}}"#,
+            br#"{"recording":{"frame_rate":60,"av2":true},"rewind":{"on":true},"playback":[{"gpu":"A",
+                "driver":7,"full_chroma":{"av1":"no","hevc":"ten_bit","h264":"no"}}]}"#,
         );
         let loaded = load(&paths);
         assert_eq!(loaded.note, None);

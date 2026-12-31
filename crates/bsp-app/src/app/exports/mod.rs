@@ -6,7 +6,8 @@
 //! [`ask`] takes the clips or kept parts the user asked to export ([`ExportAsk`]) as one batch.
 //! Each is resolved at once: the preset's values of that moment (a later edit in the settings
 //! changes no export that waits), the Exports folder, the clip's title for the card and, where the
-//! preset burns the overlay in and the clip shows one, that overlay. An ask whose preset is gone
+//! preset burns the overlay in, that overlay and the clip's films, as far as it shows any; what add-ons
+//! draw and the films' files are taken when the export starts ([`layers`]). An ask whose preset is gone
 //! fails on the card with the way to the presets.
 //!
 //! # Parts
@@ -16,6 +17,7 @@
 //! - [`acts`]: what the card's buttons do.
 //! - [`entries`]: the clip menu's and the editor's Export picks as asks.
 //! - [`close`]: the question when the window closes while exports run or wait.
+//! - [`layers`]: what add-ons draw over the clip, gathered for the worker.
 //! - [`overlay`]: "Save with overlay", which runs through the same worker program and is not a
 //!   job of the queue.
 //! - `platform`: which program is in front.
@@ -35,8 +37,8 @@
 //!
 //! # The card
 //! [`Exports::show_with`] draws it at the lower right of the room the page leaves for toasts
-//! (UL-14), and the toasts in the room above it. What the user took on it is carried out after the
-//! page drew ([`run`]).
+//! (UL-14), and the toasts in the room above it, each with what add-ons have at it
+//! ([`super::host::saved`]). What the user took on it is carried out after the page drew ([`run`]).
 //!
 //! The re-encodes' card (`super::recodes`) stands above the export card, drawn here so both stand
 //! in the same corner on every page.
@@ -46,6 +48,7 @@
 mod acts;
 mod close;
 pub mod entries;
+pub(super) mod layers;
 pub mod overlay;
 mod platform;
 mod queue;
@@ -65,7 +68,8 @@ use bsp_ipc::{SoundAsk, VideoAsk};
 use bsp_model::clip::Trim;
 use bsp_model::settings::{PresetId, Settings};
 use bsp_model::time::Clock;
-use egui::{Context, Rect};
+use bsp_store::library::ClipEntry;
+use egui::{Context, Rect, Ui};
 use ui_library::Library;
 use ui_theme::theme::tokens;
 use ui_theme::toasts::Toasts;
@@ -73,9 +77,11 @@ use ui_widgets::feedback::job_card::{self, Act};
 use ui_widgets::feedback::toast;
 
 use self::close::Close;
+pub(super) use self::queue::Word;
 use self::queue::{Effect, Event, JobId, Make, Order, Queue, Told};
 use self::worker::{Processes, Tell, Worker, Workers};
 use super::App;
+use super::host::saved::Notes;
 use super::link::Status;
 
 /// Seconds between two looks at the foreground while an export runs (module doc). The worker's
@@ -114,6 +120,7 @@ pub struct Exports {
     workers: Box<dyn Workers>,
     /// The worker of the running export, until it is gone.
     worker: Option<(JobId, Box<dyn Worker>)>,
+    gatherer: layers::Gatherer,
     tell: Sender<(JobId, Told)>,
     told: Receiver<(JobId, Told)>,
     pub(super) shell: Shell,
@@ -122,20 +129,27 @@ pub struct Exports {
     ctx: Context,
     /// What the user took on the card this frame.
     took: Option<Act>,
+    /// A note about a saved clip stood in the last frame.
+    has_note: bool,
     close: Close,
     /// The re-encodes' card this pass (`super::recodes`), and what the user took on it.
     pub(super) recode_card: Option<super::recodes::words::Standing>,
     pub(super) recode_took: Option<Act>,
+    /// The add-ons' jobs, on the card above them (`super::host::jobs`).
+    pub(super) addon_jobs: super::host::jobs::Jobs,
 }
 
 impl Exports {
-    /// An empty queue whose workers keep their job files in `job_dir`.
-    pub fn new(ctx: &Context, clock: &Arc<dyn Clock>, job_dir: &Path) -> Self {
+    /// An empty queue; every export's thread asks for the layers of add-ons through `layers`, which come
+    /// in a file in `dir`.
+    pub fn new(ctx: &Context, clock: &Arc<dyn Clock>, dir: &Path, layers: layers::Layers) -> Self {
         let (tell, told) = mpsc::channel();
+        layers.wake_with(ctx);
         Self {
             queue: Queue::default(),
-            workers: Box::new(Processes::new(job_dir.to_path_buf())),
+            workers: Box::new(Processes::new(dir.to_path_buf(), layers.clone())),
             worker: None,
+            gatherer: layers::Gatherer::new(layers),
             tell,
             told,
             shell: Shell {
@@ -145,17 +159,58 @@ impl Exports {
             clock: Arc::clone(clock),
             ctx: ctx.clone(),
             took: None,
+            has_note: false,
             close: Close::default(),
             recode_card: None,
             recode_took: None,
+            addon_jobs: super::host::jobs::Jobs::default(),
         }
     }
 
+    /// The host waits no longer for the layers it asked for with the number `ask`.
+    pub(super) fn stop_drawing(&mut self, ask: u64) {
+        self.gatherer.stop(ask);
+    }
+
+    /// The host is gone: what is drawn for it is cancelled, and an X the user pressed on a job of
+    /// its add-ons says nothing to the next one.
+    pub(super) fn forget_host(&mut self) {
+        self.gatherer.forget_host();
+        self.addon_jobs = super::host::jobs::Jobs::default();
+    }
+
+    /// Waits until what the host asked for is drawn; the next pass takes it.
+    #[cfg(test)]
+    pub(super) fn wait_for_drawing(&mut self) {
+        self.gatherer.wait_for_drawing();
+    }
+
+    /// The clips whose layers were asked for so far.
+    #[cfg(test)]
+    pub(super) const fn layers_taken(&self) -> usize {
+        self.gatherer.taken
+    }
+
+    /// How a thread asks for the layers of add-ons.
+    #[cfg(test)]
+    pub(super) fn layers(&self) -> layers::Layers {
+        self.gatherer.layers.clone()
+    }
+
     /// Draws the card at the lower right of `free`, the room the page leaves for toasts, and
-    /// `toasts` above it.
-    pub fn show_with(&mut self, ctx: &Context, toasts: &mut Toasts, free: Rect) {
-        let above = self.show(ctx, free);
-        toast::show(ctx, toasts, above);
+    /// `toasts` above it, as `notes` draws them.
+    pub fn show_with(
+        &mut self,
+        ui: &Ui,
+        (toasts, mut notes): (&mut Toasts, Notes<'_>),
+        free: Rect,
+    ) {
+        let above = self.show(ui.ctx(), free);
+        toast::show(ui, toasts, above, &mut notes);
+        let has_note = toasts.standing().any(|toast| toast.clip().is_some());
+        if std::mem::replace(&mut self.has_note, has_note) && !has_note {
+            notes.left();
+        }
     }
 
     /// Draws the card at the lower right of `free`, the re-encodes' card above it; the room
@@ -172,6 +227,9 @@ impl Exports {
             let shown = job_card::show_lines(ctx, t!("recode.name"), &lines, free);
             self.recode_took = self.recode_took.or(shown.act);
             free = above(free, shown.rect);
+        }
+        if let Some(card) = self.addon_jobs.show(ctx, free) {
+            free = above(free, card);
         }
         free
     }
@@ -217,15 +275,21 @@ pub(super) fn game_in_front(app: &App) -> Option<String> {
 pub fn ask(app: &mut App, asks: Vec<ExportAsk>) {
     let settings = app.settings.settings();
     let folder = settings.export.exports_folder(app.sources.paths.clips_dir());
-    let orders = asks.into_iter().map(|ask| order(ask, settings, &app.library, &folder)).collect();
+    let orders = asks.into_iter().map(|ask| order(ask, settings, &app.library, &folder));
+    let orders = orders.collect();
     feed(app, Event::Add(orders));
+}
+
+fn entry_of<'a>(library: &'a Library, source: &Path) -> Option<&'a ClipEntry> {
+    library.entries().iter().map(AsRef::as_ref).find(|entry| entry.video_path == source)
 }
 
 /// `ask` resolved against the settings and the library (module doc, Asking).
 fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) -> Order {
-    let entry = library.entries().iter().find(|entry| entry.video_path == ask.source);
+    let entry = entry_of(library, &ask.source);
     let preset = settings.export.presets.iter().find(|preset| preset.id == ask.preset);
-    let overlay = entry.map(|entry| settings.overlay.of_clip(&entry.sidecar));
+    let burnt = entry.filter(|_| preset.is_some_and(|preset| preset.overlay));
+    let over = burnt.map(|entry| layers::ForClip::of(entry, ask.range, &settings.overlay));
     let make = preset.map(|preset| Make {
         video: VideoAsk::Preset {
             codec: preset.codec,
@@ -234,7 +298,7 @@ fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) 
             frame_rate: preset.frame_rate,
         },
         sound: ask.sound,
-        overlay: overlay.filter(|overlay| preset.overlay && overlay.on).cloned(),
+        over: over.filter(layers::ForClip::has_any),
     });
     let whole = entry.map(|entry| entry.sidecar.duration);
     Order {
@@ -247,7 +311,7 @@ fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) 
         folder: folder.to_path_buf(),
         length: ask.range.map(|range| range.end - range.start).or(whole),
         range: ask.range,
-        preset_name: preset.map(|preset| preset.label().to_owned()).unwrap_or_default(),
+        preset_name: preset.map_or_default(|preset| preset.label().to_owned()),
         preset: ask.preset,
         make,
     }
@@ -285,6 +349,7 @@ fn feed(app: &mut App, event: Event) {
 /// (`close`).
 pub fn every_pass(app: &mut App, ctx: &Context) -> bool {
     tick(app, ctx);
+    layers::follow(app, ctx);
     close::hold(app, ctx)
 }
 
@@ -302,7 +367,11 @@ fn tick(app: &mut App, ctx: &Context) {
         if told == Told::Gone && app.exports.worker.as_ref().is_some_and(|(of, _)| *of == id) {
             app.exports.worker = None;
         }
+        let has_ended = told == Told::Gone;
         feed(app, Event::Told(id, told));
+        if has_ended && app.exports.worker.is_none() {
+            app.exports.workers.rest();
+        }
     }
     let queue = &app.exports.queue;
     if is_watching(queue) {

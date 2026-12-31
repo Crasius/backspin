@@ -10,12 +10,22 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# A video of drawn pictures (src/export/drawn.rs), for tools/sample-clips alone.
+drawn-video = []
+
 [dependencies]
+# What the add-on host says to a recorder, and hears of it.
+backspin-contract.workspace = true
+# The facts of add-ons in a sidecar.
+base64.workspace = true
 bsp-audio.workspace = true
 bsp-capture.workspace = true
 # The export's decoder: the GPU's own, on the adapter the export encodes on.
 bsp-decode.workspace = true
 bsp-detect.workspace = true
+# The layers add-ons draw over a clip, on the frames of an export.
+bsp-draw.workspace = true
 bsp-encode.workspace = true
 bsp-events.workspace = true
 # The clip trigger policy each run decides its auto clips with.
@@ -32,24 +42,31 @@ bsp-media.workspace = true
 bsp-model.workspace = true
 bsp-ring.workspace = true
 bsp-store.workspace = true
+# The still pictures a user lays over a clip, on the frames of an export.
+png.workspace = true
 rtrb.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 # Only what the `platform` modules call: background mode for the threads that write files
-# (`clips::platform`), and the staging texture an export's frames pass through
+# (`clips::platform`), and an export's wait for its turn on the graphics card
 # (`export::platform`).
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
+bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # The session memory measurement waits on the audio queue's pushes (`e2e_memory_tests`).
 bsp-audio = { workspace = true, features = ["test-support"] }
+# Captured buffers that tell when they go back (`frame::capture`).
+bsp-capture = { workspace = true, features = ["test-support"] }
 # The pattern backend and the refusing GPUs of the export's decode tests (`export::frames`).
 bsp-decode = { workspace = true, features = ["test-support"] }
 # The synthetic THE FINALS banner crops of the detector tests.

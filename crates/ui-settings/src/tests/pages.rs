@@ -154,7 +154,7 @@ fn keep_it_in_shows_on_an_ssd_and_puts_the_replay_buffer_there() {
     let keep = rect_of(&harness, Role::Label, "Keep it in");
     assert!(keep.top() >= short.bottom(), "{keep:?} under {short:?}");
     assert!(shows(&harness, "SSD leaves the RAM to the game."));
-    let picture = ui_theme::test_support::shots::save(&mut harness, "settings-keep-it-in");
+    let picture = ui_theme::test_support::shots::save(&harness, "settings-keep-it-in");
     assert!(picture.is_ok(), "{picture:?}");
     press(&mut harness, Role::RadioButton, "SSD");
     settle(&mut harness);
@@ -432,6 +432,23 @@ fn abouts_activity_row_opens_the_log_in_a_dialog() {
     assert!(harness.query_by_role_and_label(Role::Heading, "Activity").is_none(), "the veil");
 }
 
+/// An entry about files opens their folder; the others have no button.
+#[test]
+fn an_entry_about_files_opens_their_folder() {
+    let scratch = Scratch::new("pages-activity-folder");
+    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let page = harness.state_mut().page_mut();
+    page.log(crate::Level::Warning, "The recorder did not answer.");
+    let folder = PathBuf::from("D:/Clips/cs2");
+    page.log_about(crate::Level::Warning, "A file is damaged.", folder.clone());
+    show_page(&mut harness, Page::About);
+    press(&mut harness, Role::Button, "Open the activity log");
+    harness.run_settled();
+    press(&mut harness, Role::Button, "Open folder");
+    harness.step();
+    assert_eq!(harness.state().actions.last(), Some(&Action::OpenFolder(folder)));
+}
+
 /// A primary click at `pos` and the frames that take it.
 fn click(harness: &mut egui_kittest::Harness<'_, super::State>, pos: egui::Pos2) {
     harness.event(Event::PointerMoved(pos));
@@ -440,24 +457,4 @@ fn click(harness: &mut egui_kittest::Harness<'_, super::State>, pos: egui::Pos2)
         harness.event(Event::PointerButton { pos, button, pressed, modifiers });
     }
     harness.run_settled();
-}
-
-#[test]
-fn an_add_ons_switch_is_saved_at_once_and_switching_to_what_is_saved_writes_nothing() {
-    let scratch = Scratch::new("pages-addon");
-    let mut harness = harness(&scratch, Settings::default(), vec2(1212.0, 900.0));
-    let id = bsp_model::addon::AddonId::cloud_s3();
-    harness.state_mut().page_mut().set_addon(id.clone(), true, 1.0);
-    settle(&mut harness);
-    assert!(saved(&scratch).addons.enabled(id.as_str()), "on, in the file");
-    assert!(harness.state().page().settings().addons.enabled(id.as_str()));
-    // The page tells the recorder to read the file again after each write.
-    let writes = harness.state().link.reloads();
-    assert_eq!(writes, 1, "the switch was written");
-    harness.state_mut().page_mut().set_addon(id.clone(), true, 2.0);
-    settle(&mut harness);
-    assert_eq!(harness.state().link.reloads(), writes, "the same switch again writes nothing");
-    harness.state_mut().page_mut().set_addon(id.clone(), false, 3.0);
-    settle(&mut harness);
-    assert!(!saved(&scratch).addons.enabled(id.as_str()), "off again");
 }

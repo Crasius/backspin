@@ -6,7 +6,9 @@
 //!   editor saved. The recorder writes none: it decodes no video. The cloud add-on
 //!   writes one that is missing or stale before a clip's video goes up or leaves this PC: once
 //!   the clip is only on its copy, nothing decodes it for a picture. All go through
-//!   [`write_picture`], an atomic write ([`crate::atomic`]).
+//!   [`write_picture`], an atomic write ([`crate::atomic`]) for the clip it was made of as it is
+//!   now: the clip may have another name by then, and another one its old name. What is made with a
+//!   picture of its own gets it before it is a clip ([`write_first`]).
 //! - **What it shows.** The frame at the clip's [`Moment`]: its first event, else a third in, so
 //!   a recording shows play rather than a loading screen. The graphics card's decoder takes the
 //!   keyframe at or before that moment (`bsp_decode::stills::thumbnail`). The moment is
@@ -35,8 +37,13 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 
 use super::ClipEntry;
-use crate::{atomic, platform};
+use super::catalogue::Catalogue;
+use super::lock::ClipLock;
+use super::proven::read_own;
+use crate::{at_path, atomic, platform};
 
+/// The extension of a stored picture, without the dot.
+pub(super) const EXTENSION: &str = "jpg";
 /// The stored picture's width in pixels (module doc, Size).
 pub const PICTURE_WIDTH: u32 = 816;
 /// The JPEG quality of a stored picture, 0 to 1 (WIC's `ImageQuality`; module doc, Size).
@@ -118,7 +125,7 @@ pub struct Picture {
 
 /// Where the picture of the clip whose video is `video_path` lies: `<stem>.jpg` beside it.
 pub fn picture_path(video_path: &Path) -> PathBuf {
-    video_path.with_extension("jpg")
+    video_path.with_extension(EXTENSION)
 }
 
 /// `rgba` (`width` x `height`) as a stored picture's JPEG carrying `stamp`.
@@ -133,17 +140,41 @@ pub fn decode(jpeg: &[u8], max_width: u32) -> io::Result<Picture> {
     Ok(Picture { width, height, pixels })
 }
 
+/// The width and height a picture's file says it has, before any of it is decoded.
+pub fn size(picture: &[u8]) -> io::Result<(u32, u32)> {
+    platform::size_of_picture(picture)
+}
+
 /// The stamp a JPEG carries; `None` for a JPEG of another program or a damaged one.
 pub fn stamp_of(jpeg: &[u8]) -> Option<Stamp> {
     segments(jpeg).find(|(marker, _)| *marker == COM).and_then(|(_, body)| Stamp::parse(body))
 }
 
-/// Writes `jpeg` as the picture of the clip whose video is `video_path`, atomically, and returns
-/// its path.
-pub fn write_picture(video_path: &Path, jpeg: &[u8]) -> io::Result<PathBuf> {
+/// Writes `jpeg` as the picture of the clip `clip`, whose video is at `video_path`, atomically, and
+/// returns its path. Under the clip's lock the files there must be the clip's and `jpeg` must carry the
+/// stamp the clip has now, or nothing is written (module doc).
+pub fn write_picture(
+    library: &Catalogue,
+    clip: ClipId,
+    video_path: &Path,
+    jpeg: &[u8],
+) -> io::Result<PathBuf> {
+    let _lock = ClipLock::take(clip)?;
+    let sidecar = read_own(clip, video_path)?;
+    let video_bytes = fs::metadata(video_path).map_err(|error| at_path(error, video_path))?.len();
+    if stamp_of(jpeg) != Some(Stamp { moment: moment(&sidecar), video_bytes }) {
+        return Err(io::Error::other("the clip changed since its picture was made"));
+    }
     let path = picture_path(video_path);
     atomic::write(&path, jpeg)?;
+    library.step(&[video_path]);
     Ok(path)
+}
+
+/// Writes `jpeg` beside the new video at `video_path`, which gets its sidecar next. The caller holds the
+/// clip's name ([`super::ClipName`]), so no other picture is there.
+pub fn write_first(video_path: &Path, jpeg: &[u8]) -> io::Result<()> {
+    atomic::write_new(&picture_path(video_path), jpeg)
 }
 
 /// Logs that the picture of clip `id`, whose video is `video_path`, was made for `by` to carry

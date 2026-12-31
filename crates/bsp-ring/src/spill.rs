@@ -2,27 +2,44 @@
 //! the head, the blocks being written and a small pool.
 //!
 //! - **Slots.** The file is [`spill_slots`] slots of one block each: the budget's blocks, plus
-//!   [`SPILL_QUEUE`] and two more for the blocks a snapshot still reads after the ring evicted them.
-//!   A slot comes back when the ring evicted its block and no [`crate::Snapshot`] still reads it;
-//!   each snapshot counts its holds per slot ([`SlotReaders`]), the ring keeps the free list. Free
-//!   slots go out lowest first while the file is filled for the first time, so the writes advance
-//!   its valid data front to back and the file system zeroes no gap before a write \[untested\].
-//!   A ring that takes a larger budget gets more slots ([`Spill::grow`]): they follow the ones it
-//!   has, and go out after the free ones among those, lowest first again. The counts of their
-//!   readers are added without moving the ones snapshots hold ([`SlotReaders`]).
+//!   [`SPILL_QUEUE`] and two more for the blocks a snapshot still reads after the ring evicted
+//!   them. A slot comes back when the ring evicted its block and no [`crate::Snapshot`] still reads
+//!   it; each snapshot counts its holds per slot ([`SlotReaders`]), the ring keeps the free list.
+//!   Free slots go out lowest first while the file is filled for the first time, so the writes
+//!   advance its valid data front to back and the file system zeroes no gap before a write
+//!   \[untested\]. A ring that takes a larger budget gets more slots ([`Spill::grow`]): they follow
+//!   the ones it has, and go out after the free ones among those, lowest first again. The counts of
+//!   their readers are added without moving the ones snapshots hold ([`SlotReaders`]).
 //! - **The spill thread** ([`SpillWorker`]) writes each closed block to its slot, through the
 //!   [`SlotStore`] the engine opens (an unbuffered file), and sends the block back with the
 //!   result. The ring hands blocks over with `try_send` on a channel of [`SPILL_QUEUE`] jobs and
 //!   takes the results with `try_recv` on its next push, so neither side waits and the ring's lock
 //!   is never held over file I/O (PL-01). Both channels are preallocated arrays: after warm-up a
 //!   push, a hand-over and a completion allocate nothing (RS-ENG-02).
-//! - **Overflow (RS-ENG-03).** A closed block the disk cannot take stays in RAM, counted: the
-//!   queue is full (the disk is behind), no slot is free (snapshots hold them) or the write failed.
-//!   Blocks kept for the first two reasons are handed over again once a write completes (newest
-//!   first); a block whose write failed stays in RAM until the ring evicts it. Every RAM block
-//!   counts against the ring's byte budget like any other, so the worst case is memory mode's
-//!   footprint plus the blocks queued for or under a write (each up to [`SPILL_ALIGN`] larger
-//!   for its alignment), never a lost packet.
+//! - **The limit (RS-ENG-03).** A closed block the disk has not taken waits in RAM, counted: the
+//!   queue is full (the disk is behind), no slot is free (snapshots hold them) or its write
+//!   failed. The oldest goes first: each finished write makes room for one that waits, and each
+//!   block that closes hands two over, so a drive that catches up empties the queue and one that
+//!   fails gets one block back per block that closes, in another slot. All blocks of the ring in
+//!   RAM, whoever holds them (the head, those that wait or are under a write, jumbo packets, the
+//!   pool, and the ones only a snapshot still reads), stay within the limit the ring was made
+//!   with. A packet that needs a block there is no room for costs the oldest block that waits,
+//!   and with it what depends on it: every waiting block up to the next keyframe, in video and
+//!   sound, so what is left plays without a gap inside it. The hole splits a stretch
+//!   (`crate::ring`); [`crate::ReplayRing::given_up`] says how long the holes are, for the
+//!   recorder's health, and a clip whose moment lies in one shows the way up to it, or is refused
+//!   with that reason once the way has left the ring ([`crate::CutGap::GivenUp`]). What giving up
+//!   wins is counted first: when it is too little for the packet, since snapshots read the rest
+//!   or the disk writes it, the ring keeps what it has and the newest packets are lost up to a
+//!   keyframe that finds room. So that a clip does not cause that, a snapshot is refused
+//!   ([`crate::CutGap::NoRam`]) once it would leave less than the blocks SSD mode works with; the
+//!   one being filled and those under a write are never counted as free.
+//! - **Several rings** (a parked game's and the running one's) lie on one drive and stand still
+//!   together, so they share one limit ([`RamLimit`]). It counts a block until its last holder
+//!   drops it, so also what a spill thread that was left in a hanging write still holds. Only the
+//!   running ring takes more; before one starts or goes on, the parked ones make way
+//!   ([`crate::ReplayRing::make_way`]) until half of the limit is free or its own already
+//!   ([`crate::ReplayRing::owned`]): of two programs in turn neither takes the other's half.
 //! - **Alignment.** Unbuffered reads and writes need sector-aligned offsets, lengths and buffer
 //!   addresses \[docs: File Buffering\]. Block windows start on [`SPILL_ALIGN`] bytes in RAM, the
 //!   block size is a multiple of it, and a write covers the block's used bytes rounded up to it.
@@ -35,7 +52,7 @@ use std::sync::{Arc, OnceLock};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::ByteSize;
 
-use crate::arena::Block;
+use crate::block::{Block, Ram};
 
 /// The alignment of every block window, write and read in SSD mode: a multiple of 512- and
 /// 4096-byte sectors, the two sizes Windows volumes use (module doc, Alignment).
@@ -70,6 +87,25 @@ pub fn spill_slots(budget: ByteSize, block: ByteSize) -> u32 {
 pub(crate) fn aligned_block(block: ByteSize) -> ByteSize {
     let align = u64::try_from(SPILL_ALIGN).unwrap_or(4096);
     ByteSize::from_bytes(block.as_bytes().max(1).next_multiple_of(align))
+}
+
+/// The RAM the rings on one drive may take together (module doc, Several rings). Every clone
+/// counts the same blocks.
+#[derive(Clone, Debug)]
+pub struct RamLimit {
+    pub(crate) ram: Ram,
+    pub(crate) limit: u64,
+}
+
+impl RamLimit {
+    pub fn new(limit: ByteSize) -> Self {
+        Self { ram: Ram::default(), limit: limit.as_bytes() }
+    }
+
+    /// What the rings hold now: every block in RAM, the ones only snapshots still read included.
+    pub fn held(&self) -> ByteSize {
+        ByteSize::from_bytes(self.ram.bytes())
+    }
 }
 
 /// One closed block for its slot.
@@ -207,7 +243,7 @@ impl Spill {
     }
 
     /// The next finished write, if one came.
-    pub(crate) fn completion(&self) -> Option<SpillDone> {
+    pub(crate) fn completion(&mut self) -> Option<SpillDone> {
         self.done.try_recv().ok()
     }
 
@@ -215,6 +251,11 @@ impl Spill {
     /// it, so it is free at once.
     pub(crate) fn give_back(&mut self, slot: u32) {
         self.free.push(slot);
+    }
+
+    /// A slot whose write failed: it goes out again only after every other free one.
+    pub(crate) fn put_aside(&mut self, slot: u32) {
+        self.held.push(slot);
     }
 
     /// The ring evicted the block in `slot`: free unless a snapshot still reads it.

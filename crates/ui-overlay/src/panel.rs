@@ -1,14 +1,13 @@
 //! The inspector: the selected part's values, which the editor's details card and the Settings'
 //! card beside the picture draw.
 //!
-//! - **A title, not tabs.** It names the selected part, Mouse or Keys ([`title`]); the canvas
-//!   and the tray switch the part.
-//! - **Sections** with a 12/600 head and a soft hairline above ([`section`]): Mouse has Place,
-//!   Movement, Trail and Backdrop (`mouse`); Keys has Layout, Place, Depth, Caps (with the Idle
-//!   and Pressed switch in its head), Glow and font, and Backdrop (`keys`). Inside the keys a
-//!   picked cap adds its own section on top (`crate::arrange::cap_rows`); nothing else is
-//!   replaced. Where there is no tray (the editor) the key picker and "Reset all keys" are the
-//!   last section while inside the keys.
+//! - **A title, not tabs.** It names the selected part ([`title`]); the canvas and the tray switch
+//!   the part.
+//! - **Sections** with a 12/600 head and a soft hairline above ([`section`]), as the layer's add-on
+//!   describes them (`rows`). Inside its pieces a picked one adds its own section on top
+//!   (`crate::arrange::piece_rows`); nothing else is replaced. Where there is no tray (the editor)
+//!   the picker and "Reset all" are the last section while inside the pieces.
+//! - **The ready looks** of a layer stand before its sections ([`look_row`]).
 //! - **The row grid** ([`row`]): rows [`ROW`] high, the name in a `LABEL` wide column in 14/500,
 //!   the control, and a slider's value in a `VALUE` wide right-aligned field (`slide`) with
 //!   `VALUE_PAD` beside its words. A segmented control (`segments`) spans the control's and the
@@ -21,22 +20,29 @@
 //!
 //! The value texts are rewritten only when their value changes ([`Memo`], UR-02).
 
-mod keys;
-mod mouse;
+pub mod film;
+mod rows;
 
-use bsp_i18n::{Language, decimal, language, t};
-use bsp_input::look::Rgb;
+use std::collections::HashMap;
+
+use bsp_i18n::{Language, language, t};
+use bsp_model::clip::overlay::Style;
+use bsp_model::clip::overlay::films::FilmId;
 use egui::accesskit::Role;
 use egui::{
-    Id, Key as Press, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Id, Key as Press, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
-use ui_widgets::controls::slider;
+use ui_widgets::controls::{dropdown, slider};
 use ui_widgets::layout::row::state_fill;
 
-use crate::{Ctx, Part, Target, arrange, pad};
+use crate::adding::Adding;
+use crate::drawn::{Drawn, PREVIEWS, Scene, Source};
+use crate::film::Small;
+use crate::layers::LayerOf;
+use crate::{Ctx, Part, Target, arrange};
 
 /// A row's height, its name's column and its value's.
 pub const ROW: f32 = tokens::INSPECTOR_ROW;
@@ -60,12 +66,11 @@ pub(crate) const GAP: f32 = tokens::SPACE_S;
 const FIELD: f32 = 28.0;
 const SEGMENTS: f32 = tokens::ROW_CONTROL;
 const STEP_CELL: f32 = 30.0;
-/// The preview's two pads, in points, and the pad's side a look's sizes are stated for.
-const PREVIEW_PADS: [f32; 2] = [100.0, 56.0];
-const LOOK_PAD: f32 = 238.0;
-/// The preview's larger keyboard: one key unit at most, in points; the smaller one's share of
+/// The preview's two sizes of a square layer, in points.
+const PREVIEW_SIDES: [f32; 2] = [100.0, 56.0];
+/// The preview's larger board: one unit of its grid at most, in points; the smaller one's share of
 /// it; and the room around the two.
-const PREVIEW_KEY: f32 = 24.0;
+const PREVIEW_UNIT: f32 = 24.0;
 const PREVIEW_SMALL: f32 = 0.6;
 const PREVIEW_INSET: f32 = tokens::SPACE_M;
 
@@ -87,34 +92,41 @@ impl<K: PartialEq + Copy> Memo<K> {
     }
 }
 
-/// The inspector's value texts, its previews and the board inside the keys.
+/// The inspector's value texts, its previews and the boards of the layers of pieces.
 #[derive(Default)]
 pub struct Texts {
-    mouse: mouse::Texts,
-    keys: keys::Texts,
-    /// The board and the mouse as the keys draw them, arranged once.
-    pub(crate) board: Option<arrange::Board>,
-    /// The picked cap's width and height.
-    pub(crate) cap_width: Memo<u32>,
-    pub(crate) cap_height: Memo<u32>,
-    previews: [pad::Drawn; 2],
-    key_previews: [crate::keys::Drawn; 2],
-    /// The tray's tiles: what each part's summary says (`crate::tray`).
-    pub(crate) summaries: [Memo<(u32, u32)>; 2],
-    pub(crate) sizes: [Memo<u32>; 2],
+    rows: HashMap<Part, rows::Texts>,
+    /// The board of each layer of pieces, its words written once.
+    boards: HashMap<Part, Option<arrange::Board>>,
+    /// The picked piece's width and height.
+    pub(crate) piece_width: Memo<u32>,
+    pub(crate) piece_height: Memo<u32>,
+    /// The layers as drawn beside the picture, each by the place it is in.
+    previews: HashMap<(Part, u8), Drawn>,
 }
 
-fn tenths(value: u32, unit: &str) -> String {
-    let places = usize::from(!value.is_multiple_of(10));
-    format!("{}\u{a0}{unit}", decimal(f64::from(value) / 10.0, places))
+impl Texts {
+    /// The board of `layer`, made when it is not there; `None` for a layer without pieces.
+    pub(crate) fn board(
+        &mut self,
+        layer: &LayerOf,
+        source: Source<'_>,
+    ) -> Option<&mut arrange::Board> {
+        arrange::Board::made(self.boards.entry(layer.part).or_default(), layer, source)
+    }
+
+    /// The board of `part` as [`Self::board`] made it.
+    pub(crate) fn made(&self, part: Part) -> Option<&arrange::Board> {
+        self.boards.get(&part)?.as_ref()
+    }
+
+    pub(crate) fn made_mut(&mut self, part: Part) -> Option<&mut arrange::Board> {
+        self.boards.get_mut(&part)?.as_mut()
+    }
 }
 
 pub(crate) fn percent(value: u32) -> String {
     format!("{value}\u{a0}%")
-}
-
-fn pixels(value: u32) -> String {
-    format!("{value}\u{a0}px")
 }
 
 /// A value of a slider as its whole number.
@@ -129,10 +141,9 @@ pub(crate) fn float(value: u32) -> f32 {
     ui_theme::narrow(f64::from(value))
 }
 
-/// The selected part's name as the inspector's title (module doc).
-pub fn title(ui: &mut Ui, part: Part) {
+/// `words`, the selected part's name, as the inspector's title (module doc).
+pub fn title(ui: &mut Ui, words: &str) {
     let palette = theme::palette(ui.ctx());
-    let words = part.name();
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), TITLE), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Heading, true, words));
@@ -142,30 +153,78 @@ pub fn title(ui: &mut Ui, part: Part) {
     ui.painter().galley(at, galley, palette.text_primary);
 }
 
-/// The sections of `part` (module doc); `has_tray` says whether the key picker is the tray's.
-pub fn sections<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, part: Part, has_tray: bool) {
-    match part {
-        Part::Mouse => mouse::sections(ui, ctx),
-        Part::Keys => {
-            let picked = ctx.edit.is_in_keys() && arrange::cap_rows(ui, ctx, true);
-            keys::sections(ui, ctx, !picked);
-            if ctx.edit.is_in_keys() && !has_tray {
-                shown_keys(ui, ctx);
-            }
-        }
+/// The ready looks of `layer` to choose from, in a row; "Custom" once a value differs, which is no choice.
+pub fn look_row<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf) {
+    let looks = &layer.layer().looks;
+    if looks.is_empty() {
+        return;
+    }
+    let mut options: Vec<&str> = looks.iter().map(|look| look.label.as_str()).collect();
+    let chosen = layer.preset(&layer.look(ctx.target.overlay()).style);
+    if chosen.is_none() {
+        options.push(crate::rules::CUSTOM.get());
+    }
+    let mut to = chosen.unwrap_or(looks.len());
+    let is_picked = row(ui, t!("list.look"), |ui| {
+        let width = ui.available_width();
+        let name = &layer.layer().words.look;
+        dropdown::choose(ui, dropdown::Look::Panel(width), &options, &mut to, name)
+    });
+    ui.add_space(GAP);
+    if let Some(look) = looks.get(to).filter(|_| is_picked) {
+        let style = Style::Preset(look.id.clone());
+        ctx.target.change(|overlay| layer.look_mut(overlay).style = style);
     }
 }
 
-/// The key picker and "Reset all keys" as the last section, where no tray holds them.
-fn shown_keys<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>) {
-    let count = ctx.target.overlay().keys.shown().len();
-    let names = ctx.source.map(|source| &source.overview.names);
-    let aside = names.map(|names| {
-        arrange::Board::made(&mut ctx.edit.texts.board, names).shown_text(count).to_owned()
-    });
+/// All of the inspector's rows of `part`, with its title, and before them its preview where the page
+/// `has_preview`; `has_tray` says whether the picker is the tray's. What the user wants done with the file of a
+/// film; `adding` is the picture on its way.
+pub fn options<T: Target, W>(
+    ui: &mut Ui,
+    ctx: &mut Ctx<'_, T>,
+    adding: &Adding<W>,
+    part: Part,
+    (has_preview, has_tray): (bool, bool),
+) -> Option<(FilmId, film::Asked)> {
+    let layers = ctx.layers;
+    if let Some(layer) = layers.get(part) {
+        title(ui, layer.title());
+        if has_preview {
+            preview(ui, ctx, layer);
+            ui.add_space(GAP);
+        }
+        look_row(ui, ctx, layer);
+        sections(ui, ctx, layer, has_tray);
+        return None;
+    }
+    let own = crate::film::of(&ctx.target.overlay().films, part)?.clone();
+    title(ui, &own.title);
+    if matches!(ctx.films.screens.small(own.id), Small::Gone) {
+        note(ui, t!("list.gone"));
+    }
+    film::show(ui, ctx, adding, own.id).map(|asked| (own.id, asked))
+}
+
+/// The sections of `layer` (module doc); `has_tray` says whether the picker is the tray's.
+pub fn sections<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf, has_tray: bool) {
+    let is_inside = ctx.edit.inside() == Some(layer.part);
+    let picked = is_inside && arrange::piece_rows(ui, ctx, layer, true);
+    rows::sections(ui, ctx, layer, !picked);
+    if is_inside && !has_tray {
+        shown_pieces(ui, ctx, layer);
+    }
+}
+
+/// The picker and "Reset all" as the last section, where no tray holds them.
+fn shown_pieces<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf) {
+    let Some(pieces) = layer.pieces() else { return };
+    let count = arrange::shown_count(ctx, layer);
+    let board = ctx.source.and_then(|source| ctx.edit.texts.board(layer, source));
+    let aside = board.map(|board| board.shown_text(pieces, count).to_owned());
     section(
         ui,
-        t!("panel.keys_shown"),
+        &pieces.words.shown,
         false,
         |ui| {
             if let Some(aside) = &aside {
@@ -173,10 +232,10 @@ fn shown_keys<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>) {
             }
         },
         |ui| {
-            note(ui, t!("panel.click_a_key"));
-            arrange::picker(ui, ctx, arrange::Columns::One);
+            note(ui, &pieces.words.click);
+            arrange::picker(ui, ctx, layer, arrange::Columns::One);
             ui.add_space(tokens::SPACE_M);
-            arrange::reset_all(ui, ctx);
+            arrange::reset_all(ui, ctx, layer);
         },
     );
 }
@@ -210,8 +269,7 @@ pub(crate) fn section_head(ui: &mut Ui, name: &str, is_first: bool, aside: impl 
     let palette = theme::palette(ui.ctx());
     let width = ui.available_width();
     if !is_first {
-        let (line, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
-        ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, palette.line_soft));
+        hairline(ui);
     }
     let (head, response) = ui.allocate_exact_size(vec2(width, SECTION_HEAD), Sense::hover());
     let words = name.to_owned();
@@ -224,6 +282,13 @@ pub(crate) fn section_head(ui: &mut Ui, name: &str, is_first: bool, aside: impl 
     ui_widgets::within(ui, right, |ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), aside);
     });
+}
+
+/// The line above a section.
+pub fn hairline(ui: &mut Ui) {
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    let ink = theme::palette(ui.ctx()).line_soft;
+    ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, ink));
 }
 
 /// The room under a section's body.
@@ -267,12 +332,6 @@ fn within_row<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
         })
         .inner
     })
-}
-
-/// What the rows borrow of the frame: its sliders and the value texts.
-pub(crate) struct Tools<'a> {
-    pub sliders: &'a mut Vec<Id>,
-    pub texts: &'a mut Texts,
 }
 
 /// A slider row's track and its value's text `shown` in the value column's field; whether the user
@@ -410,86 +469,71 @@ pub(crate) fn stepper(ui: &mut Ui, value: &str, (less, more): (&str, &str), name
     step
 }
 
-/// The part of `part` at two sizes (module doc, Preview).
-pub fn preview<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, part: Part) {
+/// `layer` at two sizes (module doc, Preview).
+pub fn preview<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), PREVIEW), Sense::hover());
     let ground = ui_widgets::picture::PALETTE.deep;
     ui.painter().rect_filled(rect, tokens::RADIUS_CONTROL, ground);
-    let Some(source) = ctx.source else { return };
-    let at_ms = ctx.at_ms;
-    let overlay = ctx.target.overlay();
-    let texts = &mut ctx.edit.texts;
-    match part {
-        Part::Mouse => {
-            let scene = pad::Scene { source, look: overlay.mouse.style.look(), at_ms };
-            let total: f32 = PREVIEW_PADS.iter().sum::<f32>() + tokens::SPACE_XL;
-            let mut left = rect.center().x - total / 2.0;
-            for (drawn, side) in texts.previews.iter_mut().zip(PREVIEW_PADS) {
-                let top = rect.center().y - side / 2.0;
-                let pad = Rect::from_min_size(pos2(left, top), Vec2::splat(side));
-                drawn.paint(ui, scene, (pad, rect), side / LOOK_PAD);
-                left += side + tokens::SPACE_XL;
-            }
-        }
-        Part::Keys => {
-            let part = &overlay.keys;
-            let scene = crate::keys::Scene { source, look: part.style.look(), at_ms };
-            let names = &source.overview.names;
-            let extent = texts.key_previews[0].arranged(part, names);
-            let room = rect.shrink(PREVIEW_INSET);
-            let across = extent.across * (1.0 + PREVIEW_SMALL);
-            let unit = PREVIEW_KEY
-                .min((room.width() - tokens::SPACE_L) / across)
-                .min(room.height() / extent.down);
-            let total = across * unit + tokens::SPACE_L;
-            let mut left = rect.center().x - total / 2.0;
-            for (drawn, share) in texts.key_previews.iter_mut().zip([1.0, PREVIEW_SMALL]) {
-                drawn.arranged(part, names);
-                let size = vec2(extent.across, extent.down) * unit * share;
-                let grid = Rect::from_min_size(pos2(left, rect.center().y - size.y / 2.0), size);
-                drawn.paint(ui, scene, (grid, rect));
-                left += size.x + tokens::SPACE_L;
-            }
-        }
+    let extent = extent_beside(ctx, layer, PREVIEWS[0]);
+    let (units, gap) = if layer.pieces().is_some() {
+        let room = rect.shrink(PREVIEW_INSET);
+        let across = extent.across * (1.0 + PREVIEW_SMALL);
+        let unit = PREVIEW_UNIT
+            .min((room.width() - tokens::SPACE_L) / across)
+            .min(room.height() / extent.down);
+        ([unit, unit * PREVIEW_SMALL], tokens::SPACE_L)
+    } else {
+        (PREVIEW_SIDES, tokens::SPACE_XL)
+    };
+    let sizes = units.map(|unit| vec2(extent.across, extent.down) * unit);
+    let mut left = rect.center().x - (sizes[0].x + sizes[1].x + gap) / 2.0;
+    for ((surface, size), unit) in PREVIEWS.into_iter().zip(sizes).zip(units) {
+        let at = Rect::from_min_size(pos2(left, rect.center().y - size.y / 2.0), size);
+        beside(ui, ctx, (layer, surface), (at, rect), unit);
+        left += size.x + gap;
     }
 }
 
-/// The part at one size in `rect` (a tray's tile): the pad as a square, the keyboard fitted.
-pub(crate) fn thumbnail<T: Target>(ui: &Ui, ctx: &mut Ctx<'_, T>, part: Part, rect: Rect) {
+/// The box of `layer` in the place `surface` beside the picture, its pieces arranged.
+fn extent_beside<T: Target>(
+    ctx: &mut Ctx<'_, T>,
+    layer: &LayerOf,
+    surface: u8,
+) -> crate::rules::Extent {
+    let look = layer.look(ctx.target.overlay());
+    ctx.edit.texts.previews.entry((layer.part, surface)).or_default().arranged(layer, look)
+}
+
+/// `layer` in the place `surface` beside the picture, at `rect` clipped to `clip`, one unit of it
+/// `unit` points.
+fn beside<T: Target>(
+    ui: &Ui,
+    ctx: &mut Ctx<'_, T>,
+    (layer, surface): (&LayerOf, u8),
+    at: (Rect, Rect),
+    unit: f32,
+) {
     let Some(source) = ctx.source else { return };
-    let at_ms = ctx.at_ms;
-    let overlay = ctx.target.overlay();
+    extent_beside(ctx, layer, surface);
+    let look = layer.look(ctx.target.overlay());
     let texts = &mut ctx.edit.texts;
-    let room = rect.shrink(tokens::SPACE_M);
-    match part {
-        Part::Mouse => {
-            let side = room.height().min(room.width());
-            let pad = Rect::from_center_size(room.center(), Vec2::splat(side));
-            let scene = pad::Scene { source, look: overlay.mouse.style.look(), at_ms };
-            texts.previews[0].paint(ui, scene, (pad, rect), side / LOOK_PAD);
-        }
-        Part::Keys => {
-            let part = &overlay.keys;
-            let extent = texts.key_previews[0].arranged(part, &source.overview.names);
-            let unit = (room.width() / extent.across).min(room.height() / extent.down);
-            let size = vec2(extent.across, extent.down) * unit;
-            let scene = crate::keys::Scene { source, look: part.style.look(), at_ms };
-            texts.key_previews[0].paint(
-                ui,
-                scene,
-                (Rect::from_center_size(room.center(), size), rect),
-            );
-        }
-    }
+    let mut drawn = texts.previews.remove(&(layer.part, surface)).unwrap_or_default();
+    let board = texts.board(layer, source).map(|board| &*board);
+    let scale = unit / look_unit(layer);
+    let scene = Scene { source, layer, look, board, plays: None, surface, scale };
+    drawn.paint(ui, scene, at, ctx.pictures);
+    texts.previews.insert((layer.part, surface), drawn);
+}
+
+/// A unit of `layer` on a picture 1,080 high, in the pixels its look is stated in.
+fn look_unit(layer: &LayerOf) -> f32 {
+    let share = f32::from(layer.layer().spot.height) / f32::from(backspin_contract::layer::PICTURE);
+    (share * crate::drawn::LOOK_HEIGHT).round().max(1.0)
 }
 
 /// Whole numbers as a slider's range.
 pub(crate) fn range((least, most): (u32, u32)) -> std::ops::RangeInclusive<f32> {
     float(least)..=float(most)
-}
-
-fn ink(colour: Rgb) -> egui::Color32 {
-    egui::Color32::from_rgb(colour.0, colour.1, colour.2)
 }
 
 /// `words` in `font` and `ink` as a label at most `width` wide.
@@ -520,18 +564,42 @@ pub(crate) fn note(ui: &mut Ui, words_: &str) {
     ui.painter().galley(rect.min, galley, palette.text_secondary);
 }
 
+/// Why something the user asked for right above did not come, in words that begin `left` points in and end
+/// `right` points before the end.
+pub(crate) fn refused(ui: &mut Ui, why: &str, left: f32, right: f32) {
+    let ink = theme::palette(ui.ctx()).error;
+    let width = ui.available_width();
+    let room = (width - left - right, usize::MAX, egui::Align::LEFT);
+    let words = text::wrapped(ui, why, (TypeRole::Small.font(), ink), room);
+    let size = vec2(width, words.size().y + GAP);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, why));
+    ui.painter().galley(rect.min + vec2(left, 0.0), words, ink);
+}
+
 #[cfg(test)]
 mod tests {
+    use backspin_contract::layer::Control;
     use bsp_i18n::{LANGUAGES, set_language};
+    use bsp_model::clip::overlay::CapCell;
     use egui::{Color32, Context, RawInput};
     use ui_theme::theme::fonts;
 
     use super::*;
-    use crate::arrange::keys_text;
-    use bsp_input::look::{
-        Backdrop, DepthShows, KeysBackdrop, Look as MouseLook, SpeedShows, TrailMode,
-    };
-    use bsp_model::clip::overlay::CapCell;
+    use crate::arrange::units_text;
+    use crate::support;
+
+    /// Every value `slider` can show, over its own range.
+    fn values_of(slider: &backspin_contract::layer::Slider) -> Vec<String> {
+        if slider.is_log {
+            let turns = [slider.min, 9_999.0, 99_999.0, slider.max];
+            return turns.map(|value| rows::shown(slider, value)).to_vec();
+        }
+        let steps = whole(ui_theme::narrow((slider.max - slider.min) / slider.step));
+        let stands = (0..=steps).map(|step| slider.min + f64::from(step) * slider.step);
+        let from_nothing = std::iter::once(0.0).chain(stands);
+        from_nothing.map(|stands| rows::shown(slider, stands * slider.keeps)).collect()
+    }
 
     /// Regression: "2.25 keys" was cut to "2.25 k..." in the value's column, and the values stood 3
     /// points off their field's right edge. Every row's name fits the label column whole, every
@@ -550,30 +618,16 @@ mod tests {
             let mut output = ctx.run_ui(RawInput::default(), |ui| {
                 let Some(language) = turn else { return };
                 set_language(language);
+                let layers = support::Desk::new().layers_in(language.tag);
                 let measure = |words: &str, font: egui::FontId| {
                     text::line(ui, words, font, Color32::WHITE, f32::INFINITY).size().x
                 };
                 let mut values: Vec<String> = Vec::new();
                 for quarters in u32::from(CapCell::MIN_SIDE)..=u32::from(CapCell::MAX_WIDTH) {
-                    values.push(keys_text(quarters));
-                }
-                // Every value a row shows, over its own range.
-                for tenth in 0..=u32::from(MouseLook::WIDTH.1) {
-                    values.push(tenths(tenth, "px"));
-                }
-                for tenth in 0..=u32::from(MouseLook::TRAIL_MS.1) / 100 {
-                    values.push(tenths(tenth, "s"));
-                }
-                for whole in 0..=u32::from(MouseLook::MAX_PLATE_CORNERS) / 10 {
-                    values.push(pixels(whole));
+                    values.push(units_text(quarters));
                 }
                 for whole in 0..=250 {
                     values.push(percent(whole));
-                }
-                values.extend(mouse::COUNTS_SHOWN.map(mouse::counts_text));
-                values.push(keys::OFF.get().to_owned());
-                for shown in &values {
-                    value = value.max(measure(shown, value_font()));
                 }
                 // The narrowest part a row's segments get: the inspector's width less its padding,
                 // the scroll gutter and the label column, split between the parts.
@@ -582,31 +636,42 @@ mod tests {
                     let count = float(u32::try_from(count).unwrap_or(1));
                     (room - 2.0 * tokens::SEGMENT_PAD - tokens::SEGMENT_GAP * (count - 1.0)) / count
                 };
-                let rows: [&[&str]; 5] = [
-                    &TrailMode::ALL.map(TrailMode::label),
-                    &SpeedShows::ALL.map(SpeedShows::label),
-                    &Backdrop::ALL.map(Backdrop::label),
-                    &DepthShows::ALL.map(DepthShows::label),
-                    &KeysBackdrop::ALL.map(KeysBackdrop::label),
-                ];
-                let state: &[&str] = &[t!("keys.idle"), t!("keys.pressed")];
-                let sets = rows
-                    .iter()
-                    .map(|labels| (*labels, control))
-                    .chain([(state, keys::STATE_WIDTH)]);
-                for (labels, room) in sets {
+                let mut fits = |labels: Vec<&str>, room: f32| {
                     let cell = part(room, labels.len());
-                    let widths = labels.iter().map(|label| measure(label, TypeRole::Chip.font()));
-                    let lacks = widths.map(|width| width + 2.0 * VALUE_PAD - cell);
-                    segments.extend(lacks.zip(labels.iter().map(|label| (*label).to_owned())));
+                    let lack = |label: &str| {
+                        measure(label, TypeRole::Chip.font()) + 2.0 * VALUE_PAD - cell
+                    };
+                    segments.extend(labels.iter().map(|label| (lack(label), (*label).to_owned())));
+                };
+                let mut names: Vec<String> = Vec::new();
+                for layer in &layers {
+                    if let Some(pieces) = layer.pieces() {
+                        names.extend([pieces.words.wide.clone(), pieces.words.high.clone()]);
+                    }
+                    for section in &layer.layer().sections {
+                        let states: Vec<_> = section.states.iter().map(String::as_str).collect();
+                        fits(states, rows::STATE_WIDTH);
+                    }
                 }
-                let names = [arrange::WIDE, arrange::HIGH];
-                for label in mouse::LABELS.iter().chain(keys::LABELS).chain(&names) {
-                    let label = label.get();
+                let sections = layers.iter().flat_map(|layer| &layer.layer().sections);
+                let rows: Vec<_> = sections.flat_map(|section| &section.rows).collect();
+                names.extend(rows.iter().map(|row| row.label.clone()));
+                values.extend(rows.iter().flat_map(|row| match &row.does {
+                    Control::Slider(slider) => values_of(slider),
+                    _ => Vec::new(),
+                }));
+                for row in rows {
+                    if let Control::Choice { choices, is_list: false, .. } = &row.does {
+                        fits(choices.iter().map(|own| own.label.as_str()).collect(), control);
+                    }
+                }
+                for shown in &values {
+                    value = value.max(measure(shown, value_font()));
+                }
+                for label in &names {
                     let width = measure(label, TypeRole::Label.font());
                     if width > name {
-                        name = width;
-                        widest = label.to_owned();
+                        (name, widest) = (width, label.clone());
                     }
                 }
             });

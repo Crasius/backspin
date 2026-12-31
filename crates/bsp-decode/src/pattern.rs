@@ -8,32 +8,40 @@
 //!   with [`DecodeError::Failed`] and logs it.
 //! - **It answers each sample with a picture drawn from its pts** ([`picture`]), so every frame
 //!   names its sample: the luma is a ramp offset by the pts, the chroma two flat values of it.
-//!   The picture has the clip's size, chroma format and bit depth.
-//! - **Its plan** says how it answers: a delay of frames held back until the next sends or the
-//!   drain, as a decoder with frames in flight does, or a refusal at the open (each
-//!   [`DecodeError`]), in place of the old seams that hid a decoder.
+//!   The picture has the clip's size, chroma format and bit depth. For pictures that people look at a
+//!   test puts a [`Scene`] in the pattern's place.
+//! - **Its plan** says how it answers: with a refusal at the open (each [`DecodeError`]), a card that
+//!   is gone for a few opens, or a failure at the frames a test names.
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{PoisonError, RwLock};
 
-use bsp_media::VideoConfig;
 use bsp_media::codec::av1::{Chroma, is_sync_sample};
 use bsp_media::codec::nal::sample_units;
+use bsp_media::{FrameData, VideoConfig};
 use bsp_model::clip::VideoCodec;
 
 use crate::decoder::{Decoded, Session};
 use crate::error::DecodeError;
-use crate::gpu::Backend;
 use crate::host::HostPicture;
 
 /// How the pattern backend answers (module doc).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Plan {
-    /// Frames held in flight: a sample's frame comes out this many sends later, or at the drain.
-    pub delay: usize,
     /// The open fails with this.
     pub refusal: Option<DecodeError>,
+    /// How many opens still find the card gone.
+    pub gone: Option<&'static AtomicUsize>,
+    /// The frames from the first to before the second fail with the error.
+    pub fault: Option<(usize, usize, DecodeError)>,
+    /// Counts the pictures drawn: the wanted frames, each of which a real backend copies.
+    pub drawn: Option<&'static AtomicUsize>,
 }
+
+/// What Direct3D says of a device its driver took away (`DXGI_ERROR_DEVICE_REMOVED`).
+pub(crate) const GONE: DecodeError =
+    DecodeError::Failed { call: "CreateVideoDecoder", code: -0x7785_FFFB };
 
 /// A test holds the real adapter (`test_support::hardware`, one at a time).
 static HARDWARE: AtomicBool = AtomicBool::new(false);
@@ -44,6 +52,45 @@ pub(crate) fn hardware_held() -> bool {
 
 pub(crate) fn hold_hardware(held: bool) {
     HARDWARE.store(held, Ordering::Release);
+}
+
+/// Something drawn: the colour, red, green and blue, at a place of a frame, across and down from 0
+/// to 1.
+pub type Scene = fn(place: [f32; 2], frame: usize) -> [u8; 3];
+
+static SCENE: RwLock<Option<Scene>> = RwLock::new(None);
+
+/// Draws `scene` instead of the pattern from now on, in the whole process.
+pub(crate) fn draw(scene: Scene) {
+    *SCENE.write().unwrap_or_else(PoisonError::into_inner) = Some(scene);
+}
+
+/// Frame `frame` of `scene` in 8 bits and 4:2:0, as BT.709 has it.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "places in a small picture, and code values of 8 bits"
+)]
+fn drawn(scene: Scene, (width, height): (usize, usize), frame: usize) -> HostPicture {
+    let pts = i64::try_from(frame).unwrap_or(i64::MAX);
+    let mut picture =
+        HostPicture { width, height, bit_depth: 8, full_chroma: false, pts, data: Vec::new() };
+    let mut plane = |(across, down): (usize, usize), base: f32, weights: [f32; 3]| {
+        for y in 0..down {
+            for x in 0..across {
+                let place = [(x as f32 + 0.5) / across as f32, (y as f32 + 0.5) / down as f32];
+                let color = scene(place, frame).map(f32::from);
+                let own = color.iter().zip(weights).map(|(part, weight)| part * weight);
+                picture.data.push((base + own.sum::<f32>()).round() as u8);
+            }
+        }
+    };
+    let half = (width.div_ceil(2), height.div_ceil(2));
+    plane((width, height), 16.0, [0.1826, 0.6142, 0.0620]);
+    plane(half, 128.0, [-0.1006, -0.3386, 0.4392]);
+    plane(half, 128.0, [0.4392, -0.3989, -0.0403]);
+    picture
 }
 
 /// The picture the pattern backend gives for sample `pts` of a `width` x `height` stream at
@@ -107,18 +154,22 @@ pub(crate) struct PatternSession {
     height: usize,
     bit_depth: u8,
     full_chroma: bool,
-    delay: usize,
+    fault: Option<(usize, usize, DecodeError)>,
+    drawn: Option<&'static AtomicUsize>,
     /// The decoder header went in since the open or the last flush.
     primed: bool,
-    /// The pts of the last sample since the prime.
-    last: Option<i64>,
-    held: VecDeque<i64>,
+    /// The last frame since the prime.
+    last: Option<usize>,
 }
 
 impl PatternSession {
     pub(crate) fn open(plan: Plan, config: &VideoConfig) -> Result<Self, DecodeError> {
         if let Some(refusal) = plan.refusal {
             return Err(refusal);
+        }
+        let one_less = |left: usize| left.checked_sub(1);
+        if plan.gone.is_some_and(|left| left.try_update(Relaxed, Relaxed, one_less).is_ok()) {
+            return Err(GONE);
         }
         let info = config.info();
         let size = |value: u32| usize::try_from(value).unwrap_or(0);
@@ -128,21 +179,32 @@ impl PatternSession {
             height: size(info.height),
             bit_depth: info.bit_depth,
             full_chroma: matches!(info.chroma, Chroma::Yuv444),
-            delay: plan.delay,
+            fault: plan.fault,
+            drawn: plan.drawn,
             primed: false,
             last: None,
-            held: VecDeque::new(),
         })
     }
 
     fn broken(what: &'static str) -> DecodeError {
         tracing::error!(what, "decode: the pattern backend saw the contract broken");
-        DecodeError::Failed { backend: Backend::Pattern, call: what, code: 0 }
+        DecodeError::Failed { call: what, code: 0 }
     }
 
-    fn decoded(&self, pts: i64) -> Result<Decoded, DecodeError> {
+    /// Frame `frame`, drawn and counted ([`Plan::drawn`]).
+    fn decoded(&self, frame: usize) -> Result<Decoded, DecodeError> {
+        if let Some(drawn) = self.drawn {
+            drawn.fetch_add(1, Ordering::Relaxed);
+        }
         let (width, height) = (self.width, self.height);
-        picture(width, height, self.bit_depth, self.full_chroma, pts)
+        let scene = *SCENE.read().unwrap_or_else(PoisonError::into_inner);
+        let picture = if let Some(scene) = scene.filter(|_| self.bit_depth == 8) {
+            drawn(scene, (width, height), frame)
+        } else {
+            let pts = i64::try_from(frame).unwrap_or(i64::MAX);
+            picture(width, height, self.bit_depth, self.full_chroma, pts)
+        };
+        picture
             .into_frame()
             .map(Decoded::Host)
             .ok_or_else(|| Self::broken("a picture of the stream's size"))
@@ -158,37 +220,29 @@ impl Session for PatternSession {
         Ok(())
     }
 
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError> {
+    fn send(&mut self, data: &FrameData, is_wanted: bool) -> Result<Option<Decoded>, DecodeError> {
+        let frame = data.frame();
         if !self.primed {
             return Err(Self::broken("the decoder header before a sample"));
         }
         match self.last {
-            None if !is_keyframe(self.codec, sample) => {
+            None if !is_keyframe(self.codec, data.bytes()) => {
                 return Err(Self::broken("a keyframe after the header"));
             }
-            Some(last) if pts != last + 1 => return Err(Self::broken("no gap inside a GOP")),
+            Some(last) if frame != last + 1 => return Err(Self::broken("no gap inside a GOP")),
             _ => {}
         }
-        self.last = Some(pts);
-        self.held.push_back(pts);
-        Ok(())
-    }
-
-    fn receive(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        if self.held.len() <= self.delay {
-            return Ok(None);
+        if let Some((_, _, error)) =
+            self.fault.filter(|(from, to, _)| (*from..*to).contains(&frame))
+        {
+            return Err(error);
         }
-        self.held.pop_front().map(|pts| self.decoded(pts)).transpose()
+        self.last = Some(frame);
+        is_wanted.then(|| self.decoded(frame)).transpose()
     }
 
-    fn drain(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.held.pop_front().map(|pts| self.decoded(pts)).transpose()
-    }
-
-    fn flush(&mut self) -> Result<(), DecodeError> {
-        self.held.clear();
+    fn flush(&mut self) {
         self.primed = false;
         self.last = None;
-        Ok(())
     }
 }

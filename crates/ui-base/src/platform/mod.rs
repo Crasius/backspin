@@ -8,13 +8,12 @@
 //! - System settings: [`prefers_reduced_motion`], [`text_scale`], [`monitor_refresh_hz`],
 //!   [`utc_offset_minutes`].
 //! - Memory: [`heap`], the counting global allocator.
-//! - Renderer: [`gl`], the OpenGL driver's strings for the frame stats overlay.
 //! - Explorer: [`open_folder`], [`show_in_folder`], [`show_selected`], through the shell's own
 //!   calls; [`open_folder_action`], a toast's Open folder.
-//! - Threads: [`lower_thread_priority`]. The base runs no network thread: a clip from a bucket is
-//!   fetched by its add-on's program, which places its own threads.
-//! - Dialogs: [`pick_folder`], [`pick_exe`] and [`pick_picture`], the shell's folder, program and
-//!   picture pickers, each on a thread of its own.
+//! - Threads: [`lower_thread_priority`], [`work_in_background`]. The base runs no network thread: a
+//!   clip from a bucket is fetched by its add-on's program, which places its own threads.
+//! - Dialogs: [`pick_folder`], [`pick_exe`], [`pick_picture`] and [`pick_package`], the shell's
+//!   folder, program, picture and add-on pickers, each on a thread of its own.
 //!
 //! The keys table, the pointer rules and the caption facts the widgets read are `ui-theme`'s;
 //! [`title_bar`] writes the facts every pass.
@@ -22,11 +21,11 @@
 //! Nothing here reaches into another process, hooks input or reads game memory (rule
 //! `anticheat`): the caption subclasses the app's own window only.
 
-pub mod gl;
 pub mod heap;
 mod windows;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bsp_i18n::text;
 use serde::{Deserialize, Serialize};
@@ -38,13 +37,13 @@ pub use windows::caption::integrate as integrate_caption;
 pub use windows::caption::press as press_caption;
 #[cfg(any(test, feature = "test-support"))]
 pub use windows::caption::published as published_caption;
-pub use windows::file_dialog::{pick_exe, pick_folder, pick_picture};
+pub use windows::file_dialog::{pick_exe, pick_folder, pick_package, pick_picture};
 pub use windows::hit_test;
 pub use windows::placement::PlacedWindow;
 pub use windows::title_bar;
 pub use windows::{
     lower_thread_priority, monitor_refresh_hz, prefers_reduced_motion, text_scale,
-    utc_offset_minutes, viewport,
+    utc_offset_minutes, viewport, work_in_background,
 };
 
 /// Where the main window was when it closed, in physical screen pixels: its restored rect and
@@ -98,10 +97,24 @@ pub enum PickedPicture {
     Failed(String),
 }
 
-/// Opens the picture picker, for a game's own picture (JPEG or PNG). The answer arrives on the
+/// Opens the picture picker, for a game's own picture and one over a clip (JPEG or PNG). The answer arrives on the
 /// receiver and repaints the context. The app passes [`pick_picture`]; tests pass a fake, so no
 /// dialog opens in a test.
-pub type PickPicture = Box<dyn Fn(&egui::Context) -> std::sync::mpsc::Receiver<PickedPicture>>;
+pub type PickPicture = Rc<dyn Fn(&egui::Context) -> std::sync::mpsc::Receiver<PickedPicture>>;
+
+/// What the add-on picker answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickedPackage {
+    /// The full path of the file: a package in one file, or the description in a package's folder.
+    Chosen(std::path::PathBuf),
+    Cancelled,
+    /// The picker did not open, with the system's reason.
+    Failed(String),
+}
+
+/// Opens the add-on picker. The answer arrives on the receiver and repaints the context. The app
+/// passes [`pick_package`]; tests pass a fake, so no dialog opens in a test.
+pub type PickPackage = Box<dyn Fn(&egui::Context) -> std::sync::mpsc::Receiver<PickedPackage>>;
 
 /// Whether the window is focused and shown; unknown counts as active.
 pub fn is_window_active(viewport: &egui::ViewportInfo) -> bool {

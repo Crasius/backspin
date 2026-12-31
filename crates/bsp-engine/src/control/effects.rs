@@ -41,7 +41,8 @@
 //!   overflowed or a write failed): the holder's session leaves the recording and the threads
 //!   drop what is left of the feeds. A report of a stopped one only joins its thread. Either way
 //!   the file is announced (`ClipSaved`), and why it ended early, or why there is none, is
-//!   reported.
+//!   reported. A stopped one ends at once, whatever its game's add-on has still to answer
+//!   (`super::late`, A recording ends at its stop).
 //! - **Pending auto clips first.** An input runs on a copy of the run's session. When the step
 //!   ends what the run's pending clips wait for (`Session::ends_pending_clips`), they are cut
 //!   (`clips::flush_policy`) while the session is still the one they were made in, then the step
@@ -63,8 +64,9 @@ use bsp_capture::GameSighting;
 use bsp_i18n::{Text, t};
 use bsp_model::clip::{AudioTrackKind, ClipKind};
 use bsp_model::game::GameId;
-use bsp_model::settings::HotkeyAction;
+use bsp_model::settings::{BufferStorage, HotkeyAction};
 use bsp_model::time::{Clock, Timestamp};
+use bsp_model::units::ByteSize;
 
 use crate::clips::sidecar::Draft;
 use crate::config;
@@ -73,11 +75,11 @@ use crate::platform;
 use crate::recording::RecordingRun;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 
-use super::live::{Live, LiveStart, feeds};
+use super::live::{Live, LiveStart, detector, feeds, stages};
 use super::run::Run;
 use super::run::front::MAX_RUNS;
 use super::session::{Effect, Input};
-use super::{Control, ControlMessage, clips, games, report, ticks};
+use super::{Control, ControlMessage, addons, clips, cuts, games, late, report, ticks};
 
 const RECORDING: Text = HotkeyAction::ToggleRecording.text();
 const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
@@ -104,9 +106,11 @@ pub(super) fn apply_input(
     let run = &mut control.runs[at];
     if let Some(gone) = run.session.game().filter(|game| next.game() != Some(*game)) {
         control.facets.end(gone, now);
+        control.known.ended(now, gone);
     }
     run.session = next;
     carry_out(control, at, effects, what);
+    addons::follow_lease(control);
     Ok(())
 }
 
@@ -136,7 +140,8 @@ pub(super) fn begin_run(
     }
     games::remember(control, &sighting);
     let game = sighting.game.clone();
-    let run = Run::new(sighting, control.sent.as_ref()?, now);
+    let told = addons::began(control, &sighting, now);
+    let run = Run::new(sighting, control.sent.as_ref()?, (told, now));
     control.runs.push(run);
     let at = control.runs.len() - 1;
     clips::name_game(control, at);
@@ -156,6 +161,7 @@ pub(super) fn end_run(control: &mut Control, at: usize) {
     }
     let run = control.runs.remove(at);
     control.front.forget(run.game());
+    addons::closed(control, run.told);
 }
 
 /// Ends every run: the engine stops.
@@ -196,9 +202,12 @@ fn park(control: &mut Control, at: usize, now: Timestamp) {
     let run = &mut control.runs[at];
     let Some(live) = run.live.as_mut() else { return };
     live.park(&control.counters, now);
+    // Its threads are through with everything a clip waited for.
+    cuts::follow(control);
+    let run = &control.runs[at];
     control.shared.devices.set_active(None);
     #[cfg(test)]
-    if let Some(stages) = control.scope.stages() {
+    if let (Some(stages), Some(live)) = (control.scope.stages(), run.live.as_ref()) {
         stages.parked(live.ring());
     }
     tracing::info!("the stages of {} are parked; its replay buffer stays", run.game().as_str());
@@ -207,11 +216,34 @@ fn park(control: &mut Control, at: usize, now: Timestamp) {
 /// The run at `at` took the capture at `now` (module doc, Holder): its parked buffer resumes, or
 /// its buffer starts when its session buffers or records.
 fn take_capture(control: &mut Control, at: usize, now: Timestamp) {
+    make_way(control, at);
     if let Some(live) = control.runs[at].live.as_mut() {
         live.want_resume(now);
         follow_device(control);
     } else if control.runs[at].session.pipeline_runs() {
         carry_out(control, at, vec![Effect::StartPipeline], BUFFER.get());
+    }
+}
+
+/// The parked rings leave room for the one of the run at `at` before it needs its first block, the
+/// one parked longest first (`crate::ring::spill`, A drive that falls behind). One in memory needs
+/// none of theirs.
+fn make_way(control: &Control, at: usize) {
+    let taker = &control.runs[at];
+    let on_ssd = taker.settings.recording.buffer_storage == BufferStorage::Ssd;
+    let owned = match &taker.live {
+        Some(live) => live.ring().owned(),
+        None => on_ssd.then_some(ByteSize::ZERO),
+    };
+    let Some(owned) = owned else { return };
+    let parked = |(other, run): (usize, &Run)| {
+        let live = run.live.as_ref().filter(|_| other != at)?;
+        Some((live.parked_since()?, Arc::clone(live.ring())))
+    };
+    let mut parked: Vec<_> = control.runs.iter().enumerate().filter_map(parked).collect();
+    parked.sort_unstable_by_key(|(since, _)| *since);
+    for (_, ring) in parked {
+        ring.make_way(owned);
     }
 }
 
@@ -253,7 +285,7 @@ fn carry_out(control: &mut Control, at: usize, effects: Vec<Effect>, what: &'sta
             Effect::StartPipeline => {
                 if let Err(reason) = start_pipeline(control, at) {
                     control.fail(what, reason);
-                    stop_recording(control);
+                    let _ran = end_with_stages(control);
                     stop_pipeline(control, at);
                     // A failed start always lands in idle and asks for nothing more.
                     let now = control.clock.now();
@@ -276,7 +308,10 @@ fn carry_out(control: &mut Control, at: usize, effects: Vec<Effect>, what: &'sta
                 }
             }
             Effect::StopRecording if holds => stop_recording(control),
-            Effect::StopRecording => {}
+            Effect::EndRecording if holds => {
+                let _ran = end_with_stages(control);
+            }
+            Effect::StopRecording | Effect::EndRecording => {}
         }
     }
 }
@@ -313,7 +348,7 @@ fn start_pipeline(control: &mut Control, at: usize) -> Result<(), String> {
     for (track, reason) in failed {
         control.fail(BUFFER.get(), t!("session.audio", track = track.label(), reason));
     }
-    control.shared.devices.set_active(Some((live.luid(), Arc::clone(live.encoder_health()))));
+    control.shared.devices.set_active(Some(Arc::clone(live.encoder_health())));
     control.runs[at].live = Some(live);
     Ok(())
 }
@@ -341,9 +376,8 @@ pub(super) fn follow_device(control: &mut Control) {
     let Some(mut live) = control.runs[at].live.take() else { return };
     let parked = live.parked_since().is_some();
     let began = control.clock.now();
-    let luid = live.follow_device(live_start(control, &control.runs[at]));
-    if let Some(luid) = luid {
-        control.shared.devices.set_active(Some((luid, Arc::clone(live.encoder_health()))));
+    if live.follow_device(live_start(control, &control.runs[at])) {
+        control.shared.devices.set_active(Some(Arc::clone(live.encoder_health())));
         if parked {
             let took = control.clock.now().since(began);
             let game = control.runs[at].game().as_str();
@@ -360,10 +394,20 @@ pub(super) fn follow_device(control: &mut Control) {
     control.runs[at].live = Some(live);
 }
 
+/// The game of the run at `at` has other rules now: what reads its screen follows
+/// (`super::live::detector`), and nothing else of its pipeline.
+pub(super) fn follow_rules(control: &mut Control, at: usize) {
+    let Some(mut live) = control.runs[at].live.take() else { return };
+    detector::follow(&mut live, live_start(control, &control.runs[at]));
+    control.runs[at].live = Some(live);
+}
+
 /// Ends the run at `at`'s buffer: its stages, its ring and in SSD mode its file.
 fn stop_pipeline(control: &mut Control, at: usize) {
     report::buffer_ended(control, at);
-    if let Some(live) = control.runs[at].live.take() {
+    if let Some(mut live) = control.runs[at].live.take() {
+        stages::end(&mut live, &control.counters);
+        cuts::follow(control);
         live.stop(&control.counters);
         if control.holder() == Some(at) {
             control.shared.devices.set_active(None);
@@ -383,36 +427,41 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
     let settings = &run.settings;
     let now = control.clock.now();
     let facets = control.facets.within(game, now, now);
-    let draft =
-        Draft { facets: facets.clone(), ..control.draft(game, settings, ClipKind::Recording) };
+    let known = control.known.now(game);
+    let draft = Draft {
+        facets: facets.clone(),
+        title: control.addons.title(),
+        ..control.draft(game, settings, ClipKind::Recording)
+    };
     // The match the recording starts in opens its course.
     let opened = (!facets.is_empty()).then(|| facets.clone());
-    let facets = Arc::new(Mutex::new(facets));
-    let number = control.last_recording + 1;
+    let (facets, known) = (Arc::new(Mutex::new(facets)), Arc::new(Mutex::new(known)));
+    let number = control.writes.next_recording();
     let specs = Arc::clone(live.specs());
-    let paths = control.paths.clone();
-    let sender = control.sender.clone();
+    let library = Arc::clone(&control.library);
+    let (writes, ended) = (control.writes.clone(), control.sender.clone());
     let input = control.input_for(&settings.recording).cloned();
     let build = |video, audio, markers| WriterParts {
         video,
         audio,
         specs,
         draft,
-        paths,
+        library,
         utc_offset_minutes: platform::utc_offset_minutes(),
         markers,
         rate_changed: Arc::default(),
         facets,
+        known,
         input,
+        pictures_ended: Box::new(move |at| {
+            // A closed channel is the engine's end, which ends the sound too.
+            let _closed = ended.send(ControlMessage::PicturesEnded { run: number, at });
+        }),
     };
-    let report = move |outcome| {
-        // A closed channel is the engine's end; nobody waits for the report any more.
-        let _closed = sender.send(ControlMessage::Recording { run: number, outcome });
-    };
+    let report = move |outcome| writes.recorded(number, outcome);
     let video_bytes = config::video_feed_bytes(&settings.recording);
     let (recording, recording_feeds) =
         RecordingRun::start(video_bytes, config::AUDIO_FEED_BYTES, build, report)?;
-    control.last_recording = number;
     if let Some(live) = control.runs[at].live.as_mut() {
         feeds::start(live, recording_feeds);
     }
@@ -421,17 +470,51 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
         recording.mark_match(&facets, now);
     }
     control.recording = Some((number, recording));
+    control.late.recording_began = now;
     Ok(())
 }
 
 /// Stops the holder's recording; its pipeline's threads drop the feeds.
 fn stop_recording(control: &mut Control) {
-    let Some((number, recording)) = control.recording.take() else { return };
-    if let Some(live) = control.holder().and_then(|at| control.runs[at].live.as_mut()) {
+    if end_with_stages(control)
+        && let Some(live) = control.holder().and_then(|at| control.runs[at].live.as_mut())
+    {
         feeds::stop(live);
     }
+}
+
+/// The holder's recording, if one runs, ends once its feeds go, which the end of its stages does
+/// when everything they took in is through (`super::live`, An end); whether one ran.
+fn end_with_stages(control: &mut Control) -> bool {
+    let Some((number, recording)) = control.recording.take() else { return false };
+    late::ends(control, number, &recording);
     tracing::info!("recording {number} stopping");
     control.finishing.push((number, recording));
+    true
+}
+
+/// Ends the recording of `game` at `now`, if one runs: the game is gone, and its run ends later
+/// (`super::late`, The end of a game).
+pub(super) fn end_recording(control: &mut Control, game: &GameId, now: Timestamp) {
+    let Some(at) = control.run_of(game).filter(|at| control.runs[*at].session.recording()) else {
+        return;
+    };
+    let input = Input::ToggleRecording { at: now };
+    if let Err(reason) = apply_input(control, at, input, RECORDING.get()) {
+        tracing::error!("the recording did not end: {reason}");
+    }
+    ticks::publish_status(control, now, false);
+}
+
+/// The pictures of recording `number` ended at `at`, before it did: so does its sound
+/// (`crate::recording::writer`, End). A recording that was stopped since has told its tracks already.
+pub(super) fn pictures_ended(control: &Control, number: u64, at: Timestamp) {
+    let current = control.recording.as_ref().is_some_and(|(id, _)| *id == number);
+    if let Some(live) = control.holder().and_then(|run| control.runs[run].live.as_ref())
+        && current
+    {
+        feeds::end_sound(live, at);
+    }
 }
 
 /// The writer of recording `number` reported (module doc).

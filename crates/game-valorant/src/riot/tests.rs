@@ -6,7 +6,9 @@ use std::collections::VecDeque;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use bsp_integration::{Answer, HeaderValue, LogQuery, ReportError, ReportIo, ReportRoot, Secret};
+use bsp_integration::{
+    Answer, HeaderValue, LogQuery, ReportError, ReportFetchDef, ReportIo, ReportRoot, Secret,
+};
 use bsp_model::time::TimeSpan;
 
 use super::parse_tests::{OWNER, body, details, kill, round};
@@ -101,9 +103,11 @@ fn query() -> RiotMatch {
     }
 }
 
-/// One attempt through the erased definition the engine calls.
-fn attempt(io: &mut Scripted, of: RiotMatch) -> Result<MatchReport, ReportError> {
-    REPORT.fetch.fetch(io, &LogQuery::new(of))
+const FETCH: ReportFetchDef = ReportFetchDef::of::<RiotFetch>();
+
+/// One attempt through the erased definition its code holds.
+fn attempt(io: &mut Scripted, of: &RiotMatch) -> Result<MatchReport, ReportError> {
+    FETCH.fetch(io, &LogQuery::new(of))
 }
 
 /// No text of `result` holds a credential.
@@ -117,7 +121,7 @@ fn holds_no_secret(result: &Result<MatchReport, ReportError>) {
 #[test]
 fn an_attempt_reads_the_lockfile_trades_it_for_tokens_and_asks_the_logs_host() {
     let mut io = Scripted::new(vec![answer(200, None, finished())]);
-    let report = attempt(&mut io, query()).unwrap();
+    let report = attempt(&mut io, &query()).unwrap();
     let basic = BASE64.encode(format!("riot:{PASSWORD}"));
     let asked = [
         "Riot Games/Riot Client/Config/lockfile".to_owned(),
@@ -141,7 +145,7 @@ fn an_attempt_reads_the_lockfile_trades_it_for_tokens_and_asks_the_logs_host() {
 #[test]
 fn a_match_not_there_yet_reads_as_not_yet() {
     let mut io = Scripted::new(vec![answer(404, None, Vec::new())]);
-    assert_eq!(attempt(&mut io, query()), Err(ReportError::NotYet));
+    assert_eq!(attempt(&mut io, &query()), Err(ReportError::NotYet));
 }
 
 #[test]
@@ -159,7 +163,7 @@ fn a_busy_or_refusing_riot_and_another_status_end_the_attempt_as_the_machinery_e
     for (answer, expected) in cases {
         let status = answer.status;
         let mut io = Scripted::new(vec![answer]);
-        let result = attempt(&mut io, query());
+        let result = attempt(&mut io, &query());
         holds_no_secret(&result);
         assert_eq!(result, expected, "{status}");
     }
@@ -186,7 +190,7 @@ fn a_missing_or_broken_lockfile_and_a_bad_token_answer_ask_riot_nothing() {
     for (lockfile, expected) in lockfiles {
         let mut io = Scripted::new(Vec::new());
         io.lockfile = lockfile;
-        let result = attempt(&mut io, query());
+        let result = attempt(&mut io, &query());
         holds_no_secret(&result);
         assert_eq!(result, expected);
         assert_eq!(io.asked.len(), 1, "only the lockfile: {:?}", io.asked);
@@ -203,7 +207,7 @@ fn a_missing_or_broken_lockfile_and_a_bad_token_answer_ask_riot_nothing() {
     for (tokens, expected) in token_answers {
         let mut io = Scripted::new(Vec::new());
         io.tokens = tokens;
-        let result = attempt(&mut io, query());
+        let result = attempt(&mut io, &query());
         holds_no_secret(&result);
         assert_eq!(result, expected);
         assert_eq!(io.asked.len(), 2, "lockfile and token: {:?}", io.asked);
@@ -218,12 +222,12 @@ fn an_undeclared_host_or_a_bad_id_reads_nothing() {
     let bad_id = RiotMatch { id: "../../other".to_owned(), ..query() };
     for of in [elsewhere, bad_id] {
         let mut io = Scripted::new(Vec::new());
-        let result = attempt(&mut io, of);
+        let result = attempt(&mut io, &of);
         assert!(matches!(result, Err(ReportError::Failed(_))), "{result:?}");
         assert!(io.asked.is_empty(), "{:?}", io.asked);
     }
     let mut io = Scripted::new(Vec::new());
-    let other = REPORT.fetch.fetch(&mut io, &LogQuery::new(7_u32));
+    let other = FETCH.fetch(&mut io, &LogQuery::new(&7_u32));
     assert!(matches!(other, Err(ReportError::Failed(_))) && io.asked.is_empty());
 }
 
@@ -240,7 +244,7 @@ fn the_pinned_loopback_root_is_the_certificate_riot_publishes() {
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::pem::PemObject;
 
-    let der = CertificateDer::from_pem_slice(RIOT_ROOT).unwrap();
+    let der = CertificateDer::from_pem_slice(RIOT_ROOT.as_bytes()).unwrap();
     let digest = ring::digest::digest(&ring::digest::SHA256, der.as_ref());
     assert_eq!(digest.as_ref(), RIOT_ROOT_SHA256);
 }

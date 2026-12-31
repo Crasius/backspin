@@ -75,12 +75,9 @@ pub fn choose(ui: &mut Ui, look: Look, options: &[&str], selected: &mut usize, n
     if owner.clicked() {
         menu::toggle_below(ui, &owner);
     }
-    let entries: Vec<Entry<'_>> = options
-        .iter()
-        .enumerate()
-        .map(|(index, option)| Entry::check(option, index == *selected))
-        .collect();
-    match menu::context_menu(ui, &owner, &entries) {
+    let entries = options.iter().enumerate();
+    let entries = entries.map(|(index, option)| Entry::check(option, index == *selected));
+    match menu::context_menu(ui, &owner, entries.collect::<Vec<_>>()) {
         Some(index) if index != *selected => {
             *selected = index;
             true

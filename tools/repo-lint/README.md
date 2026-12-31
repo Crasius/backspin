@@ -1,6 +1,6 @@
 # repo-lint
 
-The repository rules that clippy cannot check. It reads the Rust files git knows outside `vendor/`, the member manifests and `cargo metadata`, and what the base and the add-ons link from `cargo tree`, because `cargo metadata` unifies features across the workspace and would charge the base with what only an add-on or a test turns on.
+The repository rules that clippy cannot check. It reads the Rust files git knows outside `vendor/`, the member manifests and `cargo metadata`, and what the base and the add-on host link from `cargo tree`, because `cargo metadata` unifies features across the workspace and would charge the base with what only the host or a test turns on.
 
 ```sh
 cargo run -q -p repo-lint                      # whole repository
@@ -50,8 +50,8 @@ Ids are stable: a rule keeps its id, a retired id is never reused, and a retired
 - Enforced by: repo-lint on `cargo metadata` (normal, optional, dev and build dependencies).
 
 ### RL006 ui-dependency
-- Rule: only `bsp-app`, the `ui-*` crates, `bsp-setup`, `bsp-addon-kit`, the add-ons' programs and the icon tool `render-icon` depend on `egui`, `eframe`, `egui_extras`, `egui_kittest` or `resvg` (RS-DO-03). Of them, `ui-theme`, `ui-widgets`, the kit and every add-on never depend on `eframe`: an add-on's view draws into the app's frame and has no window of its own.
-- Why: UI crates in the recorder or a domain crate link rendering code into it and make its tests need a window; a window crate in an add-on would let it open windows of its own beside the app.
+- Rule: only `bsp-app`, the `ui-*` crates, `bsp-setup` and the tools `render-icon` and `backspin-tool` depend on `egui`, `eframe`, `egui_extras`, `egui_kittest`, `epaint` or `resvg` (RS-DO-03). Two exceptions: `bsp-draw` reads the app's icons with `resvg`, and `bsp-addon-stage` may use them as dev-dependencies, because its tests click through the storages' pages as the app draws them. `ui-theme` and `ui-widgets` never depend on `eframe`: they draw without a window of their own.
+- Why: UI crates in the recorder or a domain crate link rendering code into it and make its tests need a window.
 - Enforced by: repo-lint on `cargo metadata`.
 
 ### RL007 unsafe-outside-platform
@@ -95,7 +95,7 @@ Ids are stable: a rule keeps its id, a retired id is never reused, and a retired
 - Enforced by: repo-lint.
 
 ### RL015 test-support-feature
-- Rule: a member manifest turns on a dependency's `test-support` feature only under `[dev-dependencies]` (any target), or forwards it from its own `[features]` list (`test-support = ["bsp-model/test-support"]`). Never in a normal or build dependency (rule `testing`).
+- Rule: a member manifest turns on a dependency's `test-support` feature only under `[dev-dependencies]` (any target), or forwards it from its own `[features]` list (`test-support = ["bsp-model/test-support"]`). Never in a normal or build dependency (rule `testing`), except of a crate that is the tests' own and that other crates name only under `[dev-dependencies]` (`TESTS_OWN` in `src/manifest.rs`).
 - Why: the feature exports fakes and probes to the tests of the crates above. In a normal dependency it would link them into `Backspin.exe` or `Backspin Recorder.exe`.
 - Enforced by: repo-lint on member manifests.
 
@@ -113,21 +113,21 @@ Ids are stable: a rule keeps its id, a retired id is never reused, and a retired
   - **Crates.** A library-loading crate (`LOADER_CRATES`) is in the closure of the base only through a crate of `LOADER_USERS`.
   - **Calls.** The loader calls (`LOADER_CALLS`) appear only in the files of `SYSTEM_LOADERS`, and every load names `LOAD_LIBRARY_SEARCH_SYSTEM32`: never a library from beside the executable, the add-ons folder or the `PATH`.
   - **Driver Store.** A file of `DRIVER_STORE_LOADERS` makes exactly one load, from the adapter's Driver Store folder, whose path a type of its own vets (`DriverStorePath`). It names none of the ways to a folder that the executable's place, the working directory or the environment chooses (`DRIVER_STORE_BANNED`). A listed file without its load is a finding too.
-- Why: an add-on is a program of its own that the base talks to over a pipe; a library loaded into the app or the recorder would put add-on code into the base's processes, and a DLL from beside the executable is the classic way to plant one.
+- Why: add-ons run in the add-on host, which the base talks to over a pipe; a library loaded into the app or the recorder would put add-on code into the base's processes, and a DLL from beside the executable is the classic way to plant one.
 - Enforced by: repo-lint on the base's `cargo tree` and on code tokens of the base's members, shipped and test.
 
 ### RL019 base-links
-- Rule (`src/boundary/base.rs`): nothing in the closure of `bsp-app` and `bsp-recorder`, external crates included, is the add-on kit, an `addon-*` crate, a web view (`WEB_VIEWS`) or a script or bytecode engine (`ENGINES`). The finding names the chain from the base binary to the package. A network client is no finding. Not waivable: the lists are the registry, and a change to them is a reviewed change of its own.
-- Why: the base runs only the code it shipped; an add-on is a program the base starts and never links. A crash or a stall there is a closed pipe, never a stopped recording.
+- Rule (`src/boundary/base.rs`): nothing in the closure of `bsp-app` and `bsp-recorder`, external crates included, is one of the add-on host's crates (`HOST_CRATES`), a web view (`WEB_VIEWS`) or a script or bytecode engine (`ENGINES`). The finding names the chain from the base binary to the package. A network client is no finding. Not waivable: the lists are the registry, and a change to them is a reviewed change of its own.
+- Why: the base runs only the code it shipped; add-on code runs in the host, a program the base starts and never links. A crash or a stall there is a closed pipe, never a stopped recording.
 - Enforced by: repo-lint on the base's `cargo tree`.
 
 ### RL020 software-decoder
-- Rule (`src/boundary/decoders.rs`): no package in the closure of the base or of an add-on's program is a video decoder crate (`DECODER_CRATES`, `DECODER_FAMILIES`), and code under `crates/`, shipped and test alike, never names `MFT_CATEGORY_VIDEO_DECODER`, the category by which Media Foundation lists its decoder transforms. Not waivable: the lists are the registry, and a change to them is a reviewed change of its own.
-- Why: every video frame is decoded by the graphics card through its vendor's SDK (`bsp-decode`), never on the CPU. Media Foundation's decoder transforms fall back to the CPU by themselves. AAC and JPEG are no video and stay; `tools/detect-eval` runs `ffmpeg` as a program of its own and ships nowhere.
-- Enforced by: repo-lint on the base's and the add-ons' `cargo tree`, and on code tokens under `crates/`.
+- Rule (`src/boundary/decoders.rs`): no package in the closure of the base or of the add-on host is a video decoder crate (`DECODER_CRATES`, `DECODER_FAMILIES`), and code under `crates/`, shipped and test alike, never names `MFT_CATEGORY_VIDEO_DECODER`, the category by which Media Foundation lists its decoder transforms. Not waivable: the lists are the registry, and a change to them is a reviewed change of its own.
+- Why: every video frame is decoded by the graphics card through Windows' D3D11 video interface (`bsp-decode`), never on the CPU. Media Foundation's decoder transforms fall back to the CPU by themselves. AAC and JPEG are no video and stay; `tools/detect-eval` runs `ffmpeg` as a program of its own and ships nowhere.
+- Enforced by: repo-lint on the base's and the host's `cargo tree`, and on code tokens under `crates/`.
 
 ### RL021 test-clock
-- Rule (`src/test_clock.rs`): test code under `crates/` and `tools/` never names a bounded wait, a pause or a clock (`CLOCK_NAMES`). The one exception is a measurement file: a test-only file whose stem starts with `measure` or ends in `_measure` or `measure_tests`, in which every test carries `#[ignore = "measure: <what it measures>"]`. `bsp-testkit`'s own `src/` is no test code by cfg, so its pattern window and load generators, which stand for a game, keep their pacing. Not waivable.
+- Rule (`src/test_clock.rs`): test code under `crates/` and `tools/` never names a bounded wait, a pause or a clock (`CLOCK_NAMES`). The one exception is a measurement file: a test-only file whose stem starts with `measure` or ends in `_measure` or `measure_tests`, in which every test carries `#[ignore = "measure: <what it measures>"]`. `bsp-testkit`'s own `src/` is no test code by cfg, so its pattern window and load generators, which stand for a game, keep their pacing. In `crates/backspin/` a `sleep` that is not a thread's is the add-ons' own, which goes on when a test says that time passes. Not waivable.
 - Why: a wall-clock bound runs on while the machine is busy, so a test that has one fails at random under load (rule `testing`, Waiting).
 - Enforced by: repo-lint on code tokens. A timeout handed to a Win32 wait as a number has no name to match and is left to review.
 

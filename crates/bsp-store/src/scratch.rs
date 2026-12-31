@@ -6,23 +6,26 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use tracing_subscriber::fmt::MakeWriter;
 
 use bsp_model::addon::AddonId;
 use bsp_model::clip::kinds::{label_of, mark_of};
+use bsp_model::clip::overlay::films::test_support::picture;
+use bsp_model::clip::overlay::films::{Entry, FilmId};
 use bsp_model::clip::{
-    ClipCopy, ClipKind, ClipMarker, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipCopy, ClipKind, ClipMarker, Films, InputOverlay, SIDECAR_VERSION, Sidecar, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::event::{Confidence, EventSource, Mark};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize, FrameRate};
 
 use crate::AppPaths;
-use crate::library::ClipEntry;
+use crate::library::{ClipEntry, ClipFiles};
 
 /// A sidecar of `kind` for `game`, created `created_ms` after the epoch.
 pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> Sidecar {
@@ -34,6 +37,7 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         game_name: format!("Game {game}"),
         kind,
         created: WallTime::from_unix_millis(created_ms),
+        began: None,
         duration: TimeSpan::from_secs(30),
         video: VideoInfo {
             codec: VideoCodec::Av1,
@@ -56,11 +60,20 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         copies: Vec::new(),
         brought_back: false,
         moved_from: Vec::new(),
+        interrupted: None,
         input_removed: false,
+        ext: std::collections::BTreeMap::new(),
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),
     }
+}
+
+/// The look of a clip of its own with the pictures `ids`, as its sidecar names them.
+pub(crate) fn films(ids: &[FilmId]) -> InputOverlay {
+    let film = |id: &FilmId| Entry::Film(Box::new(picture(*id, "Logo")));
+    let films = Films { all: ids.iter().map(film).collect(), order: Vec::new() };
+    InputOverlay { films, ..InputOverlay::default() }
 }
 
 /// A marker of the kind `kind` at `secs`, from a game's API.
@@ -72,6 +85,7 @@ pub(crate) fn marker(kind: &str, secs: i64) -> ClipMarker {
         at: TimeSpan::from_secs(secs),
         source: EventSource::GameApi,
         confidence: Confidence::CERTAIN,
+        label: None,
     }
 }
 
@@ -127,6 +141,7 @@ pub(crate) fn entry(sidecar: Sidecar, size: ByteSize) -> ClipEntry {
         modified: sidecar.created,
         size,
         sidecar,
+        files: ClipFiles::default(),
     }
 }
 
@@ -188,38 +203,25 @@ pub(crate) fn captured_log(run: impl FnOnce()) -> Vec<String> {
     String::from_utf8_lossy(&text).lines().map(|line| line.trim().to_owned()).collect()
 }
 
-static NEXT: AtomicU32 = AtomicU32::new(0);
-
-/// A fresh folder under the system temp folder.
-pub(crate) struct Scratch {
-    root: PathBuf,
-}
+/// A folder of a test's own that goes with it.
+pub(crate) struct Scratch(Folder);
 
 impl Scratch {
     pub(crate) fn new(test: &str) -> Self {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("bsp-store-{test}-{}-{n}", std::process::id()));
-        if root.exists() {
-            fs::remove_dir_all(&root).unwrap();
-        }
-        fs::create_dir_all(&root).unwrap();
-        Self { root }
+        Self(Folder::new(&format!("bsp-store-{test}")))
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.root
+        &self.0
     }
 
     /// Data folders inside the scratch folder.
     pub(crate) fn paths(&self) -> AppPaths {
-        AppPaths::new(self.root.join("config"), self.root.join("local"), self.root.join("clips"))
+        paths_in(&self.0)
     }
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        // A file a failed test left open keeps the folder; the next run picks a new name.
-        let _left_for_inspection = fs::remove_dir_all(&self.root);
-    }
+/// The data folders inside the scratch folder `root` of a test, for the process it starts.
+pub(crate) fn paths_in(root: &Path) -> AppPaths {
+    AppPaths::new(root.join("config"), root.join("local"), root.join("clips"))
 }

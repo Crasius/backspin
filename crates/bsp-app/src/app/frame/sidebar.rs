@@ -11,9 +11,10 @@
 //!   pages that hold a result and says so when none does; a click on one opens it and empties the
 //!   search.
 //! - **Add-ons**, under the sections and a gap: the Add-ons item, then one item per page an
-//!   add-on that runs brings into the settings, by the page's title (`nav`, Add-ons). While the
-//!   search holds a word they show only when their words hold it, or when it finds "Move clips",
-//!   which stands on the page the shell names.
+//!   add-on that runs brings into the settings, by the page's title (`nav`, Add-ons), and one for
+//!   all pages of a group (`host::pages`). While the search holds a word each page has its own
+//!   item, and they show only when its words or its group's hold it, or when it finds "Move
+//!   clips", which stands on the page the shell names.
 //! - **Support**, pinned to the sidebar's foot inside its padding: one quiet 32 px "Buy me a
 //!   coffee" link, the 16 px cup and 13 px words in the secondary colour, lifted to the tint on the
 //!   items' hover fill under the pointer, the address in its tooltip. A click asks the shell for
@@ -36,6 +37,7 @@ use ui_theme::theme::{self, Palette, icons};
 use ui_widgets::controls::field::{self, SearchLook};
 use ui_widgets::layout::row;
 
+use crate::app::host::pages::Tab;
 use crate::app::nav::{Move, Page, Section};
 
 /// The sidebar's padding (`16px 12px`; above, ours: "Back to clips" centres on the page head's
@@ -99,14 +101,14 @@ pub fn support_rect(rect: Rect) -> Rect {
 
 /// Draws the sidebar into `rect` with `current` shown, `query` in the search, the pages it `found`,
 /// the page of "Move clips" when it finds that (`moves`),
-/// and the add-ons' pages (`addon_pages`: their place in the host's list and title), with the
-/// support link when the build `asks_for_tips`; what the user asked for.
+/// and the add-ons' pages with their titles (`addon_pages`), with the support link when the build
+/// `asks_for_tips`; what the user asked for.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
     current: Page,
     (query, found, moves): (&mut String, &[Section], Option<Page>),
-    (addon_pages, asks_for_tips): (&[(usize, String)], bool),
+    (addon_pages, asks_for_tips): (&[Tab], bool),
 ) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
     ui.painter().rect_filled(rect, 0, palette.deep);
@@ -154,7 +156,7 @@ pub fn show(
 fn pages(
     ui: &mut Ui,
     (current, query, found, moves): (Page, &mut String, &[Section], Option<Page>),
-    addon_pages: &[(usize, String)],
+    addon_pages: &[Tab],
     width: f32,
 ) -> Option<Page> {
     let palette = theme::palette(ui.ctx());
@@ -192,29 +194,37 @@ fn pages(
 fn addon_items(
     ui: &mut Ui,
     (current, query, moves): (Page, &str, Option<Page>),
-    addon_pages: &[(usize, String)],
+    addon_pages: &[Tab],
     width: f32,
 ) -> Option<(usize, Option<Page>)> {
     let query = query.to_lowercase();
     let holds = |words: &str| query.is_empty() || words.to_lowercase().contains(&query);
-    let mut items: Vec<(&str, Page)> = Vec::with_capacity(addon_pages.len() + 1);
-    let shows = |(at, title): &&(usize, String)| holds(title) || moves == Some(Page::Addon(*at));
-    if holds(ADDONS.get()) || moves.is_some() || addon_pages.iter().any(|page| shows(&page)) {
-        items.push((ADDONS.get(), Page::Addons));
+    let mut items: Vec<(&str, Page, bool)> = Vec::with_capacity(addon_pages.len() + 1);
+    for tab in addon_pages {
+        if query.is_empty() {
+            items.push((&tab.title, tab.page, tab.has(current)));
+            continue;
+        }
+        let is_group = holds(&tab.title);
+        let found = tab
+            .pages
+            .iter()
+            .filter(|(page, title)| is_group || holds(title) || moves == Some(*page));
+        items.extend(found.map(|(page, title)| (title.as_str(), *page, *page == current)));
     }
-    for (at, title) in addon_pages.iter().filter(shows) {
-        items.push((title.as_str(), Page::Addon(*at)));
-    }
-    if items.is_empty() {
+    if items.is_empty() && !holds(ADDONS.get()) && moves.is_none() {
         return None;
     }
+    // An add-on's settings without an item of their own belong to the list they opened from.
+    let is_in_list = matches!(current, Page::Addons | Page::OneAddon(_));
+    items.insert(0, (ADDONS.get(), Page::Addons, is_in_list));
     ui.add_space(SEARCH_GAP);
     let mut picked = None;
-    for (index, (label, page)) in items.iter().enumerate() {
+    for (index, (label, page, is_current)) in items.iter().enumerate() {
         if index > 0 {
             ui.add_space(ITEM_GAP);
         }
-        if item(ui, (label, None), *page == current, width).clicked() && *page != current {
+        if item(ui, (label, None), *is_current, width).clicked() && *page != current {
             picked = Some(*page);
         }
     }

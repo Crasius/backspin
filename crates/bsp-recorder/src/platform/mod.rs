@@ -1,7 +1,7 @@
 //! The Win32 side of the recorder process: the hidden window with its hotkeys, Raw Input and
 //! tray icon, the tray menu's own window drawn with `Direct2D` and `DirectWrite`, the HID
-//! collection of a keyboard with analog keys, the clip sound, process priority, CPU sets and
-//! `EcoQoS`, the `Run` value, the start of the app, of the add-ons and of the codec checks, and the names in a
+//! collection of a keyboard with analog keys, the clip sound, the end of a child process, the `Run`
+//! value, the start of the app, of the add-ons and of the codec checks, and the names in a
 //! program file's version resource. Every unsafe call of the crate
 //! lives here behind a safe function; window, icon and menu handles never leave the module.
 //!
@@ -38,12 +38,9 @@ pub(crate) use hid::WinHid;
 pub(crate) use input::{
     RawInputUse, foreground_pid, register_hotkey, set_raw_input, unregister_hotkey,
 };
-pub(crate) use launch::{open_app, start_addon, start_codec_check};
+pub(crate) use launch::{open_app, start_codec_check, start_host};
 pub(crate) use menu::MenuWindow;
-pub(crate) use process::{
-    cpu_sets, l3_caches, process_end, set_below_normal_priority, set_default_cpu_sets, set_eco_qos,
-    thread_cpu,
-};
+pub(crate) use process::{process_end, thread_cpu};
 pub(crate) use registry::{delete_run_value, run_value, set_run_value};
 pub(crate) use sound::play_wav_async;
 #[cfg(test)]

@@ -10,9 +10,12 @@
 //! length in bytes as 16 lower-case hex digits; the payload ends where the trailer starts.
 //! Inside the gzip stream is a ustar archive ([`tar`]) laid out as `dist\` is (rule
 //! `rust`, Ship): the base's files at the top (`Backspin.exe`, `Backspin Recorder.exe`, the
-//! notices), each add-on under `addons/<id>/` with its `addon.json`. Nothing else may stand in it
-//! ([`Place::of`]): a path that climbs out, a deeper folder or a file of `addons/` itself is an
-//! error, so an archive can never write outside the install folder.
+//! notices), each add-on under `addons2/<id>/` with its `addon.json` (`bsp_store::packages`).
+//! Nothing else may stand in it ([`Place::of`]): a path that climbs out or a file of `addons2/`
+//! itself is an error, so an archive can never write outside the install folder.
+//!
+//! The user picks among the add-ons ([`Contents::addons`]), which stand in the groups of the app's
+//! Add-ons page ([`Group`]).
 //!
 //! Deflate, not zstd: the workspace already links flate2's pure-Rust decoder, a shell packs it
 //! with `gzip` alone, and the decode of the whole payload takes a fraction of a second; the
@@ -26,8 +29,12 @@ use std::fs::File;
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Take};
 use std::path::{Path, PathBuf};
 
-use bsp_addon::manifest::{MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest};
+use backspin_contract::CONTRACT;
+use backspin_contract::package::{PACKAGE_FILE, Package, is_id};
+use backspin_contract::place::Place as At;
 use bsp_i18n::{language, t};
+use bsp_store::packages::MOST_DESCRIPTION;
+use bsp_store::packages::groups::Group;
 use flate2::read::GzDecoder;
 
 pub mod tar;
@@ -45,8 +52,8 @@ pub const TRAILER_LEN: u64 = 24;
 pub enum Place {
     /// A file of the base, at the top of the install folder.
     Base(String),
-    /// A file of the add-on `id`, in `addons\<id>\`.
-    Addon { id: String, file: String },
+    /// A file of the add-on `id`: its path below `addons2\<id>\`.
+    Addon { id: String, file: PathBuf },
 }
 
 impl Place {
@@ -62,8 +69,8 @@ impl Place {
         }
         match parts.as_slice() {
             [file] if *file != ADDONS_DIR => Ok(Self::Base((*file).to_owned())),
-            [ADDONS_DIR, id, file] if bsp_addon::is_id(id) => {
-                Ok(Self::Addon { id: (*id).to_owned(), file: (*file).to_owned() })
+            [ADDONS_DIR, id, file @ ..] if is_id(id) && !file.is_empty() => {
+                Ok(Self::Addon { id: (*id).to_owned(), file: file.iter().collect() })
             }
             _ => Err(bad(t!("payload.other_files"))),
         }
@@ -73,7 +80,7 @@ impl Place {
     pub fn relative(&self) -> PathBuf {
         match self {
             Self::Base(file) => PathBuf::from(file),
-            Self::Addon { id, file } => [ADDONS_DIR, id, file].iter().collect(),
+            Self::Addon { id, file } => Path::new(ADDONS_DIR).join(id).join(file),
         }
     }
 }
@@ -93,6 +100,7 @@ pub struct AddonPackage {
     pub name: String,
     /// One line about it for the setup's list (module [`describe`]).
     pub line: String,
+    pub group: Group,
     pub version: String,
     /// Its files' bytes, for the progress and the estimated size.
     pub bytes: u64,
@@ -101,10 +109,10 @@ pub struct AddonPackage {
 /// What a payload holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contents {
-    /// The base's files and their total size.
+    /// The base's files at the top of the folder, and their size.
     pub base: Vec<String>,
     pub base_bytes: u64,
-    /// The add-ons by id.
+    /// The add-ons, by id.
     pub addons: BTreeMap<String, AddonPackage>,
 }
 
@@ -167,8 +175,8 @@ impl Payload {
                 }
                 Place::Addon { id, file } => {
                     *sizes.entry(id.clone()).or_default() += header.size;
-                    if file == MANIFEST_FILE {
-                        let bytes = entries.read_body(MAX_MANIFEST_BYTES)?;
+                    if file == Path::new(PACKAGE_FILE) {
+                        let bytes = entries.read_body(MOST_DESCRIPTION)?;
                         let package = describe(&id, &bytes)?;
                         contents.addons.insert(id, package);
                     }
@@ -177,61 +185,58 @@ impl Payload {
         }
         entries.finish()?;
         for (id, bytes) in sizes {
-            let Some(package) = contents.addons.get_mut(&id) else {
+            if let Some(package) = contents.addons.get_mut(&id) {
+                package.bytes = bytes;
+            } else {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    t!("payload.no_manifest", id = &id, file = MANIFEST_FILE),
+                    t!("payload.no_manifest", id = &id, file = PACKAGE_FILE),
                 ));
-            };
-            package.bytes = bytes;
+            }
         }
         Ok(contents)
     }
 }
 
-/// The add-on `id` from its manifest's `bytes`: checked as the base checks it
-/// (`Manifest::problem`), named by its `name` and described by its optional `description`;
-/// without one, by the targets it offers. Its words are the ones of the language
-/// in use, where the manifest brings them.
+/// The add-on `id` from its package's description `bytes`, named by its `name` and described by its
+/// optional `description`; without one, by the places it offers. Its words are the ones of the
+/// language in use, where the package brings them.
 pub fn describe(id: &str, bytes: &[u8]) -> io::Result<AddonPackage> {
     let invalid = |why: String| {
-        let words = t!("payload.manifest", id, file = MANIFEST_FILE, why);
+        let words = t!("payload.manifest", id, file = PACKAGE_FILE, why);
         io::Error::new(io::ErrorKind::InvalidData, words)
     };
-    let manifest: Manifest =
+    let package: Package =
         serde_json::from_slice(bytes).map_err(|error| invalid(error.to_string()))?;
-    if let Some(problem) = manifest.problem(id) {
-        return Err(invalid(format!("{problem:?}")));
+    if package.id != id {
+        return Err(invalid(format!("id {:?}", package.id)));
     }
-    let tag = language().tag;
-    let line = match manifest.description_in(tag).trim() {
-        "" => targets_line(&manifest),
+    if package.contract != CONTRACT {
+        return Err(invalid(format!("contract {}", package.contract)));
+    }
+    let package = package.in_language(language().tag);
+    let line = match package.description.trim() {
+        "" => places_line(&package),
         line => line.to_owned(),
     };
-    Ok(AddonPackage {
-        id: id.to_owned(),
-        name: manifest.name_in(tag).to_owned(),
-        line,
-        version: manifest.version,
-        bytes: 0,
-    })
+    let Package { name, version, setup, .. } = package;
+    let group = Group::of(&setup);
+    Ok(AddonPackage { id: id.to_owned(), name, line, group, version, bytes: 0 })
 }
 
-/// "Keeps copies of your clips on S3-compatible storage." from the targets a manifest offers.
-fn targets_line(manifest: &Manifest) -> String {
-    let tag = language().tag;
-    let labels = manifest
-        .targets()
-        .filter_map(|target| manifest.label_in(&target.id, tag))
-        .map(str::to_owned);
+/// "Keeps copies of your clips on S3-compatible storage." from the places a package offers.
+fn places_line(package: &Package) -> String {
+    let own = package.setup.contributions.iter().filter(|own| own.place == At::Storage);
+    let labels = own.map(|own| own.title.clone()).filter(|title| !title.is_empty());
     match labels.reduce(|first, second| t!("payload.and", first, second)) {
         Some(places) => t!("payload.keeps", places),
-        None => t!("payload.adds", name = manifest.name_in(tag)),
+        None => t!("payload.adds", name = &package.name),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::place::Contribution;
     use bsp_i18n::{LANGUAGES, set_language};
 
     use super::*;
@@ -240,15 +245,16 @@ mod tests {
     fn only_base_files_and_add_on_files_have_a_place() {
         assert_eq!(Place::of("Backspin.exe").unwrap(), Place::Base("Backspin.exe".into()));
         assert_eq!(
-            Place::of("addons/cloud-s3/addon.json").unwrap(),
-            Place::Addon { id: "cloud-s3".into(), file: "addon.json".into() }
+            Place::of("addons2/s3-storage/pictures/icon.png").unwrap(),
+            Place::Addon { id: "s3-storage".into(), file: "pictures/icon.png".into() }
         );
         for bad in [
             "../evil.exe",
-            "addons/x/../../evil.exe",
-            "addons/Bad Id/addon.json",
-            "addons/x/sub/file",
-            "addons",
+            "addons2/x/../../evil.exe",
+            "addons2/Bad Id/addon.json",
+            "addons/x/file",
+            "addons2/x",
+            "addons2",
             "C:/Windows/evil.exe",
             "a\\b.exe",
             "",
@@ -257,26 +263,45 @@ mod tests {
         }
     }
 
+    /// The package `id` with `more` in its description.
+    fn package(id: &str, more: &str) -> Vec<u8> {
+        format!(r#"{{"id":"{id}","version":"0.1.0","contract":{CONTRACT},{more}}}"#).into_bytes()
+    }
+
+    /// The package's one contribution: a place that keeps clips, called `title`.
+    fn place(title: &str) -> String {
+        let place = Contribution::new("storage", At::Storage, title);
+        format!(r#""contributions":[{}]"#, serde_json::to_string(&place).unwrap())
+    }
+
+    /// The share as it ships, with `more` in its description.
+    fn share(more: &str) -> Vec<u8> {
+        let nas = place("Network share");
+        let words = r#""name":"Network share (NAS)","description":"Moves old clips to your NAS.""#;
+        package("network-share", &format!("{words},{nas}{more}"))
+    }
+
     #[test]
     fn an_add_on_is_described_by_its_description_or_else_by_its_targets() {
-        let with = br#"{"id":"share","name":"Network share (NAS)","version":"0.1.0","contract":1,
-            "exe":"Backspin Share.exe","description":"Moves old clips to your NAS."}"#;
-        assert_eq!(describe("share", with).unwrap().line, "Moves old clips to your NAS.");
-        let without = br#"{"id":"cloud-s3","name":"Private Cloud","version":"0.1.0",
-            "contract":1,"exe":"Backspin S3 Storage.exe","capabilities":[{"kind":"target",
-            "targets":[{"id":"s3","label":"S3-compatible storage"}]}]}"#;
-        let package = describe("cloud-s3", without).unwrap();
+        let with = describe("network-share", &share("")).unwrap();
+        assert_eq!(with.line, "Moves old clips to your NAS.");
+        let bucket = place("S3-compatible storage");
+        let without = package("s3-storage", &format!(r#""name":"Private Cloud",{bucket}"#));
+        let package = describe("s3-storage", &without).unwrap();
         assert_eq!(package.name, "Private Cloud");
         assert_eq!(package.line, "Keeps copies of your clips on S3-compatible storage.");
     }
 
     #[test]
     fn an_add_on_is_described_in_the_language_in_use_where_its_manifest_brings_it() {
-        let with = br#"{"id":"share","name":"Network share (NAS)","version":"0.1.0","contract":1,
-            "exe":"Backspin Share.exe","description":"Moves old clips to your NAS.",
-            "translations":{"de":{"name":"Netzwerkfreigabe (NAS)",
-            "description":"Verschiebt alte Clips auf dein NAS."}}}"#;
-        let told = || describe("share", with).map(|package| (package.name, package.line)).unwrap();
+        let with = share(
+            r#","translations":{"de":{"name":"Netzwerkfreigabe (NAS)",
+            "description":"Verschiebt alte Clips auf dein NAS."}}"#,
+        );
+        let told = || {
+            let package = describe("network-share", &with).unwrap();
+            (package.name, package.line)
+        };
         let [english, german, ..] = &LANGUAGES;
         set_language(german);
         let translated = told();
@@ -288,8 +313,6 @@ mod tests {
 
     #[test]
     fn a_manifest_whose_id_is_not_its_folder_is_refused() {
-        let other =
-            br#"{"id":"other","name":"X","version":"1","contract":1,"exe":"Backspin X.exe"}"#;
-        assert!(describe("share", other).is_err());
+        assert!(describe("network-share", &package("other", r#""name":"X""#)).is_err());
     }
 }

@@ -12,6 +12,7 @@
     "programs": "Laufende Programme auflisten",
     "record_game": "Spiel aufnehmen",
     "test_codecs": "Codecs testen",
+    "host_runs": "Add-on-Host erreichen",
     "unknown": "Unbekannter Befehl"
   }
 }

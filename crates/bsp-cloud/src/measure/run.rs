@@ -4,11 +4,12 @@
 //! It measures how fast the target takes an upload, and nothing else: this PC's other traffic is
 //! the quiet-line gate's to watch, live, while it decides (`crate::gate::line`).
 //! 1. **Leftovers**: an unfinished upload of the test's object, left by a test a game stopped,
-//!    is aborted ([`clear_leftovers`]). One counter sample names the interface that routes to
+//!    is aborted ([`clear_leftovers`]); where the target refuses that it stays, and the test runs. One
+//!    counter sample names the interface that routes to
 //!    the target; another interface there later makes the uploader test again.
 //! 2. **The upload rate**: a multipart upload of made-up bytes to [`OBJECT`] under the
-//!    target's root, parts of [`PART`], on as many connections at once as the uploads use
-//!    (the probe's lanes, `crate::transfer::lanes`), each until [`UPLOAD_FOR`] passed
+//!    target's root, parts of [`PART`], on all of the probe's lanes at once
+//!    (`crate::transfer::lanes`), each until [`UPLOAD_FOR`] passed
 //!    or its [`UPLOAD_MAX`] went, then aborted, so nothing stays in the bucket. The rate is
 //!    the bytes handed to the target up to the last part it confirmed, over the time to that
 //!    confirmation: with one connection those are the confirmed parts' bytes, with several
@@ -23,13 +24,9 @@
 //! and over, which replaces the part before, so the test declares one [`PART`] a connection
 //! instead of [`UPLOAD_MAX`] and needs that little of the user's space until its abort.
 //!
-//! [`measure_download`] reads a verified copy back for the download rate, a job of its own
-//! (blocks of [`DOWNLOAD_BLOCK`] until [`DOWNLOAD_FOR`] passed, [`DOWNLOAD_MAX`] came or the
-//! whole copy did); a copy that cannot be read leaves the rate open.
-//!
 //! # The steps as they happen
-//! The probe's [`Steps`] hears each step as it begins: the clearing, the upload at its start
-//! with the bytes handed so far, the read-back at its start.
+//! The probe's [`Steps`] hears each step as it begins: the clearing, and the upload at its start
+//! with the bytes handed so far.
 //!
 //! # Stopping
 //! Every read of the upload's body asks the [`Wait`]; the uploader also hangs up the target's
@@ -39,10 +36,8 @@
 //! nothing is left for longer than the game.
 //!
 //! # Memory
-//! One part's bytes ([`PART`]), which every connection sends again and again, or one download
-//! block, for the length of the job.
+//! One part's bytes ([`PART`]), which every connection sends again and again.
 
-use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -57,9 +52,7 @@ use super::{MeasureError, rate_of};
 use crate::gate::Sample;
 use crate::pace::{Progress, stopped_error};
 use crate::platform::LineCounters;
-use crate::target::{
-    ByteRange, ObjectPlan, Piece, Problem, RemoteRef, Session, Target, TargetError,
-};
+use crate::target::{ErrorClass, ObjectPlan, Piece, Problem, Session, Target, TargetError};
 use crate::transfer::{Lanes, abort_leftovers};
 use crate::verify::Md5;
 use crate::wait::Wait;
@@ -67,17 +60,11 @@ use crate::wait::Wait;
 /// The upload runs for at most this long (our own: a few seconds the user waits for).
 pub const UPLOAD_FOR: TimeSpan = TimeSpan::from_secs(8);
 /// A connection of the upload sends at most this much (`docs/architecture.md`: 64 MiB a
-/// connection, 1 GiB over the uploads' 16).
+/// connection, 1 GiB over 16).
 pub const UPLOAD_MAX: ByteSize = ByteSize::from_mib(64);
 /// The size of one part (our own): above the 5 MiB S3 asks of every part but the last
 /// \[docs\], and a whole divisor of [`UPLOAD_MAX`].
 pub const PART: ByteSize = ByteSize::from_mib(8);
-/// The download runs for at most this long (our own).
-pub const DOWNLOAD_FOR: TimeSpan = TimeSpan::from_secs(10);
-/// The download reads at most this much (our own).
-pub const DOWNLOAD_MAX: ByteSize = ByteSize::from_mib(32);
-/// One ranged read of the download (our own; the streaming source's block).
-pub const DOWNLOAD_BLOCK: ByteSize = ByteSize::from_mib(2);
 /// The object the upload goes to, under the target's root. It never exists: the upload is
 /// aborted, not finished.
 pub const OBJECT: &str = "line-measurement.bin";
@@ -105,18 +92,10 @@ pub struct Probe<'a> {
     pub progress: &'a Progress,
     /// Hears each step as it begins (module doc, The steps as they happen).
     pub steps: &'a Steps,
-    /// The lanes the uploads use: the upload runs on every one of them at once (module doc,
-    /// The steps, 2).
+    /// The upload runs on every one of them at once (module doc, The steps, 2).
     pub lanes: &'a Lanes,
     /// Every connection sends one part of its own again and again (module doc, One part each).
     pub one_part_each: bool,
-}
-
-/// A verified copy in the cloud, for the download rate.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KnownCopy {
-    pub remote: RemoteRef,
-    pub size: ByteSize,
 }
 
 impl Probe<'_> {
@@ -136,7 +115,7 @@ impl Probe<'_> {
 
 /// Aborts every unfinished upload of the measurement's object; how many there were.
 pub fn clear_leftovers(target: &dyn Target) -> Result<u32, TargetError> {
-    abort_leftovers(target, Some(OBJECT), &BTreeSet::new())
+    abort_leftovers(target, OBJECT, &|_nobody_resumes_one| true)
 }
 
 /// Tests the upload speed (module doc, The steps).
@@ -145,13 +124,20 @@ pub fn measure_line(
     counters: &mut dyn Counters,
 ) -> Result<LineMeasurement, MeasureError> {
     probe.enter(Step::Starting, probe.clock.now());
-    clear_leftovers(probe.target).map_err(|error| probe.failed(error))?;
+    match clear_leftovers(probe.target) {
+        Err(error) if error.class() == ErrorClass::Refused => {
+            tracing::warn!("What an earlier speed test left stays at the target: {error}");
+        }
+        cleared => {
+            cleared.map_err(|error| probe.failed(error))?;
+        }
+    }
     let first = counters.sample(probe.clock.now()).map_err(|error| {
         MeasureError::Line(kept!("measure.no_counters", error = error.to_string()))
     })?;
     let upload = upload_rate(probe, counters)?;
     let at = probe.clock.wall_now();
-    Ok(LineMeasurement { at, interface: first.interface, upload, download: None })
+    Ok(LineMeasurement { at, interface: first.interface, upload })
 }
 
 /// Step 2: the upload, aborted whatever it found.
@@ -164,7 +150,7 @@ fn upload_rate(probe: &Probe<'_>, counters: &mut dyn Counters) -> Result<Bitrate
         size: ByteSize::from_bytes(each.as_bytes().saturating_mul(connections)),
         part_size: PART,
         checksum: false,
-        clip: None,
+        over: None,
     };
     let part = made_up(usize::try_from(PART.as_bytes()).unwrap_or(0));
     let md5 = Md5::of(&part);
@@ -227,7 +213,14 @@ impl Sending<'_> {
             };
             let mut body = Body { bytes: self.part, sending: self };
             let len = PART.as_bytes();
-            let piece = Piece { number, len, md5: self.md5, crc64nvme: None, body: &mut body };
+            let piece = Piece {
+                number,
+                len,
+                md5: Some(self.md5),
+                crc64nvme: None,
+                body: &mut body,
+                cut: None,
+            };
             let sent = self.probe.target.send(self.session, piece);
             let mut tally = self.tally.lock().unwrap_or_else(PoisonError::into_inner);
             match sent {
@@ -307,30 +300,6 @@ fn send_parts(
         .and_then(|(before, after)| after.sent.checked_sub(before.sent));
     let bytes = counted.map_or(handed, |counted| counted.min(handed));
     rate_of(bytes, now.since(start)).filter(|rate| rate.as_bps() > 0).ok_or_else(nothing)
-}
-
-/// Step 4: the rate `copy` is read at (module doc).
-pub fn measure_download(probe: &Probe<'_>, copy: &KnownCopy) -> Result<Bitrate, MeasureError> {
-    let want = copy.size.as_bytes().min(DOWNLOAD_MAX.as_bytes());
-    let mut block = vec![0_u8; usize::try_from(DOWNLOAD_BLOCK.as_bytes()).unwrap_or(0)];
-    let start = probe.clock.now();
-    probe.enter(Step::Reading, start);
-    let deadline = start + DOWNLOAD_FOR;
-    let mut got = 0_u64;
-    while got < want && probe.clock.now() < deadline {
-        if probe.wait.stopped() {
-            return Err(MeasureError::Stopped);
-        }
-        let range = ByteRange { start: got, len: (want - got).min(DOWNLOAD_BLOCK.as_bytes()) };
-        let read = probe.target.read(&copy.remote, range, &mut block);
-        match read.map_err(|error| probe.failed(error))? {
-            0 => break,
-            count => got += u64::try_from(count).unwrap_or(0),
-        }
-    }
-    rate_of(got, probe.clock.now().since(start))
-        .filter(|rate| rate.as_bps() > 0)
-        .ok_or_else(|| MeasureError::Line(kept!("measure.nothing_read")))
 }
 
 /// `len` bytes no stage on the way can shrink: a xorshift sequence.

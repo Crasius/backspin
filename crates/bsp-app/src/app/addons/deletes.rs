@@ -63,7 +63,7 @@ pub fn add(app: &mut App, ctx: &Context, ask: AddonAsk) {
 fn start(app: &mut App, ctx: &Context) {
     while app.addons_kept.deletes.running.len() < AT_ONCE {
         let Some(ask) = app.addons_kept.deletes.waiting.pop_front() else { return };
-        match app.addons.start(&ask.addon, &ask.action, Some(ask.clip.to_string()), None) {
+        match app.addons.start(&ask.addon, &ask.action, Some(ask.clip.to_string())) {
             Ok(job) => app.addons_kept.deletes.running.push((job, ask)),
             Err(sentence) => {
                 let now = ctx.input(|input| input.time);
@@ -83,13 +83,13 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
     let Some(at) = deletes.running.iter().position(|(running, _)| running == job) else {
         return false;
     };
-    let (_, AddonAsk { clip, .. }) = deletes.running.swap_remove(at);
+    let (_, AddonAsk { clip, then_delete, .. }) = deletes.running.swap_remove(at);
     let is_last = !deletes.asks().any(|ask| ask.clip == clip);
     let is_one_of_many = app.library.is_in_batch(clip);
     if result.is_err() {
         stays(app, ctx, clip);
-    } else if is_last {
-        app.library.delete_here(clip);
+    } else if let Some(seen) = then_delete.filter(|_| is_last) {
+        app.library.delete_here(seen);
     }
     start(app, ctx);
     is_one_of_many

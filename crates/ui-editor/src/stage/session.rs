@@ -7,17 +7,22 @@
 //! tooltips, the moments, the details) or rewritten into the same buffer only when its value
 //! changes ([`TimeText`], [`Readout`]), so a frame allocates no string (UR-02).
 
+use std::sync::Arc;
+
 use bsp_i18n::{language, t};
 use bsp_model::clip::Trim;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::ClipEntry;
-use egui::Id;
+use egui::{Id, Rangef};
+use ui_player::Turn;
 
 use super::jobs::OpKind;
 use super::overlay::Overlay;
 use super::{Neighbour, Shows};
 use crate::logic::frames::Grid;
-use crate::logic::moments::{self, Group, Moment};
+use crate::logic::moments::{self, Group, Moment, Tells};
+use ui_widgets::time_text::tenths;
+
 use crate::logic::timecode::{self, Form, TimeText};
 use crate::logic::trim::TrimRange;
 use crate::logic::words::{self, Step};
@@ -54,6 +59,8 @@ pub(super) struct Drag {
     pub was_legacy: bool,
     pub position: TimeSpan,
     pub offset: f32,
+    /// Where the strip was across the window: a time under the pointer means something there only.
+    pub across: Rangef,
 }
 
 /// The pointer over the strip: where, and since when it rests there (UI-05: the popup waits for
@@ -91,8 +98,9 @@ pub(super) enum Reveal {
 /// Where an open clip's run stands, for playing on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Course {
-    /// Play once the player is ready: the clip before it played.
-    PlayWhenReady,
+    /// Play once the player is ready: the clip before it played. Not once the user did something with
+    /// another player since that turn.
+    PlayWhenReady(Turn),
     /// As the user and the player move it.
     Plays,
 }
@@ -131,8 +139,7 @@ impl Readout {
     pub fn span(&mut self, start: TimeSpan, end: TimeSpan) -> &str {
         let key = (start.as_millis().max(0) / 100, end.as_millis().max(0) / 100);
         if self.shown != Some(key) {
-            self.text =
-                t!("time.span", start = timecode::tenths(start), end = timecode::tenths(end));
+            self.text = t!("time.span", start = tenths(start), end = tenths(end));
             self.shown = Some(key);
         }
         &self.text
@@ -200,9 +207,15 @@ pub(super) struct Details {
     pub saved_by: String,
 }
 
+/// The side panel of a clip: it starts at its top the first time it shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Aside {
+    New,
+    Shown,
+}
+
 pub(super) struct Session {
     pub entry: ClipEntry,
-    pub organizer: super::viewer::Organizer,
     /// What the clip's copies do now, as the app last said (`Editor::set_copy_line`).
     pub copy_line: Option<super::viewer::CopyLine>,
     /// The title the library shows for the clip; a rename replaces it.
@@ -211,8 +224,6 @@ pub(super) struct Session {
     pub pending_title: Option<String>,
     /// A favourite being written: the button says it until it lands.
     pub pending_favourite: Option<bool>,
-    /// Tags being written: shown until they land.
-    pub pending_tags: Option<Vec<String>>,
     /// The clips before and after it in the library's order (US-02), and their buttons' tips.
     pub neighbours: [Option<Neighbour>; 2],
     pub neighbour_tips: [String; 2],
@@ -241,7 +252,10 @@ pub(super) struct Session {
     pub range: TrimRange,
     /// Points only the dedicated editor shows on legacy clips.
     pub legacy: bool,
+    /// The clip's moments with what add-ons tell about them ([`Self::told`]).
     pub moments: Vec<Moment>,
+    /// What add-ons tell on the clip's time.
+    pub told: Vec<Tells>,
     /// The moments at one time each (`moments`, Groups).
     pub groups: Vec<Group>,
     /// Trim's keep switches, one per audio track: what both saves keep.
@@ -249,6 +263,7 @@ pub(super) struct Session {
     pub drag: Option<Drag>,
     pub hover: Hover,
     pub name: Name,
+    pub aside: Aside,
 
     pub delete: Delete,
     pub cut: Cut,
@@ -261,6 +276,11 @@ pub(super) struct Session {
 }
 
 impl Session {
+    /// Whether the user's input was recorded beside the clip.
+    pub(super) fn has_track(&self) -> bool {
+        self.overlay.as_ref().is_some_and(|overlay| overlay.layer.has_track())
+    }
+
     /// The session of `entry` titled `title` at `place` in the library, with its `neighbours`, read
     /// at `now` in the user's time zone at `offset_minutes`.
     pub fn new(
@@ -286,11 +306,12 @@ impl Session {
             legacy: sidecar.trim.is_some(),
             groups: Vec::new(),
             moments: Vec::new(),
+            told: Vec::new(),
             keep: vec![true; sidecar.audio.len()],
             drag: None,
             hover: Hover::default(),
             name: Name::default(),
-            organizer: super::viewer::Organizer::default(),
+            aside: Aside::New,
 
             delete: Delete::Idle,
             cut: Cut::Idle,
@@ -305,7 +326,6 @@ impl Session {
             title,
             pending_title: None,
             pending_favourite: None,
-            pending_tags: None,
             neighbours,
         };
         session.write_words(now, offset_minutes);
@@ -317,14 +337,13 @@ impl Session {
         let sidecar = &self.entry.sidecar;
         self.meta = words::meta(&sidecar.game_name, sidecar.created, now, offset_minutes);
         self.events = words::events(sidecar);
-        self.place = self.place_at.map(|(at, of)| t!("place", at, of)).unwrap_or_default();
+        self.place = self.place_at.map_or_default(|(at, of)| t!("place", at, of));
         self.details = Details {
             length: timecode::clock(sidecar.duration),
             size: self.entry.size.to_string(),
             saved_by: words::saved_by(sidecar),
         };
-        self.moments = moments::of(&sidecar.markers, &sidecar.kinds);
-        self.groups = moments::groups(&self.moments);
+        self.gather_moments();
         let tip = |step: Step| {
             let neighbour = self.neighbours[step.slot()].as_ref();
             words::neighbour_tip(step, neighbour.map(|neighbour| neighbour.title.as_str()))
@@ -415,19 +434,9 @@ impl Session {
         self.pending_title.as_deref().unwrap_or(&self.title)
     }
 
-    /// The tags shown: pending ones until they land.
-    pub fn tags(&self) -> &[String] {
-        self.pending_tags.as_deref().unwrap_or(&self.entry.sidecar.tags)
-    }
-
     /// The fraction of the clip `at` stands at.
     pub fn fraction(&self, at: TimeSpan) -> f32 {
-        let duration = self.duration().as_secs_f64();
-        if duration <= 0.0 {
-            0.0
-        } else {
-            ui_theme::narrow((at.as_secs_f64() / duration).clamp(0.0, 1.0))
-        }
+        share(at, self.duration())
     }
 
     /// The time at `fraction` of the clip.
@@ -441,8 +450,11 @@ impl Session {
             OpKind::Rename => self.pending_title = None,
             OpKind::Favourite => self.pending_favourite = None,
             OpKind::Cut => self.cut = Cut::Idle,
-            OpKind::Tags => self.pending_tags = None,
-            OpKind::Label | OpKind::Delete | OpKind::Overlay | OpKind::RemoveInput => {}
+            OpKind::Label
+            | OpKind::Delete
+            | OpKind::Overlay
+            | OpKind::Films
+            | OpKind::RemoveInput => {}
         }
     }
 
@@ -453,9 +465,32 @@ impl Session {
         }
         let (new, old) = (&entry.sidecar, &self.entry.sidecar);
         if new.markers != old.markers || new.kinds != old.kinds {
-            self.moments = moments::of(&new.markers, &new.kinds);
-            self.groups = moments::groups(&self.moments);
+            self.entry = entry;
+            self.gather_moments();
+        } else {
+            self.entry = entry;
         }
-        self.entry = entry;
     }
+
+    /// Takes what add-ons tell on the clip's time now.
+    pub fn hear(&mut self, told: Vec<Tells>) {
+        let is_same = |(new, old): (&Tells, &Tells)| Arc::ptr_eq(&new.content, &old.content);
+        if told.len() != self.told.len() || !told.iter().zip(&self.told).all(is_same) {
+            self.told = told;
+            self.gather_moments();
+        }
+    }
+
+    fn gather_moments(&mut self) {
+        let sidecar = &self.entry.sidecar;
+        let own = moments::of(&sidecar.markers, &sidecar.kinds);
+        self.moments = moments::with_told(own, &sidecar.kinds, &self.told);
+        self.groups = moments::groups(&self.moments);
+    }
+}
+
+/// The fraction `at` is of `length`.
+pub(super) fn share(at: TimeSpan, length: TimeSpan) -> f32 {
+    let length = length.as_secs_f64();
+    if length <= 0.0 { 0.0 } else { ui_theme::narrow((at.as_secs_f64() / length).clamp(0.0, 1.0)) }
 }

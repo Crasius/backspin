@@ -8,6 +8,9 @@
 //!   which only a game with rules of its own can press; for Recording and Audio "Use the defaults
 //!   again", which takes the game's entry with all its own values away, or "Remove from Games" for
 //!   a game that only its entry keeps on the gallery.
+//! - **An add-on's part** is a tab of its own after them ([`Tab::Own`]): the head stays, and the
+//!   shell draws the part under it (`crate::Added::shown_part`), at its start what every tab has on
+//!   top ([`part_head`]), so the page says whose it is and nothing jumps between two tabs.
 //! - **Recording and Audio**: the rows of the Recording and Audio pages, bound to this game
 //!   (`super::bind`, `SettingsPage::in_game`). The banner's state then says whether the game runs
 //!   and has values of its own.
@@ -77,22 +80,33 @@ pub enum Tab {
     AutoClips,
     Recording,
     Audio,
+    /// An add-on's part, by its place in what the shell gave ([`crate::GamePart`]); the shell
+    /// draws it.
+    Own(usize),
 }
 
 impl Tab {
-    const ALL: [Self; 3] = [Self::AutoClips, Self::Recording, Self::Audio];
-
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self, page: &SettingsPage) -> &str {
         match self {
             Self::AutoClips => t!("tab.auto_clips"),
             Self::Recording => t!("page.recording"),
             Self::Audio => t!("page.audio"),
+            Self::Own(at) => page.added.parts.get(at).map_or("", |part| part.title.as_str()),
         }
     }
 
-    /// The tabs of a game with auto clips, or without.
-    fn of(has_auto_clips: bool) -> &'static [Self] {
-        if has_auto_clips { &Self::ALL } else { &Self::ALL[1..] }
+    /// The tabs of `game`'s page, and the one that shows.
+    pub(crate) fn of(page: &SettingsPage, game: &GameId) -> (Vec<Self>, Self) {
+        let mut tabs = Vec::with_capacity(3 + page.added.parts.len());
+        if page.texts.game(game).is_some() {
+            tabs.push(Self::AutoClips);
+        }
+        tabs.extend([Self::Recording, Self::Audio]);
+        let is_its = |part: &crate::GamePart| part.game.as_ref().is_none_or(|own| own == game);
+        let parts = page.added.parts.iter().enumerate().filter(|(_, part)| is_its(part));
+        tabs.extend(parts.map(|(at, _)| Self::Own(at)));
+        let shown = if tabs.contains(&page.view.tab) { page.view.tab } else { Self::Recording };
+        (tabs, shown)
     }
 }
 /// The banner's `height: 120px` inside its 1 px line (`box-sizing` is the browser's `content-box`,
@@ -109,25 +123,51 @@ const POPOVER_WIDTH: f32 = 440.0;
 /// The page head's row of `game`'s page (module doc, The head).
 pub(crate) fn head(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
     let Some(tile) = page.texts.tile(game).cloned() else { return };
-    let tabs = Tab::of(page.texts.game(game).is_some());
-    let tab = if tabs.contains(&page.view.tab) { page.view.tab } else { Tab::Recording };
-    head::show(ui, page, &tile, (tabs, tab), now);
+    let (tabs, tab) = Tab::of(page, game);
+    head::show(ui, page, &tile, (&tabs, tab), now);
+}
+
+/// While the page shows an add-on's part: which, and the room for it.
+pub(crate) fn part(ui: &Ui, page: &mut SettingsPage) -> Option<(GameId, usize, Rect)> {
+    let game = page.view.game.clone()?;
+    page.texts.tile(&game)?;
+    let (_, Tab::Own(at)) = Tab::of(page, &game) else { return None };
+    page.show_game(&game);
+    Some((game, at, ui.max_rect()))
+}
+
+/// What a game's page has on top while it shows an add-on's part: the shell draws it at the start
+/// of what scrolls there, without space between items, and the part right after it.
+pub fn part_head(ui: &mut Ui, page: &mut SettingsPage) {
+    let Some(game) = page.view.game.clone() else { return };
+    let Some(tile) = page.texts.tile(&game).cloned() else { return };
+    let now = ui.input(|input| input.time);
+    let text = page.texts.game(&game).cloned();
+    top(ui, page, (&tile, text.as_ref()), now);
+    ui.add_space(super::LINE_GAP);
+}
+
+/// The top of every tab: the tabs where the head has no room for them, and the banner. The tab
+/// that shows.
+fn top(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    (tile, text): (&Tile, Option<&GameText>),
+    now: f64,
+) -> Tab {
+    let (tabs, tab) = Tab::of(page, &tile.game.id);
+    if head::tabs_below(ui, page, (&tabs, tab)) {
+        ui.add_space(super::LINE_GAP);
+    }
+    banner(ui, page, tile, text.map(|text| (text, tab)), now);
+    tab
 }
 
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
-    // A game that left the gallery (its entry went, it stopped) has no page.
-    let Some(tile) = page.texts.tile(game).cloned() else {
-        page.view.game = None;
-        return;
-    };
+    let Some(tile) = page.texts.tile(game).cloned() else { return };
     let text = page.texts.game(game).cloned();
-    let tabs = Tab::of(text.is_some());
-    let tab = if tabs.contains(&page.view.tab) { page.view.tab } else { Tab::Recording };
     page.show_game(game);
-    if head::tabs_below(ui, page, (tabs, tab)) {
-        ui.add_space(super::LINE_GAP);
-    }
-    banner(ui, page, &tile, text.as_ref().map(|text| (text, tab)), now);
+    let tab = top(ui, page, (&tile, text.as_ref()), now);
     match (tab, &text) {
         (Tab::AutoClips, Some(text)) => {
             let hud = bsp_games::by_id(game).and_then(|game| game.hud.as_ref());
@@ -239,7 +279,7 @@ fn banner(
     }
 }
 
-/// The banner's state on the Recording and Audio tabs: its dot and words, cut with an ellipsis
+/// The banner's state on every tab but Auto clips: its dot and words, cut with an ellipsis
 /// before `end` (a narrow window: the pill stands at the right); where they end.
 fn state_words(
     ui: &Ui,

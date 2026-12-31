@@ -9,7 +9,9 @@ use egui_kittest::kittest::Queryable;
 use ui_library::Action;
 use ui_theme::test_support::repaint_sources;
 
-use super::{BOARD, held_by, is_picked, named, on_disk, open, picked, rail, row, typing, wall};
+use super::{
+    BOARD, held_by, is_picked, named, on_disk, open, picked, rail, rail_state, row, typing, wall,
+};
 use crate::support::{App, Scratch, card_rect, settle};
 
 /// Presses at `from`, moves in steps to `to` and lets go there, a frame per step, so egui sees
@@ -65,7 +67,7 @@ fn ctrl_b_opens_and_closes_the_rail_and_the_pick_stays() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::B);
     settle(&mut harness);
     assert!(is_picked(&harness, "Highlights"), "the rail shows the pick");
-    let (is_open, without_subs) = harness.state().library.rail_state();
+    let (is_open, without_subs) = rail_state(&harness);
     assert!(is_open, "the app keeps the open rail");
     assert_eq!(without_subs, [shelf.highlights], "and the switch per collection");
     row(&harness, "All clips").click();

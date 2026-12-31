@@ -8,15 +8,13 @@
 //!
 //! - **The uploader's half:** [`layout_to_store`] walks the local file and binds the layout to
 //!   the copy's identity ([`identity_of`]: the `ETag` without its quotes), which is the
-//!   identity [`RemoteSource`](super::RemoteSource) has. It runs after the copy is verified,
-//!   since the binding says "the object holds these bytes", and the bytes go up as the object
-//!   [`layout_object`] names.
+//!   identity a reader of its [`Stream`](super::Stream) gives the source. It runs after the copy is
+//!   verified, since the binding says "the object holds these bytes", and the bytes go up as the
+//!   object [`layout_object`] names.
 //! - **The app's half:** [`fetch_layout`] reads that object, whole, with ranged requests under
 //!   the `ETag` its own `stat` returned. No layout object, or one that is not of this copy (an
 //!   older upload's), is `None`: the recording then opens by its walk, slower and still right.
 //!   A layout that does not decode is `None` too, with a line in the log.
-
-use std::path::Path;
 
 use crate::CloudCopy;
 use bsp_media::{FileSource, Layout, MediaError, SourceIdentity};
@@ -35,16 +33,21 @@ pub fn layout_object(copy: &CloudCopy) -> Option<String> {
     copy.sibling(LAYOUT_EXTENSION)
 }
 
-/// The identity of the object `copy` records, as its remote source has it.
+/// The identity of the object `copy` records, as the source of its stream has it.
 pub fn identity_of(copy: &CloudCopy) -> Option<SourceIdentity> {
     SourceIdentity::new(bare_etag(&copy.etag).as_bytes())
 }
 
-/// The bytes of the layout object for the verified `copy` of the file at `video` (module doc,
-/// The uploader's half).
-pub fn layout_to_store(video: &Path, copy: &CloudCopy) -> Result<Vec<u8>, MediaError> {
+/// The bytes of the layout object for the verified `copy` of the file `video` (module doc, The uploader's
+/// half).
+pub fn layout_to_store(video: &FileSource, copy: &CloudCopy) -> Result<Vec<u8>, MediaError> {
+    layout_from(Layout::walk(video)?, copy)
+}
+
+/// The same from the `layout` of another copy of that video ([`fetch_layout`]).
+pub fn layout_from(layout: Layout, copy: &CloudCopy) -> Result<Vec<u8>, MediaError> {
     let identity = identity_of(copy).ok_or(MediaError::TooLarge("layout identity"))?;
-    Layout::walk(&FileSource::open(video)?)?.bound_to(identity).encode()
+    layout.bound_to(identity).encode()
 }
 
 /// The stored layout of `copy`, when there is one of this copy (module doc, The app's half).

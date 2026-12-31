@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{AudioTrackKind, VideoCodec};
 use crate::game::GameId;
+use crate::ids::RecordingId;
 use crate::settings::HotkeyAction;
 use crate::time::TimeSpan;
 use crate::units::ByteSize;
@@ -23,10 +24,15 @@ pub enum RecorderState {
     /// A game runs and the replay buffer fills.
     Buffering { game: GameId },
     /// A long recording runs (the replay buffer may run too).
-    Recording { game: GameId, buffering: bool, elapsed: TimeSpan },
+    Recording { game: GameId, id: RecordingId, buffering: bool, elapsed: TimeSpan },
 }
 
 impl RecorderState {
+    /// The recording that runs.
+    pub const fn recording(&self) -> Option<RecordingId> {
+        if let Self::Recording { id, .. } = self { Some(*id) } else { None }
+    }
+
     pub fn game(&self) -> Option<&GameId> {
         match self {
             Self::WaitingForGame => None,
@@ -88,6 +94,13 @@ pub enum HealthIssue {
     DiskLow {
         free: ByteSize,
     },
+    /// The drive of the replay buffer (SSD mode) fell behind, and the buffer gave up footage that
+    /// waited for it. Shown while the hole is in the buffer: clips over it end or begin there.
+    /// The fix: keep the replay buffer in RAM, or on a drive that is not busy.
+    BufferDriveBehind {
+        /// How much is missing.
+        lost: TimeSpan,
+    },
     /// The port of the push integrations' listener (`IntegrationSettings::gsi_port`, one for every
     /// Game State Integration) is taken by another program.
     GsiPortInUse {
@@ -136,9 +149,6 @@ pub enum FullChromaBlock {
     /// The session's codec has no 4:4:4 that this GPU both encodes and plays in hardware. The
     /// fix: a codec that has, which the settings name.
     Codec(VideoCodec),
-    /// The app's player has not said yet what this GPU's decoder plays with this driver. The
-    /// fix: open Backspin once; the next session records 4:4:4.
-    PlaybackUnknown,
     /// The GPU cannot write the 4:4:4 picture the encoder reads.
     Conversion,
 }

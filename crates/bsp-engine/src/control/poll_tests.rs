@@ -2,11 +2,10 @@
 //! snapshots of the player's kills save an auto clip with its markers at the kills' times when the
 //! run's game runs that poll source, through the real control and disk paths (the harness of
 //! `detect_tests`). The updates come as a poll thread's sink sends them, `ControlMessage::Poll`
-//! stamped on arrival, each snapshot read by League's own round (`PollRound`) from JSON answers
-//! of the test's own; no poll thread runs and nothing dials the game's port.
+//! stamped on arrival; what each round means League's own code says of JSON answers of the
+//! test's own; no poll thread runs and nothing dials the game's port.
 
 use bsp_events::poll::PollUpdate;
-use bsp_integration::{LoopbackGet, RoundError};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 
@@ -19,20 +18,9 @@ fn league() -> GameId {
     GameId::new(LEAGUE)
 }
 
-/// League's API as the test answers it: each path's JSON body.
-struct Answers(Vec<(&'static str, String)>);
-
-impl LoopbackGet for Answers {
-    fn get(&mut self, path: &str) -> Result<&[u8], RoundError> {
-        let body = self.0.iter().find(|(asked, _)| *asked == path).map(|(_, body)| body.as_bytes());
-        body.ok_or_else(|| RoundError::Failed(format!("unexpected GET {path}")))
-    }
-}
-
-/// The player's snapshot of an ARAM match at `game_time` with `events`, each an id and its match
-/// time: the start (id 0) or a kill by the player, read by League's round as the poll thread reads
-/// it.
-fn snapshot(game_time: f64, events: &[(i64, f64)]) -> PollUpdate {
+/// The round the poll thread made at `secs` of an ARAM match at `game_time` with `events`, each an
+/// id and its match time: the start (id 0) or a kill by the player.
+fn round(harness: &mut Harness, game_time: f64, events: &[(i64, f64)], secs: i64) {
     let event = |&(id, time): &(i64, f64)| match id {
         0 => format!(r#"{{"EventID":0,"EventName":"GameStart","EventTime":{time}}}"#),
         _ => format!(
@@ -41,19 +29,21 @@ fn snapshot(game_time: f64, events: &[(i64, f64)]) -> PollUpdate {
         ),
     };
     let events: Vec<String> = events.iter().map(event).collect();
-    let mut api = Answers(vec![
+    let answers = [
         ("/liveclientdata/activeplayername", r#""Riot Tuxedo#TXC1""#.to_owned()),
         ("/liveclientdata/eventdata", format!(r#"{{"Events":[{}]}}"#, events.join(","))),
         ("/liveclientdata/gamestats", format!(r#"{{"gameMode":"ARAM","gameTime":{game_time}}}"#)),
-    ]);
-    let game = bsp_games::by_id(&league()).expect("League is registered");
-    let poll = game.poll.as_ref().expect("League polls");
-    let snapshot = poll.tracker.round().read(&mut api).expect("the round reads the answers");
-    PollUpdate::Snapshot(league(), snapshot)
+    ];
+    let got = answers.map(|(path, body)| (path.to_owned(), Ok(body))).to_vec();
+    let said = harness.games.round(LEAGUE, got, at(secs));
+    post(harness, PollUpdate::Said(league(), said, at(secs)), secs);
 }
 
 /// The poll thread's sink delivered `update` at `secs`.
 fn post(harness: &mut Harness, update: PollUpdate, secs: i64) {
+    if matches!(update, PollUpdate::Silent(_)) {
+        harness.games.silent(LEAGUE);
+    }
     harness.run_to(at(secs));
     harness.control.handle(ControlMessage::Poll(Box::new(update), at(secs)));
 }
@@ -62,11 +52,11 @@ fn post(harness: &mut Harness, update: PollUpdate, secs: i64) {
 fn the_owners_kills_save_an_auto_clip_with_their_markers_at_the_kills_times() {
     let mut harness = Harness::new("poll", LEAGUE, settings());
     post(&mut harness, PollUpdate::Answering(league()), 99);
-    post(&mut harness, snapshot(50.0, &[(0, 0.03)]), 99);
+    round(&mut harness, 50.0, &[(0, 0.03)], 99);
     // The kill happened 2 s of match time before the snapshot arrived at 100 s: at 98 s.
-    post(&mut harness, snapshot(52.0, &[(0, 0.03), (1, 50.0)]), 100);
-    post(&mut harness, snapshot(53.0, &[(0, 0.03), (1, 50.0)]), 101);
-    post(&mut harness, snapshot(57.0, &[(0, 0.03), (1, 50.0), (2, 55.0)]), 105);
+    round(&mut harness, 52.0, &[(0, 0.03), (1, 50.0)], 100);
+    round(&mut harness, 53.0, &[(0, 0.03), (1, 50.0)], 101);
+    round(&mut harness, 57.0, &[(0, 0.03), (1, 50.0), (2, 55.0)], 105);
     harness.run_to(at(200));
     let clips = harness.auto_clips(1);
     assert_eq!(clips.len(), 1, "each kill counts once");
@@ -87,8 +77,8 @@ fn poll_events_and_failures_route_only_while_the_runs_game_runs_the_source() {
     // League's API answers while CS2 runs; League runs but the user switched it off.
     for (name, game, settings) in [("poll-other", "cs2", settings()), ("poll-off", LEAGUE, off)] {
         let mut harness = Harness::new(name, game, settings);
-        post(&mut harness, snapshot(50.0, &[(0, 0.03)]), 99);
-        post(&mut harness, snapshot(52.0, &[(0, 0.03), (1, 50.0)]), 100);
+        round(&mut harness, 50.0, &[(0, 0.03)], 99);
+        round(&mut harness, 52.0, &[(0, 0.03), (1, 50.0)], 100);
         post(&mut harness, PollUpdate::Failed(league(), "a malformed response".to_owned()), 101);
         harness.run_to(at(120));
         let recent = harness.control.holder_run().events.within(at(0), at(150)).count();
@@ -107,10 +97,10 @@ fn a_failure_is_told_under_the_label_and_a_silent_api_starts_a_new_baseline() {
     let failure = ("League of Legends integration".to_owned(), "a malformed response".to_owned());
     assert_eq!(harness.failures(), [failure]);
 
-    post(&mut harness, snapshot(50.0, &[(0, 0.03)]), 99);
+    round(&mut harness, 50.0, &[(0, 0.03)], 99);
     post(&mut harness, PollUpdate::Silent(league()), 100);
     // A new match: its first snapshot, kill and all, is the baseline.
-    post(&mut harness, snapshot(52.0, &[(0, 0.03), (1, 50.0)]), 101);
+    round(&mut harness, 52.0, &[(0, 0.03), (1, 50.0)], 101);
     harness.run_to(at(120));
     assert_eq!(harness.control.holder_run().events.within(at(0), at(150)).count(), 0);
     assert!(harness.saved().is_empty(), "no clip of the old match's kill");

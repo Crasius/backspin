@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{HNS_PER_SEC, ManualClock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
-use bsp_ring::{FrameKind, ReplayRing, SlotStore, SpillWorker, spill_slots};
+use bsp_ring::{FrameKind, RamLimit, ReplayRing, SlotStore, SpillWorker, spill_slots};
 use bsp_testkit::{CountingAllocator, count_allocations};
 
 #[global_allocator]
@@ -17,6 +17,8 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 const FPS: i64 = 144;
 const BUDGET: ByteSize = ByteSize::from_mib(8);
 const SSD_BLOCK: ByteSize = ByteSize::from_mib(1);
+/// The RAM limit of the rings in SSD mode, as the engine sets it.
+const RAM: ByteSize = ByteSize::from_mib(256);
 
 /// A ring file in RAM whose slots are allocated up front, so a write allocates nothing.
 struct PreallocatedStore(Vec<Mutex<Box<[u8]>>>);
@@ -45,21 +47,24 @@ struct Rig {
 }
 
 impl Rig {
-    fn memory() -> Self {
-        Self {
-            ring: ReplayRing::new(BUDGET, TimeSpan::from_secs(120)),
-            worker: None,
-            clock: ManualClock::default(),
-        }
+    /// Rings the budget bounds.
+    fn both() -> [(&'static str, Self); 2] {
+        let span = TimeSpan::from_secs(120);
+        [("memory", Self::memory(span)), ("ssd", Self::ssd(BUDGET, span, RAM))]
     }
 
-    fn ssd() -> Self {
-        let slots = spill_slots(BUDGET, SSD_BLOCK);
+    fn memory(span: TimeSpan) -> Self {
+        let ring = ReplayRing::new(BUDGET, span);
+        Self { ring, worker: None, clock: ManualClock::default() }
+    }
+
+    fn ssd(budget: ByteSize, span: TimeSpan, ram: ByteSize) -> Self {
+        let slots = spill_slots(budget, SSD_BLOCK);
         let len = usize::try_from(SSD_BLOCK.as_bytes()).expect("a block fits usize");
         let store = (0..slots).map(|_| Mutex::new(vec![0_u8; len].into_boxed_slice())).collect();
         let store: Arc<dyn SlotStore> = Arc::new(PreallocatedStore(store));
         let (ring, worker) =
-            ReplayRing::with_spill(BUDGET, TimeSpan::from_secs(120), store, SSD_BLOCK);
+            ReplayRing::with_spill(budget, span, store, (SSD_BLOCK, RamLimit::new(ram)));
         Self { ring, worker: Some(worker), clock: ManualClock::default() }
     }
 
@@ -76,11 +81,13 @@ struct Stream {
     frame: i64,
     audio: i64,
     data: Vec<u8>,
+    /// Its bitrate is divided by this.
+    calm: usize,
 }
 
 impl Stream {
     fn new() -> Self {
-        Self { frame: 0, audio: 0, data: vec![0x5a; 60_000] }
+        Self { frame: 0, audio: 0, data: vec![0x5a; 60_000], calm: 1 }
     }
 
     fn push_frame(&mut self, rig: &mut Rig) {
@@ -91,7 +98,8 @@ impl Stream {
         } else {
             (FrameKind::Delta, 9_000)
         };
-        replay.push_video(pts, kind, self.data.get(..len).expect("the buffer holds a keyframe"));
+        let data = self.data.get(..len / self.calm).expect("the buffer holds a keyframe");
+        replay.push_video(pts, kind, data);
         loop {
             let apts = Timestamp::from_hns(self.audio * 1024 * HNS_PER_SEC / 48_000);
             if apts > pts {
@@ -115,9 +123,9 @@ impl Stream {
 
 #[test]
 fn pushing_and_evicting_allocate_nothing_after_warm_up() {
-    for (mode, mut rig) in [("memory", Rig::memory()), ("ssd", Rig::ssd())] {
+    for (mode, mut rig) in Rig::both() {
         let mut stream = Stream::new();
-        // Warm-up: the first fill allocates the blocks and grows the packet queues to their size.
+        // Warm-up: the first fill allocates the blocks and the chunks of their records.
         stream.push(&mut rig, 30 * FPS);
         let before = rig.ring.stats();
         let ((), allocations) = count_allocations(|| stream.push(&mut rig, 10_000));
@@ -135,7 +143,7 @@ fn pushing_and_evicting_allocate_nothing_after_warm_up() {
 
 #[test]
 fn the_steady_state_is_allocation_free_again_after_a_snapshot() {
-    for (mode, mut rig) in [("memory", Rig::memory()), ("ssd", Rig::ssd())] {
+    for (mode, mut rig) in Rig::both() {
         let mut stream = Stream::new();
         stream.push(&mut rig, 30 * FPS);
         let end = Timestamp::from_hns((stream.frame - 1) * HNS_PER_SEC / FPS);
@@ -150,6 +158,80 @@ fn the_steady_state_is_allocation_free_again_after_a_snapshot() {
         let ((), allocations) = count_allocations(|| stream.push(&mut rig, 10_000));
         assert_eq!(allocations, 0, "{mode}");
     }
+}
+
+/// Regression: the chunks of records a clip still reads do not come back to the ring, and a push
+/// allocated one for each the ring passed meanwhile. The cut brings them. A block costs its buffer
+/// and the count of its holders, two allocations.
+#[test]
+fn what_a_clip_holds_while_the_ring_passes_it_costs_blocks_and_nothing_else() {
+    for (mode, mut rig) in Rig::both() {
+        let mut stream = Stream::new();
+        stream.push(&mut rig, 60 * FPS);
+        for clip in 0..3 {
+            let end = Timestamp::from_hns((stream.frame - 1) * HNS_PER_SEC / FPS);
+            let clip_of_all = rig.ring.snapshot(Timestamp::default(), end, end);
+            let clip_of_all = clip_of_all.expect("the whole ring");
+            let before = rig.ring.stats();
+            let ((), allocations) = count_allocations(|| stream.push(&mut rig, 20 * FPS));
+            let after = rig.ring.stats();
+            let blocks = after.blocks_allocated - before.blocks_allocated;
+            assert!(after.packets_evicted > before.packets_evicted + 4 * 1024, "{mode}: {after:?}");
+            assert_eq!(allocations, 2 * blocks, "{mode}: clip {clip}, {blocks} blocks");
+            drop(clip_of_all);
+            stream.push(&mut rig, 20 * FPS);
+        }
+    }
+}
+
+/// Regression: a block of a calm picture holds many times the packets of the one before it, whose
+/// list of records it took over: the list grew, and moved, inside a push.
+#[test]
+fn a_bitrate_that_falls_and_rises_again_allocates_nothing() {
+    let span = TimeSpan::from_secs(4);
+    for (mode, mut rig) in [("memory", Rig::memory(span)), ("ssd", Rig::ssd(BUDGET, span, RAM))] {
+        let mut stream = Stream::new();
+        // The first calm picture holds more packets than any before it, up to a block's more.
+        for calm in [1, 40] {
+            stream.calm = calm;
+            stream.push(&mut rig, 60 * FPS);
+        }
+        for calm in [1, 40, 1] {
+            stream.calm = calm;
+            let ((), allocations) = count_allocations(|| stream.push(&mut rig, 60 * FPS));
+            assert_eq!(allocations, 0, "{mode}, a bitrate divided by {calm}");
+        }
+        assert_eq!(rig.ring.stats().budget_overflows, 0, "{mode}: the span bounds it");
+    }
+}
+
+/// Regression: the blocks given up while a drive stood still left their numbers behind, in the
+/// ring's order and behind a block that a clip held in the queue for the drive. Both lists grew
+/// inside a push, and the drive's return went through all of them in one.
+#[test]
+fn a_drive_that_stands_still_and_comes_back_allocates_nothing() {
+    let mib = ByteSize::from_mib;
+    let mut rig = Rig::ssd(mib(64), TimeSpan::from_secs(120), mib(16));
+    let mut stream = Stream::new();
+    stream.push(&mut rig, 60 * FPS);
+    let worker = rig.worker.take();
+    // The queue for the drive fills, and a clip reads the block that waits first behind it.
+    stream.push(&mut rig, 6 * FPS);
+    let now = Timestamp::from_hns((stream.frame - 1) * HNS_PER_SEC / FPS);
+    let clip = rig.ring.snapshot(now, now, now).expect("the newest second is in");
+    // The ring reaches back as far as it may, and the records of the packets it lost with it.
+    stream.push(&mut rig, 140 * FPS);
+    assert!(rig.ring.stats().blocks_given_up > 0, "{:?}", rig.ring.stats());
+    let ((), allocations) = count_allocations(|| stream.push(&mut rig, 120 * FPS));
+    assert_eq!(allocations, 0, "while it stands still");
+    drop(clip);
+    // The room the clip leaves takes new blocks.
+    stream.push(&mut rig, 5 * FPS);
+    rig.worker = worker;
+    let given_up = rig.ring.stats().blocks_given_up;
+    let ((), allocations) = count_allocations(|| stream.push(&mut rig, 30 * FPS));
+    assert_eq!(allocations, 0, "once it is back");
+    assert_eq!(rig.ring.stats().blocks_given_up, given_up, "{:?}", rig.ring.stats());
 }
 
 /// A ring file that keeps nothing: a ring too long to hold in a test's RAM spills into it.
@@ -168,16 +250,17 @@ impl SlotStore for Discarding {
 /// A ring in SSD mode with room for 20 min of the stream, made with `span`.
 fn long_rig(span: TimeSpan) -> Rig {
     let store: Arc<dyn SlotStore> = Arc::new(Discarding);
-    let (ring, worker) = ReplayRing::with_spill(ByteSize::from_gib(4), span, store, SSD_BLOCK);
+    let (ring, worker) =
+        ReplayRing::with_spill(ByteSize::from_gib(4), span, store, (SSD_BLOCK, RamLimit::new(RAM)));
     Rig { ring, worker: Some(worker), clock: ManualClock::default() }
 }
 
-/// RS-ENG-02 for the index (`ring`, The index's room): a ring reserves its packet index for its
-/// span when it is made and when it takes a longer one, so the first fill of a ring as long as
-/// a match grows no queue inside a push. Five minutes of the first fill of a 20 min ring: an
-/// index that grew by doubling would allocate three times for the video alone.
+/// The first fill of a ring as long as a match: a push takes a chunk for the records now and then,
+/// two allocations and less than one a block, and nothing else grows. Five minutes of the first
+/// fill of a 20 min ring, made with its span or given it later: queues of the packets would double
+/// inside a push and copy what they hold.
 #[test]
-fn the_first_fill_of_a_long_ring_allocates_nothing_after_warm_up() {
+fn the_first_fill_of_a_long_ring_allocates_chunks_of_records_only() {
     let long = TimeSpan::from_secs(20 * 60);
     let mut resized = long_rig(TimeSpan::from_secs(60));
     drop(resized.ring.set_limits(ByteSize::from_gib(4), long));
@@ -185,9 +268,13 @@ fn the_first_fill_of_a_long_ring_allocates_nothing_after_warm_up() {
         let mut stream = Stream::new();
         // Warm-up: the head's block, the blocks being written and the pool.
         stream.push(&mut rig, 30 * FPS);
+        let before = rig.ring.stats();
         let ((), allocations) = count_allocations(|| stream.push(&mut rig, 5 * 60 * FPS));
         let stats = rig.ring.stats();
-        assert_eq!(allocations, 0, "{made}: allocations in five minutes of the first fill");
+        // Every block the pushes opened, but the head, went to the drive.
+        let opened = stats.blocks_spilled - before.blocks_spilled + 1;
+        assert!(allocations < opened, "{made}: {allocations} for {opened} blocks");
+        assert_eq!(stats.blocks_allocated, before.blocks_allocated, "{made}: the pool serves all");
         assert_eq!(stats.gops_evicted + stats.budget_overflows, 0, "{made}: {stats:?}");
         assert!(rig.ring.span() > TimeSpan::from_secs(5 * 60), "{made}: {}", rig.ring.span());
     }

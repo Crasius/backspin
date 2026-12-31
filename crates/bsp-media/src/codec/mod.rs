@@ -1,12 +1,16 @@
 //! The codec bytes the container must understand without decoding: AV1 OBUs and sequence
 //! headers ([`av1`]), the NAL units and parameter sets of H.264 and HEVC ([`nal`]), and the AAC
-//! `AudioSpecificConfig` ([`aac`]). [`VideoConfig`] is a video track's codec configuration for
+//! `AudioSpecificConfig` ([`aac`]), all read through one bit reader ([`bits`]). The headers of the
+//! frames themselves (`av1::frame`, `nal::h264`, `nal::hevc`) are for the graphics card's decoder.
+//! [`VideoConfig`] is a video track's codec configuration for
 //! any of the three codecs, and [`names`] says what a browser calls a file's codecs.
 
 pub mod aac;
 pub mod av1;
+pub mod bits;
 pub mod nal;
 pub mod names;
+mod sample;
 
 #[cfg(test)]
 mod tests;
@@ -16,20 +20,7 @@ use bsp_model::clip::VideoCodec;
 use crate::error::Result;
 use av1::{Av1Config, Chroma, ColorDescription};
 use nal::NalConfig;
-
-/// The MP4 sample of one encoded frame of `codec` as the encoder wrote it, in `scratch` where
-/// the sample differs from the frame: AV1 without its temporal delimiters (the AV1 binding,
-/// 2.4), HEVC and H.264 with a length before each NAL unit and without parameter sets ([`nal`],
-/// Two shapes of one stream). `scratch` grows only for a frame larger than any before.
-pub fn sample_of<'a>(codec: VideoCodec, frame: &'a [u8], scratch: &'a mut Vec<u8>) -> &'a [u8] {
-    match codec {
-        VideoCodec::Av1 => av1::strip_temporal_delimiters(frame),
-        VideoCodec::Hevc | VideoCodec::H264 => {
-            nal::to_sample(codec, frame, scratch);
-            scratch
-        }
-    }
-}
+pub use sample::{FrameSample, Units, sample_of};
 
 /// What a codec configuration says about the pictures of its stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

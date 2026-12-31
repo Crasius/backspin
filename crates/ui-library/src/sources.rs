@@ -9,11 +9,10 @@ use bsp_decode::DecodeError;
 use bsp_decode::stills::{self, StillError};
 use bsp_i18n::t;
 use bsp_media::{MediaError, RgbaImage};
-use bsp_model::clip::tags;
-use bsp_model::collection::{Collections, member};
+use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
-use bsp_store::collections::{self as on_disk, CollectionWrites};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment};
 use bsp_store::library::{self, ClipEntry, DeleteOutcome, Trigger};
 
@@ -58,7 +57,6 @@ impl Unplayable {
             MediaError::Malformed(_)
             | MediaError::InvalidInput(_)
             | MediaError::TooLarge(_)
-            | MediaError::VideoDecoder { .. }
             | MediaError::AudioDecoder(_) => Self::Damaged,
         }
     }
@@ -121,105 +119,43 @@ fn unplayable(error: StillError) -> Unplayable {
     }
 }
 
-/// Every write the page makes next to a clip: the user's (favourite, tags, rename, delete) and the
+/// Every write the page makes next to a clip: the user's (favourite, rename, delete) and the
 /// picture a thumbnail job keeps beside the clip. Called on a worker, one at a time, with the entry
 /// as the disk holds it; each returns the entry as the disk holds it afterwards. A shot start
 /// refuses them all (`bsp-app` `shot`), so its pictures go to the disk cache.
-///
-/// A sidecar write also drops the ids of deleted collections the clip still holds, against the
-/// collections `known` has (`bsp_model::collection::member::cleaned`): a deleted collection's ids
-/// leave a sidecar the next time anything of it is written. `known` is `None` while the definitions
-/// are not loaded, or did not load cleanly: then no id is dropped, since the tree that would tell a
-/// deleted one is not at hand.
 pub trait Writes: Send + Sync {
-    fn set_favourite(
-        &self,
-        entry: &ClipEntry,
-        is_favourite: bool,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry>;
-    /// The clip's tags, stored in their one spelling (`bsp_model::clip::tags::cleaned`).
-    fn set_tags(
-        &self,
-        entry: &ClipEntry,
-        tags: &[String],
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry>;
-    fn rename(
-        &self,
-        entry: &ClipEntry,
-        title: &str,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry>;
-    /// `trigger` is [`Trigger::OwnerSelection`] for a clip of a selection, whose summary line the
-    /// page logged once.
+    fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry>;
+    fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
+    /// Deletes the files the clip of `entry` had when the user saw it. `trigger` is
+    /// [`Trigger::OwnerSelection`] for a clip of a selection, whose summary line the page logged once.
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
-    /// Keeps `jpeg` as the picture beside `video` (`bsp_store::library::picture`).
-    fn write_picture(&self, video: &Path, jpeg: &[u8]) -> io::Result<()>;
+    /// Keeps `jpeg` as the picture of `clip` beside its `video` (`bsp_store::library::picture`).
+    fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()>;
 }
 
 /// The writes of the shipped app: `bsp_store`'s atomic sidecar and picture writes, its rename of
-/// the file pair and its delete for good, each with the clip's picture.
-pub struct DiskWrites;
+/// the file pair and its delete for good, each with the clip's picture. The library hears of each.
+pub struct DiskWrites {
+    pub library: Arc<Catalogue>,
+}
 
 impl Writes for DiskWrites {
     /// Only the flag: retention protects a favourite by it, and taking the star back gives the
     /// clip back to retention.
-    fn set_favourite(
-        &self,
-        entry: &ClipEntry,
-        is_favourite: bool,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
-        library::update_sidecar(entry, |sidecar| {
-            sidecar.favourite = is_favourite;
-            clean(sidecar, known);
-        })
+    fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry> {
+        library::update_sidecar(&self.library, entry, |sidecar| sidecar.favourite = is_favourite)
     }
 
-    fn set_tags(
-        &self,
-        entry: &ClipEntry,
-        tags: &[String],
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
-        let tags = tags::cleaned(tags);
-        library::update_sidecar(entry, |sidecar| {
-            sidecar.tags = tags;
-            clean(sidecar, known);
-        })
-    }
-
-    /// `bsp_store::library::rename` takes no change of its own, so a clip that still holds the id
-    /// of a deleted collection has it dropped by a second write, and only then.
-    fn rename(
-        &self,
-        entry: &ClipEntry,
-        title: &str,
-        known: Option<&Collections>,
-    ) -> io::Result<ClipEntry> {
-        let renamed = library::rename(entry, title)?;
-        let held = &renamed.sidecar.collections;
-        let Some(known) = known.filter(|known| member::cleaned(held, known).len() != held.len())
-        else {
-            return Ok(renamed);
-        };
-        library::update_sidecar(&renamed, |sidecar| clean(sidecar, Some(known)))
+    fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
+        library::rename(&self.library, entry, title)
     }
 
     fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        Ok(library::delete_clips(std::slice::from_ref(entry), trigger))
+        Ok(library::delete_clips(&self.library, std::slice::from_ref(entry), trigger))
     }
 
-    fn write_picture(&self, video: &Path, jpeg: &[u8]) -> io::Result<()> {
-        picture::write_picture(video, jpeg).map(drop)
-    }
-}
-
-/// Drops the ids of deleted collections from `sidecar` (the module doc of [`Writes`]).
-fn clean(sidecar: &mut bsp_model::clip::Sidecar, known: Option<&Collections>) {
-    if let Some(known) = known {
-        sidecar.collections = member::cleaned(&sidecar.collections, known);
+    fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()> {
+        picture::write_picture(&self.library, clip, video, jpeg).map(drop)
     }
 }
 
@@ -227,29 +163,28 @@ fn clean(sidecar: &mut bsp_model::clip::Sidecar, known: Option<&Collections>) {
 #[derive(Clone)]
 pub struct Sources {
     pub paths: AppPaths,
+    /// The app's hold of the library.
+    pub library: Arc<Catalogue>,
     pub clock: Arc<dyn Clock>,
     /// The local time's offset from UTC in minutes, read at each refresh, so the day headers
     /// follow a time zone or daylight saving change.
     pub utc_offset_minutes: fn() -> i32,
     pub pictures: PictureSource,
     pub writes: Arc<dyn Writes>,
-    /// The collections' definitions file and a clip's membership (`bsp_store::collections`); a shot
-    /// start refuses them as it refuses [`Self::writes`].
-    pub collections: Arc<dyn CollectionWrites>,
 }
 
 impl Sources {
     /// The shipped app's sources: the user's folders, the app's clock, Windows' time zone, the
     /// GPU's decoder (`bsp_decode::stills`) and the writes on disk.
     pub fn on_disk(paths: AppPaths, clock: Arc<dyn Clock>) -> Self {
-        let collections = Arc::new(on_disk::DiskWrites::new(&paths));
+        let library = Catalogue::of(&paths);
         Self {
             paths,
+            library: Arc::clone(&library),
             clock,
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(decode_picture),
-            writes: Arc::new(DiskWrites),
-            collections,
+            writes: Arc::new(DiskWrites { library }),
         }
     }
 }
@@ -279,7 +214,7 @@ mod tests {
             (denied, Unplayable::Unreadable),
             (MediaError::Truncated("moov"), Unplayable::Incomplete),
             (MediaError::NoVideo, Unplayable::Unsupported),
-            (MediaError::VideoDecoder { stage: "send", code: -22 }, Unplayable::Damaged),
+            (MediaError::Malformed("AV1 frame header"), Unplayable::Damaged),
         ];
         for (error, expected) in cases {
             assert_eq!(Unplayable::of(&error), expected, "{error}");

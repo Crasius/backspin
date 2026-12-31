@@ -1,0 +1,1 @@
+One module per kind of view: each answers every question about its kind, one match in mod.rs leads to it, and a sub-folder would only hide which kinds there are.

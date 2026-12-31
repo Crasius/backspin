@@ -197,7 +197,6 @@ fn panels(ui: &mut egui::Ui, page: &mut Page) {
     let shown = Strip {
         frames: &[],
         frame_aspect: 16.0 / 9.0,
-        viewer: false,
         ticks: &[
             Tick::of(0.31, Mark::Diamond),
             Tick::of(0.47, Mark::RingWithDot),
@@ -206,7 +205,7 @@ fn panels(ui: &mut egui::Ui, page: &mut Page) {
         kept: Some((0.2, 0.8)),
         playhead: Some(0.42),
         hover: Some(0.55),
-        look: crate::controls::filmstrip::Look::Panel,
+        ..Strip::default()
     };
     shown.paint(ui.painter(), strip, &ui_theme::theme::palette(ui.ctx()));
 }
@@ -352,7 +351,7 @@ fn the_icon_sheet_renders_at_every_size() {
                 egui::Frame::new().inner_margin(Margin::same(16)).show(ui, icon_sheet);
             });
         harness.run();
-        if let Some(path) = shots::save(&mut harness, name).unwrap() {
+        if let Some(path) = shots::save(&harness, name).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }
@@ -365,7 +364,7 @@ fn the_sheet_renders_at_the_boards_size() {
     for (theme, name) in [(Theme::Dark, "gallery-dark"), (Theme::Light, "gallery-light")] {
         let mut harness = harness(theme, egui::vec2(1440.0, 932.0));
         harness.run();
-        if let Some(path) = shots::save(&mut harness, name).unwrap() {
+        if let Some(path) = shots::save(&harness, name).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }

@@ -1,17 +1,17 @@
-//! The grid inside the keys (`super`): the quarter key units on the keyboard's box as the canvas
-//! draws it ([`Grid::of`]), and where a cap lands on the quarter grid while it is moved or sized,
-//! on the edges and centres of the other shown caps (module doc of `super`, Pointer).
+//! The grid inside a layer's pieces (`super`): the quarter units on the layer's box as the canvas
+//! draws it ([`Grid::of`]), and where a piece lands on the quarter grid while it is moved or sized,
+//! on the edges and centres of the other shown ones (module doc of `super`, Pointer).
 
-use bsp_input::keys::Layout;
-use bsp_model::clip::overlay::{CapCell, CapKey};
+use bsp_model::clip::overlay::CapCell;
 use egui::{Pos2, Rect, Vec2, vec2};
 
+use crate::pieces::{Layout, PieceKey};
 use crate::snap::{Guides, SNAP};
 
-/// What a press on a cap holds while the pointer is down.
+/// What a press on a piece holds while the pointer is down.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum CapGrip {
-    /// The cap, held this far from its top left corner.
+pub enum PieceGrip {
+    /// The piece, held this far from its top left corner.
     Move(Vec2),
     /// The right edge's handle, held this far right of the edge.
     Width(f32),
@@ -19,12 +19,12 @@ pub enum CapGrip {
     Height(f32),
 }
 
-/// A drag of a cap: the cap, what holds it and its cell when the drag began. The grid holds
+/// A drag of a piece: the piece, what holds it and its cell when the drag began. The grid holds
 /// while it lasts: the model changes only on the drop, and the canvas does not zoom meanwhile.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CapDrag {
-    pub key: CapKey,
-    pub grip: CapGrip,
+pub struct PieceDrag {
+    pub key: PieceKey,
+    pub grip: PieceGrip,
     pub from: CapCell,
 }
 
@@ -37,11 +37,11 @@ pub(super) struct Grid {
 }
 
 impl Grid {
-    /// The grid of `layout` drawn with its box at `keys`.
-    pub(super) fn of(keys: Rect, layout: &Layout) -> Self {
-        let quarter = keys.height() / f32::from(layout.height.max(1));
+    /// The grid of `layout` drawn with its box at `board`.
+    pub(super) fn of(board: Rect, layout: &Layout) -> Self {
+        let quarter = board.height() / f32::from(layout.height.max(1));
         let corner = vec2(f32::from(layout.origin.0), f32::from(layout.origin.1));
-        Self { origin: keys.min - corner * quarter, quarter }
+        Self { origin: board.min - corner * quarter, quarter }
     }
 
     pub(super) fn rect(self, cell: CapCell) -> Rect {
@@ -62,7 +62,7 @@ fn coordinate(value: i32, most: u16) -> u16 {
     u16::try_from(value.clamp(0, i32::from(most))).unwrap_or(0)
 }
 
-/// `value` as a cap's side in `least..=most`.
+/// `value` as a piece's side in `least..=most`.
 fn side(value: i32, (least, most): (u8, u8)) -> u8 {
     u8::try_from(value.clamp(i32::from(least), i32::from(most))).unwrap_or(least)
 }
@@ -114,11 +114,11 @@ fn snap_axis(at: f32, offsets: [i32; 3], stops: &[[i32; 3]], quarter: f32) -> Op
     best.map(|(_, low, stop)| (low, stop))
 }
 
-/// The cell a drag of `drag` puts its cap at with the pointer at `pointer` on `grid`: on the
-/// stops of the shown caps `others` within [`SNAP`] points unless `is_free` (Alt), else on the
+/// The cell a drag of `drag` puts its piece at with the pointer at `pointer` on `grid`: on the
+/// stops of the shown pieces `others` within [`SNAP`] points unless `is_free` (Alt), else on the
 /// nearest quarter; and the lines it landed on.
 pub(super) fn dragged(
-    drag: CapDrag,
+    drag: PieceDrag,
     pointer: Pos2,
     grid: Grid,
     others: &[CapCell],
@@ -147,7 +147,7 @@ pub(super) fn dragged(
         }
     };
     let cell = match drag.grip {
-        CapGrip::Move(held) => {
+        PieceGrip::Move(held) => {
             let corner = at - held;
             let mut low = [0; 2];
             for (axis, low) in low.iter_mut().enumerate() {
@@ -162,8 +162,8 @@ pub(super) fn dragged(
             }
             moved_to(from, low[0], low[1])
         }
-        CapGrip::Width(held) | CapGrip::Height(held) => {
-            let axis = usize::from(matches!(drag.grip, CapGrip::Height(_)));
+        PieceGrip::Width(held) | PieceGrip::Height(held) => {
+            let axis = usize::from(matches!(drag.grip, PieceGrip::Height(_)));
             let start = if axis == 0 { from.x } else { from.y };
             let edge = at[axis] - held;
             let high = match snap_axis(edge, [0, 0, 0], &stops(axis), quarter) {
@@ -188,10 +188,11 @@ pub(super) fn dragged(
 mod tests {
     use bsp_model::clip::overlay::KeyPos;
 
-    use bsp_input::keys::layout;
     use egui::pos2;
 
     use super::*;
+    use crate::pieces::{Named, arrange, home};
+    use crate::support::{board, key};
 
     fn grid() -> Grid {
         Grid { origin: pos2(100.0, 50.0), quarter: 10.0 }
@@ -201,10 +202,9 @@ mod tests {
     /// Alt only keeps the grid.
     #[test]
     fn a_dragged_cap_lands_on_the_grid_and_on_another_caps_edge() {
-        let q = layout::home(CapKey::Key(KeyPos::Q)).unwrap();
-        let w = layout::home(CapKey::Key(KeyPos::W)).unwrap();
-        let drag =
-            CapDrag { key: CapKey::Key(KeyPos::Q), grip: CapGrip::Move(Vec2::ZERO), from: q };
+        let q = home(board(), key(KeyPos::Q)).unwrap();
+        let w = home(board(), key(KeyPos::W)).unwrap();
+        let drag = PieceDrag { key: key(KeyPos::Q), grip: PieceGrip::Move(Vec2::ZERO), from: q };
         // Dropped with its left edge 4 points right of quarter 13: the right edge of W (quarter
         // 14) is within 8 points, so it lands there.
         let pointer = grid().origin + vec2(134.0, 80.0);
@@ -219,15 +219,14 @@ mod tests {
     /// one the height.
     #[test]
     fn the_edge_handles_size_width_and_height_within_bounds() {
-        let space = layout::home(CapKey::Key(KeyPos::SPACE)).unwrap();
-        let drag =
-            CapDrag { key: CapKey::Key(KeyPos::SPACE), grip: CapGrip::Width(0.0), from: space };
+        let space = home(board(), key(KeyPos::SPACE)).unwrap();
+        let drag = PieceDrag { key: key(KeyPos::SPACE), grip: PieceGrip::Width(0.0), from: space };
         let far = grid().origin + vec2(2000.0, 0.0);
         let (cell, _) = dragged(drag, far, grid(), &[], true);
         assert_eq!((cell.x, cell.w, cell.h), (space.x, CapCell::MAX_WIDTH, space.h));
         let wider = grid().origin + vec2(10.0 * 48.0, 0.0);
         assert_eq!(dragged(drag, wider, grid(), &[], true).0.w, 33);
-        let drag = CapDrag { grip: CapGrip::Height(0.0), ..drag };
+        let drag = PieceDrag { grip: PieceGrip::Height(0.0), ..drag };
         let low = grid().origin + vec2(0.0, 10.0 * 30.0);
         assert_eq!(dragged(drag, low, grid(), &[], true).0.h, 10);
         assert_eq!(dragged(drag, grid().origin, grid(), &[], true).0.h, CapCell::MIN_SIDE);
@@ -237,19 +236,15 @@ mod tests {
     /// box's height over the layout's.
     #[test]
     fn the_grid_lies_on_the_keyboards_box() {
-        let names = bsp_input::keys::KeyNames::default();
-        let caps: Vec<_> = [KeyPos::W, KeyPos::A, KeyPos::S, KeyPos::D]
-            .into_iter()
-            .map(|key| bsp_model::clip::overlay::Cap::of(CapKey::Key(key)))
-            .collect();
-        let layout = bsp_input::keys::arrange(&caps, &[], &names);
+        let caps = [KeyPos::W, KeyPos::A, KeyPos::S, KeyPos::D].map(|own| Named::of(key(own)));
+        let layout = arrange(board(), &caps, &[]);
         let size = vec2(f32::from(layout.width), f32::from(layout.height)) * 10.0;
         let keys = Rect::from_min_size(pos2(40.0, 30.0), size);
         let grid = Grid::of(keys, &layout);
         assert!((grid.quarter - 10.0).abs() < 1e-4);
-        let a = layout::home(CapKey::Key(KeyPos::A)).unwrap();
+        let a = home(board(), key(KeyPos::A)).unwrap();
         assert!((grid.rect(a).left() - keys.left()).abs() < 1e-3, "A at the box's left edge");
-        let w = layout::home(CapKey::Key(KeyPos::W)).unwrap();
+        let w = home(board(), key(KeyPos::W)).unwrap();
         assert!((grid.rect(w).top() - keys.top()).abs() < 1e-3, "W at its top");
     }
 }

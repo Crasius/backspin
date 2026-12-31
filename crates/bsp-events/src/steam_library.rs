@@ -35,7 +35,7 @@ pub(crate) fn install_dirs(
     let (mut with_game, mut others) = (Vec::new(), Vec::new());
     let root = vdf::parse(libraryfolders).ok();
     let folders = root.as_ref().and_then(|root| root.get("libraryfolders"));
-    for (key, entry) in folders.map(Vdf::entries).unwrap_or_default() {
+    for (key, entry) in folders.map_or_default(Vdf::entries) {
         match entry {
             // The format before 2021: `"1" "D:\\SteamLibrary"` next to non-library keys.
             Vdf::Text(path) if key.bytes().all(|b| b.is_ascii_digit()) => {
@@ -59,6 +59,22 @@ pub(crate) fn install_dirs(
         .chain(iter::once(steam.to_path_buf()))
         .map(|library| library.join("steamapps").join("common").join(install_dir))
         .collect()
+}
+
+/// The folder of the installed Steam app `app_id`, whose install folder Steam's own manifest of the
+/// app names (`appmanifest_<id>.acf`), in the libraries of the Steam folder `steam`.
+pub fn steam_app_folder(steam: &Path, app_id: u32) -> Option<PathBuf> {
+    // The folder's name is not known yet; each of these is a library's `steamapps/common/_`.
+    let places = install_dirs(&read_libraries(steam), steam, app_id, "_");
+    places.iter().filter_map(|place| place.parent()).find_map(|common| {
+        let manifest = common.with_file_name(format!("appmanifest_{app_id}.acf"));
+        let manifest = vdf::parse(&read_small(&manifest).ok()?).ok()?;
+        let name = manifest.get("AppState")?.get("installdir")?.as_text()?.to_owned();
+        let folder = common.join(&name);
+        // The name is one folder's, and nothing leads out of the library.
+        let is_name = Path::new(&name).file_name().is_some_and(|own| own == name.as_str());
+        (is_name && folder.is_dir()).then_some(folder)
+    })
 }
 
 /// A text file of at most [`MAX_SMALL_FILE`] bytes: Steam's library list, a GSI config file.

@@ -35,7 +35,7 @@ pub fn order(clip: &str) -> Order {
                 frame_rate: RateCap::AsItFits,
             },
             sound: SoundAsk::Mix { bitrate: Bitrate::from_kbps(128), gains: Vec::new() },
-            overlay: None,
+            over: None,
         }),
     }
 }
@@ -379,22 +379,19 @@ fn what_an_old_worker_tells_changes_no_other_job() {
 }
 
 #[test]
-fn the_bar_counts_the_sound_first_then_the_frames_and_is_never_full_before_the_end() {
+fn the_bar_counts_the_frames_and_is_never_full_before_the_end() {
     let mut fed = Fed::asked(&["Ace"]);
-    let fraction = |fed: &Fed, mixes| fed.run().fraction(mixes);
-    assert!(fraction(&fed, true).abs() < f32::EPSILON, "nothing told yet");
-    fed.told(progress(ExportStep::Reading, 1, 1_440, 2_880));
-    assert!((fraction(&fed, true) - 0.025).abs() < 1e-6, "half of the sound's share");
+    let fraction = |fed: &Fed| fed.run().fraction();
+    assert!(fraction(&fed).abs() < f32::EPSILON, "nothing told yet");
     fed.told(progress(ExportStep::Encoding, 1, 0, 2_880));
-    assert!((fraction(&fed, true) - 0.05).abs() < 1e-6, "the frames start after the sound");
-    assert!(fraction(&fed, false).abs() < f32::EPSILON, "copied sound takes no share");
+    assert!(fraction(&fed).abs() < f32::EPSILON, "no frame is done yet");
     fed.told(progress(ExportStep::Encoding, 1, 2_880, 2_880));
-    assert!((fraction(&fed, true) - 0.99).abs() < 1e-6);
+    assert!((fraction(&fed) - 0.99).abs() < 1e-6);
     // A second pass encodes everything again: the bar goes back with it.
     fed.told(progress(ExportStep::Encoding, 2, 720, 2_880));
-    assert!((fraction(&fed, false) - 0.2475).abs() < 1e-6);
+    assert!((fraction(&fed) - 0.2475).abs() < 1e-6);
     fed.told(progress(ExportStep::Writing, 2, 0, 2_880));
-    assert!((fraction(&fed, true) - 0.99).abs() < 1e-6, "never full before the end");
+    assert!((fraction(&fed) - 0.99).abs() < 1e-6, "never full before the end");
 }
 
 /// Feeds an encode pass at 60 frames a second, five notices a second, from `from_ms` on; the

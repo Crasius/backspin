@@ -12,18 +12,28 @@
 //!   only the clips folder's drive (`control::ticks`), so nothing would warn before Windows runs
 //!   out of room. The recording fails at its start instead, and the failure names the folder and
 //!   why it cannot be written; the user sees it at once and can start again.
-//! - **Loop.** Every whole video record, then every whole audio record; audio before the origin
-//!   and samples whose pts does not rise are dropped. With nothing to read it parks
-//!   until a feed's producer wakes it: a record, an overflow, a cut or the producer's end
-//!   (`recording::feed`, Wake).
+//! - **Loop.** Everything the feeds hold, always the oldest of the records at their fronts, then it
+//!   parks until a feed's producer wakes it: at each video keyframe, which closes the fragment
+//!   before it, and for a feed that fills, an overflow, a cut or the producer's end
+//!   (`recording::feed`, Wake). By time and not feed by feed: a keyframe waits behind a second of
+//!   video by then, and with the video first it would close the fragment before that second's sound
+//!   is in it; the first fragment also fixes the start of every track that is in it
+//!   (`bsp_media::write`, Init timing). Each sound track has a feed of its own, because their
+//!   packets come out of step: in one feed, a track's later packet would hide another's earlier
+//!   one behind it. Audio before the origin and samples whose pts does not rise are dropped.
 //! - **End.** Both producers gone (the recording stopped or the session ended), a feed that
 //!   overflowed, a video feed its producer cut (`recording::feed`, End), or a write error. After a
-//!   cut the audio is taken up to the last video frame and the rest dropped, so the file does not
-//!   go on without a picture (audio written before the cut showed may pass that frame by the
-//!   video's latency behind the audio, tens of milliseconds). The writer finishes the file; if finishing fails, the sidecar
-//!   comes from the file's own content as in crash recovery (`recording::state`). Markers are the
-//!   events the control thread logged during the recording, its course the round states and
-//!   matches it logged ([`keep_course`]), and the facets are the ones its slot
+//!   cut each sound track is taken up to the last video frame and the rest dropped, so the file does
+//!   not go on without a picture (audio written before the cut showed may pass that frame by the
+//!   video's latency behind the audio, tens of milliseconds). A sound encoder hands a chunk out 43 ms
+//!   after it took it, so a track may still owe sound of before that frame: the file stays open until
+//!   each has passed it or is over. The control thread is told ([`WriterParts::pictures_ended`]) and
+//!   has every track end there (`crate::audio`, Boundaries), one that brings nothing any more after a
+//!   second. The writer finishes the file, waits
+//!   while its marks are open (`crate::recording`), then writes the sidecar; if finishing fails,
+//!   the sidecar comes from the file's own content as in crash recovery (`recording::state`).
+//!   Markers are the events the control thread logged during the recording, its course the round
+//!   states and matches it logged ([`keep_course`]), and the facets are the ones its slot
 //!   holds then (`crate::recording`); a recording recovered after a crash keeps those of its
 //!   start, which the state file's draft holds. The sidecar's bitrate is the
 //!   draft's, or the file's own average when the draft has none or the rate control changed
@@ -39,6 +49,7 @@
 //!   stays bounded for longer; the feed's end is the recording's end (`recording::feed`). Once the
 //!   file is finished, the thread enters background mode for the sidecar.
 
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -50,16 +61,18 @@ use bsp_model::clip::course::{self, MatchMark, RoundMark};
 use bsp_model::clip::{Facet, Sidecar};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry};
 
+use crate::clips::known::Ext;
 use crate::clips::platform;
 use crate::clips::sidecar::{self, Draft, Written};
 use crate::clips::timeline::{SessionSpecs, TrackTimeline, Tracks, sample_duration};
 use crate::clips::window::markers;
-use crate::recording::Marks;
 use crate::recording::feed::{FeedConsumer, Record, Stream};
 use crate::recording::input::InputFile;
-use crate::recording::state::{self, RecordingState};
+use crate::recording::state::{self, UnderWay};
+use crate::recording::{Marks, take_closed};
 
 /// How a recording ended.
 #[derive(Debug)]
@@ -76,18 +89,24 @@ pub(crate) const DISK_BEHIND: Text = text!("recording.disk_behind");
 
 pub(crate) struct WriterParts {
     pub(crate) video: FeedConsumer,
-    pub(crate) audio: FeedConsumer,
+    /// The sound tracks' feeds (module doc, Loop).
+    pub(crate) audio: Vec<FeedConsumer>,
     pub(crate) specs: Arc<SessionSpecs>,
     pub(crate) draft: Draft,
-    pub(crate) paths: AppPaths,
+    pub(crate) library: Arc<Catalogue>,
     pub(crate) utc_offset_minutes: i32,
     pub(crate) markers: Arc<Mutex<Marks>>,
     /// Set by the control thread when the encoder's rate control changed while the recording ran.
     pub(crate) rate_changed: Arc<AtomicBool>,
     /// The facets the file is filed under when it finishes (`crate::recording`).
     pub(crate) facets: Arc<Mutex<Vec<Facet>>>,
+    /// What add-ons said is true when it finishes (`crate::clips::known`).
+    pub(crate) known: Arc<Mutex<Ext>>,
     /// The input log's reader while the session records input (`crate::clips::input`).
     pub(crate) input: Option<LogReader>,
+    /// Told when the pictures end before the recording does, with the time of the last one (module
+    /// doc, End).
+    pub(crate) pictures_ended: Box<dyn Fn(Timestamp) + Send>,
 }
 
 /// An open file and the timelines of its tracks.
@@ -99,6 +118,8 @@ struct Open {
     origin: bsp_model::time::Timestamp,
     /// The newest video record's pts.
     last_video: bsp_model::time::Timestamp,
+    /// [`WriterParts::pictures_ended`] was told.
+    is_told: bool,
     sidecar: Sidecar,
     path: std::path::PathBuf,
     /// The file's input track while it is written (module doc, Input).
@@ -122,43 +143,76 @@ pub(crate) fn run(mut parts: WriterParts) -> RecordingOutcome {
             return RecordingOutcome { entry: Err(error), cut_short };
         }
     };
-    let mut failure = None;
     loop {
         // This thread reads no clock, so it checks in to the end-to-end check's CPU meter here.
         #[cfg(test)]
         bsp_testkit::cpu::check_in(None);
-        // Read before the video: every record of a cut feed was pushed before its cut.
-        let cut = parts.video.cut();
-        let mut worked = false;
-        while failure.is_none()
-            && let Some(pushed) = parts.video.next(&mut scratch, |record| push(&mut open, record))
-        {
-            failure = pushed.err();
-            worked = true;
-        }
-        if let Some(cut) = cut {
-            let failure = failure
-                .or_else(|| audio_to_video_end(&mut open, &mut parts.audio, &mut scratch).err());
-            let cut_short = failure.or_else(|| Some(cut.reason().to_owned()));
+        if let ControlFlow::Break(cut_short) = round(&mut open, &mut parts, &mut scratch) {
             return RecordingOutcome { entry: finish(open, &parts), cut_short };
         }
-        // A cut seen now stops the audio here; the next round ends the file at the video's end.
-        while failure.is_none()
-            && parts.video.cut().is_none()
-            && let Some(pushed) = parts.audio.next(&mut scratch, |record| push(&mut open, record))
-        {
-            failure = pushed.err();
-            worked = true;
-        }
-        let overflowed = parts.video.overflowed() || parts.audio.overflowed();
-        let ended = parts.video.is_finished() && parts.audio.is_finished();
-        if failure.is_some() || overflowed || ended {
-            let cut_short = failure.or_else(|| overflowed.then(|| DISK_BEHIND.get().to_owned()));
-            return RecordingOutcome { entry: finish(open, &parts), cut_short };
-        }
-        if !worked {
-            thread::park();
-        }
+        thread::park();
+    }
+}
+
+/// One turn of the loop (module doc): writes what the feeds hold. Breaks when the recording ends
+/// here, with why it ends early if it does.
+fn round(
+    open: &mut Open,
+    parts: &mut WriterParts,
+    scratch: &mut Vec<u8>,
+) -> ControlFlow<Option<String>> {
+    // Read before the records: every one of a cut feed was pushed before its cut.
+    let cut = parts.video.cut();
+    let written = write_waiting(open, parts, scratch);
+    if let Some(cut) = cut {
+        return match written.and_then(|()| audio_to_video_end(open, &mut parts.audio, scratch)) {
+            Err(failure) => ControlFlow::Break(Some(failure)),
+            Ok(true) => ControlFlow::Break(Some(cut.reason().to_owned())),
+            // A track's end wakes this thread.
+            Ok(false) => {
+                if !std::mem::replace(&mut open.is_told, true) {
+                    (parts.pictures_ended)(open.last_video);
+                }
+                ControlFlow::Continue(())
+            }
+        };
+    }
+    if let Err(failure) = written {
+        return ControlFlow::Break(Some(failure));
+    }
+    if parts.video.overflowed() || parts.audio.iter().any(FeedConsumer::overflowed) {
+        return ControlFlow::Break(Some(DISK_BEHIND.get().to_owned()));
+    }
+    if parts.video.is_finished() && parts.audio.iter().all(FeedConsumer::is_finished) {
+        // The sound of a track whose encoder kept its last chunks.
+        let cut = parts.audio.iter().find_map(FeedConsumer::cut);
+        return ControlFlow::Break(cut.map(|cut| cut.reason().to_owned()));
+    }
+    ControlFlow::Continue(())
+}
+
+/// The sound feed with the oldest front record, and that record's pts.
+fn oldest(audio: &mut [FeedConsumer]) -> Option<(&mut FeedConsumer, Timestamp)> {
+    let fronts = audio.iter_mut().filter_map(|feed| feed.next_pts().map(|pts| (feed, pts)));
+    fronts.min_by_key(|(_, pts)| *pts)
+}
+
+/// Writes the records of all feeds, the oldest first and the video first at the same pts.
+fn write_waiting(
+    open: &mut Open,
+    parts: &mut WriterParts,
+    scratch: &mut Vec<u8>,
+) -> Result<(), String> {
+    loop {
+        let feed = match (parts.video.next_pts(), oldest(&mut parts.audio)) {
+            (Some(video), Some((sound, at))) if at < video => sound,
+            (Some(_), _) => &mut parts.video,
+            // A cut seen now stops the audio here; the next round ends the file at the video's end.
+            (None, Some((sound, _))) if parts.video.cut().is_none() => sound,
+            (None, _) => return Ok(()),
+        };
+        let Some(pushed) = feed.next(scratch, |record| push(open, record)) else { return Ok(()) };
+        pushed?;
     }
 }
 
@@ -169,10 +223,12 @@ fn wait_for_keyframe(
     scratch: &mut Vec<u8>,
 ) -> Option<Result<Open, String>> {
     loop {
-        let WriterParts { video, specs, draft, paths, utc_offset_minutes, input, .. } = &mut *parts;
+        let WriterParts { video, specs, draft, library, utc_offset_minutes, input, .. } =
+            &mut *parts;
         let opened = video.next(scratch, |record| {
             record.keyframe.then(|| {
-                let mut open = open_file(specs, draft, paths, *utc_offset_minutes, record.pts)?;
+                let mut open =
+                    open_file(specs, draft, &library.paths(), *utc_offset_minutes, record.pts)?;
                 open.input = input.take().and_then(|reader| open_input(reader, &open));
                 push(&mut open, record).map(|()| open)
             })
@@ -198,27 +254,39 @@ fn open_file(
     origin: bsp_model::time::Timestamp,
 ) -> Result<Open, String> {
     let tracks = specs.tracks().ok_or_else(|| t!("recording.no_header"))?;
-    let sidecar = sidecar::draft(draft, &tracks);
+    let sidecar = sidecar::draft(draft, &tracks, origin);
     let local = draft.created.with_offset_minutes(utc_offset_minutes);
     // The clips folder only (module doc).
-    let path = library::new_clip_path(paths, &sidecar, local).map_err(|error| {
+    let name = library::new_clip_path(paths, &sidecar, local).map_err(|error| {
         t!(
             "recording.folder",
             folder = paths.clips_dir().display().to_string(),
             error = error.to_string()
         )
     })?;
+    let path = name.video().to_owned();
     let specs = tracks.all();
     let writer =
         FragmentWriter::create(&path, &specs, Durability::ProcessCrash, Some(draft.created))
             .map_err(|e| e.to_string())?;
-    let record = RecordingState { video_path: path.clone(), sidecar: sidecar.clone() };
-    if let Err(error) = state::save(paths, &record) {
-        tracing::warn!("recording-state.json not written; a crash would leave no sidecar: {error}");
-    }
+    // The video lies there from here on, which holds the name.
+    drop(name);
+    let under_way = UnderWay { video_path: path.clone(), sidecar: sidecar.clone() };
+    state::begin(&paths.recording_state_file(sidecar.id), &under_way);
     let timelines = vec![TrackTimeline::new(origin); specs.len()];
     let input = None;
-    Ok(Open { writer, tracks, specs, timelines, origin, last_video: origin, sidecar, path, input })
+    Ok(Open {
+        writer,
+        tracks,
+        specs,
+        timelines,
+        origin,
+        last_video: origin,
+        is_told: false,
+        sidecar,
+        path,
+        input,
+    })
 }
 
 /// The companion of the file just opened; a failure is logged and the recording has none.
@@ -238,21 +306,23 @@ fn open_input(reader: LogReader, open: &Open) -> Option<InputFile> {
     }
 }
 
-/// The audio the feed holds up to the last video frame, after the video was cut (module doc,
-/// End); the first record past it and everything after are dropped.
+/// The sound the feeds hold up to the last video frame, after the video was cut (module doc,
+/// End); what is later is dropped. Whether every track has come that far, or brings nothing more.
 fn audio_to_video_end(
     open: &mut Open,
-    audio: &mut FeedConsumer,
+    audio: &mut [FeedConsumer],
     scratch: &mut Vec<u8>,
-) -> Result<(), String> {
-    let last = open.last_video;
-    while let Some(pushed) =
-        audio.next(scratch, |record| (record.pts <= last).then(|| push(open, record)))
+) -> Result<bool, String> {
+    // Read before the records: a feed that is over by then holds its last.
+    let is_over: Vec<bool> =
+        audio.iter().map(|feed| feed.is_abandoned() || feed.overflowed()).collect();
+    while let Some((feed, at)) = oldest(audio)
+        && at <= open.last_video
+        && let Some(pushed) = feed.next(scratch, |record| push(open, record))
     {
-        let Some(pushed) = pushed else { break };
         pushed?;
     }
-    Ok(())
+    Ok(audio.iter_mut().zip(is_over).all(|(feed, is_over)| is_over || feed.next_pts().is_some()))
 }
 
 /// Adds one record to the file; records of tracks the file does not hold, audio before the
@@ -296,8 +366,6 @@ fn follow_input(open: &mut Open, video_at: bsp_model::time::Timestamp) {
 
 fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
     let Open { writer, tracks, mut sidecar, path, origin, last_video, input, .. } = open;
-    let marks = std::mem::take(&mut *parts.markers.lock().unwrap_or_else(PoisonError::into_inner));
-    sidecar.facets.clone_from(&parts.facets.lock().unwrap_or_else(PoisonError::into_inner));
     let finished = writer.finish();
     // The feeds are read to their end: the rest yields to the game (module doc, Priority).
     if let Err(error) = platform::begin_background_mode() {
@@ -310,6 +378,9 @@ fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
     {
         tracing::warn!("the recording's input track misses its end: {error}");
     }
+    let marks = take_closed(&parts.markers);
+    sidecar.facets.clone_from(&parts.facets.lock().unwrap_or_else(PoisonError::into_inner));
+    sidecar.ext.clone_from(&parts.known.lock().unwrap_or_else(PoisonError::into_inner));
     let entry = match finished {
         Ok(summary) => {
             let end = origin + summary.duration;
@@ -320,20 +391,20 @@ fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
             };
             let measured =
                 parts.draft.bitrate.is_none() || parts.rate_changed.load(Ordering::Relaxed);
-            sidecar::mark(&mut sidecar, &parts.draft, &markers(&marks.events, origin, end));
+            let marked = markers(&marks.events, origin, end);
+            sidecar::mark(&mut sidecar, &parts.draft, &marked, &marks.labels);
             keep_course(&mut sidecar, &marks, origin, summary.duration);
             sidecar::complete(&mut sidecar, &tracks, &written, measured);
-            library::write_new(&sidecar, &path).map_err(|e| e.to_string())
+            library::write_new(&parts.library, &sidecar, &path).map_err(|e| e.to_string())
         }
         Err(error) => {
             tracing::error!("the recording did not finish cleanly, reading it back: {error}");
-            state::finish_from_probe(&path, sidecar)
+            state::finish_from_probe(&parts.library, &path, sidecar).map_err(|e| e.to_string())
         }
     };
-    if entry.is_ok()
-        && let Err(error) = state::clear(&parts.paths)
-    {
-        tracing::warn!("recording-state.json not removed: {error}");
+    parts.library.rest();
+    if let Ok(entry) = &entry {
+        state::over(&parts.library.paths().recording_state_file(entry.id));
     }
     entry
 }

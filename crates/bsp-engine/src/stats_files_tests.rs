@@ -8,6 +8,7 @@ use bsp_events::stats_files::{Highscore, Run};
 use bsp_model::clip::FacetKind;
 
 use super::*;
+use crate::test_kinds::declared;
 
 fn kovaaks_id() -> GameId {
     GameId::new("kovaaks")
@@ -123,7 +124,7 @@ fn updates_set_what_was_seen_and_a_run_tells_its_span_facets_and_highscore() {
     watch.take(update, arrival, |span, facets| played = Some((span, facets)), out, |_, _| {});
     let (event, heard_title) = heard.expect("an event");
     // The kind KovaaK's names for a highscore, its own definition, with the run as the lead.
-    let kind = kovaaks().stats.as_ref().expect("a stats game").highscore;
+    let kind = declared("kovaaks", kovaaks().stats.as_ref().expect("a stats game").highscore);
     assert!(std::ptr::eq(event.kind.def(), kind), "{:?}", event.kind);
     assert_eq!((event.lead, event.time, heard_title), (run, at(99), title.clone()));
     assert_eq!(played, Some(((at(39), at(99)), facets.clone())), "the run's 60 s up to its end");
@@ -164,7 +165,7 @@ fn a_late_highscore_of_a_stopped_but_wanted_game_is_still_an_event() {
     let mut heard = None;
     let update = StatsUpdate::Highscore(kovaaks_id(), highscore);
     watch.take(update, arrival, |_, _| {}, |event, _| heard = Some(event), |_, _| {});
-    let kind = kovaaks().stats.as_ref().expect("a stats game").highscore;
+    let kind = declared("kovaaks", kovaaks().stats.as_ref().expect("a stats game").highscore);
     assert!(heard.as_ref().is_some_and(|event| std::ptr::eq(event.kind.def(), kind)), "{heard:?}");
 }
 

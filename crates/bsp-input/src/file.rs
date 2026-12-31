@@ -15,7 +15,7 @@
 //! | Depth sample | 6 | `dt_ms: u16`, `key: u16`, `depth: u16` (0 at rest, 65,535 bottomed out); a sample with key 0 is a mark: depth 1 says the depth is live from here, 0 that it is not |
 //!
 //! - **Flags.** Bit 0: keys were recorded. Bit 1: `auto_counts` holds the track's automatic
-//!   sensitivity ([`crate::look::auto_counts`]); a cut writes its source's value, so a cut clip
+//!   sensitivity (`crate::reach`); a cut writes its source's value, so a cut clip
 //!   draws as its source did. Without the bit the reader computes it. Bit 2 (version 2): the
 //!   file has a depth track.
 //! - **Kind.** 0 a mouse chunk, 1 a key chunk, 3 a key chunk at whose start the typing guard
@@ -54,14 +54,13 @@ mod write;
 
 use std::io;
 
-pub use cut::cut;
+pub use cut::{Cutter, cut};
 pub use overview::Overview;
 pub use read::{ChunkIndex, read};
 pub use write::{TrackWriter, write};
 
 /// What a clip's track holds before the video's first frame, and what a cut keeps before its in
-/// point: the trail at the first frame is then already the trail the user made. Every model
-/// reads at most this far back from the time it draws ([`crate::look::HISTORY_MS`]).
+/// point: a drawing of the last moments, such as a trail, is then whole at the first frame.
 pub const LEAD_MS: u32 = 5_000;
 /// The time one chunk covers at most.
 pub const MAX_CHUNK_MS: u32 = 1_000;

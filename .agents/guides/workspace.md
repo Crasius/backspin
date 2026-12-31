@@ -33,4 +33,4 @@ The claim coordinates participants only. For an unknown checkout or a client tha
 
 To **offer** your own idle, detached copy after those checks, run `git update-ref refs/worktree/available HEAD ""` there as the final action. The empty old value requires an absent marker. Leave client-managed and maintainer checkouts alone.
 
-Count build folders across all copies, including the maintainer's. A useful starting budget is 60 GB per repository. Reclaim stale artifacts from owned idle copies first. Never stop someone else's process to meet a budget.
+Leave build folders to the machine's resource guard where the stack's rule says that it looks after them. Count the others across all copies, including the maintainer's. A useful starting budget is 60 GB per repository. Reclaim stale artifacts from owned idle copies first. Never stop someone else's process to meet a budget.

@@ -1,6 +1,6 @@
 //! The tracks of a session and the common pts timeline of each file (PL-04; crate doc, Time).
 //!
-//! - **Specs.** The encoder thread publishes the video spec once it has the sequence header; the
+//! - **Specs.** The video thread publishes the video spec once it has the sequence header; the
 //!   audio encoder thread publishes one spec per track when it creates its encoders. A clip or a
 //!   recording takes them as they stand ([`SessionSpecs::tracks`]); a track without a spec yet
 //!   is left out.
@@ -127,6 +127,11 @@ impl Tracks {
     pub(crate) fn audio_index(&self, kind: AudioTrackKind) -> Option<usize> {
         let at = self.audio.iter().position(|s| s.as_audio().is_some_and(|a| a.kind == kind))?;
         Some(at + 1)
+    }
+
+    /// The kinds of the sound tracks.
+    pub(crate) fn audio_kinds(&self) -> impl Iterator<Item = AudioTrackKind> {
+        self.audio.iter().filter_map(|spec| spec.as_audio().map(|audio| audio.kind))
     }
 
     /// Every spec in file order.

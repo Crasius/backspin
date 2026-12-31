@@ -12,6 +12,7 @@
 
 use crate::boxes::{Reader, parse_header};
 use crate::error::{MediaError, Result};
+use crate::read::file::order::Order;
 use crate::read::fragments::{Cursor, parse_moof};
 use crate::read::moov::{MovieInfo, parse_moov, with_frame_rate};
 use crate::read::sidx::{Subsegment, fragment_moof, parse_sidx};
@@ -128,11 +129,13 @@ impl Assembly {
                 truncated = true;
             }
             let spec = with_frame_rate(info.spec, &samples);
+            let order = if spec.is_video() { Order::of(&mut samples)? } else { None };
             tracks.push(Track {
                 id: info.id,
                 spec,
                 edit: info.edit,
                 samples,
+                order,
                 movie_timescale: movie.timescale,
                 source: 0,
             });

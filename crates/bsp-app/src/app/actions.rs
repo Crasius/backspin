@@ -15,25 +15,24 @@
 //! (the menu of a selected clip for the selection's sample too); a picked entry runs as an add-on
 //! job (an entry for the selection as one job per selected clip; a clip on which that action
 //! already runs is left alone, and a job that ends without a sentence, as one does for a clip its
-//! add-on had nothing to do for, toasts nothing; the text a job made for the user, a link, goes on
-//! the clipboard with its end, and its toast opens it), opens the add-on's sheet over the app
-//! (`addons::ui::sheet`) or puts the entry's text on the clipboard, and "also there" of the delete
-//! dialog deletes the clip here only once the add-on reports the copy gone (`addons::deletes`). A
+//! add-on had nothing to do for, toasts nothing), and "also there" of the delete dialog deletes the
+//! clip here only once the add-on reports the copy gone (`addons::deletes`). A
 //! clip that needs its add-on leads to the Add-ons page; a clip whose video is not here loads
 //! nothing ahead.
 //!
 //! Only these actions of the user toast here (UW-02): a copied file (the library's Copy file and
 //! the Viewer's Copy alike put the file itself on the clipboard), a file that could not be copied
-//! or dragged out (`drag_out`), an add-on entry's copied text, and an Explorer that would not open,
-//! with the path to copy instead. The editor toasts its own (a saved clip, a failed write).
+//! or dragged out (`drag_out`), and an Explorer that would not open, with the path to copy
+//! instead. The editor toasts its own (a saved clip, a failed write).
 
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 
-use bsp_addon::message::Outcome;
-use bsp_addon::message::action::{Does, UPLOAD_NOW};
 use bsp_i18n::t;
+use bsp_ipc::storage::message::Outcome;
+use bsp_ipc::storage::message::action::UPLOAD_NOW;
 use bsp_model::ids::ClipId;
+use bsp_model::time::TimeSpan;
 use ui_editor::EditorAction;
 use ui_library::{Action, AddonAsk, SettingsSection};
 use ui_settings::Section;
@@ -43,7 +42,7 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 use super::App;
 use super::addons::link::Note;
 use super::addons::ui::places;
-use super::addons::{deletes, moving, trim};
+use super::addons::{deletes, trim};
 use super::drag_out;
 use super::exports;
 use super::frame::sidebar::{Asked, SUPPORT_URL};
@@ -56,8 +55,8 @@ pub fn navigate(app: &mut App, ctx: &egui::Context, choice: Move) {
         app.stage.back(ctx);
         return;
     }
-    // A game's page and the overlay editor stand in a settings page's place: Back leaves them
-    // first, as their ways back do (`ui_settings::SettingsPage::back`).
+    // A game's page stands in a settings page's place: Back leaves it first, as its way back does
+    // (`ui_settings::SettingsPage::back`).
     if choice == Move::Back
         && let Page::Settings(section) = app.history.current()
         && app.settings.back(section, &app.settings_query)
@@ -109,15 +108,21 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
         // The Games page's "Leave a tip" opens what the sidebar's support link opens.
         ui_settings::Action::OpenSupport => on_frame(app, ctx, Asked::OpenLink(SUPPORT_URL)),
         ui_settings::Action::Place(asked) => places::run(app, ctx, asked),
+        ui_settings::Action::Look(at) => {
+            app.host.looks.choose(at);
+            super::host::dress(app, ctx);
+        }
+        ui_settings::Action::BackToClip => back_to_clip(app, ctx),
         ui_settings::Action::MoveClips => {
             app.settings_query.clear();
-            navigate(app, ctx, Move::Open(places::page_with_clips(app)));
+            let page = places::page_with_clips(app);
+            navigate(app, ctx, Move::Open(page));
         }
     }
 }
 
 /// Opens a web page in the default browser; a toast with Copy link when the shell refuses.
-fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
+pub(super) fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
     if let Err(error) = ui_base::platform::open_link(address) {
         let now = ctx.input(|input| input.time);
         let ways_out = WaysOut::new(ToastAction::copy(t!("files.copy_link"), address.to_owned()));
@@ -127,7 +132,7 @@ fn open_link(toasts: &mut Toasts, ctx: &egui::Context, address: &str) {
 
 /// The way from a toast to the web page `text` was copied for ("Open link"); `None` for text that
 /// is no address.
-fn opens(text: &str) -> Option<ToastAction> {
+pub(super) fn opens(text: &str) -> Option<ToastAction> {
     let address = text.starts_with("https://").then(|| text.to_owned())?;
     let open = move |_: &egui::Context| ui_base::platform::open_link(&address);
     Some(ToastAction::fallible(icons::ARROW_SQUARE_OUT, t!("files.open_link"), open))
@@ -156,11 +161,17 @@ pub fn run_library_actions(
             Action::Open(clip) => app.stage.open(ctx, &app.library, clip),
             Action::Trim(clip) => app.stage.open_trim(ctx, &app.library, clip),
             Action::Split(clip) => super::split::start(app, ctx, clip),
-            Action::Prefetch(clip) if app.library.is_here(clip) => {
+            // One that plays in a view of an add-on keeps the decoder.
+            Action::Prefetch(clip) if app.library.is_here(clip) && !app.players.is_open() => {
                 app.stage.prefetch(&app.library, clip);
             }
             // A clip loaded ahead for a tile the pointer left, or one that went, lets go.
-            Action::LetGo(clip) | Action::Delete(clip) => app.stage.let_go(clip),
+            Action::LetGo(clip) => app.stage.let_go(clip),
+            Action::Delete(clip) => {
+                app.stage.let_go(clip);
+                app.players.let_go(clip);
+                app.host.clips_changed(&[clip]);
+            }
             Action::RevealInFolder(videos) => reveal(&mut app.toasts, now, &videos),
             Action::CopyFiles(videos) => copy_files(&mut app.toasts, (now, window), &videos),
             Action::DragFiles(videos) => drag_out::run(app, (ctx, window), &videos),
@@ -188,48 +199,35 @@ pub fn run_library_actions(
             Action::Recode { clips, template } => super::recodes::ask(app, ctx, &clips, template),
             // The next open compares the editor's clip with the library's and reloads it; a
             // clip whose video is not here loads nothing ahead.
-            Action::Favourite(..) | Action::Rename(..) | Action::Prefetch(_) => {}
+            Action::Favourite(clip, _) | Action::Rename(clip, _) => {
+                app.host.clips_changed(&[clip]);
+            }
+            Action::Prefetch(_) => {}
         }
     }
 }
 
-/// Carries out an add-on's entry the user picked (module doc): the host's own Stop ends the app's
-/// job on the clip; an entry that opens a sheet opens it over the app; one that copies text copies
-/// it; any other runs as a job, unless the same action of that add-on already runs on the clip (a
-/// selection picked twice). A refused start toasts why.
+/// Carries out a storage's entry the user picked (module doc): the app's own Stop ends its job on
+/// the clip; any other runs as a job, unless the same action of that storage already runs on the
+/// clip (a selection picked twice). A refused start toasts why.
 fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
     let now = ctx.input(|input| input.time);
     let clip = ask.clip.to_string();
-    if ask.action == super::addons::ui::STOP {
-        app.addons_kept.stopped.extend(app.addons.stop_job(&clip));
+    if let Some(job) = ask.job {
+        if app.addons.stop_job(&ask.addon, &clip, job) {
+            app.addons_kept.stopped.push(job);
+        }
         return;
     }
-    if ask.then_delete {
+    if ask.then_delete.is_some() {
         return deletes::add(app, ctx, ask);
     }
-    let does = app.addons.offer(&ask.addon, &clip, &ask.action).map(|offer| offer.does);
     let runs = app.addons.job_on(&clip);
     let runs = runs.is_some_and(|(addon, _, action)| addon == ask.addon && action == ask.action);
-    let started = match does {
-        Some(Does::OpensSheet { view }) => {
-            let sheet = &mut app.addons_kept.sheet;
-            super::addons::ui::sheet::open(
-                ctx,
-                &mut app.addons,
-                sheet,
-                (&ask.addon, &view, ask.clip),
-            )
-        }
-        Some(Does::CopiesText { text, sentence }) => {
-            let open = opens(&text);
-            ctx.copy_text(text);
-            let said = sentence.unwrap_or_else(|| t!("files.copied_text").to_owned());
-            app.toasts.success(now, said, open);
-            Ok(())
-        }
-        _ if runs => Ok(()),
-        _ => app.addons.start(&ask.addon, &ask.action, Some(clip), ask.choice).map(|_job| ()),
-    };
+    if runs {
+        return;
+    }
+    let started = app.addons.start(&ask.addon, &ask.action, Some(clip));
     if let Err(sentence) = started {
         let sentence = sentence.said();
         let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), sentence.clone()));
@@ -245,25 +243,14 @@ fn try_upload_again(app: &mut App, ctx: &egui::Context, id: ClipId) {
         clip: id,
         addon: on.addon,
         action: UPLOAD_NOW.to_owned(),
-        choice: None,
-        then_delete: false,
+        then_delete: None,
+        job: None,
     };
     run_addon(app, ctx, ask);
 }
 
-/// What the Add-ons page asked: an add-on's page, an add-on started again, or the question before
-/// one is uninstalled.
-pub fn on_addons_page(app: &mut App, ctx: &egui::Context, asked: super::addons::ui::list::Asked) {
-    use super::addons::ui::list::Asked;
-    match asked {
-        Asked::Open(at) => navigate(app, ctx, Move::Open(Page::Addon(at))),
-        Asked::Restart(id) => app.addons.restart(&id),
-        Asked::Uninstall(at) => super::addons::ui::uninstall::ask(app, at),
-    }
-}
-
 /// What an add-on's link noted (`addons`): a job's end with its toast, a clip the add-on
-/// changed on the disk, which the library reads again, or a sheet that closed itself. The end of a copy's delete the delete
+/// changed on the disk, which the library reads again. The end of a copy's delete the delete
 /// dialog asked for deletes the clip here too, and only a delete that went well.
 pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
     let now = ctx.input(|input| input.time);
@@ -275,41 +262,27 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
         stopped = app.addons_kept.stopped.contains(job);
         app.addons_kept.stopped.retain(|kept| kept != job);
     }
-    // A step of a trim of a clip on its copy, of a re-encode or of a move: they say what came of
-    // it.
-    if trim::on_note(app, ctx, &note, stopped)
-        || super::recodes::on_note(app, ctx, &note)
-        || moving::on_note(app, ctx, &note)
-    {
+    // A step of a trim of a clip on its copy or of a re-encode: they say what came of it.
+    if trim::on_note(app, ctx, &note, stopped) || super::recodes::on_note(app, ctx, &note) {
         return;
     }
     match note {
-        Note::Finished { clip, result: Ok((outcome, sentence)), copies, .. } => {
-            let open = copies.as_deref().and_then(opens);
-            if let Some(text) = copies {
-                ctx.copy_text(text);
-            }
+        Note::Finished { clip, result: Ok((outcome, sentence)), .. } => {
             let id = clip.as_deref().and_then(|clip| clip.parse::<ClipId>().ok());
-            match (outcome, id) {
-                (Outcome::Deleted, Some(id)) => {
-                    app.stage.deleted(ctx, &app.library, id);
-                    app.library.remove(id);
+            if matches!(outcome, Outcome::Changed | Outcome::ChangedInPart) {
+                // The video may have left this PC: the stage lets go of it first.
+                if let Some(id) = id {
+                    app.stage.let_go(id);
+                    app.players.let_go(id);
                 }
-                (Outcome::Changed | Outcome::ChangedInPart, id) => {
-                    // The video may have left this PC: the stage lets go of it first.
-                    if let Some(id) = id {
-                        app.stage.let_go(id);
-                    }
-                    app.library.refresh(&app.background);
-                }
-                _ => {}
+                app.library.refresh(&app.background);
             }
             match sentence {
                 // Not all of what the user asked for was done: the sentence says what stayed.
                 Some(sentence) if outcome == Outcome::ChangedInPart => {
                     app.toasts.warning(now, sentence, None);
                 }
-                Some(sentence) if !is_one_of_many => app.toasts.success(now, sentence, open),
+                Some(sentence) if !is_one_of_many => app.toasts.success(now, sentence, None),
                 _ => {}
             }
         }
@@ -328,17 +301,6 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
             );
         }
         Note::Changed(_) => app.library.refresh(&app.background),
-        Note::ViewResult { open, done } => {
-            let sheet = &mut app.addons_kept.sheet;
-            if super::addons::ui::sheet::closed(ctx, &mut app.addons, sheet, open) {
-                tracing::info!(
-                    "An add-on's sheet closed ({}).",
-                    if done { "done" } else { "cancelled" }
-                );
-            }
-        }
-        // `Addons::poll` marks a failed view on the view itself.
-        Note::ViewFailed { .. } => {}
     }
 }
 
@@ -366,7 +328,7 @@ pub(super) fn copy_files(
 /// The toast of files Copy file or a drag could not hand over: `text` says why; the first one's
 /// path to copy.
 pub(super) fn file_failed(toasts: &mut Toasts, now: f64, text: String, videos: &[PathBuf]) {
-    let first = videos.first().map(|video| video.display().to_string()).unwrap_or_default();
+    let first = videos.first().map_or_default(|video| video.display().to_string());
     toasts.error(now, text, WaysOut::new(ToastAction::copy(t!("files.copy_path"), first)));
 }
 
@@ -384,10 +346,14 @@ pub fn run_editor_actions(
             EditorAction::Open(id) => app.stage.step_to(ctx, &app.library, id),
             // Without a scan of the folder: the export joins the library, the changed clip shows
             // as written, the deleted one leaves.
-            EditorAction::Saved(entry) | EditorAction::Updated(entry) => app.library.put(entry),
+            EditorAction::Saved(entry) | EditorAction::Updated(entry) => {
+                app.host.clips_changed(&[entry.id]);
+                app.library.put(entry);
+            }
             // "Applies to" a game or all games: the settings hold those overlays.
             EditorAction::OverlayDefaults(overlay) => app.settings.set_overlay(*overlay, now),
             EditorAction::Deleted(id) => {
+                app.host.clips_changed(&[id]);
                 app.stage.deleted(ctx, &app.library, id);
                 app.library.remove(id);
             }
@@ -405,22 +371,35 @@ pub fn run_editor_actions(
             EditorAction::StopCopyTrim(clip) => trim::stop(app, ctx, clip),
             EditorAction::CopyTrimAgain(clip) => trim::again(app, clip),
             EditorAction::TryUploadAgain(id) => try_upload_again(app, ctx, id),
-            EditorAction::Membership { clip, edit } => {
-                if let Err(why) = app.library.collect_clip(clip, edit) {
-                    app.toasts.warning(now, why, None);
-                }
-            }
-            EditorAction::CreateCollection { clip, path } => {
-                if let Err(why) = app.library.collect_new(clip, &path) {
-                    app.toasts.warning(now, why, None);
-                }
-            }
             EditorAction::Export { clip, range, preset, gains } => {
                 exports::entries::from_editor(app, clip, (range, gains), &preset);
             }
             EditorAction::EditPresets => edit_presets(app, ctx),
+            EditorAction::OverlaySettings { clip, at, game, part } => {
+                let page = ui_settings::open_overlay(&mut app.settings, game, part);
+                app.settings_query.clear();
+                app.visit = Some(Visit { clip, at, part });
+                navigate(app, ctx, Move::Open(Page::Settings(page)));
+            }
         }
     }
+}
+
+/// The clip whose inspector opened the settings' overlay page: the time it stood at and the part picked.
+#[derive(Clone, Copy, Debug)]
+pub struct Visit {
+    clip: ClipId,
+    at: TimeSpan,
+    part: ui_overlay::Part,
+}
+
+/// The overlay page's way back to the clip it was opened from, as the user left it.
+fn back_to_clip(app: &mut App, ctx: &egui::Context) {
+    let Some(Visit { clip, at, part }) = app.visit.take() else { return };
+    navigate(app, ctx, Move::Back);
+    app.stage.open(ctx, &app.library, clip);
+    app.stage.seek(at);
+    app.stage.customize(part);
 }
 
 /// "Edit presets…": Settings, Export.
@@ -431,7 +410,7 @@ fn edit_presets(app: &mut App, ctx: &egui::Context) {
 
 /// Show in folder: one clip's video selected in its folder, or a selection's, which the menu
 /// offers only while they lie in one folder, all selected there.
-fn reveal(toasts: &mut Toasts, now: f64, videos: &[PathBuf]) {
+pub(super) fn reveal(toasts: &mut Toasts, now: f64, videos: &[PathBuf]) {
     let shown = match videos {
         [] => return,
         [video] => ui_base::platform::show_in_folder(video).map_err(|error| (video, error)),

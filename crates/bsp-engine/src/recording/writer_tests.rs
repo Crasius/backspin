@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use bsp_media::Mp4File;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, MatchMark, RoundMark};
@@ -6,7 +6,7 @@ use bsp_model::event::Event;
 use bsp_model::event::RoundState::{Over, Playing};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{Clock as _, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
 
@@ -22,8 +22,8 @@ const FRAME: i64 = 166_667;
 const AAC: i64 = 213_333;
 
 /// A recording of CS2 into `paths`, 60 fps video and the game's audio, read from `video` and
-/// `audio`.
-fn parts(paths: AppPaths, video: FeedConsumer, audio: FeedConsumer) -> WriterParts {
+/// `audio`'s feeds.
+fn parts(paths: &AppPaths, video: FeedConsumer, audio: Vec<FeedConsumer>) -> WriterParts {
     let specs = SessionSpecs::default();
     specs.set_video(video_spec(60));
     specs.publish_audio(audio_spec(AudioTrackKind::Game), |_, _| {});
@@ -34,10 +34,12 @@ fn parts(paths: AppPaths, video: FeedConsumer, audio: FeedConsumer) -> WriterPar
         game: GameId::new("cs2"),
         game_name: "Counter-Strike 2".to_owned(),
         kind: ClipKind::Recording,
-        created: WallTime::from_unix_millis(1_700_000_000_000),
+        created: clock.wall_now(),
+        moment: (clock.now(), clock.wall_now()),
         bitrate: None,
         title: None,
         facets: Vec::new(),
+        known: Ext::new(),
         events: &[],
     };
     WriterParts {
@@ -45,12 +47,14 @@ fn parts(paths: AppPaths, video: FeedConsumer, audio: FeedConsumer) -> WriterPar
         audio,
         specs: Arc::new(specs),
         draft,
-        paths,
+        library: Catalogue::of(paths),
         utc_offset_minutes: 0,
         markers: Arc::default(),
         rate_changed: Arc::default(),
         facets: Arc::default(),
+        known: Arc::default(),
         input: None,
+        pictures_ended: Box::new(|_| {}),
     }
 }
 
@@ -79,7 +83,7 @@ fn a_cut_video_ends_the_recording_with_its_reason_and_the_audio_up_to_the_last_f
     let kept = (0..70).filter(|n| at(n * AAC) <= last_video).count();
     video.cut(Cut::DeviceLost);
     // The audio producer stays: only the cut ends the recording.
-    let outcome = run(parts(paths, video_out, audio_out));
+    let outcome = run(parts(&paths, video_out, vec![audio_out]));
     drop(audio);
 
     assert_eq!(outcome.cut_short.as_deref(), Some(Cut::DeviceLost.reason()));
@@ -106,7 +110,7 @@ fn a_finished_recording_leaves_its_writer_in_background_mode() {
     }
     drop((video, audio));
     let (outcome, memory) = std::thread::spawn(move || {
-        let outcome = run(parts(paths, video_out, audio_out));
+        let outcome = run(parts(&paths, video_out, vec![audio_out]));
         (outcome, thread_priorities().1)
     })
     .join()
@@ -132,7 +136,7 @@ fn a_recording_whose_rate_control_changed_names_its_measured_bitrate() {
             assert!(video.push(Stream::Video, at, n == 0, &[7; 64]));
         }
         drop((video, audio));
-        let mut parts = parts(paths, video_out, audio_out);
+        let mut parts = parts(&paths, video_out, vec![audio_out]);
         parts.draft.bitrate = Some(configured);
         parts.rate_changed.store(changed, Ordering::Relaxed);
         let bitrate = run(parts).entry.unwrap().sidecar.video.bitrate;
@@ -157,7 +161,7 @@ fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
         let (root, paths) = scratch(&format!("facets-{name}"));
         let (sender, outcome) = std::sync::mpsc::channel();
         let build = |video, audio, markers| {
-            let mut parts = parts(paths, video, audio);
+            let mut parts = parts(&paths, video, audio);
             parts.draft.facets.clone_from(&at_start);
             parts.facets = Arc::new(Mutex::new(at_start.clone()));
             parts.markers = markers;
@@ -184,8 +188,9 @@ fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
     }
 }
 
-/// The writer parks without a timeout, so whatever ends a recording wakes it: a cut and an
-/// overflow of the video feed while the audio's producer stays, and the last producer's end.
+/// The writer parks without a timeout, so whatever ends a recording wakes it: a cut of the video feed
+/// and then the end of the sound that was still to come, an overflow while the audio's producer
+/// stays, and the last producer's end.
 #[test]
 fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
     for (name, reason) in [
@@ -195,7 +200,12 @@ fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
     ] {
         let (root, paths) = scratch(name);
         let (sender, outcome) = std::sync::mpsc::channel();
-        let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+        let (told, pictures_ended) = mpsc::channel();
+        let build = |video, audio, markers| WriterParts {
+            markers,
+            pictures_ended: Box::new(move |at| told.send(at).unwrap()),
+            ..parts(&paths, video, audio)
+        };
         let report = move |outcome| {
             // The test waits on the receiver; a send after it gave up has nobody to tell.
             let _gone = sender.send(outcome);
@@ -206,7 +216,9 @@ fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
         let audio = match name {
             "wake-cut" => {
                 video.cut(Cut::CaptureLost);
-                Some(audio)
+                pictures_ended.recv().unwrap();
+                drop(audio);
+                None
             }
             "wake-overflow" => {
                 let at = Timestamp::from_hns(10_000_000 + FRAME);
@@ -235,7 +247,7 @@ fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
 fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
     let (root, paths) = scratch("markers");
     let (sender, outcome) = std::sync::mpsc::channel();
-    let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+    let build = |video, audio, markers| WriterParts { markers, ..parts(&paths, video, audio) };
     let report = move |outcome| {
         // The test waits on the receiver; a send after it gave up has nobody to tell.
         let _gone = sender.send(outcome);
@@ -252,6 +264,7 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
     };
     recording.mark(event(crate::test_kinds::declared("cs2", "kill"), 500));
     recording.mark(event(&bsp_model::event::BOOKMARK, 750));
+    recording.label(first + TimeSpan::from_millis(750), "Ward down".to_owned());
     recording.mark(event(crate::test_kinds::declared("cs2", "kill"), 5_000));
     drop((video, audio));
     let outcome = outcome.recv().unwrap();
@@ -260,6 +273,9 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
     let marked: Vec<_> =
         sidecar.markers.iter().map(|m| (m.kind.as_str(), m.at.as_millis())).collect();
     assert_eq!(marked, [("kill", 500), ("bookmark", 750)]);
+    assert_eq!(sidecar.markers[1].label.as_deref(), Some("Ward down"));
+    // Asked for at 0 s of the engine's clock; the first picture came a second later.
+    assert_eq!(sidecar.began, Some(sidecar.created + TimeSpan::from_secs(1)));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -270,7 +286,7 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
 fn a_recordings_sidecar_carries_the_rounds_and_matches_logged_while_it_ran() {
     let (root, paths) = scratch("course");
     let (sender, outcome) = std::sync::mpsc::channel();
-    let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+    let build = |video, audio, markers| WriterParts { markers, ..parts(&paths, video, audio) };
     let report = move |outcome| {
         // The test waits on the receiver; a send after it gave up has nobody to tell.
         let _gone = sender.send(outcome);
@@ -312,7 +328,7 @@ fn a_recording_whose_clips_folder_cannot_be_made_fails_at_its_start_and_names_th
     let (audio, audio_out) = feed(1 << 16);
     assert!(video.push(Stream::Video, Timestamp::from_hns(10_000_000), true, &[7; 64]));
 
-    let outcome = run(parts(paths.clone(), video_out, audio_out));
+    let outcome = run(parts(&paths, video_out, vec![audio_out]));
     drop((video, audio));
 
     let error = outcome.entry.unwrap_err();
@@ -322,7 +338,7 @@ fn a_recording_whose_clips_folder_cannot_be_made_fails_at_its_start_and_names_th
     assert!(error.ends_with("Connect its drive or choose another folder."), "{error}");
     assert_eq!(outcome.cut_short, None, "it never ran, so it was not cut short");
     assert!(!paths.fallback_clips_dir().exists(), "a recording never goes to the fallback folder");
-    assert!(!paths.recording_state_file().exists());
+    assert_eq!(state::on_record(paths.local_dir()).unwrap(), [] as [std::path::PathBuf; 0]);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -347,7 +363,7 @@ fn a_recordings_input_track_covers_its_lead_and_its_video_and_nothing_else() {
         assert!(video.push(Stream::Video, at, n % 60 == 0, &[7; 64]));
     }
     drop((video, audio));
-    let mut parts = parts(paths, video_out, audio_out);
+    let mut parts = parts(&paths, video_out, vec![audio_out]);
     parts.input = Some(reader.clone());
     let entry = run(parts).entry.unwrap();
 
@@ -387,10 +403,141 @@ fn a_recording_without_input_has_no_input_track() {
             ));
         }
         drop((video, audio));
-        let mut parts = parts(paths, video_out, audio_out);
+        let mut parts = parts(&paths, video_out, vec![audio_out]);
         parts.input = late_log.then(|| log().1);
         let entry = run(parts).entry.unwrap();
         assert!(!input_path(&entry.video_path).exists(), "late log: {late_log}");
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// The writer is woken once a fragment, so a second of video and its sound wait when it comes:
+/// it takes them by time, and the fragment the keyframe closes holds its sound and hides the
+/// priming. What a crash then leaves on the drive is that fragment, whole.
+#[test]
+fn a_fragment_holds_its_sound_and_is_whole_on_the_drive_once_the_next_keyframe_came() {
+    let (root, paths) = scratch("fragment");
+    let (mut video, video_out) = feed(1 << 16);
+    let (mut audio, audio_out) = feed(1 << 16);
+    let at = |hns: i64| Timestamp::from_hns(10_000_000 + hns);
+    let game = Stream::Audio(AudioTrackKind::Game);
+    // A second of video and the keyframe of the next one; the sound is two packets behind.
+    for n in 0..=60 {
+        assert!(video.push(Stream::Video, at(n * FRAME), n % 60 == 0, &[7; 64]));
+    }
+    for n in 0..45 {
+        assert!(audio.push(game, at(n * AAC), false, &[9; 32]));
+    }
+    let mut parts = parts(&paths, video_out, vec![audio_out]);
+    let mut bytes = Vec::new();
+    let mut open = wait_for_keyframe(&mut parts, &mut bytes).unwrap().unwrap();
+    assert_eq!(
+        round(&mut open, &mut parts, &mut bytes),
+        ControlFlow::Continue(()),
+        "the recording goes on"
+    );
+
+    // The process dies here: the file as it lies there, read by somebody else.
+    let crashed = root.join("crashed.mp4");
+    std::fs::copy(&open.path, &crashed).unwrap();
+    let file = Mp4File::open(&crashed).unwrap();
+    let samples = |file: &Mp4File, track| file.samples(track).len();
+    let (pictures, sound) = (file.video_track().unwrap(), file.audio_tracks().next().unwrap());
+    assert_eq!((samples(&file, pictures), samples(&file, sound)), (60, 45));
+    let priming = audio_spec(AudioTrackKind::Game).as_audio().unwrap().priming;
+    let hidden = file.track(sound).unwrap().presented_range().0;
+    assert_eq!(hidden, i64::from(priming), "the sound begins after its priming");
+
+    // It goes on instead, and stops far from the next wake: the rest is in the file too.
+    for n in 61..70 {
+        assert!(video.push(Stream::Video, at(n * FRAME), false, &[7; 64]));
+    }
+    for n in 45..52 {
+        assert!(audio.push(game, at(n * AAC), false, &[9; 32]));
+    }
+    drop(video);
+    drop(audio);
+    assert_eq!(
+        round(&mut open, &mut parts, &mut bytes),
+        ControlFlow::Break(None),
+        "it ends, and not early"
+    );
+    let entry = finish(open, &parts).unwrap();
+    let file = Mp4File::open(&entry.video_path).unwrap();
+    assert_eq!((samples(&file, pictures), samples(&file, sound)), (70, 52));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The audio thread hands on one track after the other, so a track's later packets come before
+/// another's earlier ones: the game's sound is past the keyframe at 1 s when the microphone's of
+/// before it comes. The fragment that keyframe closes holds both, and so does a file whose pictures
+/// end while a track still owes sound of before the last one (regression: a new format cut the sound
+/// that was in its encoder, up to 43 ms).
+#[test]
+fn a_fragment_and_a_cut_hold_every_tracks_sound_whatever_order_it_came_in() {
+    let (root, paths) = scratch("two-tracks");
+    let (mut video, video_out) = feed(1 << 16);
+    let (mut game, game_out) = feed(1 << 16);
+    let (mut mic, mic_out) = feed(1 << 16);
+    let at = |hns: i64| Timestamp::from_hns(10_000_000 + hns);
+    for n in 0..=60 {
+        assert!(video.push(Stream::Video, at(n * FRAME), n % 60 == 0, &[7; 64]));
+    }
+    for n in 0..60 {
+        assert!(game.push(Stream::Audio(AudioTrackKind::Game), at(n * AAC), false, &[9; 32]));
+    }
+    // Behind the keyframe at 60 * FRAME comes the packet at 47 * AAC.
+    for n in 0..47 {
+        assert!(mic.push(Stream::Audio(AudioTrackKind::Microphone), at(n * AAC), false, &[5; 32]));
+    }
+    let mut parts = parts(&paths, video_out, vec![game_out, mic_out]);
+    parts.specs.publish_audio(audio_spec(AudioTrackKind::Microphone), |_, _| {});
+    let mut bytes = Vec::new();
+    let mut open = wait_for_keyframe(&mut parts, &mut bytes).unwrap().unwrap();
+    assert_eq!(round(&mut open, &mut parts, &mut bytes), ControlFlow::Continue(()));
+
+    let crashed = root.join("crashed.mp4");
+    std::fs::copy(&open.path, &crashed).unwrap();
+    let samples = |path: &std::path::Path| {
+        let file = Mp4File::open(path).unwrap();
+        let priming = |kind| i64::from(audio_spec(kind).as_audio().unwrap().priming);
+        let tracks: Vec<_> = file.audio_tracks().collect();
+        for (track, kind) in tracks.iter().zip([AudioTrackKind::Game, AudioTrackKind::Microphone]) {
+            let hidden = file.track(*track).unwrap().presented_range().0;
+            assert_eq!(hidden, priming(kind), "{kind:?} begins after its priming");
+        }
+        let sound: Vec<_> = tracks.iter().map(|track| file.samples(*track).len()).collect();
+        (file.samples(file.video_track().unwrap()).len(), sound)
+    };
+    assert_eq!(samples(&crashed), (60, vec![47, 47]), "the first fragment");
+
+    // Eleven more frames, then the video is cut; the game's sound runs past them again, and what
+    // of it was written before the cut stays.
+    for n in 61..72 {
+        assert!(video.push(Stream::Video, at(n * FRAME), false, &[7; 64]));
+    }
+    for n in 60..70 {
+        assert!(game.push(Stream::Audio(AudioTrackKind::Game), at(n * AAC), false, &[9; 32]));
+    }
+    for n in 47..54 {
+        assert!(mic.push(Stream::Audio(AudioTrackKind::Microphone), at(n * AAC), false, &[5; 32]));
+    }
+    video.cut(Cut::FormatChanged);
+    // The microphone's encoder still holds sound of before the last frame: the file waits for it,
+    // and says once where the pictures ended.
+    let (told, ended_at) = mpsc::channel();
+    parts.pictures_ended = Box::new(move |at| told.send(at).unwrap());
+    for _ in 0..2 {
+        assert_eq!(round(&mut open, &mut parts, &mut bytes), ControlFlow::Continue(()));
+    }
+    assert_eq!(ended_at.try_iter().collect::<Vec<_>>(), [at(71 * FRAME)]);
+    for n in 54..57 {
+        assert!(mic.push(Stream::Audio(AudioTrackKind::Microphone), at(n * AAC), false, &[5; 32]));
+    }
+    let ended = round(&mut open, &mut parts, &mut bytes);
+    assert_eq!(ended, ControlFlow::Break(Some(Cut::FormatChanged.reason().to_owned())));
+    let entry = finish(open, &parts).unwrap();
+    // The last frame is at 71 * FRAME, behind the packet at 55 * AAC.
+    assert_eq!(samples(&entry.video_path), (72, vec![60, 56]));
+    std::fs::remove_dir_all(root).unwrap();
 }

@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use std::io;
 
 use bsp_i18n::{Text, text};
+use bsp_model::ids::ClipId;
 
 use crate::theme::icons::{self, Icon};
 
@@ -188,6 +189,7 @@ pub struct Toast {
     severity: Severity,
     text: Words,
     actions: Vec<ToastAction>,
+    clip: Option<ClipId>,
     shown_at: f64,
     /// Input time it leaves; `None` stands until dismissed.
     leaves_at: Option<f64>,
@@ -211,6 +213,11 @@ impl Toast {
         &self.actions
     }
 
+    /// The clip that was saved, on a note about one ([`Toasts::saved`]).
+    pub fn clip(&self) -> Option<ClipId> {
+        self.clip
+    }
+
     /// Input time it appeared, for its entrance.
     pub fn shown_at(&self) -> f64 {
         self.shown_at
@@ -231,25 +238,43 @@ pub struct Toasts {
 
 impl Toasts {
     pub fn info(&mut self, now: f64, text: impl Into<Words>) {
-        self.show(now, Severity::Info, text.into(), Vec::new());
+        self.show(now, Severity::Info, (text.into(), None), Vec::new());
     }
 
     /// A confirmation of the user's action, with an Undo when it has one or the way to what it made.
     pub fn success(&mut self, now: f64, text: impl Into<Words>, next: Option<ToastAction>) {
-        self.show(now, Severity::Success, text.into(), next.into_iter().collect());
+        self.show(now, Severity::Success, (text.into(), None), next.into_iter().collect());
+    }
+
+    /// The same for a new clip that was saved: whoever draws it can show more about that clip there.
+    pub fn saved(
+        &mut self,
+        now: f64,
+        text: impl Into<Words>,
+        next: Option<ToastAction>,
+        clip: ClipId,
+    ) {
+        let said = (text.into(), Some(clip));
+        self.show(now, Severity::Success, said, next.into_iter().collect());
     }
 
     pub fn warning(&mut self, now: f64, text: impl Into<Words>, ways_out: Option<WaysOut>) {
-        let actions = ways_out.map(|ways_out| ways_out.0).unwrap_or_default();
-        self.show(now, Severity::Warning, text.into(), actions);
+        let actions = ways_out.map_or_default(|ways_out| ways_out.0);
+        self.show(now, Severity::Warning, (text.into(), None), actions);
     }
 
     /// An error in a plain sentence that names the reason (UW-03), with its ways out.
     pub fn error(&mut self, now: f64, text: impl Into<Words>, ways_out: WaysOut) {
-        self.show(now, Severity::Error, text.into(), ways_out.0);
+        self.show(now, Severity::Error, (text.into(), None), ways_out.0);
     }
 
-    fn show(&mut self, now: f64, severity: Severity, text: Words, actions: Vec<ToastAction>) {
+    fn show(
+        &mut self,
+        now: f64,
+        severity: Severity,
+        (text, clip): (Words, Option<ClipId>),
+        actions: Vec<ToastAction>,
+    ) {
         let leaves_at = match (severity, actions.is_empty()) {
             (Severity::Error, _) => None,
             (_, true) => Some(now + SHOW_FOR),
@@ -258,6 +283,7 @@ impl Toasts {
         if let Some(same) = self.standing.iter_mut().find(|toast| toast.text == text) {
             same.severity = severity;
             same.actions = actions;
+            same.clip = clip;
             same.leaves_at = leaves_at;
             return;
         }
@@ -270,6 +296,7 @@ impl Toasts {
             severity,
             text,
             actions,
+            clip,
             shown_at: now,
             leaves_at,
         });

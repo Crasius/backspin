@@ -31,14 +31,15 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use bsp_addon::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_EDITED};
-use bsp_addon::message::slot::Phase;
 use bsp_i18n::{Kept, kept, t, text};
+use bsp_ipc::storage::message::action::{FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_EDITED};
+use bsp_ipc::storage::message::slot::Phase;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{Lowered, Recode, Template, clip_facts};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use egui::{Context, Id};
 use ui_widgets::feedback::job_card::Act;
 use ui_widgets::layout::dialog::{self, Answer, Focus};
@@ -136,24 +137,16 @@ struct Upload {
 }
 
 impl Recodes {
-    /// No batch; the runs keep their job files in `job_dir`.
-    pub fn new(job_dir: &std::path::Path) -> Self {
+    /// No batch.
+    pub fn new(library: Arc<Catalogue>) -> Self {
         let (tell, told) = mpsc::channel();
-        let runs = Box::new(Processes { job_dir: job_dir.to_path_buf() });
+        let runs = Box::new(Processes::new(library));
         Self { asking: None, batch: None, tell, told, runs, count: 0, quiet: Vec::new() }
     }
 
-    /// Whether the batch works on `clip` now, its upload included.
-    pub fn works_on(&self, clip: ClipId) -> bool {
-        let Some(batch) = self.batch.as_ref().filter(|batch| batch.ended.is_none()) else {
-            return false;
-        };
-        let at = match &batch.step {
-            Step::Idle => None,
-            Step::Fetching { at, .. } | Step::Encoding { at, .. } => Some(*at),
-        };
-        at.and_then(|at| batch.clips.get(at)).is_some_and(|item| item.clip == clip)
-            || batch.uploads.iter().any(|upload| upload.clip == clip)
+    /// Whether a clip is being encoded now.
+    fn encodes(&self) -> bool {
+        self.batch.as_ref().is_some_and(|batch| matches!(batch.step, Step::Encoding { .. }))
     }
 
     /// Whether a batch runs or waits.
@@ -299,11 +292,16 @@ pub fn every_pass(app: &mut App, ctx: &Context) {
         return;
     }
     follow_front(app);
+    let mut has_ended = false;
     while let Ok((run, told)) = app.recodes.told.try_recv() {
+        has_ended |= !matches!(told, Told::Progress(_));
         on_told(app, ctx, run, told);
     }
     follow_uploads(app, ctx);
     next(app, ctx);
+    if has_ended && !app.recodes.encodes() {
+        app.recodes.runs.rest();
+    }
     end_when_done(app, ctx);
     app.exports.recode_card = card(app);
     if app.recodes.is_running() {
@@ -357,7 +355,7 @@ fn next(app: &mut App, ctx: &Context) {
             set(app, at, Outcome::Failed(text!("recode.no_copy").into()));
             continue;
         };
-        match app.addons.start(&addon, FETCH_VIDEO, Some(clip.to_string()), None) {
+        match app.addons.start(&addon, FETCH_VIDEO, Some(clip.to_string())) {
             Ok(job) => {
                 if let Some(batch) = &mut app.recodes.batch {
                     batch.step = Step::Fetching { at, addon, job };
@@ -432,7 +430,7 @@ fn on_told(app: &mut App, ctx: &Context, run: u64, told: Told) {
             app.stage.reload(&app.library, clip);
             let mut sent = Vec::new();
             for addon in addons {
-                match app.addons.start(&addon, UPLOAD_EDITED, Some(clip.to_string()), None) {
+                match app.addons.start(&addon, UPLOAD_EDITED, Some(clip.to_string())) {
                     Ok(_) => sent.push(addon),
                     Err(sentence) => upload_failed(app, at, &sentence),
                 }
@@ -480,7 +478,7 @@ fn upload_failed(app: &mut App, at: usize, why: &Kept) {
 
 /// Asks add-on `addon` to take the video of `clip` off this PC; its end is no toast.
 fn remove(app: &mut App, addon: &str, clip: ClipId, now: f64) {
-    match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string()), None) {
+    match app.addons.start(addon, REMOVE_FROM_PC, Some(clip.to_string())) {
         Ok(job) => app.recodes.quiet.push(job),
         Err(sentence) => app.toasts.info(now, t!("video_stays", why = &sentence)),
     }
@@ -641,7 +639,7 @@ fn card(app: &App) -> Option<Standing> {
     }
     let (at, doing) = match &batch.step {
         Step::Fetching { at, .. } => {
-            let clip = batch.clips.get(*at).map(|item| item.clip.to_string()).unwrap_or_default();
+            let clip = batch.clips.get(*at).map_or_default(|item| item.clip.to_string());
             (*at, Doing::Getting(fetched(app, &clip)))
         }
         Step::Encoding { at, part, .. } => (*at, Doing::Encoding(*part)),
@@ -655,7 +653,7 @@ fn card(app: &App) -> Option<Standing> {
     Some(Standing::Running {
         at: done + 1,
         of: batch.clips.len(),
-        clip: batch.clips.get(at).map(|item| item.title.clone()).unwrap_or_default(),
+        clip: batch.clips.get(at).map_or_default(|item| item.title.clone()),
         template: batch.template.name(),
         doing,
         waits_for: batch.front.clone(),

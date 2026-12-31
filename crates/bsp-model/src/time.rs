@@ -85,6 +85,11 @@ impl TimeSpan {
         self.0 / HNS_PER_MILLI
     }
 
+    /// Whole milliseconds, rounded to the nearest.
+    const fn nearest_millis(self) -> i64 {
+        self.0.saturating_add(HNS_PER_MILLI / 2).div_euclid(HNS_PER_MILLI)
+    }
+
     /// Seconds as a float, for display and UI geometry only (RS-DO-04: never media time).
     #[expect(clippy::cast_precision_loss, reason = "display value; spans stay far below 2^52 hns")]
     pub fn as_secs_f64(self) -> f64 {
@@ -138,6 +143,14 @@ impl Sub<TimeSpan> for Timestamp {
     type Output = Self;
     fn sub(self, rhs: TimeSpan) -> Self {
         Self(self.0.saturating_sub(rhs.0))
+    }
+}
+
+/// The wall time `rhs` later, to the nearest millisecond.
+impl Add<TimeSpan> for WallTime {
+    type Output = Self;
+    fn add(self, rhs: TimeSpan) -> Self {
+        Self(self.0.saturating_add(rhs.nearest_millis()))
     }
 }
 
@@ -247,6 +260,12 @@ pub trait Clock: Send + Sync {
 /// the upload hours.
 pub fn utc_offset_minutes() -> i32 {
     crate::platform::utc_offset_minutes()
+}
+
+/// Minutes to add to UTC for local time at `time`, by the rules Windows has for that year; 0 when
+/// Windows cannot tell.
+pub fn utc_offset_minutes_at(time: WallTime) -> i32 {
+    crate::platform::utc_offset_minutes_at(time.as_unix_millis())
 }
 
 /// The production clock: `QueryPerformanceCounter` and `GetSystemTimePreciseAsFileTime`.

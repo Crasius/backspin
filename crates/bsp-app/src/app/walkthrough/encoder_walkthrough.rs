@@ -30,7 +30,6 @@ fn gpu(vendor: &str, backend: EncoderBackend) -> GpuInfo {
         luid: 7,
         name: format!("{vendor} Graphics"),
         dedicated_memory: ByteSize::from_gib(8),
-        driver: 0,
         encode,
         is_default: true,
     }
@@ -67,7 +66,7 @@ fn the_graphics_card_row_names_the_native_sdk() {
     let words = "Records through NVENC.";
     assert!(says(&stage, words), "{name}: the Graphics card row says {words:?}");
     assert!(has(&stage, Role::Button, EDIT), "{name}: the board's Edit");
-    if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
+    if let Some(path) = shots::save(&stage.harness, name).unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
     stage.audit(name);

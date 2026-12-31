@@ -10,5 +10,30 @@
   },
   "picture": {
     "no_picture": "the file is no JPEG or PNG"
+  },
+  "package": {
+    "damaged": "Its description is damaged: download it again and install it",
+    "folder": "Its folder has another name than `{name}`: rename the folder, or install the add-on again",
+    "newer": "It needs a newer Backspin: update Backspin",
+    "older": "It was made for an older Backspin: look for a newer version of it",
+    "too_large": "Its code is larger than 16 MB: look for a newer version of it",
+    "wrong": "Its author has to mend its description: {problem}"
+  },
+  "group": {
+    "games": "Games",
+    "overlays": "Overlays",
+    "storages": "Storage",
+    "library": "Library",
+    "more": "More",
+    "only_there": "{count, plural, one {{count} clip is only there. It stays there, but Backspin can't play it without the add-on.} other {{count} clips are only there. They stay there, but Backspin can't play them without the add-on.}}"
+  },
+  "rests": {
+    "circle": "{is_itself, select, true {it} other {{own}}} and {other} need each other",
+    "line": "Rests: {lack}",
+    "missing": "{is_itself, select, true {{other} is not installed} other {{own} needs {other}, which is not installed}}",
+    "new": "{other} {has} is too new, {is_itself, select, true {it} other {{own}}} was made for {from}",
+    "nobody": "{is_itself, select, true {it needs} other {{own} needs}} an add-on that provides `{interface}`",
+    "off": "{is_itself, select, true {{other} is off} other {{own} needs {other}, which is off}}",
+    "old": "{other} {has} is too old, {is_itself, select, true {it} other {{own}}} needs {from}"
   }
 }

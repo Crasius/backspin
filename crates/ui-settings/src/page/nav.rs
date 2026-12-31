@@ -4,7 +4,7 @@
 
 use super::{Page, Section, SettingsPage};
 use crate::ui::about::activity::Dialog;
-use crate::ui::bind::overlay::Board;
+use crate::ui::bind::overlay;
 use crate::ui::table;
 
 pub(super) fn arrive(settings: &mut SettingsPage, page: Page) {
@@ -18,8 +18,7 @@ pub(super) fn arrive(settings: &mut SettingsPage, page: Page) {
 /// their ways back do; a game's page only while no search hides it.
 pub(super) fn back(settings: &mut SettingsPage, page: Page, query: &str) -> bool {
     if settings.view.overlay.is_open() {
-        settings.view.overlay = Board::default();
-        settings.backdrop.clear();
+        overlay::close(settings);
         return true;
     }
     let is_game_shown = page == Page::Games && table::normalized(query).is_none();

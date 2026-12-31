@@ -4,8 +4,9 @@
 //! after the Restart Manager's own wait. No handle to another process is opened here (rule
 //! `anticheat`, RL016); the Restart Manager does that inside Windows' own code.
 //!
-//! [`post_close`] is the graceful close: `WM_CLOSE` to each top-level window of the process,
-//! what `taskkill` without `/F` sends. The recorder's hidden window takes it as the tray's Quit
+//! [`post_close`] is the graceful close: `WM_CLOSE` to each top-level window of the process, so a
+//! window that stands in front of the right one does not keep it (`taskkill` without `/F` asks a single
+//! window, the first visible one). The recorder's hidden window takes it as the tray's Quit
 //! (`bsp_recorder` `platform::window`), the app's as its close box.
 
 use std::io;

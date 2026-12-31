@@ -105,6 +105,8 @@ const LOG_SECONDS: usize = 150;
 struct Resize {
     width: u32,
     height: u32,
+    /// Frames due at the new size before the result goes out.
+    frames: u64,
     done: SyncSender<Result<()>>,
 }
 
@@ -166,13 +168,19 @@ impl PatternWindow {
     /// corner (`pattern` module doc, Resize); returns once both have the new size, so the next
     /// frame is painted at it. The width must hold the code, as for [`Self::open`].
     pub fn resize(&self, size: (u32, u32)) -> Result<()> {
+        self.resize_for(size, 0)
+    }
+
+    /// [`Self::resize`] that returns once `frames` more frames were due at the new size. One call
+    /// after the other is a window dragged by its edge: a new size every `frames` frames.
+    pub fn resize_for(&self, size: (u32, u32), frames: u64) -> Result<()> {
         let (width, height) = size;
         if block_side(width, height).is_none() {
             return Err(Error::new(E_INVALIDARG, "pattern window too small"));
         }
         let ended = || Error::new(E_FAIL, "the pattern window thread has ended");
         let (done, result) = mpsc::sync_channel(1);
-        self.resizes.send(Resize { width, height, done }).map_err(|_| ended())?;
+        self.resizes.send(Resize { width, height, frames, done }).map_err(|_| ended())?;
         result.recv().map_err(|_| ended())?
     }
 
@@ -254,12 +262,19 @@ fn run(
     let clock = QpcClock;
     let start = clock.now();
     let mut frame = 0_u64;
+    // A resize whose caller still waits for frames at the new size, with the frame that ends it.
+    let mut shown: Option<(u64, SyncSender<Result<()>>)> = None;
     while !shared.stop.load(Ordering::Relaxed) && pump_messages() {
-        if let Ok(Resize { width, height, done }) = shared.resizes.try_recv() {
-            let resized =
-                window.resize(width, height).and_then(|()| presenter.resize(width, height));
-            // The caller waits in `resize`; if it is gone there is nobody to tell.
-            let _receiver_gone = done.send(resized);
+        if let Ok(Resize { width, height, frames, done }) = shared.resizes.try_recv() {
+            match window.resize(width, height).and_then(|()| presenter.resize(width, height)) {
+                Ok(()) => shown = Some((frame + frames, done)),
+                // The caller waits in `resize_for`; if it is gone there is nobody to tell.
+                Err(error) => drop(done.send(Err(error))),
+            }
+        }
+        if let Some((_, done)) = shown.take_if(|(until, _)| *until <= frame) {
+            // As above.
+            let _receiver_gone = done.send(Ok(()));
         }
         let due = start + frame_offset(fps, frame);
         let now = clock.now();

@@ -39,67 +39,84 @@
 //!   files. [`jobs`]: the work off the UI thread. [`full`]: the full-screen player. [`overlay`]:
 //!   the input overlay. [`remote`]: a clip played from its copy. [`on_copy`]: Trim's saves of such
 //!   a clip, which the app makes. [`presets`]: the Export list of both pages and full screen.
+//!   [`adds`]: what add-ons add to the clip, with [`lanes`] under the filmstrip and [`details`]
+//!   under its preview. [`steered`]: the page's player in their views.
 
 mod act;
+mod adds;
 mod ahead;
+mod areas;
+mod details;
 mod dialog;
 mod files;
+mod frame;
 mod full;
 mod head;
 pub(crate) mod jobs;
 mod kept;
+mod lanes;
 mod language;
 pub mod layout;
+mod marks;
 mod mode;
 mod on_copy;
-pub mod overlay;
+mod opening;
+mod overlay;
 mod parts;
 mod presets;
 mod receive;
 mod remote;
 mod session;
 mod shell;
+mod steered;
 mod strip;
 mod trim;
 mod video;
 mod viewer;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_i18n::{Language, language};
 use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::KeySet;
-use bsp_model::clip::tags::TagIndex;
-use bsp_model::collection::Collections;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, OverlaySettings};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::{Id, Rect, Ui};
-use ui_player::{Listening, Player};
+use ui_overlay::layers::Layers;
+use ui_player::{Listening, Player, PlayerState};
 use ui_theme::toasts::Toasts;
+use ui_view::Painter;
+use ui_widgets::keeps;
 
 use crate::firsts::{FirstFrames, FirstKey};
-use crate::logic::export::Labels;
-use crate::strips::{self, StripKey, Strips};
+use crate::logic::export::{Labels, take_others};
+use crate::strips::{self, Strips};
 use act::Intent;
+pub use adds::{ADDED, PAGES};
+use adds::{PLAYER, TRIM};
+use frame::Stage;
 pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
 use kept::TrimSwitches;
 pub use kept::{Playback, TrackLevel};
-use layout::Places;
+use layout::{Lanes, More, Places, Rows};
 use mode::Fullscreen;
 pub use mode::{Mode, Shows};
 pub use on_copy::{CopyJob, CopySave, JobState};
 pub use overlay::{OverlayShown, TrackShown};
 pub use parts::play_disc_id;
 use receive::Saving;
-pub use remote::{Buffered, Fare, Opened, Opener, RemoteClip, RemoteStream, open_on_thread};
+pub use remote::{
+    Buffered, Fare, Opened, Opener, Remote, RemoteClip, RemoteStream, Says, open_on_thread,
+};
 use session::{Course, Session};
 pub use shell::{EditorAction, EditorEnv, Neighbour, OpenClip};
+use steered::Steered;
 pub use viewer::CopyLine;
 
 /// One frame of the stage.
@@ -129,6 +146,8 @@ pub struct Editor {
     opened_as: Mode,
     /// The next open plays at once: the clip it replaces played.
     plays_on: bool,
+    /// See [`Self::set_covered`].
+    is_covered: bool,
     switches: TrimSwitches,
     /// Trim's points of clips the user left without a save (module doc, Points not saved yet).
     drafts: HashMap<ClipId, Trim>,
@@ -144,13 +163,13 @@ pub struct Editor {
     done: Sender<Done>,
     inbox: Receiver<Done>,
     levels: Vec<TrackLevel>,
-    /// The input overlay of the clips without their own (`overlay`, Whose look), and those the app
-    /// and the stage last agreed on: a difference is the user's change here, told to the app
-    /// ([`EditorAction::OverlayDefaults`]).
+    /// The overlays of the clips without their own, per game and for all games
+    /// ([`Self::set_overlay_defaults`]), and those the app knows ([`EditorAction::OverlayDefaults`]).
     overlay_defaults: OverlaySettings,
     overlay_told: OverlaySettings,
-    /// The keys the open clip's game records ("Keys to record"), as the app last told them;
-    /// the key picker marks the others.
+    /// The names of the games with an overlay of their own.
+    overlay_names: BTreeMap<GameId, String>,
+    /// The keys the open clip's game records ([`Self::set_recorded_keys`]).
     recorded_keys: Option<KeySet>,
     /// The new clip being written.
     saving: Option<Saving>,
@@ -166,6 +185,10 @@ pub struct Editor {
     actions: Vec<EditorAction>,
     /// The open clip's copy, while its video is not on this PC (`remote`).
     remote: Option<remote::Remote>,
+    /// What the stage remembers of add-ons' lanes and panels.
+    adds: adds::Adds,
+    /// The layers add-ons bring for the open clip's overlay (`overlay`).
+    layers: Layers,
     /// The app's trim of the open clip's copy, as the app last said (`on_copy`).
     copy_job: Option<CopyJob>,
 }
@@ -184,6 +207,7 @@ impl Editor {
             mode: Mode::default(),
             opened_as: Mode::default(),
             plays_on: false,
+            is_covered: false,
             switches: TrimSwitches::default(),
             drafts: HashMap::new(),
             fullscreen: Fullscreen::default(),
@@ -198,6 +222,7 @@ impl Editor {
             levels: Vec::new(),
             overlay_defaults: OverlaySettings::default(),
             overlay_told: OverlaySettings::default(),
+            overlay_names: BTreeMap::new(),
             recorded_keys: None,
             saving: None,
             exports: overlay::export::Exports::default(),
@@ -207,6 +232,8 @@ impl Editor {
             intents: Vec::new(),
             actions: Vec::new(),
             remote: None,
+            adds: adds::Adds::default(),
+            layers: Layers::default(),
             copy_job: None,
         }
     }
@@ -226,45 +253,29 @@ impl Editor {
     /// once when the clip it replaces played (module doc, Playing on). A first frame decoded
     /// ahead shows at once (US-03).
     pub fn open(&mut self, clip: OpenClip) {
-        self.open_from(clip, None);
+        opening::open(self, clip, None);
     }
 
     /// Opens `clip`, whose video is not on this PC, from its copy (`remote`) as [`Self::open`]
     /// opens a clip from its file.
     pub fn open_remote(&mut self, clip: OpenClip, copy: RemoteClip) {
-        self.open_from(clip, Some(copy));
+        opening::open(self, clip, Some(copy));
     }
 
-    fn open_from(&mut self, clip: OpenClip, copy: Option<RemoteClip>) {
-        let plays = std::mem::take(&mut self.plays_on);
-        let mut organizer = viewer::Organizer::default();
-        if let Some(session) = &self.session {
-            organizer.follow(&session.organizer);
+    /// The open clip stands at `at`: now, or once the player has it.
+    pub fn seek(&mut self, at: TimeSpan) {
+        match &mut self.remote {
+            Some(remote) => remote.seek(&mut self.player, at),
+            None => self.player.seek(at),
         }
-        self.leave();
-        let OpenClip { entry, title, previous, next, place } = clip;
-        self.opens += 1;
-        if let Some(copy) = copy {
-            let ctx = self.env.spawner.ctx();
-            let wake = Arc::new(move || ctx.request_repaint());
-            self.remote = Some(remote::Remote::start(copy, wake));
-        } else {
-            self.player.open(&entry.video_path);
-            jobs::facts(entry.id, &entry.video_path, (&self.env.spawner, &self.done));
+    }
+
+    /// Opens the inspector on `part` of what lies over the open clip.
+    pub fn customize(&mut self, part: ui_overlay::Part) {
+        let overlay = self.session.as_mut().and_then(|session| session.overlay.as_mut());
+        if let Some(overlay) = overlay {
+            overlay.edit.select(part);
         }
-        let now = self.env.clock.wall_now();
-        let mut session =
-            Session::new((entry, title, place), [previous, next], now, self.env.utc_offset_minutes);
-        session.organizer = organizer;
-        session.course = if plays { Course::PlayWhenReady } else { Course::Plays };
-        if let Some(draft) = self.drafts.get(&session.entry.id) {
-            session.restore(*draft);
-        }
-        self.session = Some(session);
-        overlay::attach(self);
-        self.full.switched();
-        ahead::strips(self);
-        ahead::firsts(self);
     }
 
     /// Back in the Viewer returns to the clip details before leaving the clip.
@@ -275,13 +286,50 @@ impl Editor {
     /// Closes the clip: its unsaved points are kept, the player, the strips and the first frames
     /// let go (UM-02), and the window leaves full screen with the next frame.
     pub fn close(&mut self) {
-        self.leave();
+        opening::leave(self);
         self.plays_on = false;
-        self.strips.clear();
-        self.firsts.clear();
+        self.forget_pictures();
         if self.fullscreen.is_on {
             self.fullscreen.set(false);
         }
+    }
+
+    /// Whether anybody sees the window: while nobody does the clip's sound plays on, and no picture is
+    /// made.
+    pub fn set_unseen(&mut self, is_unseen: bool) {
+        self.player.set_unseen(is_unseen);
+    }
+
+    /// Whether something stands over the page that has the keys for itself.
+    pub fn set_covered(&mut self, is_covered: bool) {
+        self.is_covered = is_covered;
+    }
+
+    /// The user opened the clip: its pictures are wanted, and whoever else has the decoder gives it
+    /// ([`Player::take_over`]).
+    pub fn take_over(&mut self) {
+        self.player.take_over();
+    }
+
+    /// The film stands still, also one that would begin once it is there.
+    pub fn pause(&mut self) {
+        self.plays_on = false;
+        if let Some(session) = &mut self.session
+            && matches!(session.course, Course::PlayWhenReady(_))
+        {
+            session.course = Course::Plays;
+        }
+        if self.player.state() == PlayerState::Playing {
+            self.player.pause();
+        }
+    }
+
+    /// Lets the strips, the first frames and the player's pictures go; those that are drawn next are
+    /// made anew.
+    pub fn forget_pictures(&mut self) {
+        self.player.forget_pictures();
+        self.strips.clear();
+        self.firsts.clear();
     }
 
     /// Clips the player opened since the stage was made.
@@ -336,10 +384,16 @@ impl Editor {
     }
 
     /// Draws the page into `ui`'s rect; toasts of the user's actions go to `toasts`, which the app
-    /// draws into [`Shown::toasts`].
-    pub fn show(&mut self, ui: &mut Ui, toasts: &mut Toasts) -> Shown {
+    /// draws into [`Shown::toasts`]. With a `painter`, what add-ons add to the clip stands on it.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        toasts: &mut Toasts,
+        mut painter: Option<Painter<'_>>,
+    ) -> Shown {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
+        self.player.update();
         language::follow(self);
         receive::receive(self, &ctx, toasts, tick);
         if let Some(remote) = self.remote.as_mut() {
@@ -347,44 +401,85 @@ impl Editor {
         }
         self.fullscreen.follow(&ctx);
         self.full.follow(self.fullscreen.is_on);
-        let places = if self.fullscreen.is_on {
-            Places::full_screen(ui.max_rect())
+        let here = match (&painter, self.session.as_mut()) {
+            (Some(painter), Some(session)) => self.adds.ask(painter.places, session, self.mode),
+            (None, Some(session)) => {
+                session.hear(Vec::new());
+                adds::Here::default()
+            }
+            _ => adds::Here::default(),
+        };
+        let page = if self.mode == Mode::Viewer { PLAYER } else { TRIM };
+        painter = painter.map(|own| own.of_area(page));
+        match (&painter, &self.session) {
+            (Some(painter), Some(session)) => {
+                let game = Some(session.entry.sidecar.game.as_str());
+                self.layers.follow(painter.places, game, session.has_track());
+            }
+            _ => self.layers = Layers::default(),
+        }
+        let lanes = Lanes {
+            input: self.has_lane(),
+            added: u8::try_from(here.lanes.len()).unwrap_or(u8::MAX),
+        };
+        let mut places = if self.fullscreen.is_on {
+            Places::full_screen(ui.max_rect(), Rows::OWN)
         } else if self.mode == Mode::Viewer {
-            Places::overlay(ui.max_rect(), self.has_lane())
+            Places::overlay(ui.max_rect(), lanes, More::default())
         } else {
-            Places::laned(ui.max_rect(), self.has_lane())
+            Places::laned(ui.max_rect(), lanes)
         };
         if self.session.is_some() {
             self.strip_height = strips::pixel_height(ctx.pixels_per_point());
             act::sync(self);
             act::bounds(self, tick.now);
-            act::take_keys(self, &ctx);
-            self.draw(ui, &places, tick);
-            if let Some(remote) = self.remote.as_mut() {
-                remote::show(ui, remote, places.picture, &mut self.player);
+            self.settle_aside(&here);
+            let at_host = painter.as_ref().map(|painter| painter.places);
+            let others = painter.as_mut().and_then(|painter| painter.players.take());
+            let mut steered = Steered::of(self, tick, others);
+            let mut painter = painter.as_mut().map(|own| own.borrowed().with_players(&mut steered));
+            // What add-ons have in the page is laid out and takes its keys first, then their parts of
+            // the details, then the app its own.
+            let laid = self.lay_out(ui, (&places, lanes), tick, (&here, painter.as_mut()));
+            let mut free = keeps::free(&ctx);
+            if let Some(painter) = painter.as_mut() {
+                let page = (&*ui, &mut free);
+                viewer::added::take_keys(self, page, (&here, laid.details), painter);
+            }
+            act::take_keys(self, &ctx, &mut free);
+            self.sliders.clear();
+            self.on_stage(tick, (&here, painter), |stage| {
+                frame::draw(ui, stage, (&mut places, lanes), &laid);
+            });
+            let others = steered.done(self);
+            if let Some(session) = self.session.as_mut().filter(|_| !places.strip.is_positive()) {
+                act::drag_back(session, &mut self.player, self.mode);
+            }
+            let state = self.player.state();
+            if self.remote.as_ref().is_some_and(|own| remote::show(ui, own, places.picture, state))
+            {
+                self.intents.push(Intent::Reopen);
             }
             on_copy::show(self, ui, places.picture);
-            act::apply(self, &ctx);
+            act::apply(self, &ctx, others);
+            if let Some(places) = at_host {
+                viewer::added::settle(self, places);
+            }
             act::ask_to_play(self, &ctx);
-            ahead::strips(self);
-            self.keep_ahead(tick);
-        } else {
-            // Lets the player free its GL objects after a close.
-            self.player.show(ui, Rect::NOTHING);
+            marks::watch(self, &places, &ctx);
+            ahead::strip(self);
+            ahead::neighbours(self);
+            ahead::keep(self, tick);
         }
         self.fullscreen.send(&ctx);
         Shown { actions: std::mem::take(&mut self.actions), places, toasts: places.toasts }
     }
 
-    /// Takes finished jobs on frames the stage is not drawn (a save that ends after the user left)
-    /// and lets the player free its GL objects after a close.
+    /// Takes finished jobs on frames the stage is not drawn (a save that ends after the user left).
     pub fn poll(&mut self, ui: &mut Ui, toasts: &mut Toasts) -> Vec<EditorAction> {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
         receive::receive(self, &ctx, toasts, tick);
-        if self.session.is_none() {
-            self.player.show(ui, Rect::NOTHING);
-        }
         self.fullscreen.send(&ctx);
         std::mem::take(&mut self.actions)
     }
@@ -396,6 +491,17 @@ impl Editor {
 
     pub fn player(&self) -> &Player {
         &self.player
+    }
+
+    /// The add-on's panel the user chose beside the player, by its add-on and its own name, for the
+    /// app to keep; `None` is the clip's details.
+    pub fn panel(&self) -> Option<&(String, String)> {
+        self.adds.panel.as_ref()
+    }
+
+    /// The panel the app kept.
+    pub fn set_panel(&mut self, panel: Option<(String, String)>) {
+        self.adds.panel = panel;
     }
 
     /// The start frame's and the end frame's presentation times as Trim holds them.
@@ -474,13 +580,27 @@ impl Editor {
         self.env.labels = labels;
     }
 
-    /// The input overlay's defaults as the settings hold them now (`overlay`, Whose look). A change
-    /// the user made here and the app has not been told yet stays.
-    pub fn set_overlay_defaults(&mut self, defaults: &OverlaySettings) {
-        if self.overlay_told != *defaults {
-            self.overlay_told = defaults.clone();
-            self.overlay_defaults = defaults.clone();
+    /// The overlays of the clips without their own, as the settings hold them now: each game's and
+    /// the one for all games (`ui_overlay::rules`), with the name of each game. Settings the user changed
+    /// apply at the next frame; a change the user made here and the app has not saved yet stays.
+    pub fn set_overlay_defaults(
+        &mut self,
+        defaults: &OverlaySettings,
+        name_of: impl Fn(&GameId) -> String,
+    ) {
+        if !self.overlay_names.keys().eq(defaults.games.keys()) {
+            let named = |game: &GameId| (game.clone(), name_of(game));
+            self.overlay_names = defaults.games.keys().map(named).collect();
         }
+        if self.overlay_told != *defaults {
+            self.overlay_told.clone_from(defaults);
+            self.overlay_defaults.clone_from(defaults);
+        }
+    }
+
+    /// The keys the open clip's game records now, for the overlay's inspector to mark the others.
+    pub fn set_recorded_keys(&mut self, of: impl FnOnce(&GameId) -> KeySet) {
+        self.recorded_keys = self.session.as_ref().map(|session| of(&session.entry.sidecar.game));
     }
 
     /// The export presets as the settings hold them now, in menu order: the Export list's entries.
@@ -490,35 +610,27 @@ impl Editor {
         }
     }
 
-    /// The keys the open clip's game records, from `of` (the app's settings for a game); "Edit
-    /// layout" marks the keys outside them.
-    pub fn set_recorded_keys(&mut self, of: impl FnOnce(&GameId) -> KeySet) {
-        self.recorded_keys = self.session.as_ref().map(|session| of(&session.entry.sidecar.game));
+    /// The open clip's overlay; `None` where nothing was recorded and nothing else can stand.
+    pub fn overlay(&self) -> Option<OverlayShown> {
+        overlay::shown(self.session.as_ref()?, &self.overlay_defaults, &self.layers)
     }
 
-    /// The open clip's overlay; `None` for a clip without input data.
-    pub fn overlay(&self) -> Option<OverlayShown> {
-        overlay::shown(self.session.as_ref()?, &self.overlay_defaults)
+    /// How many of the user's own pictures over the open clip are there to be drawn, for the walkthroughs.
+    pub fn films_shown(&self) -> usize {
+        let overlay = self.session.as_ref().and_then(|session| session.overlay.as_ref());
+        overlay.map_or(0, |own| own.shown.count())
     }
 
     /// Whether the open clip has a lane: it has input data.
     fn has_lane(&self) -> bool {
-        self.session.as_ref().is_some_and(|session| session.overlay.is_some())
+        self.session.as_ref().is_some_and(Session::has_track)
     }
 
-    /// The current library snapshots, shared until either index changes.
-    pub fn set_organizer(
-        &mut self,
-        tags: Arc<TagIndex>,
-        folders: Option<Arc<Collections>>,
-        entry: &ClipEntry,
-        here: bool,
-    ) {
-        if let Some(session) = self.session.as_mut() {
-            if session.entry.sidecar.collections != entry.sidecar.collections {
-                session.entry.sidecar.collections.clone_from(&entry.sidecar.collections);
-            }
-            session.organizer.sync(tags, folders, entry, here, self.env.clock.wall_now());
+    /// What others wrote into the open clip, as the library has it now: its tags, its collections and
+    /// what add-ons keep in it. The stage itself writes none of them.
+    pub fn follow(&mut self, entry: &ClipEntry) {
+        if let Some(session) = self.session.as_mut().filter(|own| own.entry.id == entry.id) {
+            take_others(&mut session.entry.sidecar, &entry.sidecar);
         }
     }
 
@@ -539,156 +651,45 @@ impl Editor {
         }
     }
 
-    /// Leaves the open clip: the points the user set and did not save stay with the stage (module
-    /// doc, Points not saved yet), the player closes.
-    fn leave(&mut self) {
-        overlay::flush(self, true);
-        if let Some(session) = self.session.take() {
-            self.exports.left(session.entry.id);
-            match session.draft().filter(|_| !session.legacy) {
-                Some(draft) => {
-                    self.drafts.insert(session.entry.id, draft);
-                }
-                None => {
-                    self.drafts.remove(&session.entry.id);
-                }
-            }
-        }
-        self.player.close();
-        if let Some(remote) = self.remote.take() {
-            remote.close();
-        }
+    /// Whether the Viewer's own page is drawn.
+    fn is_viewer(&self) -> bool {
+        self.mode == Mode::Viewer && !self.fullscreen.is_on
     }
 
-    /// Opens the open clip again from `entry`, whose video a cut just replaced: a new session on
-    /// the new file with the neighbours, the title and the place of the old one, on the page the
-    /// app opened.
-    fn reopen(&mut self, entry: ClipEntry) {
-        let Some(old) = self.session.take() else { return };
-        self.drafts.remove(&entry.id);
-        self.opens += 1;
-        self.player.open(&entry.video_path);
-        jobs::facts(entry.id, &entry.video_path, (&self.env.spawner, &self.done));
-        let now = self.env.clock.wall_now();
-        let offset = self.env.utc_offset_minutes;
-        let session = Session::new((entry, old.title, old.place_at), old.neighbours, now, offset);
-        self.session = Some(session);
-        overlay::attach(self);
-        self.mode = self.opened_as;
-        self.full.switched();
-        ahead::strips(self);
-    }
-
-    /// Lets go of the strips and first frames of clips that are no longer the open one or its
-    /// neighbours.
-    fn keep_ahead(&mut self, tick: Tick) {
-        let Some(session) = &self.session else { return };
-        let height = self.strip_height;
-        let mut strips = [StripKey::of(&session.entry, height); 3];
-        let mut firsts = [FirstKey::of(&session.entry); 3];
-        for (slot, neighbour) in session.neighbours.iter().enumerate() {
-            if let Some(neighbour) = neighbour {
-                strips[slot + 1] = StripKey::of(&neighbour.entry, height);
-                firsts[slot + 1] = FirstKey::of(&neighbour.entry);
-            }
-        }
-        self.strips.keep_only(&strips, (tick.pass, tick.now));
-        self.firsts.keep_only(&firsts, (tick.pass, tick.now));
-    }
-
-    /// Draws the page's parts in reading order (the keyboard's order too); they record what the
-    /// user did as intents.
-    fn draw(&mut self, ui: &mut Ui, places: &Places, tick: Tick) {
-        let export_blocker = files::export_blocker(self);
-        let list_blocker = presets::blocker(self);
-        let is_saving = self.saving.is_some();
+    /// The inspector belongs only to the Viewer. Shortcuts that need a control on the details page
+    /// must reveal it before the picture is drawn and the input there is handled.
+    fn settle_aside(&mut self, here: &adds::Here) {
+        let is_viewer = self.is_viewer();
         let Some(session) = self.session.as_mut() else { return };
-        // The inspector belongs only to the Viewer. Shortcuts that need a control on the
-        // details page must reveal it before drawing the picture and handling input there.
-        if self.fullscreen.is_on
-            || self.mode != Mode::Viewer
-            || session.organizer.picking()
-            || session.name.wants_focus
-            || self.list.asked
-        {
+        let needs_details =
+            session.name.wants_focus || self.list.asked || viewer::added::is_alone(here);
+        if !is_viewer || needs_details {
             overlay::back_to_details(session);
         }
-        let overlay_export = self.exports.row(session, &self.overlay_defaults, tick.now);
-        self.sliders.clear();
-        let mut stage = Stage {
-            player: &mut self.player,
-            strips: &mut self.strips,
-            firsts: &mut self.firsts,
-            intents: &mut self.intents,
-            sliders: &mut self.sliders,
-            tick,
-            mode: self.mode,
-            session,
-            strip_height: self.strip_height,
-            is_saving,
-            export_blocker,
-            overlay_export,
-            presets: &self.presets,
-            list: &mut self.list,
-            list_blocker,
-            switches: self.switches,
-            is_fullscreen: self.fullscreen.is_on,
-            full: &mut self.full,
-            overlay_defaults: &mut self.overlay_defaults,
-            recorded_keys: self.recorded_keys,
-            buffered: self.remote.as_ref().and_then(remote::Remote::buffered),
-            on_copy: self.remote.is_some(),
-        };
-        if stage.is_fullscreen {
-            full::show(ui, &mut stage, places);
-        } else if stage.mode == Mode::Viewer {
-            viewer::show(ui, &mut stage, places);
-        } else {
-            parts::panels(ui, places);
-            head::trim(ui, &mut stage, places.head);
-            video::show(ui, &mut stage, places.picture.shrink(1.0), video::Frame::Panel);
-            parts::round_picture(ui, places.picture);
-            trim::aside(ui, &mut stage, places.aside);
-            strip::show(ui, &mut stage, places.strip, ui_widgets::controls::filmstrip::Look::Panel);
-            overlay::lane::show(ui, &mut stage, places.lane);
-            trim::controls(ui, &mut stage, places.controls);
-        }
-        dialog::show(ui, &mut stage);
     }
-}
 
-/// What the parts of one frame borrow from the editor.
-struct Stage<'a> {
-    session: &'a mut Session,
-    player: &'a mut Player,
-    strips: &'a mut Strips,
-    firsts: &'a mut FirstFrames,
-    intents: &'a mut Vec<Intent>,
-    /// The sliders drawn this frame.
-    sliders: &'a mut Vec<Id>,
-    tick: Tick,
-    mode: Mode,
-    /// The strips' cell height this frame.
-    strip_height: u16,
-    is_saving: bool,
-    /// Why Trim's saves cannot run now.
-    export_blocker: Option<&'static str>,
-    /// The rows of "Save with overlay"; `None` for a clip without input data.
-    overlay_export: Option<overlay::export::Row>,
-    /// The export presets in menu order (`presets`).
-    presets: &'a [ExportPreset],
-    list: &'a mut presets::List,
-    /// Why the Export list cannot run now (`presets::blocker`).
-    list_blocker: Option<&'static str>,
-    switches: TrimSwitches,
-    is_fullscreen: bool,
-    /// The full-screen player's state.
-    full: &'a mut full::Full,
-    overlay_defaults: &'a mut OverlaySettings,
-    /// The keys the open clip's game records (`Editor::set_recorded_keys`).
-    recorded_keys: Option<KeySet>,
-    /// What of a clip only on a copy plays without a fetch (`remote`, What is buffered).
-    buffered: Option<Buffered>,
-    /// The clip plays from a copy: its stream says what is wrong with it (`remote`).
-    on_copy: bool,
+    /// The page in this frame, in `places` as long as nobody stands in it.
+    fn lay_out(
+        &mut self,
+        ui: &Ui,
+        (places, lanes): (&Places, Lanes),
+        tick: Tick,
+        (here, painter): (&adds::Here, Option<&mut Painter<'_>>),
+    ) -> areas::Laid {
+        let (is_full, mode) = (self.fullscreen.is_on, self.mode);
+        let page = match mode {
+            _ if is_full => full::areas::FULL,
+            Mode::Viewer => PLAYER,
+            Mode::Trim => TRIM,
+        };
+        let is_taken = |own: &&mut Painter<'_>| own.places.taken(page).is_any(Some(&here.game));
+        let laid = painter.filter(is_taken).and_then(|painter| {
+            self.on_stage(tick, (here, Some(painter.borrowed())), |stage| match mode {
+                _ if is_full => full::areas::lay_out(ui, stage, places),
+                Mode::Viewer => viewer::areas::lay_out(ui, stage, places, lanes),
+                Mode::Trim => trim::areas::lay_out(ui, stage, places, lanes),
+            })
+        });
+        laid.unwrap_or_else(|| viewer::areas::plain(*places))
+    }
 }

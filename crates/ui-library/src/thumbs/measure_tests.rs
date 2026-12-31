@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_model::clip::ClipKind;
+use bsp_model::scratch::Folder;
 use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
@@ -58,7 +59,7 @@ fn work(queue: &Mutex<Vec<Request>>, tier: &Mutex<DiskTier>, maker: &Maker) {
             if queue.is_empty() { None } else { Some(queue.remove(0)) }
         };
         let Some(request) = next else { return };
-        load(&request, tier, maker).unwrap();
+        load(&request, tier, maker, drop).unwrap();
     }
 }
 
@@ -72,7 +73,7 @@ fn make_step(entry: &ClipEntry) -> (TimeSpan, usize) {
         bsp_decode::stills::thumbnail(&entry.video_path, moment.at, moment.earliest, PICTURE_WIDTH)
             .unwrap();
     let jpeg = picture::encode(image.width, image.height, &image.pixels, stamp).unwrap();
-    picture::write_picture(&entry.video_path, &jpeg).unwrap();
+    bsp_store::atomic::write(&picture::picture_path(&entry.video_path), &jpeg).unwrap();
     (QpcClock.now() - started, jpeg.len())
 }
 
@@ -95,7 +96,7 @@ fn time_until_every_visible_card_shows_its_picture() {
             let _absent = fs::remove_file(picture::picture_path(&e.video_path));
         }
     };
-    let root = std::env::temp_dir().join(format!("bsp-ui-library-measure-{}", std::process::id()));
+    let root = Folder::new("bsp-ui-library-measure");
     let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
     let clock: Arc<dyn Clock> = Arc::new(QpcClock);
     let sources = Sources::on_disk(paths.clone(), clock.clone());
@@ -114,6 +115,4 @@ fn time_until_every_visible_card_shows_its_picture() {
     let sizes: Vec<usize> = steps.iter().map(|(_, bytes)| bytes / 1024).collect();
     let mean_ms = TimeSpan::from_hns(mean).as_millis();
     eprintln!("make step: mean {mean_ms} ms, slowest {slowest} ms; JPEG KB {sizes:?}");
-    // A folder left behind in %TEMP% harms nothing.
-    let _left_behind = fs::remove_dir_all(root);
 }

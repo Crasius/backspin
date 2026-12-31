@@ -19,6 +19,8 @@ use ui_player::PlayerState;
 use ui_theme::test_support::{repaint_sources, shots};
 use ui_theme::theme::{motion, tokens};
 
+use super::file::Collections;
+use super::organised::collections_of;
 use super::{Clip, Stage, WINDOW, World, clips};
 use crate::app::App;
 use crate::app::nav::Page;
@@ -269,7 +271,7 @@ fn the_overlay_is_shot_in_both_themes_at_a_large_and_the_smallest_window() {
             ui_theme::theme::activate(&stage.harness.ctx, theme);
             stage.settle();
             let name = format!("viewer-overlay-{size_name}-{theme_name}");
-            if let Some(path) = shots::save(&mut stage.harness, &name).unwrap() {
+            if let Some(path) = shots::save(&stage.harness, &name).unwrap() {
                 assert!(path.is_file(), "{}", path.display());
             }
         }
@@ -337,17 +339,12 @@ fn copy_in_the_viewer_puts_the_file_on_the_clipboard_through_the_window() {
 /// With `BSP_SHOTS` the popover over the Viewer is shot.
 #[test]
 fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
-    use bsp_model::collection::Collections;
-    use bsp_model::time::{ManualClock, Timestamp, WallTime};
-    use bsp_store::collections::{CollectionWrites, DiskWrites};
-
     let world = World::new("viewer-collections");
     let rounds: Vec<Clip> = clips::rounds(1..=3).into_iter().map(Clip::real).collect();
     world.write_clips(&rounds);
-    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
-    let mut held = Collections::default();
-    let funny = held.create(&clock, "Funny", None).unwrap();
-    DiskWrites::new(&world.scratch.paths()).save_definitions(&held).unwrap();
+    let mut held = Collections::new();
+    let funny = held.create("Funny", None);
+    held.save(&world.scratch.paths());
     world.recorder.serve();
     let mut stage = world.start();
     stage.settle();
@@ -363,10 +360,13 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
     assert!(field.is_focused(), "the quick add has the keyboard");
     stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
     stage.until("the clip in Funny", |app| {
-        app.library.collections_of(clip) == [(funny, "Funny".to_owned())]
+        collections_of(app, clip) == [(funny, "Funny".to_owned())]
     });
     stage.settle();
-    if let Some(path) = shots::save(&mut stage.harness, "collections-04-viewer").unwrap() {
+    // Regression: the view of the add-on looked where the field stands, and that took the keyboard from it.
+    let field = stage.harness.get_by_role_and_label(Role::TextInput, "Find or create a collection");
+    assert!(field.is_focused(), "the user types on after a tick");
+    if let Some(path) = shots::save(&stage.harness, "collections-04-viewer").unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
     stage.harness.key_press(Key::Escape);
@@ -380,7 +380,7 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
     );
     assert!(stage.harness.state().stage.is_open(), "and leaves the Viewer open");
     stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
-    stage.until("the clip out of Funny", |app| app.library.collections_of(clip).is_empty());
+    stage.until("the clip out of Funny", |app| collections_of(app, clip).is_empty());
     stage.settle();
     assert_eq!(
         stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").accesskit_node().toggled(),
@@ -388,7 +388,7 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
         "the row stays for quick re-adding"
     );
     stage.harness.get_by_role_and_label(Role::Button, "Undo (Ctrl+Z)").click();
-    stage.until("Funny restored", |app| app.library.collections_of(clip).len() == 1);
+    stage.until("Funny restored", |app| collections_of(app, clip).len() == 1);
     stage.harness.key_press(Key::C);
     stage.settle();
     stage
@@ -397,9 +397,9 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
         .type_text("Funny / Finals");
     stage.harness.step();
     stage.harness.key_press(Key::Enter);
-    stage.until("both collections", |app| app.library.collections_of(clip).len() == 2);
+    stage.until("both collections", |app| collections_of(app, clip).len() == 2);
     stage.settle();
-    let names = stage.harness.state().library.collections_of(clip);
+    let names = collections_of(stage.harness.state(), clip);
     assert!(names.iter().any(|(_, name)| name.contains("Finals")), "{names:?}");
     assert!(
         stage
@@ -408,10 +408,56 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
             .is_some()
     );
     stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
-    stage.until("only Finals", |app| app.library.collections_of(clip).len() == 1);
+    stage.until("only Finals", |app| collections_of(app, clip).len() == 1);
     stage.harness.key_press(Key::Escape);
     stage.settle();
     save_organized_clip(&mut stage, clip);
+}
+
+/// The search list and Undo end with the player: it opens on the details again. Undo stays on the
+/// way to the trim and back.
+#[test]
+fn the_player_opens_with_the_details_and_keeps_undo_over_the_trim() {
+    let world = World::new("viewer-anew");
+    world.write_clips(&[Clip::new(1).real(), Clip::new(2).real()]);
+    let mut held = Collections::new();
+    let funny = held.create("Funny", None);
+    held.save(&world.scratch.paths());
+    world.recorder.serve();
+    let mut stage = world.start();
+    stage.settle();
+    open_viewer(&mut stage, 2);
+    stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
+    let clip = ClipId::from_u128(2);
+    stage.until("the clip in Funny", |app| {
+        collections_of(app, clip) == [(funny, "Funny".to_owned())]
+    });
+    stage.settle();
+    let stands = |stage: &Stage| {
+        let search = "Find or create a collection";
+        let list = stage.harness.query_by_role_and_label(Role::TextInput, search);
+        let undo = stage.harness.query_by_role_and_label(Role::Button, "Undo (Ctrl+Z)");
+        (list.is_some(), undo.is_some())
+    };
+    assert_eq!(stands(&stage), (false, true));
+
+    stage.harness.key_press(Key::E);
+    stage.until("the trim", |app| app.stage.editor().mode() == Mode::Trim);
+    // Longer than a view stays open that nobody asks for (`ui_view::places`).
+    stage.harness.run_steps(100);
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::Button, "Back to the clip (Esc)").click();
+    viewer_shown(&mut stage);
+    assert_eq!(stands(&stage), (false, true), "the trim is a way out and back");
+
+    stage.harness.key_press(Key::C);
+    stage.settle();
+    assert_eq!(stands(&stage), (true, true));
+    stage.harness.get_by_role_and_label(Role::Button, CLOSE).click();
+    stage.settle();
+    assert!(!stage.harness.state().stage.is_open());
+    open_viewer(&mut stage, 2);
+    assert_eq!(stands(&stage), (false, false), "the player starts anew");
 }
 
 /// The direct copy includes the new folder, excludes the one just removed and takes both tags.
@@ -433,7 +479,7 @@ fn save_organized_clip(stage: &mut Stage, clip: ClipId) {
     stage.until("the cut in the library", |app| app.library.entries().len() == 4);
     let library = &stage.harness.state().library;
     let saved = library.entries().iter().find(|e| e.sidecar.source_clip == Some(clip)).unwrap();
-    let names = library.collections_of(saved.id);
+    let names = collections_of(stage.harness.state(), saved.id);
     assert_eq!(names.len(), 1);
     assert_eq!(names[0].1, "Funny / Finals");
     assert!(saved.sidecar.tags.iter().any(|tag| tag == "ace"));

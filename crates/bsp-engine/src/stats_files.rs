@@ -29,7 +29,7 @@
 //!   issue. A history that did not answer for a run (`StatsUpdate::HistoryUnread`) is a warning
 //!   in the log under the label and changes no state: the watch reads on, and the run that
 //!   follows was judged by the folder alone.
-//! - **Seen** ([`StatsWatch::seen`], for `control::integrations`): each game's watch since its
+//! - **Seen** ([`StatsWatch::seen`], for `control::sources::integrations`): each game's watch since its
 //!   folder read, cleared when it fails, and its failure until it reads again.
 
 use bsp_events::stats_files::{Highscore, Run, StatsCounts, StatsThread, StatsUpdate};
@@ -139,9 +139,12 @@ impl<W: StatsWorker> StatsWatch<W> {
         mut start: impl FnMut(&'static Game, &'static StatsDef) -> Result<W, String>,
         mut fail: impl FnMut(&str, String),
     ) {
-        let wanted: Vec<(&'static Game, &'static StatsDef)> =
-            wanted.iter().filter_map(|game| game.stats.as_ref().map(|def| (*game, def))).collect();
-        let wants = |id: &GameId| wanted.iter().any(|(game, _)| game.game_id() == *id);
+        let source = |game: &&'static Game| {
+            let def = game.stats.as_ref()?;
+            Some((*game, def, game.event(def.highscore)?))
+        };
+        let wanted: Vec<_> = wanted.iter().filter_map(source).collect();
+        let wants = |id: &GameId| wanted.iter().any(|(game, ..)| game.game_id() == *id);
         let (kept, gone): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.watches).into_iter().partition(|watch| wants(&watch.game));
         self.watches = kept;
@@ -150,7 +153,7 @@ impl<W: StatsWorker> StatsWatch<W> {
                 stop_logged(thread);
             }
         }
-        for (game, def) in wanted {
+        for (game, def, highscore) in wanted {
             let id = game.game_id();
             let known = self.watches.iter().position(|watch| watch.game == id);
             let at = if let Some(at) = known {
@@ -158,7 +161,7 @@ impl<W: StatsWorker> StatsWatch<W> {
             } else {
                 self.watches.push(Watch {
                     game: id.clone(),
-                    highscore: def.highscore,
+                    highscore,
                     running: None,
                     seen: StatsSeen::default(),
                     retry: None,

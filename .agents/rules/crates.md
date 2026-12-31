@@ -14,57 +14,74 @@ Rule `rust-build` holds the workspace, lint, toolchain and check contract; rule 
 ## Workspace
 A crate depends only on the crates its row allows (normal, optional, dev or build dependency). The rows are the direction table in `tools/repo-lint/src/manifest.rs`, their one home; the table here says what each crate is for. A new crate gets its row in both before its first commit, so repo-lint checks it from the start. The design behind the layers is `docs/architecture.md`.
 
+A crate depends only on the crates its row allows (normal, optional, dev or build dependency). The rows are the direction table in `tools/repo-lint/src/manifest.rs`, their one home; the table here says what each crate is for. A new crate gets its row in both before its first commit, so repo-lint checks it from the start. The design behind the layers is `docs/architecture.md`.
+
 | Layer | Crate | Holds |
 |---|---|---|
+| 0 | `backspin-contract` | The add-on contract as plain data; the whole of it on one page in `contract.txt` |
+| 0 | `backspin-words` | Reading and checking a language file, shared by the app, the SDK, its macros and the tool |
 | 0 | `bsp-i18n` | The app's languages (`docs/localization.md`). Every crate may depend on it, so no row names it |
-| 0 | `bsp-addon` | The add-on contract as plain data |
 | 0 | `bsp-model` | The clock and time types, ids, clip, event and game types, the settings schema |
+| 0 | `bsp-process` | How a program of ours behaves beside a game: priority, processors, efficiency mode |
+| 0 | `bsp-sqlite` | The SQLite of Windows behind safe calls |
 | 1 | `bsp-testkit` | Test support: the counting allocator, the pattern-window source, synthetic media fixtures; a dev-dependency only |
 | 1 | `bsp-ring` | The replay buffer |
-| 1 | `bsp-store` | Data folders (`AppPaths`), settings files, the clip library, add-on discovery, retention |
-| 1 | `bsp-input` | Mouse, key and press-depth samples: the log, the typing guard, the companion file, the overlay's mesh |
-| 1 | `bsp-ipc` | The protocol between recorder, app and add-ons over named pipes |
+| 1 | `bsp-store` | Data folders (`AppPaths`), settings files, the clip library and its catalogue, the packages of add-ons, retention |
+| 1 | `bsp-input` | Mouse, key and press-depth samples: the log, the typing guard, the companion file, the track add-ons get |
+| 1 | `bsp-ipc` | The protocols between recorder, app, host and storages over named pipes |
 | 1 | `bsp-integration` | The contract of a game integration |
-| 2 | `game-<id>` | One game's integration; one row for every game crate |
-| 2 | `bsp-games` | The registry of games; the only crate that may depend on a game crate |
+| 1 | `bsp-groups` | What several add-ons put into one place, merged by their groups |
+| 1 | `bsp-view` | Where each part of an add-on's view stands and what a hand does to it, whatever paints it; no UI crate |
+| 1 | `bsp-wasm` | The sandbox around an add-on's module |
+| 1 | `backspin-macros` | The SDK's macros |
+| 2 | `backspin` | The SDK. An add-on knows this crate and nothing else of the app (a game's add-on also its `game-<id>`), so it may use no crate of the app |
+| 2 | `bsp-view-walks` | What every painter of a view has to hold, as tests; no program links it |
+| 2 | `bsp-draw` | An add-on's view as a picture without a window |
+| 2 | `bsp-addon-compile` | The program that compiles a module and ends, shipped as `Backspin Add-on Compiler.exe`, so the compiler is in no program that stays |
+| 2 | `game-<id>` | One game's facts and code; one row for every game crate |
+| 2 | `bsp-games` | The registry of games; the only crate that may depend on a game crate, and only behind the feature `from-crates` (tests, `detect-eval`) |
 | 2 | `bsp-policy` | The clip trigger policy, generic over the games |
 | 3 | `bsp-gpu` | The D3D11 device, colour conversion and region shaders |
 | 3 | `bsp-audio` | WASAPI capture, QPC stamps, resampling |
 | 3 | `bsp-media` | Containers, remux, codec configurations, AAC decode; no video decoder |
 | 3 | `bsp-events` | Event sources, generic over the games |
 | 3 | `bsp-detect` | HUD detection rules on the class masks of `bsp-gpu`'s region pass |
-| 3 | `bsp-sdk` | What encoder and decoder share of a GPU vendor's runtime |
+| 3 | `bsp-sdk` | AMD's and Intel's encoder runtimes; NVIDIA's is in `bsp-encode` |
 | 4 | `bsp-capture` | Windows.Graphics.Capture sessions, frame pacing, game discovery |
 | 4 | `bsp-encode` | Hardware video encoders |
-| 4 | `bsp-decode` | Hardware video decoders on the recording adapter, stills; never a CPU decoder |
-| 4 | `bsp-cloud` | The upload engine the storage add-ons share. Only add-ons and their kit link it |
+| 4 | `bsp-decode` | The graphics card's video decoder through Windows' D3D11 interface, stills; never a CPU decoder |
+| 4 | `bsp-cloud` | What a storage is made of: targets, journal, gates, transfer, ranged reads. Only the host links it |
 | 5 | `bsp-engine` | The recording pipeline: wiring, health, statistics, clip saves, export |
+| 5 | `bsp-storage` | The engine of an add-on that keeps clips elsewhere, over `bsp-cloud`. Only the host links it |
+| 5 | `bsp-studio` | What add-ons make of clips, through the recorder's export worker |
 | 6 | `bsp-recorder` | The recorder's program, shipped as `Backspin Recorder.exe` |
+| 6 | `bsp-host` | The add-on host, shipped as `Backspin Host.exe`: runs every add-on and does what they ask within their permissions |
+| 7 | `ui-shell` | The app's window, its Direct3D 11 painter and the films that show videos |
 | 7 | `ui-theme` | What egui code needs without a window: theme, text, icons, motion, UI test support; no `eframe`, no Windows call |
 | 7 | `ui-base` | The window and platform FFI, background work, caches; the `#[global_allocator]` |
 | 8 | `ui-widgets` | The atom widgets |
-| 8 | `ui-player` | Decode thread, YUV renderer, audio clock |
-| 8 | `ui-overlay` | The input overlay's editing, shared by the clip editor and the settings |
+| 8 | `ui-player` | Decode thread, the thread that shows the pictures, audio clock |
+| 9 | `ui-view` | What add-ons show, drawn by the app: the places and the painter of a view |
+| 9 | `ui-overlay` | The editing of the layers over a picture, shared by the clip editor and the settings |
 | 9 | `ui-library`, `ui-editor`, `ui-settings` | The app's pages |
-| 9 | `bsp-addon-kit` | The add-on SDK; never `eframe`, never linked by the base |
+| 9 | `bsp-addon-stage` | An add-on at work inside a test of the app; no program links it |
 | 9 | `bsp-setup` | The setup, shipped as `Backspin Setup.exe`; links no program it installs |
-| 10 | `addon-<id>` | One add-on's program, shipped as `addons\<id>\Backspin <name>.exe`; one row for every add-on, and nothing depends on one |
-| 10 | `bsp-app` | The app's program, shipped as `Backspin.exe`: shell, add-on host, walkthrough tests |
-| tool | `tools/*` | Never shipped (`docs/repo-structure.md`) |
+| 10 | `bsp-app` | The app's program, shipped as `Backspin.exe`: shell, the line to the host, walkthrough tests |
+| tool | `tools/*` | Never shipped with the app (`docs/repo-structure.md`) |
 
-- Game integrations plug in: a game is a crate `crates/game-<id>` that depends on `bsp-model` and `bsp-integration` only, registered in `bsp-games` (its crate doc has the steps). Nothing else names a game crate or keys on a game's id; the machinery in `bsp-events`, `bsp-detect` and `bsp-engine` takes a `&Game`.
-- The base and the add-ons (`docs/architecture.md`, Add-ons). The base is `bsp-recorder`, `bsp-app` and everything they link; it may link `bsp-addon` (the contract as data) and never `bsp-addon-kit`, an `addon-*` crate, a web view or a script engine, and loads no library but a driver's from System32 and Intel's VPL runtime from its Driver Store folder (RL019, RL018, on the graph `cargo tree` prints for the two, external crates included); `bsp-cloud` stays out of it by the direction table (RL005). A network client is allowed anywhere. The kit and every add-on draw with `egui`, `ui-theme` and `ui-widgets` and never depend on `eframe` (RL006): an add-on's view draws into the app's frame. No `ui-*` crate depends on `bsp-cloud`: the player reads a clip through `bsp-media`'s byte source, the pages get an add-on's state as `bsp-addon` data from `bsp-app`.
+- Game integrations plug in: a game is a crate `crates/game-<id>` that depends on `bsp-model` and `bsp-integration` only, opens nothing and builds for `wasm32-wasip1`, and a package `addons/<id>` that brings it (`docs/architecture.md`, Game integrations, Adding a game). Outside module `crates` of `bsp-games`, nothing in `crates/` names a game crate or keys on a game's id; the machinery in `bsp-events`, `bsp-detect` and `bsp-engine` takes a `&Game`.
+- The base and the add-ons (`docs/architecture.md`, Add-ons). The base is `bsp-recorder`, `bsp-app` and everything they link; it may link `backspin-contract` (the contract as data) and never `bsp-host`, `bsp-wasm`, `bsp-storage`, a web view or a script engine, and loads no library but a driver's from System32 and Intel's VPL runtime from its Driver Store folder (RL019, RL018, on the graph `cargo tree` prints for the two, external crates included); `bsp-cloud` stays out of it by the direction table (RL005). A network client is allowed anywhere. No `ui-*` crate depends on `bsp-cloud`: the player reads a clip through `bsp-media`'s byte source, the pages get a storage's state as `bsp_ipc::storage` data from `bsp-app`.
 - Keep this direction. The engine never depends on a UI crate; a UI crate never depends on capture, encode, detect or the engine: the app talks to the recorder only through `bsp-ipc`, so nothing the UI does can stall a recording. repo-lint RL005/RL006 check it (RS-DO-03).
 - `bsp-testkit` exports the counting allocator as a type; a test binary that needs it installs it with `#[global_allocator]` (RS-ENG-02). Test binaries that link `ui-base` never do: `ui-base` owns the app's global allocator, and two in one binary fail to link.
 - Workspace members: the root `Cargo.toml` lists `crates/*` and `tools/*`, so a new crate or tool is a member from its first commit. repo-lint RL005 reports any `crates/<name>/Cargo.toml` that is not a member, so no crate escapes the checks.
-- Test helpers that another crate's tests need sit under `#[cfg(any(test, feature = "test-support"))]`. The feature only adds items; it never removes one that shipped code calls. Only `[dev-dependencies]` and `[features]` turn it on (RL015, rule `testing`).
+- Test helpers that another crate's tests need sit under `#[cfg(any(test, feature = "test-support"))]`. The feature only adds items; it never removes one that shipped code calls. Only `[dev-dependencies]`, `[features]` and the crates that are tests' own and that no program links (`bsp-addon-stage`, `bsp-view-walks`) turn it on (RL015, rule `testing`).
 - Windows x64 is the only target. Platform-neutral crates (`bsp-model`, `bsp-ring`, `bsp-store`, `bsp-ipc` types, `bsp-policy`, the fusion part of `bsp-detect`) hold no Windows types, so their logic stays testable without a GPU, a display or a game.
 
 ## Dependencies
 Rule `rust`, Dependencies, holds the workspace table and `cargo add`. Backspin adds:
 - Write one comment above a dependency when its reason or its feature choice is not obvious.
 - HTTP goes through the workspace's client, `ureq` (rule `desktop`, Network): any crate may use it. A second HTTP stack beside it costs binary size and a second TLS setup, so it needs a reason no `ureq` feature covers (Footprint, below).
-- No native library ships: the vendors' encoder and decoder runtimes (NVENC, NVDEC, AMF, oneVPL), Media Foundation's AAC encoder, D3D11 and WASAPI are system or driver DLLs. No video decoder crate is linked at all (repo-lint RL020). A native library that joins later is linked dynamically, pinned to one version, fetched by a script into a git-ignored folder and shipped next to the binaries in `dist/` with its licence text; an FFmpeg build would be LGPL, without `--enable-gpl` or `--enable-nonfree`.
+- No native library ships: the vendors' encoder runtimes (NVENC, AMF, oneVPL), Media Foundation's AAC encoder, D3D11 and WASAPI are system or driver DLLs. No video decoder crate is linked at all (repo-lint RL020). A native library that joins later is linked dynamically, pinned to one version, fetched by a script into a git-ignored folder and shipped next to the binaries in `dist/` with its licence text; an FFmpeg build would be LGPL, without `--enable-gpl` or `--enable-nonfree`.
 - `windows` and `windows-sys` get only the feature modules the code calls. A feature module that holds a banned API (rule `anticheat`) is no reason to call it.
 - Vendor a crate only when no release does what the app needs and the fix is not released upstream. The copy lives in a `vendor/<crate>` folder of the crate that needs it, wired in through `[patch.crates-io]` in the root `Cargo.toml`; repo-lint and the format step of `scripts/rust-check.sh` skip every `vendor/` folder. Its `README.md` names the upstream, the base version, each local patch and when to drop the copy.
 - Footprint is a feature. The recorder idles in the tray for hours next to a game: weigh binary size, memory and startup cost before you add a crate; prefer a few lines of our own over a large crate for a small need (RS-AGENT-07). Budgets: rule `pipeline`, PL-07.
@@ -104,7 +121,7 @@ Rule `rust`, Dependencies, holds the workspace table and `cargo add`. Backspin a
 - Why: a hook that rewrites files behind the agent makes its file state stale; a workspace run in one worktree touches files another agent edits.
 - Enforced by rustfmt and review.
 
-**RS-AGENT-05** Never rely on memory of a fast-moving API: egui and eframe, `windows` (windows-rs) and the vendors' encoder and decoder interfaces change between versions. Read docs.rs for the pinned version, the source in `~/.cargo/registry` or the vendor header before you use a method or a struct field. Run clippy on the touched crate after each logical edit, not only at the end.
+**RS-AGENT-05** Never rely on memory of a fast-moving API: egui and eframe, `windows` (windows-rs) and the vendors' encoder interfaces change between versions. Read docs.rs for the pinned version, the source in `~/.cargo/registry` or the vendor header before you use a method or a struct field. Run clippy on the touched crate after each logical edit, not only at the end.
 - Why: a short edit-compile loop catches invented methods early; a wrong field in an FFI struct compiles and corrupts memory.
 - Enforced by: review of every FFI struct against its header.
 
@@ -269,7 +286,7 @@ Rule `rust`, Dependencies, holds the workspace table and `cargo add`. Backspin a
 
 ## Ship
 Done means the maintainer's running copy is the new build (AGENTS.md, Done). After verifying the merge and updating `main`, the lead ships from the main checkout: `pwsh -NoProfile -File scripts/ship.ps1 -Stop -Start`, plus `-StartApp` when the change is in the UI. Run it as a background job outside the resource guard (it guards its own build) and wait for its exit before you report. Its `running <exe> pid= path=` lines show what runs from where; it fails when the recorder (with `-Start`) does not run from `dist\` afterwards.
-- It builds and replaces only the programs whose crate or a crate they link changed since `dist\.shipped` (`scripts/affected.ps1`), each in its own target folder: the recorder with `release` in `target`, the app with `ship` in `target\app`, each add-on with `ship` in `target\addons\<id>` (the recorder keeps thin LTO, its game impact was measured with it). `-All` ships every program. Its header holds the layout of `dist\`, the stop and start rules and the failure cases.
-- `-Stop` ends the affected programs of `dist\` and any shipped program that runs from another folder (an installed release in `%LOCALAPPDATA%\Programs\Backspin` holds the recorder's single instance): the app and the recorder gracefully (`taskkill` without `/F`, at most 65 s and 15 s), an add-on at once. Never while a game runs and the recorder holds a replay buffer: ask first then.
+- It builds and replaces only the programs whose crate or a crate they link changed since `dist\.shipped` (`scripts/affected.ps1`), each in its own target folder: the recorder with `release` in `target`, the app with `ship` in `target\app`, the host and the add-on compiler with `ship` in `target\host` and `target\compiler` (the recorder keeps thin LTO, its game impact was measured with it), and packs the add-ons, of which it replaces only the packages that differ. `-All` ships everything. Its header holds the layout of `dist\`, the stop and start rules and the failure cases.
+- `-Stop` ends the affected programs of `dist\` and any shipped program that runs from another folder (an installed release in `%LOCALAPPDATA%\Programs\Backspin` holds the recorder's single instance): the app and the recorder gracefully (`taskkill` without `/F`, at most 65 s and 15 s), the host at once. A changed host or add-on ends all of them, because the app and the recorder start a host that ended again. Never while a game runs and the recorder holds a replay buffer: ask first then.
 - What it stopped starts again in the background through `scripts/start-background.ps1`, which never takes the maintainer's focus and starts through WMI, so the program outlives an agent session whose job forbids breakaway (it prints `stole_focus=False in_job=False`); never `Start-Process`, which activates the window and leaves the program in the caller's job.
 - A pipeline change brings its end-to-end check before the land (rule `testing`, End to end). Then tell the maintainer what is new and where to find it.

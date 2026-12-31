@@ -8,6 +8,10 @@
 //!   at each later listing, up to [`TRIES`] times (our own bound: the game writes a run file at
 //!   once, the files seen end within the second they were made); then it is a
 //!   failure. A file of a run the player did not finish (`StatsError::Unfinished`) is dropped.
+//! - **The game's code** names the run files and reads them (`bsp_integration::GameAsk::Series`,
+//!   `Run`). While it is gone nothing is taken as seen: the new files are asked about again at the
+//!   next look, so a run is judged late and never lost, and nobody is told. Of the names of the folder only those that
+//!   start like the new run's are asked about, [`NAMES`] at a time (our own number).
 //! - **Earlier runs.** A run's series is the one its file states (`StatsRun::series`). Its best
 //!   comes from two places, each asked once per series: the run files written before the new
 //!   one whose names can hold its series (`StatsDef::series_prefix`), each read in full, those
@@ -26,9 +30,10 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::sync::Arc;
 
 use bsp_i18n::t;
-use bsp_integration::{HistoryValue, StatsDef, StatsError, StatsRun};
+use bsp_integration::{GameAnswer, GameAsk, GameCode, HistoryValue, StatsError, StatsRun};
 use bsp_model::time::WallTime;
 
 use super::{Highscore, Run};
@@ -37,6 +42,8 @@ use super::{Highscore, Run};
 pub(super) const TRIES: u32 = 10;
 /// The most series whose best is kept (module doc, Earlier runs).
 pub(super) const MAX_SERIES: usize = 1024;
+/// How many names one question to the game's code holds (module doc, The game's code).
+const NAMES: usize = 512;
 
 /// One file of a listing of the folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,8 +78,16 @@ pub(super) enum Found {
     HistoryUnread(String),
 }
 
-/// A stop ended a read of earlier runs (module doc, Stop).
-struct Stopped;
+/// The game's code gave no answer (module doc, The game's code).
+struct Gone;
+
+/// Why the earlier runs of a new one were not all read.
+enum Unread {
+    /// A stop ended it (module doc, Stop).
+    Stopped,
+    /// The game's code is gone.
+    Gone,
+}
 
 /// A new file that did not read yet.
 #[derive(Debug)]
@@ -85,22 +100,38 @@ struct Pending {
 
 /// The watcher of one folder (module doc).
 pub(super) struct Watcher {
-    def: &'static StatsDef,
+    code: Arc<dyn GameCode>,
+    has_history: bool,
     /// The newest write of the listings so far; `None` before the first.
     seen: Option<WallTime>,
     pending: Vec<Pending>,
+    /// The game's code did not name the new files of the last listing.
+    is_gone: bool,
     /// The best score of each series judged so far, by `StatsRun::series`.
     best: HashMap<String, f64>,
 }
 
 impl Watcher {
-    pub(super) fn new(def: &'static StatsDef) -> Self {
-        Self { def, seen: None, pending: Vec::new(), best: HashMap::new() }
+    pub(super) fn new(code: Arc<dyn GameCode>, has_history: bool) -> Self {
+        let (pending, best) = (Vec::new(), HashMap::new());
+        Self { code, has_history, seen: None, pending, is_gone: false, best }
     }
 
-    /// Whether a new file waits to be read again (module doc, Still being written).
+    /// Whether a new file waits to be read again (module doc, Still being written, The game's
+    /// code).
     pub(super) fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || self.is_gone
+    }
+
+    /// Whether a scan of `listing` has something to read: a new file, or one that waits to be read
+    /// again.
+    pub(super) fn finds(&self, listing: &[Entry]) -> bool {
+        listing.iter().any(|entry| self.is_new(entry))
+    }
+
+    fn is_new(&self, entry: &Entry) -> bool {
+        self.pending.iter().any(|pending| pending.name == entry.name)
+            || self.seen.is_some_and(|seen| entry.written > seen)
     }
 
     /// Takes a listing of the folder: the first is the baseline; of each later one the new run
@@ -111,16 +142,21 @@ impl Watcher {
             self.seen = Some(newest.unwrap_or(WallTime::from_unix_millis(i64::MIN)));
             return Vec::new();
         };
-        self.seen = Some(newest.map_or(seen, |newest| newest.max(seen)));
         // A pending file that is gone was deleted; nothing is left to read.
         self.pending.retain(|pending| listing.iter().any(|entry| entry.name == pending.name));
-        let is_pending = |entry: &Entry| self.pending.iter().any(|p| p.name == entry.name);
-        let def = self.def;
-        let mut new: Vec<&Entry> = listing
+        let mut new: Vec<&Entry> = listing.iter().filter(|entry| self.is_new(entry)).collect();
+        let Ok(series) = self.series(new.iter().map(|entry| entry.name.clone()).collect()) else {
+            self.is_gone = true;
+            return Vec::new();
+        };
+        self.is_gone = false;
+        self.seen = Some(newest.map_or(seen, |newest| newest.max(seen)));
+        let series: HashMap<String, String> = new
             .iter()
-            .filter(|entry| is_pending(entry) || entry.written > seen)
-            .filter(|entry| (def.series_prefix)(&entry.name).is_some())
+            .zip(series)
+            .filter_map(|(entry, series)| Some((entry.name.clone(), series?)))
             .collect();
+        new.retain(|entry| series.contains_key(&entry.name));
         new.sort_by(|a, b| (a.written, &a.name).cmp(&(b.written, &b.name)));
         let mut found = Vec::new();
         for entry in new {
@@ -130,14 +166,12 @@ impl Watcher {
             let run = reads
                 .file(&entry.name)
                 .map_err(|error| (StatsError::Incomplete, error.to_string()))
-                .and_then(|text| {
-                    (def.read)(&entry.name, &text)
-                        .map_err(|error| (error.clone(), error.to_string()))
-                });
+                .and_then(|text| self.run(entry, text));
             match run {
                 Ok(run) => {
                     self.forget(entry);
-                    found.extend(self.judge(entry, run, listing, reads));
+                    let prefix = series.get(&entry.name).map_or("", String::as_str);
+                    found.extend(self.judge((entry, prefix), run, listing, reads));
                 }
                 Err((StatsError::Incomplete, why)) => found.extend(self.wait_for(entry, why)),
                 Err((StatsError::Unfinished, _)) => self.forget(entry),
@@ -148,6 +182,28 @@ impl Watcher {
             }
         }
         found
+    }
+
+    /// What the names of `names` tell of their series, one per name.
+    fn series(&self, names: Vec<String>) -> Result<Vec<Option<String>>, Gone> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let count = names.len();
+        match self.code.ask(GameAsk::Series(names)) {
+            GameAnswer::Series(series) if series.len() == count => Ok(series),
+            _ => Err(Gone),
+        }
+    }
+
+    /// The run of the file `entry` whose text is `text`; without the game's code it reads as one
+    /// still being written.
+    fn run(&self, entry: &Entry, text: String) -> Result<StatsRun, (StatsError, String)> {
+        let run = match self.code.ask(asked(entry, text)) {
+            GameAnswer::Run(run) => run,
+            _ => Err(StatsError::Incomplete),
+        };
+        run.map_err(|error| (error.clone(), error.to_string()))
     }
 
     /// `entry` no longer waits to be read again.
@@ -173,10 +229,11 @@ impl Watcher {
 
     /// Whether `run`, read from `entry`, beats its series' best, which it then updates (module
     /// doc, Earlier runs); before it, why the history did not answer. Nothing when a stop ended
-    /// the read of its earlier runs.
+    /// the read of its earlier runs; when the game's code went meanwhile, the file waits to be
+    /// read again. `prefix` is what its name tells of its series.
     fn judge(
         &mut self,
-        entry: &Entry,
+        (entry, prefix): (&Entry, &str),
         run: StatsRun,
         listing: &[Entry],
         reads: &mut dyn Reads,
@@ -185,16 +242,21 @@ impl Watcher {
         let best = if let Some(best) = self.best.get(&run.series) {
             Some(*best)
         } else {
-            let Ok(in_folder) = self.earlier_best(entry, &run, listing, reads) else {
-                return found;
+            let in_folder = match self.earlier_best((entry, prefix), &run, listing, reads) {
+                Ok(in_folder) => in_folder,
+                Err(Unread::Stopped) => return found,
+                Err(Unread::Gone) => {
+                    let why = StatsError::Incomplete.to_string();
+                    return self.wait_for(entry, why).into_iter().collect();
+                }
             };
-            let recorded = match self.def.history {
-                Some(_) if reads.stop() => return found,
-                Some(_) => reads.history(&run.history).unwrap_or_else(|why| {
+            let recorded = match self.has_history {
+                true if reads.stop() => return found,
+                true => reads.history(&run.history).unwrap_or_else(|why| {
                     found.push(Found::HistoryUnread(why));
                     None
                 }),
-                None => None,
+                false => None,
             };
             [in_folder, recorded].into_iter().flatten().reduce(f64::max)
         };
@@ -212,32 +274,48 @@ impl Watcher {
     }
 
     /// The best score of the runs of `run`'s series in the files of `listing` written before
-    /// `entry`; `None` when none reads, [`Stopped`] when a stop ended the read.
+    /// `entry`; `None` when none reads.
     fn earlier_best(
         &self,
-        entry: &Entry,
+        (entry, prefix): (&Entry, &str),
         run: &StatsRun,
         listing: &[Entry],
         reads: &mut dyn Reads,
-    ) -> Result<Option<f64>, Stopped> {
-        let prefix = (self.def.series_prefix)(&entry.name);
-        let earlier = listing.iter().filter(|other| {
-            (other.written, &other.name) < (entry.written, &entry.name)
-                && (self.def.series_prefix)(&other.name) == prefix
-        });
+    ) -> Result<Option<f64>, Unread> {
+        let earlier: Vec<&Entry> = listing
+            .iter()
+            .filter(|other| {
+                (other.written, &other.name) < (entry.written, &entry.name)
+                    && other.name.starts_with(prefix)
+            })
+            .collect();
         let mut best: Option<f64> = None;
-        for other in earlier {
-            if reads.stop() {
-                return Err(Stopped);
-            }
-            let Ok(text) = reads.file(&other.name) else { continue };
-            let earlier = (self.def.read)(&other.name, &text).ok();
-            if let Some(earlier) = earlier.filter(|earlier| earlier.series == run.series) {
-                best = Some(best.map_or(earlier.score, |best| best.max(earlier.score)));
+        for files in earlier.chunks(NAMES) {
+            let names = files.iter().map(|own| own.name.clone()).collect();
+            let series = self.series(names).map_err(|Gone| Unread::Gone)?;
+            let of_series =
+                files.iter().zip(series).filter(|(_, own)| own.as_deref() == Some(prefix));
+            for (file, _) in of_series {
+                if reads.stop() {
+                    return Err(Unread::Stopped);
+                }
+                let Ok(text) = reads.file(&file.name) else { continue };
+                let earlier = match self.code.ask(asked(file, text)) {
+                    GameAnswer::Run(earlier) => earlier.ok(),
+                    _ => return Err(Unread::Gone),
+                };
+                if let Some(earlier) = earlier.filter(|earlier| earlier.series == run.series) {
+                    best = Some(best.map_or(earlier.score, |best| best.max(earlier.score)));
+                }
             }
         }
         Ok(best)
     }
+}
+
+/// What the game's code is asked about a run's file.
+fn asked(entry: &Entry, text: String) -> GameAsk {
+    GameAsk::Run { name: entry.name.clone(), text, written: entry.written }
 }
 
 #[cfg(test)]

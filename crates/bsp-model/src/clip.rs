@@ -1,28 +1,27 @@
 //! Clips and recordings as the library sees them: the sidecar JSON next to every video file
-//! (rule `desktop`, Clip library). The library index is a cache rebuilt from sidecars, so the
-//! sidecar is the only durable record of a clip's game, events, trim and the user's labels.
+//! (rule `desktop`, Clip library). The library's catalogue is a cache of the sidecars' own words, so
+//! the sidecar is the only durable record of a clip's game, events, trim and the user's labels, and
+//! a new field is in the catalogue as soon as it is in a file.
 //!
 //! Schema changes add fields with serde defaults; [`SIDECAR_VERSION`] rises only when an old
 //! reader would misread a new file. Fixtures of every version load in `bsp-store`'s tests.
 //! Version 2 added the user's [`tags`]: a reader of version 1 drops them when it rewrites the
-//! file, so a version-1 library index is rebuilt (`bsp-store`, `library::scan`).
+//! file.
 //!
 //! The [`facets`] of a clip's session came later without a new version: a file without them
 //! loads as a clip with none, and a clip with none is written as before.
 //!
 //! Version 3 added the clip's copies on its cloud targets (as `cloud`): a file without
 //! them loads as a clip never uploaded, and a clip without copies is written as before. A reader
-//! of an older version drops them when it rewrites the file, so a library index of an older
-//! version is rebuilt.
+//! of an older version drops them when it rewrites the file.
 //!
 //! Version 4 added the clip's input [`overlay`]: a reader of version 3 drops it when it
-//! rewrites the file, so a library index of an older version is rebuilt too.
+//! rewrites the file.
 //!
 //! Version 5 made the copies generic ([`Sidecar::copies`]): one shape for every add-on,
 //! under `copies`. The `cloud` entries of version 3 and 4 still read, as copies of the add-on
 //! `cloud-s3` ([`copy`], Copies of version 3 and 4), and are never written again. A reader of
-//! version 4 finds no `cloud` and drops `copies` when it rewrites the file, so a library index of
-//! an older version is rebuilt.
+//! version 4 finds no `cloud` and drops `copies` when it rewrites the file.
 //!
 //! [`Sidecar::brought_back`] came later without a new version: a file without it loads
 //! as a clip never brought back, and such a clip is written as before. A reader of an older
@@ -33,17 +32,31 @@
 //! ([`marker`]) and the file holds, once per kind, its words, its mark and what it counts as
 //! ([`Sidecar::kinds`], [`kinds`]). A file of an older version reads through the legacy table
 //! (`legacy`), which fills the kinds in memory, so every later write stores them. A reader of
-//! version 5 cannot read a marker of version 6, so a library index of an older version is
-//! rebuilt; the base and its add-ons ship together.
+//! version 5 cannot read a marker of version 6; the base and its add-ons ship together.
 //!
 //! Version 7 added the collections the user put the clip in ([`Sidecar::collections`]): a file
 //! without them loads as a clip in no collection, and a clip in none is written as before. A reader
-//! of version 6 drops them when it rewrites the file, so a library index of an older version is
-//! rebuilt.
+//! of version 6 drops them when it rewrites the file.
+//!
+//! Version 8 added what add-ons know about the clip ([`Sidecar::ext`]): a file without it loads as
+//! a clip no add-on knows anything about, and such a clip is written as before. A reader of
+//! version 7 drops it when it rewrites the file.
 //!
 //! A long recording's [`course`] (its `rounds` and `matches`) came later without a new
 //! version: a file without them loads as a recording whose game reported none, and a clip
 //! without them is written as before.
+//!
+//! When the clip's first picture was taken ([`Sidecar::began`]) came later without a new version
+//! too: a file without it loads as a clip nobody knows it of, and stays one. A reader of 0.7.3
+//! drops it when it rewrites the file, so what it cuts from the clip's start leaves no wrong time.
+//!
+//! The pictures and videos in the clip's own look ([`Sidecar::films`]) came later without a new
+//! version as well: a file without them loads as a clip with none, and such a clip is written as before.
+//! A reader of 0.7.3 drops them when it rewrites the file, and their files stay beside the clip.
+//!
+//! [`Sidecar::interrupted`] came later without a new version as well: a file without it loads as a
+//! clip that stands for itself. A reader of an older build drops it when it rewrites the file, and
+//! the clip is then one like any other.
 //!
 //! - [`marker`]: an event inside a clip and the shapes it is stored in.
 //! - [`kinds`]: the kinds of a clip's markers as its file describes them.
@@ -55,8 +68,9 @@
 //! - [`course`]: the round states and matches a long recording's game reported while it ran.
 //! - [`facets`]: the facts of a clip's game session the library filters by.
 //! - [`overlay`]: the input overlay's switch, places and looks; the movement and the keys are in
-//!   the companion file `<stem>.bspinput` (`bsp-input`).
-//! - [`tags`]: the one spelling of a tag, a clip's tag list and the library's tag index.
+//!   the companion file `<stem>.bspinput` (`bsp-input`). The pictures and videos over the clip
+//!   ([`overlay::films`]), each one's file beside it.
+//! - [`tags`]: the one spelling of a tag, and a clip's tag list.
 //! - [`preview`]: the pieces the library's hover preview plays.
 
 pub mod copy;
@@ -74,17 +88,18 @@ pub(crate) mod test_markers;
 pub mod title;
 pub mod words;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use bsp_i18n::{Text, text};
+use bsp_i18n::{Text, t, text};
 use serde::{Deserialize, Serialize};
 
-pub use copy::{ClipCopy, ClipPlace, PlaceKind};
+pub use copy::{ClipCopy, ClipPlace};
 pub use course::{MatchMark, RoundMark};
 pub use facets::{Facet, FacetKind};
 pub use kinds::MarkerKind;
 pub use marker::ClipMarker;
-pub use overlay::InputOverlay;
+pub use overlay::{Films, InputOverlay};
 pub use title::event_title;
 
 use crate::addon::AddonId;
@@ -95,7 +110,7 @@ use crate::ids::ClipId;
 use crate::time::{TimeSpan, WallTime};
 use crate::units::{Bitrate, FrameRate};
 
-pub const SIDECAR_VERSION: u32 = 7;
+pub const SIDECAR_VERSION: u32 = 8;
 
 /// How a clip came to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -223,6 +238,17 @@ pub enum Label {
     Kept,
 }
 
+/// Which one of a clip's two versions stayed beside it when Backspin was interrupted while it put one
+/// in the place of the other (`bsp_store::library::proven`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Interrupted {
+    /// The clip as it was before the change.
+    Before,
+    /// The clip as it was to become.
+    After,
+}
+
 /// The sidecar JSON of one clip or recording. Reading one fills in the kinds its markers need
 /// and its file lacks ([`kinds`], Files without entries), which is why the two serde traits are
 /// written out below the type: the derived code is the type's own, and the traits wrap it.
@@ -236,7 +262,13 @@ pub struct Sidecar {
     /// knows still shows a real name.
     pub game_name: String,
     pub kind: ClipKind,
+    /// When the clip was made: saved, asked for, cut out of another one or exported.
     pub created: WallTime,
+    /// When its first picture was taken. The recorder writes it; whoever cuts from the clip's start
+    /// moves it along ([`Sidecar::cut_to`]). `None` where nobody knows it: a clip from before
+    /// it was kept, a video put together from parts. Nothing reckons it from `created`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<WallTime>,
     pub duration: TimeSpan,
     pub video: VideoInfo,
     #[serde(default)]
@@ -296,7 +328,8 @@ pub struct Sidecar {
     /// The user brought the clip back to this PC from a copy (a clip brought back is
     /// pinned): retention and an add-on's automatic upload leave it alone until the user
     /// uploads it or removes it from this PC by hand. An add-on writes it, and the app's move of
-    /// clips for a video that stays here (`bsp_store::library::patch_brought_back`).
+    /// clips for a video that stays here (`bsp_store::library::patch_brought_back`). A clip that stayed
+    /// after an interrupted change has it from the start ([`Self::interrupted`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brought_back: bool,
     /// The add-ons whose copy of the clip the user moved to another place: their automatic
@@ -306,14 +339,24 @@ pub struct Sidecar {
     /// out (`bsp_store::library::patch_copy`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moved_from: Vec<AddonId>,
+    /// The clip is the other version of `source_clip`, which nobody but the user can throw away: its
+    /// title and its details say so. The user's own name for it takes this out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<Interrupted>,
     /// The clip has no input track any more, and none of before may come back: the user removed the
     /// input data, or its video was replaced by one no track fits (`bsp_store::library::input`).
     /// A storage add-on deletes the track beside its copy and brings none back; a track that is
     /// merely missing here comes back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub input_removed: bool,
-    /// The collections the user put the clip in by hand (`crate::collection::member`); only the
-    /// app writes them. An id no collection has is ignored on read.
+    /// What add-ons know about the clip, by `<add-on>/<name>`, each the bytes of its fact in
+    /// base64. Every writer keeps them as they are and nobody but the add-on reads one: a fact
+    /// outlives the add-on that wrote it. The add-on host writes one for its add-on, the recorder
+    /// those that were true at the clip's cut.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ext: BTreeMap<String, String>,
+    /// The collections the user put the clip in by hand before an add-on kept them
+    /// (`crate::collection`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub collections: Vec<CollectionId>,
     /// The round states the game reported while the recording ran ([`course`]); the recorder
@@ -340,6 +383,23 @@ impl<'de> Deserialize<'de> for Sidecar {
 }
 
 impl Sidecar {
+    /// Says that the clip lost `from` at its start and is `length` long now, as the trimmer reports
+    /// it: it begins with a later picture, and its films move along with its pictures.
+    pub fn cut_to(&mut self, from: TimeSpan, length: TimeSpan) {
+        self.began = self.began.map(|began| began + from);
+        self.duration = length;
+        if let Some(overlay) = &mut self.overlay {
+            overlay.films.cut_to(from, length);
+        }
+    }
+
+    /// The pictures and videos of the look the clip has of its own, whose files lie beside it
+    /// ([`overlay::films`]). One that follows another look has none, whatever it shows.
+    pub fn films(&self) -> &Films {
+        static NONE: Films = Films { all: Vec::new(), order: Vec::new() };
+        self.overlay.as_ref().map_or(&NONE, |own| &own.films)
+    }
+
     /// Keeps the course of the part `start` to `end` of the file, moved to the part's first
     /// frame (`course::within`).
     pub fn keep_course(&mut self, start: TimeSpan, end: TimeSpan) {
@@ -379,12 +439,16 @@ impl Sidecar {
     }
 
     /// The title the library shows: the user's or its source's, else the one its events give
-    /// it, else the kind's label.
+    /// it, else the kind's label. One of two versions says which one it is ([`Self::interrupted`]).
     pub fn shown_title(&self) -> String {
-        if let Some(own) = self.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            return own.to_owned();
+        let own = self.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let title = own.map(str::to_owned).or_else(|| self.event_title());
+        let title = title.unwrap_or_else(|| self.kind.label().to_owned());
+        match self.interrupted {
+            None => title,
+            Some(Interrupted::Before) => t!("version.before", title),
+            Some(Interrupted::After) => t!("version.after", title),
         }
-        self.event_title().unwrap_or_else(|| self.kind.label().to_owned())
     }
 
     /// The clip's facet of `kind`, as the library shows and filters it: the one its file holds,

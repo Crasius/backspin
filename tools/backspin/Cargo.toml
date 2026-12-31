@@ -1,0 +1,58 @@
+[package]
+name = "backspin-tool"
+description = "The tool in an add-on author's hand: a new add-on, its tests, its package, and the running Backspin that takes every change at once."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Installed, it is `cargo backspin`; in this repository `addons/backspin.cmd` starts it.
+[[bin]]
+name = "cargo-backspin"
+path = "src/main.rs"
+
+[dependencies]
+# What a test hands over to be drawn.
+backspin.workspace = true
+backspin-contract.workspace = true
+backspin-words.workspace = true
+# Every building block of the SDK, for `preview`: the add-on that shows them, at work in it.
+gallery.workspace = true
+bsp-groups.workspace = true
+bsp-integration.workspace = true
+# Compiles a module and asks it what it adds.
+bsp-wasm = { workspace = true, features = ["compile"] }
+serde_json.workspace = true
+# The file a package goes to others in.
+zip.workspace = true
+flate2.workspace = true
+
+# `dev`, `preview` and `shot` (src/main.rs).
+[target.'cfg(windows)'.dependencies]
+# The pipe to the running add-on host, for `dev`.
+bsp-ipc.workspace = true
+bsp-model.workspace = true
+# The folder the user's own add-ons lie in.
+bsp-store.workspace = true
+# Tells when a file of the add-on was saved.
+notify.workspace = true
+# `preview` and `shot`: the app's widgets, in a window and off the screen.
+bsp-view.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
+image.workspace = true
+# A film of a view that moves.
+png.workspace = true
+ui-theme.workspace = true
+ui-view.workspace = true
+ui-widgets.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+bsp-model = { workspace = true, features = ["test-support"] }
+ui-theme = { workspace = true, features = ["test-support"] }

@@ -32,10 +32,9 @@
 //! - **Disk space** is checked at once after every change (`ticks`, Disk space): the threshold
 //!   follows the runs' ring budgets.
 
-use std::sync::mpsc::TrySendError;
+use std::sync::Arc;
 
 use bsp_i18n::Text;
-use bsp_integration::GsiPayload;
 use bsp_model::settings::{HotkeyAction, Settings};
 use bsp_model::time::Clock;
 use bsp_policy::TriggerPolicy;
@@ -46,9 +45,7 @@ use crate::platform;
 
 use super::live::changes;
 use super::session::Input;
-use super::{
-    Control, ControlMessage, GSI_RETRY_EVERY, clips, effects, log_tail, report, stats, ticks,
-};
+use super::{Control, GSI_RETRY_EVERY, clips, effects, report, sources, ticks};
 
 const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
 
@@ -56,6 +53,7 @@ const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
 pub(super) fn apply(control: &mut Control, new: &Settings) {
     let first = control.sent.is_none();
     control.paths = control.base_paths.clone().with_storage(&new.storage);
+    control.library.follow(&new.storage);
     if control.watcher.is_none() {
         let logs = control.base_paths.discovery_logs_dir();
         control.watcher = Some(control.scope.watcher(control.catalog.clone(), logs));
@@ -63,9 +61,7 @@ pub(super) fn apply(control: &mut Control, new: &Settings) {
     apply_gsi(control, new);
     take_sent(control, new);
     clips::follow_detector(control);
-    clips::follow_polls(control);
-    stats::follow(control);
-    log_tail::follow(control);
+    sources::follow(control);
     if first {
         start_up(control);
     }
@@ -169,35 +165,22 @@ fn restart_pipeline(control: &mut Control, run: usize) {
 /// The first settings: recover a crashed recording and count today's auto clips.
 fn start_up(control: &mut Control) {
     let job = DiskJob::Startup {
-        paths: control.paths.clone(),
+        recovers: control.writes.is_first_start(),
+        library: Arc::clone(&control.library),
         local_now: control.local_now(),
         utc_offset_minutes: platform::utc_offset_minutes(),
     };
-    if !control.disk.submit(job) {
+    if !control.writes.submit(job) {
         tracing::error!("the disk thread did not take the start-up scan");
     }
 }
 
 pub(super) fn apply_gsi(control: &mut Control, settings: &Settings) {
-    let sender = control.sender.clone();
-    let clock = control.clock.clone();
-    let sink = move || {
-        move |payload: GsiPayload| {
-            let message = ControlMessage::Gsi(Box::new(payload), clock.now());
-            if let Err(TrySendError::Full(ControlMessage::Gsi(payload, _))) =
-                sender.try_send(message)
-            {
-                tracing::warn!(
-                    "the control thread is behind; a payload was dropped: {}",
-                    crate::gsi::label_of(payload.game())
-                );
-            }
-        }
-    };
+    let payloads = control.payloads.clone();
     let mut failures = Vec::new();
     let fail = |what: &str, reason| failures.push((what.to_owned(), reason));
     let now = control.clock.now();
-    control.gsi.apply((&settings.integrations, now), &control.paths, sink, fail);
+    control.gsi.apply((&settings.integrations, now), &control.paths, || payloads.sink(), fail);
     for (what, reason) in failures {
         control.fail(&what, reason);
     }

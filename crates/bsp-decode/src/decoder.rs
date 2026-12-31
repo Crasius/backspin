@@ -1,39 +1,51 @@
-//! [`Decoder`]: one stream on its GPU's backend, behind one interface for every vendor.
+//! [`Decoder`]: one stream on a graphics card.
 //!
-//! - **The contract** each backend keeps, and the caller with it: after the open and after each
+//! - **The contract** the caller keeps: after the open and after each
 //!   flush, [`Decoder::prime`] (the stream's decoder header: AV1's config OBUs, the parameter
-//!   sets of HEVC and H.264), then a keyframe, then the samples in decode order without a gap,
-//!   one MP4 sample per [`Decoder::send`] with the pts it comes out with. The pattern backend
-//!   checks this contract (`pattern`).
-//! - **Frames** come out by pts: [`Decoder::receive`] without waiting, [`Decoder::drain`] the
-//!   frames still in flight. NVDEC hands a sample's frame out when its send returns (no display
-//!   delay), AMF and oneVPL may hold a few.
-//! - **Where a frame lies** ([`Decoded`]): NVDEC's in video memory, which the player's renderer
-//!   takes without a copy through the GL interop (`GlInterop`); AMF's and oneVPL's, and the
-//!   pattern backend's, in system memory.
-//! - **The backend** is a private session per vendor with a `match` per call, as bsp-encode's
-//!   encoders: no trait object, no generic leaks out.
+//!   sets of HEVC and H.264), then a keyframe ([`bsp_media::Mp4File::read_start`]), then the frames in
+//!   the order shown without a gap ([`bsp_media::Mp4File::read_frame`]). The pattern backend checks this
+//!   contract (`pattern`).
+//! - **Each frame comes with its send**: nothing is ever in flight. The picture that comes is that
+//!   frame's own, or the send fails (`crate::stream`).
+//! - **Only a wanted frame is copied.** Every frame of a GOP is decoded, since the later ones refer to
+//!   it, but only one that is wanted leaves the decoder, as a copy on the card.
+//! - **Where a frame lies** ([`Decoded`]): in a D3D11 texture of the device its decoder runs on; the
+//!   pattern backend's in system memory.
+//! - **Several samples at each wake.** A caller that plays sends a few and then sleeps: at 1440p144 the
+//!   decoder takes 156 million cycles a second with one frame at each
+//!   wake, 88 with four, and eight save nothing more (measured on an RTX 5090; `tests/decode/measure`).
 
-use bsp_media::{Frame, VideoConfig};
+use std::sync::Arc;
+
+use bsp_gpu::{GpuDevice, PictureLease};
+use bsp_media::{Frame, FrameData, VideoConfig};
 
 use crate::error::DecodeError;
-use crate::gpu::{Backend, Gpu};
-use crate::platform::{amf, nvdec, vpl};
+use crate::gpu::Gpu;
+use crate::host::HostPicture;
+use crate::platform::d3d11;
 
-/// What every backend's session does (module doc, The contract).
-pub(crate) trait Session {
-    fn prime(&mut self, header: &[u8]) -> Result<(), DecodeError>;
-    /// One MP4 sample; a backend whose parser reads Annex B turns it into that in place.
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError>;
-    fn receive(&mut self) -> Result<Option<Decoded>, DecodeError>;
-    fn drain(&mut self) -> Result<Option<Decoded>, DecodeError>;
-    fn flush(&mut self) -> Result<(), DecodeError>;
+/// What a decoder keeps pictures for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// The frames that came out and are held at once.
+    pub held: usize,
+    /// Whether the file stores the frames in another order than they are shown in
+    /// (`bsp_media::Track::is_reordered`). Only then does a picture wait for others behind it.
+    pub is_reordered: bool,
 }
 
-/// A decoded frame and where it lies (module doc).
+/// What the card's session does, and the pattern backend's in its place (module doc, The contract).
+pub(crate) trait Session {
+    fn prime(&mut self, header: &[u8]) -> Result<(), DecodeError>;
+    fn send(&mut self, data: &FrameData, is_wanted: bool) -> Result<Option<Decoded>, DecodeError>;
+    fn flush(&mut self);
+}
+
+/// A decoded frame and where it lies (module doc). Its pts is its place among the track's samples.
 pub enum Decoded {
-    /// In video memory, with the pts its sample was sent with.
-    Video { pts: i64, frame: nvdec::GpuFrame },
+    /// In a texture of the device its decoder runs on.
+    Texture { pts: i64, picture: PictureLease },
     /// In system memory.
     Host(Frame),
 }
@@ -41,61 +53,72 @@ pub enum Decoded {
 impl Decoded {
     pub fn pts(&self) -> i64 {
         match self {
-            Self::Video { pts, .. } => *pts,
+            Self::Texture { pts, .. } => *pts,
             Self::Host(frame) => frame.pts(),
         }
     }
 
-    /// The frame in system memory: a frame in video memory is copied down and waited for.
+    /// The frame in system memory: one on the card is copied down and waited for.
     pub fn into_host(self) -> Result<Frame, DecodeError> {
         match self {
             Self::Host(frame) => Ok(frame),
-            Self::Video { pts, frame } => {
-                frame.download(pts)?.into_frame().ok_or(DecodeError::Failed {
-                    backend: Backend::Nvdec,
-                    call: "the frame's planes",
-                    code: 0,
-                })
-            }
+            Self::Texture { pts, picture } => planes(d3d11::download(&picture, pts)?),
         }
     }
 }
 
+fn planes(picture: HostPicture) -> Result<Frame, DecodeError> {
+    let missing = DecodeError::Failed { call: "the frame's planes", code: 0 };
+    picture.into_frame().ok_or(missing)
+}
+
 enum Sessions {
-    Nvdec(nvdec::NvdecSession),
-    Amf(amf::AmfSession),
-    Vpl(vpl::VplSession),
+    D3d11(d3d11::D3d11Session),
     #[cfg(any(test, feature = "test-support"))]
     Pattern(crate::pattern::PatternSession),
 }
 
-/// One stream on its GPU's decoder (module doc).
+/// One stream on a graphics card (module doc).
 pub struct Decoder {
     session: Sessions,
     header: Vec<u8>,
 }
 
 impl Decoder {
-    /// The decoder of `config`'s stream on `gpu`, with room for `frames` frames held at once
-    /// (NVDEC's pool in video memory), or why `gpu` does not decode it. The caller primes it.
-    pub fn open(gpu: &Gpu, config: &VideoConfig, frames: usize) -> Result<Self, DecodeError> {
-        let session = match gpu.backend() {
-            Backend::Nvdec => Sessions::Nvdec(nvdec::NvdecSession::open(gpu, config, frames)?),
-            Backend::Amf => Sessions::Amf(amf::open(gpu, config)?),
-            Backend::Vpl => Sessions::Vpl(vpl::open(gpu, config)?),
+    /// The decoder of `config`'s stream on the process's device on `gpu` ([`Self::on`]).
+    pub fn open(gpu: &Gpu, config: &VideoConfig, room: Room) -> Result<Self, DecodeError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(plan) = gpu.plan() {
+            let session = Sessions::Pattern(crate::pattern::PatternSession::open(*plan, config)?);
+            return Ok(Self { session, header: config.decoder_header().to_vec() });
+        }
+        Self::on(&gpu.device()?, config, room)
+    }
+
+    /// The decoder of `config`'s stream on `device`, whatever card it is, or why that card does not
+    /// decode it. Its frames are textures of that device. The caller primes it.
+    pub fn on(
+        device: &Arc<GpuDevice>,
+        config: &VideoConfig,
+        room: Room,
+    ) -> Result<Self, DecodeError> {
+        let session = d3d11::D3d11Session::open(device, config, room)?;
+        Ok(Self { session: Sessions::D3d11(session), header: config.decoder_header().to_vec() })
+    }
+
+    /// Whether the driver took the decoder's device away: nothing it is sent decodes any more, and
+    /// another decoder may.
+    pub fn is_lost(&self) -> bool {
+        match &self.session {
+            Sessions::D3d11(session) => session.is_lost(),
             #[cfg(any(test, feature = "test-support"))]
-            Backend::Pattern => {
-                Sessions::Pattern(crate::pattern::PatternSession::open(*gpu.plan(), config)?)
-            }
-        };
-        Ok(Self { session, header: config.decoder_header().to_vec() })
+            Sessions::Pattern(_) => false,
+        }
     }
 
     fn session(&mut self) -> &mut dyn Session {
         match &mut self.session {
-            Sessions::Nvdec(session) => session,
-            Sessions::Amf(session) => session,
-            Sessions::Vpl(session) => session,
+            Sessions::D3d11(session) => session,
             #[cfg(any(test, feature = "test-support"))]
             Sessions::Pattern(session) => session,
         }
@@ -109,25 +132,17 @@ impl Decoder {
         primed
     }
 
-    /// Sends one MP4 sample whose frame comes out with `pts`. The sample may be left as the
-    /// byte stream the backend read (Annex B for NVDEC's HEVC and H.264).
-    pub fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError> {
-        self.session().send(sample, pts)
+    /// Decodes the frame of `data` and gives its picture when it `is_wanted`.
+    pub fn send(
+        &mut self,
+        data: &FrameData,
+        is_wanted: bool,
+    ) -> Result<Option<Decoded>, DecodeError> {
+        self.session().send(data, is_wanted)
     }
 
-    /// A frame that is ready, without waiting.
-    pub fn receive(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.session().receive()
-    }
-
-    /// The next frame in flight, waiting for it; `None` once none is left.
-    pub fn drain(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.session().drain()
-    }
-
-    /// Forgets the frames in flight; the next send follows a [`Decoder::prime`] and starts at a
-    /// keyframe.
-    pub fn flush(&mut self) -> Result<(), DecodeError> {
-        self.session().flush()
+    /// Forgets the frames before; the next send follows a [`Decoder::prime`] and starts at a keyframe.
+    pub fn flush(&mut self) {
+        self.session().flush();
     }
 }

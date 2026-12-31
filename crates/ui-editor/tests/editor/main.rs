@@ -31,9 +31,15 @@
 //! - [`overlay_keys`]: the keyboard part: its row and switch, presets and layouts, inside the keys,
 //!   moving and sizing it apart from the pad, the press depth at a seek, the caps' fixed boxes,
 //!   the typing guard, "Look of" and its resets, "Remove input data", the section's height.
+//! - [`overlays`]: the two add-ons that draw it, behind the stage.
 //! - [`remote`]: a clip only on a copy: connecting, playing, buffering, a lost stream and a
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
 //! - [`language`]: a switch to German and back rewrites every word the stage keeps.
+//! - [`added`]: what add-ons add: names, details and moments on the strip, lanes, a panel.
+//! - [`added_player`]: the page's player in the views of add-ons beside it, with whose the keys are.
+//! - [`areas`]: add-ons around, beside and instead of the player's parts; on request
+//!   ([`areas_measure`]) what that costs a frame.
+//! - [`organise`]: the add-on for collections and tags itself, for the Viewer's tags and collections.
 //! - [`audit`]: Save as the one primary button after Cancel and "Save as new clip", and the clip
 //!   audit over the stage's states.
 //! - [`shots`]: the Viewer and Trim with their popups, their rects pinned.
@@ -44,9 +50,26 @@
 //! ui-base's counting allocator is the binary's allocator.
 
 #[cfg(test)]
+mod added;
+mod added_player;
+#[cfg(test)]
+mod areas;
+#[cfg(test)]
+mod areas_measure;
+#[cfg(test)]
+mod arranged;
+#[cfg(test)]
 mod audit;
 #[cfg(test)]
+mod details_keys;
+#[cfg(test)]
 mod export;
+#[cfg(test)]
+#[path = "../../../ui-library/tests/walkthrough/collections/file.rs"]
+#[expect(dead_code, reason = "the library's helpers; these walkthroughs only write the file")]
+mod file;
+#[cfg(test)]
+mod films;
 #[cfg(test)]
 mod fixture;
 #[cfg(test)]
@@ -58,11 +81,17 @@ mod language;
 #[cfg(test)]
 mod moments;
 #[cfg(test)]
+mod organise;
+#[cfg(test)]
 mod overlay;
 #[cfg(test)]
 mod overlay_export;
 #[cfg(test)]
 mod overlay_keys;
+#[cfg(test)]
+mod overlays;
+#[cfg(test)]
+mod pages;
 #[cfg(test)]
 mod remote;
 #[cfg(test)]

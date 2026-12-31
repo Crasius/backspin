@@ -93,9 +93,10 @@ fn start() -> Vec<String> {
     ]
 }
 
-/// Every fact `lines` state, in order.
+/// Every fact `lines` state, in order, none by a line the recorder leaves out.
 fn facts(log: &mut ValorantLog, lines: &[String]) -> Vec<LogFact> {
-    lines.iter().flat_map(|text| log.feed(text).collect::<Vec<_>>()).collect()
+    let def = crate::GAME.log.expect("the game has a log");
+    def.facts(log, lines.iter().map(String::as_str)).expect("each line is one of its texts")
 }
 
 fn stated(fact: &LogFact) -> Option<&LogMatch> {
@@ -128,7 +129,7 @@ fn a_deathmatch_is_stated_with_its_mode_map_and_key_and_ends_with_its_report_que
     let facts = facts(&mut log, &lines);
     let current = stated(&facts[0]).expect("the mode names the match");
     assert_eq!((current.started, current.key.as_deref()), (wall(10), None));
-    assert_eq!((current.mode.key, current.mode_value.as_str()), ("deathmatch", "Deathmatch"));
+    assert_eq!((current.mode.as_str(), current.mode_value.as_str()), ("deathmatch", "Deathmatch"));
     let filed = [facet(FacetKind::Mode, "Deathmatch"), facet(FacetKind::Map, "Pearl")];
     assert_eq!(current.facets, filed);
     let keyed = stated(&facts[1]).expect("the id names it again");
@@ -146,7 +147,7 @@ fn a_deathmatch_is_stated_with_its_mode_map_and_key_and_ends_with_its_report_que
         pd_host: "pd.eu.a.pvp.net".to_owned(),
         client_version: "release-12.04-24-4354757".to_owned(),
     };
-    assert_eq!(query.get::<RiotMatch>(), Some(&expected));
+    assert_eq!(query.get::<RiotMatch>(), Some(expected));
     assert!(log.report_query().is_none(), "once per match");
 }
 
@@ -182,11 +183,11 @@ fn a_bomb_match_states_its_rounds_and_leaving_it_hands_the_query_over() {
     ];
     assert_eq!(rounds, expected);
     let current = stated(&facts[0]).expect("the match");
-    assert_eq!(current.mode.key, "standard");
+    assert_eq!(current.mode, "standard");
     assert_eq!(current.facets[0], facet(FacetKind::Mode, "Competitive, Unrated and Premier"));
     assert_eq!(facts.last(), Some(&LogFact::Match { at: wall(240), current: None }));
     let query = log.report_query().expect("the player left it");
-    assert_eq!(query.get::<RiotMatch>().map(|q| q.id.as_str()), Some(MATCH));
+    assert_eq!(query.get::<RiotMatch>().map(|q| q.id).as_deref(), Some(MATCH));
 }
 
 /// A path we do not know is "Other modes", on, filed under its asset's folder; a map we do not
@@ -200,10 +201,9 @@ fn an_unknown_mode_path_is_other_modes_and_known_paths_find_their_modes() {
     ];
     let facts = facts(&mut log, &lines);
     let current = stated(&facts[0]).expect("the match");
-    assert_eq!(
-        (current.mode.key, current.mode.switch, current.mode.on_by_default),
-        ("other", false, true)
-    );
+    assert_eq!(current.mode, "other");
+    let mode = crate::GAME.mode("other").expect("a mode of the game");
+    assert!(!mode.switch && mode.on_by_default);
     let filed = [facet(FacetKind::Mode, "Skirmish"), facet(FacetKind::Map, "Skirmish_A")];
     assert_eq!(current.facets, filed);
     assert_eq!(facts.len(), 1, "no round of its own");
@@ -223,7 +223,7 @@ fn an_unknown_mode_path_is_other_modes_and_known_paths_find_their_modes() {
         let mut log = ValorantLog::default();
         let lines = [loop_state(10, "MENUS", "INGAME"), map_load(13, "Range", Some(path))];
         let facts = self::facts(&mut log, &lines);
-        assert_eq!(stated(&facts[0]).map(|m| m.mode.key), Some(key), "{path}");
+        assert_eq!(stated(&facts[0]).map(|m| m.mode.as_str()), Some(key), "{path}");
     }
 }
 
@@ -264,7 +264,7 @@ fn a_reader_that_starts_mid_session_states_the_match_without_a_query() {
     ];
     let facts = facts(&mut log, &lines);
     let current = stated(&facts[0]).expect("the new match");
-    assert_eq!((current.started, current.mode.key), (wall(600), "deathmatch"));
+    assert_eq!((current.started, current.mode.as_str()), (wall(600), "deathmatch"));
     assert_eq!(current.facets[1], facet(FacetKind::Map, "Icebox"));
     assert!(log.report_query().is_none(), "this file named no host and no version yet");
 }

@@ -5,15 +5,15 @@ use std::io::{self, Read};
 
 use crate::settings::{HandSet, LineMeasurement, NetworkLimits};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::units::Bitrate;
 
 use super::*;
 use crate::gate::Sample;
 use crate::pace::Progress;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetTraits,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetTraits, Unfinished,
 };
 use crate::transfer::Lanes;
 use crate::wait::Wait;
@@ -21,16 +21,11 @@ use crate::wait::Wait;
 const CABLE: u64 = 7;
 const MIB: u64 = 1 << 20;
 const START: Timestamp = Timestamp::from_hns(1);
-/// The copy the download reads, by its full name on the fake.
+/// An object that lies there already, by its full name on the fake.
 const COPY: &str = "fake-root/cs2/clip.mp4";
 
 fn measured(upload: Bitrate) -> LineMeasurement {
-    LineMeasurement {
-        at: WallTime::from_unix_millis(1_794_500_000_000),
-        interface: CABLE,
-        upload,
-        download: None,
-    }
+    LineMeasurement { at: WallTime::from_unix_millis(1_794_500_000_000), interface: CABLE, upload }
 }
 
 /// The adapter's counters: it sends `sent_bps` from its first reading on, as long as the clock
@@ -88,19 +83,13 @@ struct Line {
     target: FakeTarget,
     clock: ManualClock,
     up_bps: u64,
-    down_bps: u64,
 }
 
 impl Line {
-    fn new(clock: &ManualClock, up_mbps: u64, down_mbps: u64) -> Self {
+    fn new(clock: &ManualClock, up_mbps: u64) -> Self {
         let target = FakeTarget::new();
         target.put_object(COPY, &vec![7_u8; usize::try_from(3 * MIB).unwrap()]);
-        Self {
-            target,
-            clock: clock.clone(),
-            up_bps: up_mbps * 1_000_000,
-            down_bps: down_mbps * 1_000_000,
-        }
+        Self { target, clock: clock.clone(), up_bps: up_mbps * 1_000_000 }
     }
 
     fn takes(&self, bytes: usize, bps: u64) {
@@ -137,9 +126,9 @@ impl Target for Line {
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
-        let Piece { number, len, md5, crc64nvme, body } = piece;
+        let Piece { body, .. } = piece;
         let mut body = Slowed { body, line: self };
-        self.target.send(session, Piece { number, len, md5, crc64nvme, body: &mut body })
+        self.target.send(session, Piece { body: &mut body, ..piece })
     }
 
     fn finish(
@@ -155,7 +144,7 @@ impl Target for Line {
         self.target.abort(session)
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.target.unfinished(object)
     }
 
@@ -169,15 +158,22 @@ impl Target for Line {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError> {
-        let count = self.target.read(remote, range, into)?;
-        self.takes(count, self.down_bps);
-        Ok(count)
+        self.target.read(remote, range, into)
     }
 
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.target.delete(remote)
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.target.delete(own)
     }
 
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.target.free_name(name)
+    }
+    fn is_once(&self, object: &str) -> bool {
+        self.target.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.target.may_go_on(object)
+    }
     fn hang_up(&self) {
         self.target.hang_up();
     }
@@ -195,10 +191,10 @@ struct Bench {
 }
 
 impl Bench {
-    fn new(up_mbps: u64, down_mbps: u64) -> Self {
+    fn new(up_mbps: u64) -> Self {
         let clock = ManualClock::new(START, WallTime::from_unix_millis(1_794_500_000_000));
         let wait = Until { clock: clock.clone(), stop_at: Timestamp::from_hns(i64::MAX) };
-        let line = Line::new(&clock, up_mbps, down_mbps);
+        let line = Line::new(&clock, up_mbps);
         let (progress, steps, lanes) = (Progress::new(), Steps::new(), Lanes::new(1));
         Self { clock, wait, line, progress, steps, lanes }
     }
@@ -222,14 +218,6 @@ impl Bench {
             steps: &self.steps,
             lanes: &self.lanes,
             one_part_each: false,
-        }
-    }
-
-    fn copy() -> KnownCopy {
-        let etag = Some(format!("\"{}\"", crate::verify::Md5::of(&vec![7_u8; 3 << 20])));
-        KnownCopy {
-            remote: RemoteRef { object: COPY.to_owned(), etag },
-            size: ByteSize::from_mib(3),
         }
     }
 
@@ -288,12 +276,11 @@ fn a_test_sets_the_busy_level_from_the_line_and_never_the_rate_limit() {
 /// traffic first, and leaves nothing at the target.
 #[test]
 fn a_test_takes_the_uploads_seconds_and_leaves_nothing_at_the_target() {
-    let bench = Bench::new(20, 100);
+    let bench = Bench::new(20);
     let found = measure_line(&bench.probe(), &mut Adapter::default()).unwrap();
 
     assert_eq!(found.interface, CABLE);
     assert!(near(found.upload, 20), "{found:?}");
-    assert_eq!(found.download, None, "the upload alone");
     assert_eq!(found.at, bench.clock.wall_now());
     let took = bench.passed().as_millis();
     assert!((8_000..8_100).contains(&took), "{took} ms");
@@ -307,7 +294,7 @@ fn a_test_takes_the_uploads_seconds_and_leaves_nothing_at_the_target() {
 
 #[test]
 fn a_fast_line_is_tested_with_64_mib_and_a_slow_one_by_what_left_the_adapter() {
-    let fast = Bench::new(1000, 1000);
+    let fast = Bench::new(1000);
     let found = measure_line(&fast.probe(), &mut Adapter::default()).unwrap();
     assert!(near(found.upload, 1000), "{found:?}");
     assert_eq!(fast.progress.sent(), UPLOAD_MAX.as_bytes());
@@ -316,20 +303,20 @@ fn a_fast_line_is_tested_with_64_mib_and_a_slow_one_by_what_left_the_adapter() {
 
     // 2 Mbit/s: no part of 8 MiB is confirmed in 8 s. The socket took 2 Mbit/s of bytes, the
     // adapter sent 1.8 Mbit/s: the smaller count is the line's.
-    let slow = Bench::new(2, 2);
+    let slow = Bench::new(2);
     let found = measure_line(&slow.probe(), &mut Adapter::sending(1_800_000)).unwrap();
     assert!(slow.line.target.sent_parts().is_empty(), "no part was confirmed");
     assert!(found.upload.as_bps().abs_diff(1_800_000) < 20_000, "{found:?}");
     assert_eq!(slow.unfinished(), 0);
 
     // An adapter that counted nothing while the socket took bytes: no rate is made up.
-    let uncounted = Bench::new(2, 2);
+    let uncounted = Bench::new(2);
     let found = measure_line(&uncounted.probe(), &mut Adapter::default());
     assert!(matches!(found, Err(MeasureError::Line(_))), "nothing was seen to move: {found:?}");
     assert_eq!(uncounted.unfinished(), 0);
 
     // Counters that cannot be read name no interface: no test, and nothing was sent.
-    let blind = Bench::new(20, 20);
+    let blind = Bench::new(20);
     let found = measure_line(&blind.probe(), &mut Unreadable);
     assert!(matches!(found, Err(MeasureError::Line(_))), "{found:?}");
     assert_eq!(blind.progress.sent(), 0);
@@ -338,7 +325,7 @@ fn a_fast_line_is_tested_with_64_mib_and_a_slow_one_by_what_left_the_adapter() {
 #[test]
 fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
     // In the second part of the upload: no call follows the stop, so the abort waits.
-    let bench = Bench::new(20, 100).stopping_after(5);
+    let bench = Bench::new(20).stopping_after(5);
     let stopped = measure_line(&bench.probe(), &mut Adapter::default());
     assert_eq!(stopped, Err(MeasureError::Stopped));
     let overrun = bench.passed() - TimeSpan::from_secs(5);
@@ -361,7 +348,7 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
         size: UPLOAD_MAX,
         part_size: PART,
         checksum: false,
-        clip: None,
+        over: None,
     };
     bench.line.begin(&plan, None).unwrap();
     assert_eq!(clear_leftovers(&bench.line), Ok(1));
@@ -369,32 +356,20 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
 }
 
 /// The steps as the page reads them (`steps`): the upload from its start with nothing handed
-/// before it, the read-back from its start.
+/// before it.
 #[test]
 fn the_steps_are_told_as_they_begin() {
-    let uploading = Bench::new(20, 100).stopping_after(5);
+    let uploading = Bench::new(20).stopping_after(5);
     let stopped = measure_line(&uploading.probe(), &mut Adapter::default());
     assert_eq!(stopped, Err(MeasureError::Stopped));
     let at = uploading.steps.now();
     assert_eq!((at.step, at.sent), (Step::Uploading, 0));
     assert!(at.since.since(START) < TimeSpan::from_millis(10), "at once: {:?}", at.since);
-
-    let reading = Bench::new(20, 100);
-    reading.clock.advance(TimeSpan::from_secs(3));
-    measure_download(&reading.probe(), &Bench::copy()).unwrap();
-    let at = reading.steps.now();
-    assert_eq!((at.step, at.since), (Step::Reading, START + TimeSpan::from_secs(3)));
 }
 
 #[test]
-fn a_failure_at_the_target_is_told_and_a_copy_that_is_gone_gives_no_download_rate() {
-    let bench = Bench::new(20, 100);
-    let gone = RemoteRef::named("fake-root/gone.mp4".to_owned());
-    let lost = KnownCopy { remote: gone, ..Bench::copy() };
-    assert!(matches!(measure_download(&bench.probe(), &lost), Err(MeasureError::Target(_))));
-    let alone = measure_download(&bench.probe(), &Bench::copy()).unwrap();
-    assert!(near(alone, 100), "{alone:?}");
-
+fn a_failure_at_the_target_is_told_and_leaves_nothing_there() {
+    let bench = Bench::new(20);
     let busy = TargetError::new(Problem::Busy, "the target is busy");
     bench.line.target.fail_next(Call::Send, 1, &busy);
     let failed = measure_line(&bench.probe(), &mut Adapter::default());
@@ -406,15 +381,20 @@ fn a_failure_at_the_target_is_told_and_a_copy_that_is_gone_gives_no_download_rat
     let failed = measure_line(&bench.probe(), &mut Adapter::default());
     assert_eq!(failed, Err(MeasureError::Target(busy)));
     assert_eq!(bench.unfinished(), 1);
+    // Regression: where the target refused that, no clip went up any more. It stays, and the test runs.
+    let refused = TargetError::new(Problem::KeysRefused, "the keys are refused");
+    bench.line.target.fail_next(Call::Abort, 1, &refused);
+    assert!(measure_line(&bench.probe(), &mut Adapter::default()).is_ok());
+    assert_eq!(bench.unfinished(), 1);
     assert!(measure_line(&bench.probe(), &mut Adapter::default()).is_ok());
     assert_eq!(bench.unfinished(), 0);
 }
 
-/// The test runs on as many connections as the uploads use: with two lanes, two
+/// The test runs on as many connections as it has lanes: with two of them, two
 /// connections send 64 MiB each at the same time, and the rate is the line's, not half of it.
 #[test]
 fn the_upload_runs_on_every_lane_at_once_and_rates_the_whole_line() {
-    let bench = Bench::new(500, 500).on_lanes(2);
+    let bench = Bench::new(500).on_lanes(2);
     let found = measure_line(&bench.probe(), &mut Adapter::default()).unwrap();
     assert!(found.upload.as_bps().abs_diff(500_000_000) < 10_000_000, "{found:?}");
     assert_eq!(bench.progress.sent(), 2 * UPLOAD_MAX.as_bytes());
@@ -429,7 +409,7 @@ fn the_upload_runs_on_every_lane_at_once_and_rates_the_whole_line() {
 /// go up and give the same rate, and the target is asked for one part a connection.
 #[test]
 fn with_one_part_each_a_connection_sends_the_same_number_again_and_again() {
-    let bench = Bench::new(500, 500).on_lanes(2);
+    let bench = Bench::new(500).on_lanes(2);
     let probe = Probe { one_part_each: true, ..bench.probe() };
     let found = measure_line(&probe, &mut Adapter::default()).unwrap();
     assert!(found.upload.as_bps().abs_diff(500_000_000) < 10_000_000, "{found:?}");

@@ -8,10 +8,11 @@
 //! run them when no game runs, alone in their process (the device-loss seam is process-wide):
 //! `cargo test -p bsp-engine --lib e2e_tests::reopen -- --ignored --nocapture --test-threads 1`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+use bsp_capture::{CaptureBuffer, CapturedFrame};
 use bsp_encode::{Encoder, EncoderConfig, StreamLevel};
-use bsp_gpu::{CapturePool, GpuDevice};
+use bsp_gpu::GpuDevice;
 use bsp_media::VideoSpec;
 use bsp_model::control::PipelineStatus;
 use bsp_model::ids::ClipId;
@@ -23,20 +24,21 @@ use bsp_testkit::pattern::paint_pattern;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 use super::*;
-use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread};
+use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread, Progress};
 use crate::clips::sidecar::Draft;
 use crate::clips::timeline::SessionSpecs;
-use crate::frame::capture::CaptureHandOff;
-use crate::frame::convert::{self, ConvertParts};
+use crate::frame::capture::{CaptureHandOff, CaptureSink};
+use crate::frame::convert::{Conversion, ConvertParts};
 use crate::frame::encode::{
-    self, DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth, LossStage,
+    DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth, LossStage, STUCK,
 };
-use crate::frame::pacing::{EncodeHandOff, OutputSize};
+use crate::frame::pacing::OutputSize;
+use crate::frame::video::VideoStage;
 use crate::platform::surface::bgra_surface;
-use crate::recording::feed::FeedProducer;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 use crate::recording::{Feeds, RecordingRun};
 use crate::ring::SharedRing;
+use crate::ring::order::{self, Loss};
 use crate::stats::{OuterStats, StageCounters};
 
 /// The device loss of rule `pipeline`, PL-09 (`frame::encode`, Device loss): a removal injected
@@ -250,7 +252,7 @@ fn video_level(path: &Path) -> (VideoSpec, StreamLevel) {
 /// The level and tier NVENC picks itself for a fresh open of `codec` at `size` with
 /// `recording`'s frame rate, rate control and chroma.
 fn fresh_level(recording: &RecordingSettings, codec: VideoCodec, size: FrameSize) -> StreamLevel {
-    let device = GpuDevice::new(crate::e2e_gpu::adapter()).unwrap();
+    let device = Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).unwrap());
     let recording = RecordingSettings { codec, ..*recording };
     let backend = crate::devices::asked_of(&device).unwrap().backend;
     let config = EncoderConfig::from_settings(&recording, backend, size.width, size.height);
@@ -271,27 +273,59 @@ fn assert_over_the_gaps(name: &str, back: &ReadBack) {
     assert!(back.video >= TimeSpan::from_secs(8), "{name}: {}", back.video);
 }
 
-/// The frame path of a session (the conversion and encoder threads, the ring, a recording's
+/// The frame path of a session (the video thread, the ring, a recording's
 /// writer and the disk thread's clip writer) fed with the pattern at the WGC callback's place,
 /// because the pattern window cannot change its size. Its clock is the test's.
 struct FramePath {
     device: Arc<GpuDevice>,
-    pool: CapturePool,
+    /// The WGC callback's own hand-over, for the frames a test makes.
+    sink: CaptureSink,
     input: Arc<CaptureHandOff>,
     ring: Arc<SharedRing>,
     specs: Arc<SessionSpecs>,
     size: Arc<OutputSize>,
     counters: Arc<StageCounters>,
-    commands: mpsc::SyncSender<EncoderCommand>,
-    stages: Vec<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
-    encoder: Option<(Arc<AtomicBool>, std::thread::JoinHandle<Option<FeedProducer>>)>,
+    stage: Option<Stage>,
+}
+
+/// The thread of a [`FramePath`].
+enum Stage {
+    Whole(VideoStage),
+    /// The conversion without an encoder: its frames go nowhere.
+    Converting(Arc<AtomicBool>, std::thread::JoinHandle<()>),
+}
+
+impl Stage {
+    fn converting(mut conversion: Conversion) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let run = move || {
+            conversion.register();
+            while !stopped.load(Ordering::Acquire) {
+                conversion.give_back();
+                while let Some(arrival) = conversion.next_arrival() {
+                    conversion.arrive(arrival, &mut drop);
+                }
+                let _next_arrival_looks = conversion.look_again(Timestamp::default());
+                std::thread::park();
+            }
+            conversion.end();
+        };
+        Self::Converting(stop, std::thread::spawn(run))
+    }
 }
 
 impl FramePath {
     fn start(clock: SharedClock) -> Self {
+        let recording =
+            RecordingSettings { resolution: OutputResolution::Native, ..settings().recording };
+        Self::of(clock, recording, true)
+    }
+
+    /// The path of a session on `recording`; without `whole` no encoder runs, and the
+    /// conversion's frames go nowhere.
+    fn of(clock: SharedClock, recording: RecordingSettings, whole: bool) -> Self {
         let device = Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).unwrap());
-        let mut recording = settings().recording;
-        recording.resolution = OutputResolution::Native;
         let (ring, specs) = (
             Arc::new(SharedRing::new(ByteSize::from_mib(256), TimeSpan::from_secs(30))),
             Arc::new(SessionSpecs::default()),
@@ -299,72 +333,57 @@ impl FramePath {
         let (size, counters) =
             (Arc::new(OutputSize::default()), Arc::new(StageCounters::default()));
         let loss = Arc::new(DeviceLoss::default());
-        let to_encoder = Arc::new(EncodeHandOff::new());
-        let (commands, receiver) = mpsc::sync_channel(8);
-        let encoder_stop = Arc::new(AtomicBool::new(false));
-        let encoder = encode::spawn(EncodeParts {
-            device: Arc::clone(&device),
-            recording,
-            input: Arc::clone(&to_encoder),
-            commands: receiver,
-            stop: Arc::clone(&encoder_stop),
-            clock: clock.clone(),
-            counters: Arc::clone(&counters),
-            specs: Arc::clone(&specs),
-            ring: Arc::clone(&ring),
-            health: Arc::new(EncoderHealth::default()),
-            loss: Arc::clone(&loss),
-            size: Arc::clone(&size),
-        })
-        .unwrap();
         let input = Arc::new(CaptureHandOff::new());
-        let convert_stop = Arc::new(AtomicBool::new(false));
         let parts = ConvertParts {
             device: Arc::clone(&device),
-            rate: FrameRate::fps(FPS),
+            rate: crate::config::frame_rate(&recording),
             resolution: recording.resolution,
             width_step: 2,
             format: bsp_gpu::OutputFormat::Nv12,
             input: Arc::clone(&input),
-            output: to_encoder,
-            stop: Arc::clone(&convert_stop),
-            clock,
+            newest: Arc::default(),
             counters: Arc::clone(&counters),
-            loss,
+            loss: Arc::clone(&loss),
             size: Arc::clone(&size),
             content: Arc::default(),
             tone: Arc::default(),
         };
-        let converter = convert::spawn(parts, None).unwrap();
-        let pool =
-            CapturePool::new(&device, FrameSize::new(64, 64), CaptureFormat::Bgra8, 4).unwrap();
-        Self {
-            device,
-            pool,
-            input,
-            ring,
-            specs,
-            size,
-            counters,
+        let conversion = Conversion::new(parts, crate::detect::renew::renewed(None).1).unwrap();
+        let encoder = |commands| EncodeParts {
+            device: Arc::clone(&device),
+            recording,
             commands,
-            stages: vec![(convert_stop, converter)],
-            encoder: Some((encoder_stop, encoder)),
-        }
+            clock,
+            counters: Arc::clone(&counters),
+            specs: Arc::clone(&specs),
+            ring: Arc::clone(&ring),
+            health: Arc::new(EncoderHealth::default()),
+            loss,
+            size: Arc::clone(&size),
+        };
+        let stage = if whole {
+            Stage::Whole(VideoStage::spawn(conversion, encoder).unwrap())
+        } else {
+            Stage::converting(conversion)
+        };
+        let sink = CaptureSink::new(
+            Arc::clone(&device),
+            Arc::clone(&input),
+            Arc::default(),
+            Arc::clone(&counters),
+        );
+        Self { device, sink, input, ring, specs, size, counters, stage: Some(stage) }
     }
 
     /// Frame `counter` of the pattern at `size`, captured at `at`, as the WGC callback hands it on.
     fn capture(&mut self, size: FrameSize, counter: u32, at: Timestamp) {
         let surface = pattern_surface(&self.device, size, counter);
-        self.copy(&surface, size, at);
+        self.hand_on(CaptureBuffer::of(surface), size, at);
     }
 
-    /// `surface`, of `size`, copied into a capture lease and handed on as captured at `at`, as the
-    /// WGC callback does with a frame.
-    fn copy(&mut self, surface: &ID3D11Texture2D, size: FrameSize, at: Timestamp) {
-        self.pool.resize(&self.device, size).unwrap();
-        let lease = self.pool.acquire().expect("a free capture texture");
-        lease.texture().copy_from_surface(&self.device, surface).unwrap();
-        drop(self.input.push((lease, at)));
+    /// `buffer`, with a picture of `size`, handed on by the WGC callback's code as captured at `at`.
+    fn hand_on(&mut self, buffer: CaptureBuffer, size: FrameSize, at: Timestamp) {
+        self.sink.on_frame(CapturedFrame { buffer, size, format: CaptureFormat::Bgra8, time: at });
     }
 
     /// A recording's writer on a new feed; the receiver gets its outcome.
@@ -373,43 +392,74 @@ impl FramePath {
         paths: &AppPaths,
         kind: ClipKind,
     ) -> (RecordingRun, Receiver<RecordingOutcome>) {
+        let ((run, outcome), Feeds { video, audio }) = self.open_recording(paths, kind);
+        // No audio thread: the audio feed ends at once.
+        drop(audio);
+        assert!(self.video().send(EncoderCommand::StartFeed(video)));
+        (run, outcome)
+    }
+
+    /// [`Self::record`] with its feeds for whoever hands them on.
+    fn open_recording(
+        &self,
+        paths: &AppPaths,
+        kind: ClipKind,
+    ) -> ((RecordingRun, Receiver<RecordingOutcome>), Feeds) {
         let (sender, outcome) = mpsc::channel();
-        let (specs, paths) = (Arc::clone(&self.specs), paths.clone());
+        let (specs, library) = (Arc::clone(&self.specs), Catalogue::of(paths));
         let build = |video, audio, markers| WriterParts {
             video,
             audio,
             specs,
             draft: draft(kind),
-            paths,
+            library,
             utc_offset_minutes: 0,
             markers,
             rate_changed: Arc::default(),
             facets: Arc::default(),
+            known: Arc::default(),
             input: None,
+            pictures_ended: Box::new(|_| {}),
         };
         let report = move |result| {
             // The test waits on the receiver; a send after it gave up has nobody to tell.
             let _gone = sender.send(result);
         };
-        let (run, Feeds { video, audio }) =
-            RecordingRun::start(64 << 20, 1 << 16, build, report).unwrap();
-        // No audio thread: the audio feed ends at once.
-        drop(audio);
-        self.commands.try_send(EncoderCommand::StartFeed(video)).unwrap();
-        (run, outcome)
+        let (run, feeds) = RecordingRun::start(64 << 20, 1 << 16, build, report).unwrap();
+        ((run, outcome), feeds)
     }
 
-    /// The conversion thread ends first, then the encoder thread drains NVENC into the ring.
-    fn stop(&mut self) {
-        for (stop, thread) in self.stages.drain(..) {
-            stop.store(true, Ordering::Release);
-            thread.thread().unpark();
-            thread.join().unwrap();
+    /// Everything the encoder took is in the ring; what became of it.
+    fn cut(&self) -> Vec<Loss> {
+        let (answer, answers) = order::awaited();
+        assert!(self.video().send(EncoderCommand::Cut(answer)));
+        answers.wait()
+    }
+
+    /// The recording ends behind the last frame the encoder took, and the thread knows it.
+    fn stop_recording(&self) {
+        assert!(self.video().send(EncoderCommand::StopFeed));
+        assert_eq!(self.cut(), []);
+    }
+
+    /// The running video thread.
+    fn video(&self) -> &VideoStage {
+        match self.stage.as_ref() {
+            Some(Stage::Whole(video)) => video,
+            _ => unreachable!("the path runs with its encoder"),
         }
-        if let Some((stop, thread)) = self.encoder.take() {
-            stop.store(true, Ordering::Release);
-            thread.thread().unpark();
-            drop(thread.join().unwrap());
+    }
+
+    /// The video thread drains the encoder into the ring and ends.
+    fn stop(&mut self) {
+        match self.stage.take() {
+            Some(Stage::Whole(video)) => drop(video.end()),
+            Some(Stage::Converting(stop, thread)) => {
+                stop.store(true, Ordering::Release);
+                thread.thread().unpark();
+                thread.join().unwrap();
+            }
+            None => {}
         }
     }
 }
@@ -433,9 +483,11 @@ fn draft(kind: ClipKind) -> Draft {
         game_name: "Pattern window".to_owned(),
         kind,
         created: CREATED,
+        moment: (Timestamp::default(), CREATED),
         bitrate: None,
         title: None,
         facets: Vec::new(),
+        known: crate::clips::known::Ext::new(),
         events: &[],
     }
 }
@@ -462,7 +514,7 @@ fn read_back_video(path: &Path) -> ReadBack {
 /// `bsp_media`'s reader at 2560x1440 from the change on.
 ///
 /// The frames' times are the test's own, 60 a second on a manual clock, and the next frame comes
-/// once the encoder thread took the one before: the pacer hands on slot `n - 1` at arrival `n`.
+/// once the encoder took the one before: the pacer hands on slot `n - 1` at arrival `n`.
 #[test]
 #[ignore = "e2e: GPU, NVENC"]
 fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() {
@@ -482,7 +534,7 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
             runs.push(path.record(&paths, ClipKind::Recording));
         }
         if n == FPS * 7 / 2 || n == FPS * 11 / 2 {
-            path.commands.try_send(EncoderCommand::StopFeed).unwrap();
+            path.stop_recording();
         }
         if n == FPS * 9 / 2 {
             assert_eq!(path.size.current(), Some(large), "grown once the recording stopped");
@@ -516,23 +568,25 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
     let now = clock.now();
     let (tracks, snapshot) = path.ring.clip(&path.specs, Timestamp::default(), now, now).unwrap();
     let (reports, reported) = mpsc::channel();
-    let mut disk = DiskThread::spawn(move |report| drop(reports.send(report))).unwrap();
+    let report = move |report| drop(reports.send(report));
+    let disk = DiskThread::spawn(report, Progress::default()).unwrap();
     let job = ClipJob {
         snapshot,
         tracks,
         draft: draft(ClipKind::Manual),
         events: Vec::new(),
+        labels: Vec::new(),
         input: None,
-        paths,
+        library: Catalogue::of(&paths),
         utc_offset_minutes: 0,
+        end_missing: None,
     };
     assert!(disk.submit(DiskJob::Clip(Box::new(job))));
     let clip = match reported.recv().unwrap() {
         DiskReport::Clip { result, .. } => result.unwrap().entry.video_path,
         other => panic!("{other:?}"),
     };
-    disk.close();
-    disk.join();
+    drop(disk);
     let (clip_size, clip_back) = size_and_counters(&clip);
     describe("clip over the change", &clip_back);
     assert_eq!(clip_size, large);
@@ -545,6 +599,221 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
     );
     assert!(stats.frames_encoded > 0 && stats.encoder_queue_max <= 2);
 }
+
+/// A path whose encoder took `frames - 1` frames of the pattern: the pacer holds the newest arrival
+/// until the next one closes its slot.
+fn path_with_frames(frames: u32) -> (FramePath, ManualClock) {
+    let clock = ManualClock::new(Timestamp::default(), CREATED);
+    let mut path = FramePath::start(SharedClock::new(Arc::new(clock.clone())));
+    capture_frames(&mut path, &clock, 0..frames);
+    (path, clock)
+}
+
+/// The arrivals `numbers` of the pattern, 60 a second, each once the encoder has the one before.
+fn capture_frames(path: &mut FramePath, clock: &ManualClock, numbers: std::ops::Range<u32>) {
+    for n in numbers {
+        let handled = seam::items_handled();
+        clock.set(Timestamp::from_hns(i64::from(n) * 10_000_000 / i64::from(FPS)));
+        path.capture(FrameSize::new(1280, 720), n, clock.now());
+        seam::await_until(|| seam::items_handled() >= handled + u64::from(n > 0));
+    }
+}
+
+/// The video packets a clip of everything holds.
+fn clip_length(path: &FramePath, now: Timestamp) -> usize {
+    path.ring.clip(&path.specs, Timestamp::default(), now, now).unwrap().1.packet_count()
+}
+
+/// A frame's packet leaves the encoder when the next frame comes (`frame::video`), so the last one
+/// is still in it when a clip is cut, and a wait for it can end before it is done: the cut waits
+/// again until it is.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_a_cut_holds_the_last_frame_the_encoder_got_however_often_the_wait_ends_without_it() {
+    for refused in [0, 1, 20] {
+        let (mut path, clock) = path_with_frames(30);
+        seam::refuse_drains(refused);
+        assert_eq!(path.cut(), []);
+        assert_eq!(clip_length(&path, clock.now()), 29, "{refused} waits without a packet");
+        path.stop();
+    }
+}
+
+/// An NVIDIA card's textures have rows below the picture. An encoder that refuses them gets ones of
+/// exactly the picture's size (`frame::inputs`, Spare rows) and goes on. Regression: it was asked
+/// with the first frame, which was lost.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_an_encoder_that_refuses_the_rows_below_the_picture_gets_textures_without() {
+    seam::refuse_spare_rows(true);
+    let (mut path, clock) = path_with_frames(30);
+    assert_eq!(path.cut(), []);
+    assert_eq!(clip_length(&path, clock.now()), 29, "every frame it got");
+    path.stop();
+    seam::refuse_spare_rows(false);
+}
+
+/// Regression: on a screen that stands still the last frame's packet stayed in the encoder until
+/// the pacer closed the next slot, 62.5 ms at 60 fps.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_the_last_frames_packet_comes_without_a_next_frame() {
+    let (mut path, clock) = path_with_frames(30);
+    let taken = seam::items_handled();
+    let newest = clock.now();
+    clock.set(newest + TimeSpan::from_millis(30));
+    // The stamp of the 29th slot, the last one the encoder took.
+    let last = Timestamp::from_hns(28 * 10_000_000 / i64::from(FPS));
+    seam::await_until(|| seam::last_pts() >= last);
+    assert_eq!(seam::items_handled(), taken, "no slot was closed for it");
+    path.stop();
+}
+
+/// Regression: a surface that only a check read, of a frame the pacer left out, waited for the next
+/// frame an encoder took. On a screen that stood still from then on it never went back, and a new
+/// size, which waits for the last surface, never came.
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_a_surface_goes_back_without_a_frame_for_the_encoder() {
+    let clock = ManualClock::new(Timestamp::default(), CREATED);
+    let mut path = FramePath::start(SharedClock::new(Arc::new(clock)));
+    let size = FrameSize::new(1280, 720);
+    let surface = pattern_surface(&path.device, size, 0);
+    let (tells, back) = mpsc::channel();
+    // Both in the first slot, which nothing closes: the clock stands still.
+    path.hand_on(CaptureBuffer::telling(surface.clone(), tells), size, Timestamp::default());
+    path.hand_on(CaptureBuffer::of(surface), size, Timestamp::from_hns(10_000));
+    assert_eq!(back.recv(), Err(mpsc::RecvError), "it is back");
+    path.stop();
+}
+
+/// Regression: while each frame that was handled was followed by one that waited, the thread never
+/// came to its commands. A cut is answered between two batches.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_a_cut_is_answered_while_frames_come_faster_than_they_are_handled() {
+    /// Frames the video thread gets one by one, each before it is done with the one before.
+    const MOST: u32 = 2_000;
+    let (mut path, clock) = path_with_frames(2);
+    let size = FrameSize::new(1280, 720);
+    let surface = pattern_surface(&path.device, size, 2);
+    let (input, hand_on) = (Arc::clone(&path.input), Arc::new(AtomicBool::new(true)));
+    let mut sink = CaptureSink::new(
+        Arc::clone(&path.device),
+        input,
+        Arc::default(),
+        Arc::clone(&path.counters),
+    );
+    let (goes_on, brought) = (Arc::clone(&hand_on), Arc::new(AtomicU32::new(3)));
+    let count = Arc::clone(&brought);
+    let next = move || {
+        let n = count.fetch_add(1, Ordering::AcqRel);
+        if n < MOST && goes_on.load(Ordering::Acquire) {
+            let time = Timestamp::from_hns(i64::from(n) * 10_000_000 / i64::from(FPS));
+            clock.set(time);
+            let buffer = CaptureBuffer::of(surface.clone());
+            sink.on_frame(CapturedFrame { buffer, size, format: CaptureFormat::Bgra8, time });
+        }
+    };
+    seam::after_each_item(Some(Box::new(next)));
+    path.capture(size, 2, Timestamp::from_hns(2 * 10_000_000 / i64::from(FPS)));
+    assert_eq!(path.cut(), []);
+    hand_on.store(false, Ordering::Release);
+    seam::after_each_item(None);
+    assert!(brought.load(Ordering::Acquire) < MOST, "answered while frames still came");
+    path.stop();
+}
+
+/// The same for the end of a recording: its feed stays until the last frame of before the stop is
+/// in it, and takes none of the ones after.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_a_recording_holds_the_last_frame_of_before_its_stop_and_none_after() {
+    let root = RunRoot::new("e2e-stop");
+    let (mut path, clock) = path_with_frames(10);
+    let (run, outcome) = path.record(&root.paths(), ClipKind::Recording);
+    assert_eq!(path.cut(), []);
+    capture_frames(&mut path, &clock, 10..40);
+    seam::refuse_drains(20);
+    path.stop_recording();
+    capture_frames(&mut path, &clock, 40..50);
+    path.stop();
+    let entry = outcome.recv().unwrap().entry.unwrap();
+    run.join();
+    let (_, back) = size_and_counters(&entry.video_path);
+    // The start came with frame 9 in the pacer, the stop with frame 39.
+    assert_eq!(back.counters, (9..39).collect::<Vec<_>>());
+}
+
+/// A path whose encoder holds one frame that no look finds finished, and the clip's length without
+/// it.
+fn path_that_holds_a_frame() -> (FramePath, ManualClock, usize) {
+    let (mut path, clock) = path_with_frames(30);
+    assert_eq!(path.cut(), []);
+    seam::refuse_drains(u32::MAX);
+    capture_frames(&mut path, &clock, 30..31);
+    (path, clock, 29)
+}
+
+/// The frame the encoder held when its device went is lost, and the cut is told so; one behind the
+/// loss waits for nothing.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_a_cut_learns_that_a_lost_device_took_the_last_frame() {
+    let (mut path, clock, held) = path_that_holds_a_frame();
+    let (answer, answers) = order::awaited();
+    assert!(path.video().send(EncoderCommand::Cut(answer)));
+    // The next frame's submit sees the loss.
+    seam::inject(LossStage::Encode);
+    capture_frames(&mut path, &clock, 31..32);
+    assert_eq!(answers.wait(), [Loss::Failed(1)]);
+    assert_eq!(clip_length(&path, clock.now()), held, "the ones before it stay");
+    assert_eq!(path.cut(), []);
+    seam::refuse_drains(0);
+    path.stop();
+}
+
+/// Before its first picture a window brings no frame whose work could fail: the look at the device
+/// once a second finds that it is gone.
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_a_device_lost_before_the_first_frame_is_noticed() {
+    let clock = ManualClock::new(Timestamp::default(), CREATED);
+    let mut path = FramePath::start(SharedClock::new(Arc::new(clock.clone())));
+    seam::inject(LossStage::Capture);
+    // Each cut wakes the thread once, and nothing it waits for is out.
+    assert_eq!(path.cut(), []);
+    assert!(seam::pending(), "no look before the second is over");
+    clock.set(Timestamp::default() + TimeSpan::from_secs(1));
+    assert_eq!(path.cut(), []);
+    seam::await_until(|| !seam::pending());
+    path.stop();
+}
+
+/// An encoder that gives nothing any more ends the cut's wait after [`STUCK`] on the clock, and
+/// the next frame opens a new one.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_an_encoder_that_stands_still_is_replaced_and_the_cut_told() {
+    let (mut path, clock, held) = path_that_holds_a_frame();
+    let (opens, looked) = (seam::encoder_opens(), seam::drains_refused());
+    let (answer, answers) = order::awaited();
+    assert!(path.video().send(EncoderCommand::Cut(answer)));
+    // The second look comes after the first one began the wait on the clock.
+    seam::await_until(|| seam::drains_refused() >= looked + 2);
+    clock.set(clock.now() + STUCK);
+    assert_eq!(answers.wait(), [Loss::Failed(1)]);
+    assert_eq!(clip_length(&path, clock.now()), held);
+    seam::refuse_drains(0);
+    capture_frames(&mut path, &clock, 300..310);
+    assert_eq!(path.cut(), []);
+    assert_eq!(seam::encoder_opens(), opens + 1);
+    path.stop();
+}
+
+/// The end of a recording with its stages.
+#[path = "e2e_end_tests.rs"]
+mod end;
 
 /// What the frame path costs the GPU without WGC and beside a load.
 #[path = "e2e_load_measure.rs"]

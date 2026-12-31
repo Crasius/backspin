@@ -1,22 +1,40 @@
 # Report every failure and list slow tests at the end. The one-second mark
 # is a diagnostic.
 # terminate-after is the only hang guard there is: no test bounds a wait itself (rule testing,
-# RS-TEST-08). After 1800 periods, 30 minutes, nextest ends the test with its child processes and
-# names it as TIMEOUT. It is that long because nextest counts wall-clock time: the resource guard
-# may suspend the whole run for minutes, and that counts as running time of every test in it.
-# On Windows the end is immediate, a grace-period has no effect. An override below that set a
-# slow-timeout would replace both values, so none does.
+# RS-TEST-08). After 600 periods, ten minutes, nextest ends the test with its child processes and
+# names it as TIMEOUT. A pause of the resource guard, which stops nextest with its tests, costs one
+# period however long it is [measured: a test that stands ended after 12 s with a limit of 12, and
+# after 37 s with a pause of 25 s in between], so the period stays short and the limit has no room
+# for pauses, the longest of which took 23 minutes. Its room is for a loaded PC [measured, all runs
+# of 23 to 30 December 2026: the slowest test that passed took 282 s in a run paused for 10 s; the
+# one below took 1,136 s without a pause].
 [profile.default]
 fail-fast = false
 status-level = "fail"
 final-status-level = "slow"
 failure-output = "immediate-final"
+slow-timeout = { period = "1s", terminate-after = 600 }
+
+# Every picture of the large clips (its README) on every graphics card of the PC.
+[[profile.default.overrides]]
+filter = 'package(=bsp-decode) & test(=d3d11::every_frame_of_the_large_clips_matches_ffmpegs_hash_on_every_card)'
 slow-timeout = { period = "1s", terminate-after = 1800 }
+
+# The threads of a download wait for each other, so what goes wrong there stands still; the slowest
+# took 12 s on a full PC [measured on 31 December 2026].
+[[profile.default.overrides]]
+filter = 'package(=bsp-cloud) & test(/^transfer::download::/)'
+slow-timeout = { period = "1s", terminate-after = 60 }
 
 # The GitHub workflow (NEXTEST_PROFILE). No guard suspends its runner, whose slowest test takes six
 # seconds, so a test that hangs ends after two minutes there.
 [profile.ci]
 slow-timeout = { period = "1s", terminate-after = 120 }
+
+# The first minutes of an author build the SDK and an add-on of every kind from nothing.
+[[profile.ci.overrides]]
+filter = 'package(=backspin-tool) & binary(=first_minutes)'
+slow-timeout = { period = "1s", terminate-after = 900 }
 
 # Give the race on one sidecar an early start so other tests can run during its
 # disk operations. The setup test runs the actual installer.

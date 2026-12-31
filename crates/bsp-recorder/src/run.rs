@@ -4,12 +4,13 @@
 //!    session exits at once and quietly, before it opens the log the first one writes.
 //! 2. Logging ([`logging::init`] with [`RECORDER_LOG`]); without a log folder the recorder runs
 //!    on without a log.
-//! 3. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
+//! 3. Process tuning ([`bsp_process::tune`]): below-normal priority, the CPU sets of the CCD
+//!    without V-Cache (PL-07). It comes before anything is started, since a child has its
+//!    parent's priority.
+//! 4. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
 //!    ([`games_file::load`]); a damaged file gives the defaults or an empty list (logged). The
 //!    results of earlier codec tests come from `codecs.json` ([`codecs::load`]). The
 //!    language of the settings is in use from here on, before the first word is said.
-//! 4. Process tuning ([`process::tune`]): below-normal priority, the CPU sets of the CCD without
-//!    V-Cache (PL-07).
 //! 5. The IPC server on [`default_pipe_name`]; without it the hotkeys and the tray still work.
 //! 6. The input log ([`InputLog`]), made once with this moment as its time 0 and sized
 //!    for the longest replay buffer of the settings just loaded (1.9 MB for two minutes,
@@ -27,53 +28,55 @@
 //! 8. The control loop on the calling thread ([`ControlLoop`]): it starts the pipeline through
 //!    the caller's [`StartPipeline`], lists the running programs through the caller's
 //!    [`ListPrograms`] when an app asks (on a thread of its own per listing), tests a
-//!    graphics card's codecs through [`CheckProcess`], starts the background add-ons that are switched on
-//!    ([`background_addons`]) and runs until `Shutdown`, Quit (the tray's, or a
-//!    `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
+//!    graphics card's codecs through [`CheckProcess`] and runs until `Shutdown`, Quit (the tray's,
+//!    or a `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
 //!
-//! On exit the parts stop in reverse order: the pipeline and a running-programs listing (inside
-//! the loop), the window thread, the `bsp-analog` thread and the sound thread (with the
+//! On exit the parts stop in reverse order: the pipeline, the line to the add-on host, which writes
+//! down the clips it could tell nobody of, and a running-programs listing (inside the loop), the window
+//! thread, the `bsp-analog` thread and the sound thread (with the
 //! [`Desktop`]), the IPC server, the log thread, the marker.
 //! Every thread is joined. At the end of the Windows session the window thread holds Windows
-//! until the first of these, the pipeline, has stopped ([`Shell`]'s module doc).
+//! until those of the loop have stopped ([`Shell`]'s module doc).
 //!
 //! `--autostart` ([`AUTOSTART_ARG`]) marks a start by Windows at sign-in. The recorder never
 //! shows a window and never takes the focus in any case (AC-05, UI-11), so the flag only goes
 //! to the log.
 
-use std::collections::HashMap;
 use std::io;
-use std::path::Path;
-use std::process::{Child, ExitCode};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
 
+use bsp_groups::Row;
 use bsp_i18n::Language;
-use bsp_input::{Capture, InputLog};
-use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name};
-use bsp_model::addon::AddonSettings;
+use bsp_input::{Capture, DepthWriter, InputLog, LogReader};
+use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_name};
 use bsp_model::control::Pipeline;
-use bsp_model::settings::{HotkeyAction, HotkeySettings};
+use bsp_model::control::codec_test::TestedGpu;
+use bsp_model::settings::{HotkeyAction, HotkeySettings, Settings};
 use bsp_model::time::{Clock, QpcClock};
+use bsp_process::CpuSetChoice;
 use bsp_store::AppPaths;
-use bsp_store::addons::{self, Discovered};
 use bsp_store::logging::{self, RECORDER_LOG};
-use bsp_store::{games_file, settings_file};
+use bsp_store::{games_file, profile, settings_file};
 use tracing::{debug, error, info, warn};
 
-use crate::analog::Analog;
 use crate::autostart::{self, AUTOSTART_ARG, AutostartChange};
+use crate::beside;
 use crate::control::codecs::{self, check::CheckProcess};
 use crate::control::{
     ControlLoop, ControlSetup, Desktop, ListPrograms, PipelineStart, StartPipeline, VERSION,
     longest_replay_buffer,
 };
-use crate::input::InputCapture;
+use crate::host::HostLink;
+use crate::input::analog::Analog;
+use crate::input::{Front, InputCapture};
 use crate::platform;
-use crate::process::{self, CpuSetChoice};
 use crate::queue::{ControlMsg, ControlQueue};
 use crate::shell::{Shell, ShellMail};
 use crate::sound::ClipSound;
-use crate::tray::TrayView;
+use crate::tray::added::{self, Added};
+use crate::tray::{Balloon, TrayView};
 
 /// What the process starts with.
 pub struct Launch {
@@ -115,26 +118,25 @@ pub fn run(
     // Without a log there is nowhere to report why; the recorder runs on (module doc).
     let log = logging::init(&paths, RECORDER_LOG, Arc::clone(&clock)).ok();
     info!("Backspin Recorder {VERSION} starting{}", if autostart { " at sign-in" } else { "" });
-    let loaded = settings_file::load(&paths);
+    // Before anything is started: a program one of below-normal priority starts has it too.
+    log_tuning(&bsp_process::tune());
+    let mut loaded = settings_file::load(&paths);
     if let Some(note) = &loaded.note {
         warn!("settings.json: {note:?}");
     }
+    beside::keep_apart(&mut loaded.settings);
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
-    bsp_games::name_words();
+    let programs_dir = programs_dir();
+    let queue = ControlQueue::new();
+    let host = start_host_link(programs_dir.clone(), &clock, &paths, &queue);
+    let (added, _) = load_addons(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
     }
-    let (tested, note) = codecs::load(&paths);
-    if let Some(note) = note {
-        warn!("codecs.json: {note:?}");
-    }
-    log_tuning(&process::tune());
-    let queue = ControlQueue::new();
-    let server = start_server(&queue, &clock);
-    let (writer, depth, reader) =
-        InputLog::start_with_depth(clock.now(), longest_replay_buffer(&loaded.settings));
-    let capture = InputCapture::new(writer, reader.clone());
+    let tested = tested_codecs(&paths);
+    let server = start_server(&queue, &clock, host.clone());
+    let (capture, (depth, reader), front) = input_log(&loaded.settings, Arc::clone(&clock));
     let shell = match Shell::start(queue.clone(), Arc::clone(&clock), Some(capture)) {
         Ok(shell) => Some(shell),
         Err(e) => {
@@ -145,9 +147,10 @@ pub fn run(
             None
         }
     };
+    bring_to_the_tray(added, shell.as_ref(), host.as_ref(), &queue);
     // Without the window thread nobody opens the depth's gate, so no keyboard is read either.
     let analog = shell.as_ref().and_then(|_| {
-        Analog::start(depth, reader.clone(), Arc::clone(&clock), queue.clone())
+        Analog::start((depth, reader.clone()), front, Arc::clone(&clock), queue.clone())
             .inspect_err(|e| error!("no press depth: the bsp-analog thread did not start: {e}"))
             .ok()
     });
@@ -158,7 +161,9 @@ pub fn run(
         analog,
         sound: ClipSound::new(),
         queue: queue.clone(),
-        addons: HashMap::new(),
+        paths: paths.clone(),
+        programs_dir,
+        host: host.clone(),
     };
     let start: StartPipeline = Box::new(start);
     ControlLoop::new(ControlSetup {
@@ -173,6 +178,7 @@ pub fn run(
         start,
         input,
         programs,
+        host,
         codecs: Arc::new(CheckProcess),
         tested,
     })
@@ -184,10 +190,20 @@ pub fn run(
     ExitCode::SUCCESS
 }
 
-fn start_server(queue: &ControlQueue, clock: &Arc<dyn Clock>) -> Option<IpcServer> {
-    let started = default_pipe_name().map_err(|e| e.to_string()).and_then(|name| {
-        IpcServer::start(&name, queue.ipc_forwarder(Arc::clone(clock))).map_err(|e| e.to_string())
-    });
+fn start_server(
+    queue: &ControlQueue,
+    clock: &Arc<dyn Clock>,
+    host: Option<HostLink>,
+) -> Option<IpcServer> {
+    let has_host = move |app, is_there| {
+        if let Some(host) = &host {
+            host.app_has_host(app, is_there);
+        }
+    };
+    let forward = queue.ipc_forwarder(Arc::clone(clock), has_host);
+    let started = default_pipe_name().map_err(|e| e.to_string());
+    let started =
+        started.and_then(|name| IpcServer::serve(&name, forward).map_err(|e| e.to_string()));
     match started {
         Ok(server) => Some(server),
         Err(reason) => {
@@ -197,7 +213,99 @@ fn start_server(queue: &ControlQueue, clock: &Arc<dyn Clock>) -> Option<IpcServe
     }
 }
 
-fn log_tuning(tuning: &process::Tuning) {
+/// The line to the add-on host; without it add-ons say nothing, and everything else goes on. Before the
+/// packages are read, for `queue` hears when a host put others back.
+fn start_host_link(
+    programs: PathBuf,
+    clock: &Arc<dyn Clock>,
+    paths: &AppPaths,
+    queue: &ControlQueue,
+) -> Option<HostLink> {
+    let start = Box::new(move || platform::start_host(&programs));
+    let name = host_pipe_name();
+    let host = name
+        .and_then(|name| HostLink::new(name, start, Arc::clone(clock), paths.untold_clips_file()))
+        .inspect_err(|e| error!("add-ons say nothing: the line to their host did not start: {e}"))
+        .ok()?;
+    let queue = queue.clone();
+    host.put_back(paths, move || {
+        if let Err(dropped) = queue.push(ControlMsg::AddonsBack) {
+            warn!(?dropped, "the control queue is full");
+        }
+    });
+    Some(host)
+}
+
+/// What add-ons have in the tray menu goes there, and what they say about it to the icon.
+fn bring_to_the_tray(
+    added: Vec<Row<Added>>,
+    shell: Option<&Shell>,
+    host: Option<&HostLink>,
+    queue: &ControlQueue,
+) {
+    if let Some(shell) = shell {
+        shell.send(ShellMail::Added(added));
+    }
+    if let Some(host) = host {
+        let queue = queue.clone();
+        host.tells(move |balloon| {
+            if let Err(dropped) = queue.push(ControlMsg::Said(balloon)) {
+                warn!(?dropped, "the control queue is full");
+            }
+        });
+    }
+}
+
+/// The folder this program lies in, with the other programs of the app.
+fn programs_dir() -> PathBuf {
+    let own = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
+    own.unwrap_or_default()
+}
+
+/// What an earlier run found out about the graphics cards' codecs.
+fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
+    let (tested, note) = codecs::load(paths);
+    if let Some(note) = note {
+        warn!("codecs.json: {note:?}");
+    }
+    tested
+}
+
+/// The input log (module doc, 6): the window thread's capture, the depth writer with the log's
+/// reader, and the look at whose input is kept, which both writers share.
+fn input_log(
+    settings: &Settings,
+    clock: Arc<dyn Clock>,
+) -> (InputCapture, (DepthWriter, LogReader), Arc<Front>) {
+    let (writer, depth, reader) =
+        InputLog::start_with_depth(clock.now(), longest_replay_buffer(settings));
+    let front = Arc::new(Front::new(clock, Box::new(platform::foreground_pid)));
+    let capture = InputCapture::new(writer, reader.clone(), Arc::clone(&front));
+    (capture, (depth, reader), front)
+}
+
+/// Reads the games from the packages that are on (`bsp_games`); what these have in the tray menu, and
+/// the games whose new rules do not count.
+fn load_addons(
+    paths: &AppPaths,
+    programs: &Path,
+    host: Option<&HostLink>,
+) -> (Vec<Row<Added>>, Vec<(&'static str, String)>) {
+    let (on, problems) =
+        bsp_games::load_installed(paths, programs, Some(&bsp_engine::reads_its_screen));
+    for problem in &problems {
+        warn!("a game was not read: {problem}");
+    }
+    let old_rules = problems.into_iter().filter_map(|own| Some((own.goes_on?, own.why)));
+    if let Some(host) = host {
+        host.needs(bsp_games::Needs::of(on.iter().map(|own| &own.package)));
+    }
+    let added =
+        added::entries(on.iter().map(|own| (&own.package, own.stamp)), bsp_i18n::language().tag);
+    (added, old_rules.collect())
+}
+
+fn log_tuning(tuning: &bsp_process::Tuning) {
     match &tuning.priority {
         Ok(()) => debug!("priority below normal"),
         Err(e) => warn!("the priority stays normal: {e}"),
@@ -217,8 +325,9 @@ struct WindowsDesktop {
     analog: Option<Analog>,
     sound: ClipSound,
     queue: ControlQueue,
-    /// The add-on programs this recorder started, by id, to tell whether they still run.
-    addons: HashMap<String, Child>,
+    paths: AppPaths,
+    programs_dir: PathBuf,
+    host: Option<HostLink>,
 }
 
 impl Desktop for WindowsDesktop {
@@ -270,13 +379,17 @@ impl Desktop for WindowsDesktop {
     }
 
     fn set_efficiency_mode(&mut self, on: bool) {
-        match process::set_efficiency_mode(on) {
+        match bsp_process::set_efficiency_mode(on) {
             Ok(()) => debug!("EcoQoS {}", if on { "on" } else { "off" }),
             Err(e) => warn!("EcoQoS stays as it was: {e}"),
         }
     }
 
     fn set_autostart(&mut self, on: bool) {
+        // The one entry is the product's (module `beside`).
+        if profile().is_some() {
+            return;
+        }
         match autostart::apply(on) {
             Ok(AutostartChange::Keep) => {}
             Ok(AutostartChange::Write(_)) => info!("start with Windows: on"),
@@ -289,91 +402,17 @@ impl Desktop for WindowsDesktop {
         self.sound.play();
     }
 
-    /// Starts the background add-ons discovery finds beside the recorder and `switches` has
-    /// on, each unless the one started before still runs. An add-on the app started is not
-    /// seen here: the second one then steps aside at its single-instance check, before it
-    /// reads or opens anything.
-    fn start_addons(&mut self, switches: &AddonSettings) {
-        let exe = std::env::current_exe();
-        let Some(dir) = exe.as_deref().ok().and_then(Path::parent) else {
-            warn!("no add-on was started: the recorder's folder is unknown");
-            return;
-        };
-        let found = addons::discover(dir);
-        for (id, folder, exe) in background_addons(&found, switches) {
-            let child = self.addons.get_mut(id);
-            if child.is_some_and(|child| matches!(child.try_wait(), Ok(None))) {
-                continue;
-            }
-            match platform::start_addon(folder, exe) {
-                Ok(child) => {
-                    info!("started the add-on {id}");
-                    self.addons.insert(id.to_owned(), child);
-                }
-                // The folder is outside the app's data folders, so the log does not name it.
-                Err(e) => warn!("the add-on {id} was not started: {e}"),
-            }
+    fn show_balloon(&mut self, balloon: Balloon) {
+        if let Some(shell) = &self.shell {
+            shell.send(ShellMail::Balloon(balloon));
         }
     }
-}
 
-/// The background add-ons of `found` that run here and are switched on in `switches`: each
-/// one's id, package folder and program file name.
-fn background_addons<'a>(
-    found: &'a [Discovered],
-    switches: &'a AddonSettings,
-) -> impl Iterator<Item = (&'a str, &'a Path, &'a str)> {
-    found.iter().filter(|found| found.runs_here()).filter_map(|found| {
-        let manifest = found.manifest.as_ref().ok()?;
-        let exe = manifest.exe.as_deref()?;
-        let wanted = manifest.background && switches.enabled(&manifest.id);
-        wanted.then_some((manifest.id.as_str(), found.folder.as_path(), exe))
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use bsp_addon::manifest::Manifest;
-    use bsp_model::addon::AddonId;
-
-    use super::*;
-
-    fn found(id: &str, background: bool) -> Discovered {
-        let manifest = Manifest {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            description: String::new(),
-            version: "1.0.0".to_owned(),
-            author: String::new(),
-            contract: bsp_addon::CONTRACT,
-            exe: Some(format!("Backspin {id}.exe")),
-            background,
-            hosts: bsp_addon::manifest::Hosts::Nowhere,
-            permissions: Vec::new(),
-            own_window: false,
-            views: Vec::new(),
-            capabilities: Vec::new(),
-            translations: std::collections::BTreeMap::new(),
-        };
-        Discovered { folder: Path::new("addons").join(id), manifest: Ok(manifest) }
-    }
-
-    #[test]
-    fn only_background_add_ons_that_are_switched_on_and_run_here_start() {
-        let mut refused = found("refused", true);
-        refused.manifest = Err(addons::Refusal::TooLarge);
-        let mut newer = found("newer", true);
-        if let Ok(manifest) = &mut newer.manifest {
-            manifest.contract += 1;
+    fn load_addons(&mut self) -> Vec<(&'static str, String)> {
+        let (added, old_rules) = load_addons(&self.paths, &self.programs_dir, self.host.as_ref());
+        if let Some(shell) = &self.shell {
+            shell.send(ShellMail::Added(added));
         }
-        let all =
-            [found("cloud-s3", true), found("viewer", false), found("off", true), refused, newer];
-        let mut switches = AddonSettings::default();
-        for id in ["cloud-s3", "viewer", "refused", "newer"] {
-            switches.set_enabled(AddonId::new(id).unwrap(), true);
-        }
-        let started: Vec<_> = background_addons(&all, &switches).collect();
-        let folder = Path::new("addons").join("cloud-s3");
-        assert_eq!(started, [("cloud-s3", folder.as_path(), "Backspin cloud-s3.exe")]);
+        old_rules
     }
 }

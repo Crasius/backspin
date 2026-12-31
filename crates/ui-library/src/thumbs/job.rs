@@ -9,12 +9,13 @@
 //!    stamp and written beside the clip through the page's [`Writes`], or into the disk cache when
 //!    that write fails or is refused (a shot start's); then shown as in 1. A new clip, an old clip,
 //!    a trimmed export and a clip whose in point moved take this step once: the recorder decodes no
-//!    video, so it writes no picture, and the decoder is the graphics card's. A blurred stand-in
-//!    never takes it: it has nothing to show when 1 and 2 have nothing, and the sharp picture's job
-//!    makes the picture (the store's module doc). Each made picture logs one line: the clip, why it
-//!    was made and how long the decode took.
+//!    video, so it writes no picture, and the decoder is the graphics card's. Each made picture logs
+//!    one line: the clip, why it was made and how long the decode took.
 //!
-//! [`backfill`] takes step 3 for a clip off screen when 1 and 2 have nothing, without a texture. A
+//! A card that shows nothing yet gets a blurred stand-in out of the picture that steps 1 and 2 read,
+//! before the sharp one is decoded from the same bytes ([`Request::wants_stand_in`]).
+//!
+//! [`keep`] takes step 3 for a clip off screen when 1 and 2 have nothing, without a texture. A
 //! clip whose video is gone shows why (UW-03), even when its picture is still there. A clip that is
 //! only on a copy ([`Request::on_copy`]) is not gone: its video left this PC on purpose and its
 //! picture stayed beside its sidecar, so the card shows that picture (step 1 or 2 alone, nothing is
@@ -46,13 +47,15 @@ pub struct Request {
     /// A copy stands for the clip's video (module doc): without the video here, the stored
     /// picture is the clip's.
     pub on_copy: bool,
+    /// The card shows nothing yet (module doc).
+    pub wants_stand_in: bool,
 }
 
 impl Request {
     /// The picture `key` of `entry`.
     pub fn of(key: ThumbKey, entry: &ClipEntry) -> Self {
         let on_copy = entry.sidecar.copies.iter().any(|copy| copy.stands_for_video);
-        Self { key, video: entry.video_path.clone(), on_copy }
+        Self { key, video: entry.video_path.clone(), on_copy, wants_stand_in: false }
     }
 }
 
@@ -101,32 +104,36 @@ impl Maker {
     }
 }
 
-/// The picture of `request` at its width (module doc); `None` for a stand-in without a stored
-/// picture; else why the clip cannot play.
+/// The picture of `request` at its width (module doc), or why the clip cannot play. The stand-in
+/// it wants goes to `early` before.
 pub fn load(
     request: &Request,
     tier: &Mutex<DiskTier>,
     maker: &Maker,
-) -> Result<Option<ColorImage>, Unplayable> {
+    early: impl FnOnce(ColorImage),
+) -> Result<ColorImage, Unplayable> {
+    let stored = || {
+        let jpeg = find(request, tier)?;
+        if request.wants_stand_in
+            && let Some(blurred) = shown(&jpeg, &request.key.stand_in())
+        {
+            early(blurred);
+        }
+        shown(&jpeg, &request.key)
+    };
     if let Err(error) = fs::metadata(&request.video) {
         return match error.kind() {
-            io::ErrorKind::NotFound if request.on_copy => {
-                let stored = find(request, tier).and_then(|jpeg| shown(&jpeg, &request.key));
-                Ok(stored.or_else(|| (!request.key.is_tiny()).then(plain)))
-            }
+            io::ErrorKind::NotFound if request.on_copy => Ok(stored().unwrap_or_else(plain)),
             io::ErrorKind::NotFound => Err(Unplayable::Missing),
             _ => Err(Unplayable::Unreadable),
         };
     }
-    // A damaged picture is made again below.
-    if let Some(image) = find(request, tier).and_then(|jpeg| shown(&jpeg, &request.key)) {
-        return Ok(Some(image));
+    // A damaged picture is made again.
+    if let Some(image) = stored() {
+        return Ok(image);
     }
-    if request.key.is_tiny() {
-        return Ok(None);
-    }
-    let jpeg = make(request, tier, maker, "its card")?;
-    shown(&jpeg, &request.key).map(Some).ok_or(Unplayable::Damaged)
+    let made = make(request, tier, maker, "its card")?;
+    shown(&made.jpeg, &request.key).ok_or(Unplayable::Damaged)
 }
 
 /// The poster of a clip only on a copy without a picture (module doc).
@@ -136,20 +143,32 @@ fn plain() -> ColorImage {
     ColorImage::from_rgba_unmultiplied(size, &pixels)
 }
 
-/// Makes and keeps the picture of a clip off screen when it has none (module doc); whether it
-/// decoded one.
-pub fn backfill(request: &Request, tier: &Mutex<DiskTier>, maker: &Maker) -> bool {
-    // A clip only on a copy has no video here to make a picture from.
-    let has_video = !request.on_copy || request.video.is_file();
-    has_video && find(request, tier).is_none() && make(request, tier, maker, "the backfill").is_ok()
+/// Makes and keeps the picture of a clip off screen when it has none (module doc); whether the
+/// clip has one beside it now.
+pub fn keep(request: &Request, tier: &Mutex<DiskTier>, maker: &Maker) -> bool {
+    if picture::read_stored(&request.video, request.key.stamp()).is_some() {
+        return true;
+    }
+    let is_cached = cached(request, tier).is_some();
+    !is_cached && make(request, tier, maker, "the backfill").is_ok_and(|made| made.is_beside)
 }
 
 /// The stored or cached picture (steps 1 and 2).
 fn find(request: &Request, tier: &Mutex<DiskTier>) -> Option<Vec<u8>> {
-    picture::read_stored(&request.video, request.key.stamp()).or_else(|| {
-        let path = lock(tier).cache()?.get(&request.key.cache_name())?;
-        fs::read(path).ok()
-    })
+    picture::read_stored(&request.video, request.key.stamp())
+        .or_else(|| fs::read(cached(request, tier)?).ok())
+}
+
+/// The clip's picture in the disk cache.
+fn cached(request: &Request, tier: &Mutex<DiskTier>) -> Option<PathBuf> {
+    lock(tier).cache()?.get(&request.key.cache_name())
+}
+
+/// A picture just made.
+struct Made {
+    jpeg: Vec<u8>,
+    /// It lies beside the clip, not in the cache.
+    is_beside: bool,
 }
 
 /// The decoder's picture as the stored JPEG, kept beside the clip or in the cache (step 3);
@@ -159,20 +178,19 @@ fn make(
     tier: &Mutex<DiskTier>,
     maker: &Maker,
     by: &str,
-) -> Result<Vec<u8>, Unplayable> {
+) -> Result<Made, Unplayable> {
     let started = maker.clock.now();
     let image = (maker.pictures)(&request.video, request.key.moment, PICTURE_WIDTH)?;
     let (key, took) = (&request.key, maker.clock.now() - started);
     picture::log_made(key.id, &request.video, key.stamp(), by, took);
     let jpeg = picture::encode(image.width, image.height, &image.pixels, request.key.stamp())
         .map_err(|_| Unplayable::Damaged)?;
-    if maker.writes.write_picture(&request.video, &jpeg).is_err()
-        && let Some(cache) = lock(tier).cache()
-    {
+    let is_beside = maker.writes.write_picture(key.id, &request.video, &jpeg).is_ok();
+    if !is_beside && let Some(cache) = lock(tier).cache() {
         // Not kept: the next start decodes it again.
         let _not_cached = cache.put(&request.key.cache_name(), &jpeg);
     }
-    Ok(jpeg)
+    Ok(Made { jpeg, is_beside })
 }
 
 fn lock(tier: &Mutex<DiskTier>) -> MutexGuard<'_, DiskTier> {

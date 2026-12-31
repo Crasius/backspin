@@ -1,0 +1,11 @@
+{
+  "addon": {
+    "name": "Match notes",
+    "description": "An example: your notes to a match, on its timeline."
+  },
+  "needs_timeline": "to show your notes there",
+  "notes": "Notes",
+  "minute": "The minute it is about",
+  "minutes": "min",
+  "new": "What happened there?"
+}

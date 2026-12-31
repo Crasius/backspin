@@ -1,7 +1,6 @@
 //! The settings pages as offscreen shots: each page at 1440 by 900 (the page's top is the window's
 //! title bar) on fixed sample data (`board_settings`), written only with `BSP_SHOTS` set
-//! (`ui_theme::test_support::shots`; run them one at a time, `--test-threads=1`: two harnesses
-//! rendering at once crashed wgpu here). Each test also pins the main rects to fixed values, so the
+//! (`ui_theme::test_support::shots`). Each test also pins the main rects to fixed values, so the
 //! geometry holds without the pictures.
 //!
 //! The games' pictures are plain JPEGs of one colour each, written at test time into a Steam folder
@@ -48,7 +47,7 @@ const COLUMN: f32 = 574.0;
 const RIGHT: f32 = LEFT + COLUMN + 24.0;
 const WIDTH: f32 = 1172.0;
 /// The shots' clips folder.
-const FOLDER: &str = r"C:\Users\you\Videos\Backspin";
+pub(super) const FOLDER: &str = r"C:\Users\you\Videos\Backspin";
 
 fn secs(secs: i64) -> TimeSpan {
     TimeSpan::from_secs(secs)
@@ -82,8 +81,8 @@ fn board_settings() -> Settings {
         let on = matches!(mode.key, "competitive" | "wingman");
         settings.integrations.set_auto_clips_in(&cs2, mode, on);
     }
-    // CS2 declares no Clutch or Assist kind, so its page has no such row; One-tap stays as it ships
-    // (off), and there is no Bookmark row: the bookmark only marks.
+    // CS2 declares no Assist kind, so its page has no such row; One-tap and Clutch stay as they
+    // ship, and there is no Bookmark row: the bookmark only marks.
     let targets = [
         ("multi_kill", true, 12, 4),
         ("headshot", true, 10, 3),
@@ -112,7 +111,7 @@ fn board_settings() -> Settings {
 /// A Steam folder in `root` with a header and a hero for each set-up game Steam sells, each a JPEG
 /// of its own colour at Steam's sizes (`bsp_store::steam::SteamArt`): the same files on every PC,
 /// never the user's Steam cache.
-fn steam_pictures(root: &Path) -> PathBuf {
+pub(super) fn steam_pictures(root: &Path) -> PathBuf {
     let folder = root.join("steam");
     let games = [("cs2", [214, 150, 40]), ("the-finals", [200, 40, 60]), ("dota-2", [150, 30, 30])];
     for (game, rgb) in games {
@@ -172,7 +171,7 @@ fn start(name: &str) -> Stage {
 fn shoot(stage: &mut Stage, board: &str) {
     stage.until("the pictures and the free space", |app| !app.settings.is_loading());
     stage.harness.run();
-    if let Some(path) = shots::save(&mut stage.harness, board).unwrap() {
+    if let Some(path) = shots::save(&stage.harness, board).unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
 }
@@ -303,11 +302,12 @@ fn the_games_pages_render_as_their_boards() {
     tile.click();
     stage.settle();
     // The CS2 page: its head row is the page head, so the banner (120 inside its 1 px line: 122)
-    // opens the page, then `2fr 1fr` 20 under it with the 24 px gap.
+    // opens the page, the badge of what the HUD needs 12 under it (24 high), then `2fr 1fr` 20
+    // under that with the 24 px gap.
     let banner = rect(&stage, Role::Image, "Counter-Strike 2's banner");
     at(banner, (LEFT, FIRST_LINE, WIDTH), "the banner");
     assert_eq!(banner.height(), 122.0, "the banner's height: {banner:?}");
-    let below = banner.bottom() + 20.0;
+    let below = banner.bottom() + 12.0 + 24.0 + 20.0;
     let (targets, side) = ((WIDTH - 24.0) * 2.0 / 3.0, (WIDTH - 24.0) / 3.0);
     at(rect(&stage, Role::Label, "Clip targets"), (LEFT, below, targets), "Clip targets");
     let modes = (LEFT + targets + 24.0, below, side);
@@ -332,7 +332,7 @@ fn the_games_pages_render_as_their_boards() {
     // The switch column (40 wide) inside the targets' card, and its settings rows of 56.
     let is_in_card = (first.width() - 40.0).abs() < 0.01 && first.right() < LEFT + targets;
     assert!(is_in_card, "the On column: {first:?}");
-    #[expect(clippy::cast_precision_loss, reason = "seven kinds")]
+    #[expect(clippy::cast_precision_loss, reason = "eight kinds")]
     let rows = (declared.len() - 1) as f32;
     let row = ui_theme::theme::tokens::SETTINGS_ROW;
     assert!((last.top() - first.top() - rows * row).abs() <= 0.5, "56 px rows: {last:?}");

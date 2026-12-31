@@ -20,6 +20,11 @@
 //! extend the range. A selected tile shows the white check and the white ring, and carries the
 //! selected state for a screen reader.
 //!
+//! What add-ons say about the clip (`super::added::cards`) stands on it too: their marks after the
+//! app's own in the corner; under the pointer their title where the user gave none, and their line
+//! under it. The only clip of a group has no heading over it, so the group's title and line stand on
+//! the card at rest, in small words on the gradient.
+//!
 //! A clip not only on this PC carries its place's mark, and a clip whose upload lives its
 //! upload's pill with "Try again" after a failure (`super::card`); one that needs its
 //! add-on opens Settings, Add-ons on a click or Enter instead of the viewer, and shows no
@@ -36,18 +41,28 @@
 
 use std::path::Path;
 
+use backspin_contract::place::Badge;
+use backspin_contract::view::Picture;
 use bsp_i18n::t;
 use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::ExportPreset;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
-use egui::{Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui, WidgetInfo};
+use egui::{
+    Color32, FontId, Id, InputState, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui,
+    Vec2, WidgetInfo, pos2,
+};
 use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
+use ui_view::menu::{Choice, Whose};
+use ui_view::{Own, Pictures};
+use ui_widgets::elide;
 use ui_widgets::feedback::skeleton::Loading;
 
+use super::added::cards::{self, Face};
+use super::added::heading::{self, Said};
 use super::card::{self, Copies, Mark};
 use super::menu;
 use super::picture;
@@ -59,8 +74,16 @@ use crate::thumbs::Thumb;
 /// tile's (`padding: 28px 12px 10px`, 14/600 and 12 px).
 const HERO_WORDS: Words = Words { top: 30.0, side: 14.0, bottom: 12.0, title: 16.0, note: 13.0 };
 const HOVER_WORDS: Words = Words { top: 28.0, side: 12.0, bottom: 10.0, title: 14.0, note: 12.0 };
+/// The small line under the title, or alone at rest (our own numbers): 12 px, its picture 18.
+const UNDER_SIZE: f32 = 12.0;
+const UNDER_PICTURE: f32 = 18.0;
+const UNDER_GAP: f32 = tokens::GAP_6;
+const UNDER_TOP: f32 = 20.0;
 /// Between the title and the note when both share a line (our own number, the flex gap's room).
 const WORDS_GAP: f32 = tokens::SPACE_S;
+
+/// Between the last mark and the tile's edge or its plates.
+const MARKS_END: f32 = tokens::SPACE_S;
 
 /// The padding and type of words on a picture's bottom gradient.
 #[derive(Clone, Copy)]
@@ -103,6 +126,49 @@ pub(super) struct Tile<'a> {
     /// The export presets the menu's Export offers and what Re-encode's templates make
     /// (`menu::Export`).
     pub offered: (&'a [ExportPreset], Option<menu::Recordings<'a>>),
+    /// What add-ons put into the menu (`menu::Facts::added`).
+    pub added: Option<menu::Added<'a>>,
+    /// What add-ons say on the card, and the group whose only clip it is.
+    pub face: Face<'a>,
+    pub single: Option<&'a Said>,
+}
+
+impl Tile<'_> {
+    /// The user's title, else an add-on's, else the one from the clip's moments.
+    fn title(&self) -> &str {
+        let sidecar = &self.entry.sidecar;
+        let own = sidecar.title.as_deref().is_some_and(|own| !own.trim().is_empty());
+        // Which of two versions a clip is says only its own title.
+        let own = own || sidecar.interrupted.is_some() || self.face.title.is_empty();
+        if own { &self.texts.title } else { self.face.title }
+    }
+
+    /// The small line on the gradient: the add-on's while the tile is lit, the group's of a single
+    /// clip.
+    fn under(&self, is_lit: bool) -> Option<Under<'_>> {
+        if is_lit && !self.face.line.is_empty() {
+            let picture = self.face.picture;
+            return Some(Under { picture, strong: "", quiet: self.face.line, chip: None, is_lit });
+        }
+        let said = self.single?;
+        let own = &said.group()?.heading;
+        let picture = own.picture.as_ref().map(|own| (said.added.addon.as_str(), own));
+        let (quiet, chip) =
+            if said.is_of_all() { ("", None) } else { (own.line.as_str(), own.chips.first()) };
+        Some(Under { picture, strong: &own.title, quiet, chip, is_lit })
+    }
+}
+
+/// The small line on a picture's gradient: a round picture, words in two inks, and the group's first
+/// short word, the result of a match. That one always has its room: with its word where all of the
+/// line fits, else as its dot, and the quiet words end before it. While the tile is lit the word
+/// stands in any case and says what the dot means.
+struct Under<'a> {
+    picture: Option<(&'a str, &'a Picture)>,
+    strong: &'a str,
+    quiet: &'a str,
+    chip: Option<&'a Badge>,
+    is_lit: bool,
 }
 
 /// The tile in the page's multi-selection.
@@ -116,7 +182,7 @@ pub(super) enum Chosen {
 }
 
 /// What the user asked of a tile this frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Ask {
     /// Play it in the viewer.
     Open,
@@ -126,10 +192,6 @@ pub(super) enum Ask {
     Details,
     /// The details panel with its name field focused (F2, Rename).
     Rename,
-    /// The details panel with its tag field focused (T, Add tag).
-    AddTag,
-    /// The quick add of collections for the clip, or the selection it is in (C).
-    AddToCollection,
     Trim,
     /// Split into clips: the long recording cut into the clips its game's auto clip rules make.
     Split,
@@ -154,12 +216,20 @@ pub(super) enum Ask {
     },
     /// Shift+arrow: extend the range to the tile in that direction.
     Extend(Step),
-    /// The add-on entry at this place of the menu's offers (`super::menu::in_menu`).
-    Addon(usize, Option<usize>),
+    /// What a storage offers in the menu (`super::menu::stored`).
+    Stored(Whose),
+    /// What an add-on has in the menu (`super::added::menu`).
+    Added(Choice),
     /// A click on a clip that needs its add-on: the way to the add-ons.
     Blocked,
     /// "Try again" on a failed upload: the add-on that failed it uploads it again.
     Retry,
+}
+
+impl From<Choice> for Ask {
+    fn from(choice: Choice) -> Self {
+        Self::Added(choice)
+    }
 }
 
 /// A direction on the wall.
@@ -177,10 +247,9 @@ pub(super) struct Out {
     pub is_hovered: bool,
     /// The tile's menu is open: no overlay covers the tile meanwhile.
     pub is_menu_open: bool,
-    /// The menu opened this frame while an add-on host runs: the app asks the add-ons for
-    /// their entries.
-    pub wants_offers: bool,
-    /// A drag of the tile started: its clips go onto the page's drag (`super::collections`).
+    /// The user is about to open it: the add-ons are asked for their entries.
+    pub may_open: bool,
+    /// A drag of the tile started: its clips go onto the page's drag (`super::drag_out`).
     pub is_dragged: bool,
     pub ask: Option<Ask>,
 }
@@ -189,7 +258,32 @@ pub(crate) fn tile_id(clip: ClipId) -> Id {
     Id::unique(("library tile", clip))
 }
 
-pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
+/// The words on the picture: a hero's title, a lit tile's title and length, and what an add-on says.
+fn on_picture(ui: &Ui, tile: &Tile<'_>, is_lit: bool, pictures: Option<&mut (dyn Pictures + '_)>) {
+    let frame = tile.rect;
+    if tile.is_hero {
+        words(ui, frame, HERO_WORDS, (tile.title(), t!("tile.best")), 0.0);
+        return;
+    }
+    let line = tile.under(is_lit);
+    let lift = line.as_ref().map_or(0.0, |_| UNDER_PICTURE + UNDER_GAP);
+    if is_lit {
+        let length = tile.entry.sidecar.duration.to_string();
+        words(ui, frame, HOVER_WORDS, (tile.title(), &length), lift);
+    } else if line.is_some() {
+        let height = UNDER_TOP + UNDER_PICTURE + HOVER_WORDS.bottom;
+        picture::gradient(ui, frame, height, picture::GRADIENT_ALPHA);
+    }
+    if let Some(line) = line {
+        under(ui, frame, &line, pictures);
+    }
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    tile: &Tile<'_>,
+    pictures: Option<&mut (dyn Pictures + '_)>,
+) -> Out {
     ui_widgets::within(ui, tile.rect, |ui| {
         if tile.is_pending {
             ui.multiply_opacity(tokens::PENDING_OPACITY);
@@ -205,7 +299,7 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
             Thumb::Failed(_) | Thumb::Ready { .. } | Thumb::Loading => None,
         };
         // A tile that cannot play takes clicks for its menu, but no focus: its button does.
-        // A tile that can play drags its clip (or the selection) onto the collections rail.
+        // A tile that can play drags its clip (or the selection) onto the rail or out of the window.
         let sense = if broken.is_some() { Sense::CLICK } else { Sense::click_and_drag() };
         let response = ui.interact(tile.rect, id, sense);
         response.widget_info(|| {
@@ -221,11 +315,8 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
             response.has_focus() || folder_button.as_ref().is_some_and(Response::has_focus);
         let is_menu_open = menu::is_open(ui, &response);
         let is_lit = (is_pointed || has_keyboard) && broken.is_none();
-        if tile.is_hero && broken.is_none() {
-            words(ui, frame, HERO_WORDS, (&tile.texts.title, t!("tile.best")));
-        } else if is_lit {
-            let length = tile.entry.sidecar.duration.to_string();
-            words(ui, frame, HOVER_WORDS, (&tile.texts.title, &length));
+        if broken.is_none() {
+            on_picture(ui, tile, is_lit, pictures);
         }
         rings(ui, tile, (is_lit || is_menu_open || tile.is_shown || is_selected, frame));
         let mut ask = None;
@@ -234,9 +325,13 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
         }
         let is_selecting = ui.input(|input| input.modifiers.command);
         let has_check = (is_lit && is_selecting) || tile.chosen != Chosen::Idle;
-        let checked = has_check
-            && picture::check(ui, (id, frame), (is_selected, &tile.texts.title)).clicked();
-        let retried = card::paint(ui, (tile.entry.id, frame), tile.mark, has_check);
+        let checked =
+            has_check && picture::check(ui, (id, frame), (is_selected, tile.title())).clicked();
+        let (retried, after) = card::paint(ui, (tile.entry.id, frame), tile.mark, has_check);
+        // The plates of a lit tile stand at the right end of the corner row.
+        let [star, _] = picture::plates(frame);
+        let right = if is_lit { star.left() } else { frame.right() } - MARKS_END;
+        cards::paint(ui, (id, frame), (after, right), &tile.face.badges);
         if folder_button.as_ref().is_some_and(Response::clicked) {
             ask = Some(Ask::OpenFolder);
         }
@@ -246,8 +341,10 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
         if retried {
             ask = Some(Ask::Retry);
         }
-        let keyed = keys(ui, tile, &response, has_keyboard);
-        let chosen = menu::show(ui, &response, &facts(tile));
+        let facts = facts(tile);
+        let [_, more] = picture::plates(frame);
+        let keyed = has_keyboard.then(|| keys(ui, &response, Some(more), &facts)).flatten();
+        let chosen = menu::show(ui, &response, &facts);
         if ask.is_none() {
             ask = click(ui, (tile.chosen, tile.has_panel), &response, broken.is_some());
         }
@@ -255,7 +352,7 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
             ask = Some(Ask::Blocked);
         }
         let is_open_now = menu::is_open(ui, &response);
-        let wants_offers = is_open_now && !is_menu_open && tile.copies.is_some();
+        let may_open = may_open(ui, &response, tile.rect);
         let is_menu_open = is_menu_open || is_open_now;
         let is_dragged = response.drag_started();
         if let Some(reason) = broken {
@@ -271,7 +368,7 @@ pub(super) fn show(ui: &mut Ui, tile: &Tile<'_>) -> Out {
             // `rests_long`). One whose copy cannot be reached has nothing to play.
             is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
             is_menu_open,
-            wants_offers,
+            may_open,
             is_dragged,
             ask: ask.or(chosen).or(keyed),
         }
@@ -290,13 +387,15 @@ fn rings(ui: &Ui, tile: &Tile<'_>, (is_ringed, frame): (bool, Rect)) {
 
 /// The title and its note on the bottom gradient of `frame` in `look`: the title at the left,
 /// the note at the right, on one baseline row.
-fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str)) {
+/// `lift` is the room left under them for the small line.
+fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str), lift: f32) {
     let title_font = TypeRole::Lead.font_at(look.title);
     let note_font = TypeRole::Body.font_at(look.note);
-    let height = look.top + ui_theme::text::rows_height(ui.ctx(), &title_font, 1) + look.bottom;
+    let height = look.top + ui_theme::text::rows_height(ui.ctx(), &title_font, 1);
+    let height = height + look.bottom + lift;
     picture::gradient(ui, frame, height, picture::GRADIENT_ALPHA);
     let dark = theme::DARK;
-    let bottom = frame.bottom() - look.bottom;
+    let bottom = frame.bottom() - look.bottom - lift;
     let room = frame.width() - 2.0 * look.side;
     let note_width =
         ui_theme::text::line(ui, note, note_font.clone(), dark.text_strong, room).size().x;
@@ -312,6 +411,63 @@ fn words(ui: &Ui, frame: Rect, look: Words, (title, note): (&str, &str)) {
     );
 }
 
+/// Draws `line` at the bottom of `frame`, on the gradient painted before.
+fn under(ui: &Ui, frame: Rect, line: &Under<'_>, pictures: Option<&mut (dyn Pictures + '_)>) {
+    let dark = theme::DARK;
+    let row = Rect::from_min_max(
+        pos2(frame.left() + HOVER_WORDS.side, frame.bottom() - HOVER_WORDS.bottom - UNDER_PICTURE),
+        pos2(frame.right() - HOVER_WORDS.side, frame.bottom() - HOVER_WORDS.bottom),
+    );
+    let mut left = row.left();
+    if let (Some(picture), Some(pictures)) = (line.picture, pictures) {
+        let at = Rect::from_min_size(row.min, Vec2::splat(UNDER_PICTURE));
+        if heading::paint_picture(ui, pictures, picture, (at, tokens::RADIUS_PILL)) {
+            left = at.right() + UNDER_GAP;
+        }
+    }
+    let strong = (TypeRole::Lead.font_at(UNDER_SIZE), dark.text_primary);
+    let quiet = (TypeRole::Body.font_at(UNDER_SIZE), dark.text_strong);
+    let small = quiet.0.clone();
+    let words = [(line.strong, strong), (line.quiet, quiet)];
+    let wide = |(words, (font, _)): &(&str, (FontId, Color32))| {
+        if words.is_empty() { 0.0 } else { elide::width(ui, words, font.clone()) + UNDER_GAP }
+    };
+    let wants: f32 = words.iter().map(wide).sum();
+    let chip = line.chip.map(|chip| (chip, heading::chip_wide(ui, chip, small.clone())));
+    let word = chip.filter(|(_, wide)| line.is_lit || wants + wide <= row.right() - left);
+    let dot = line.chip.and_then(|chip| heading::tone(chip.tone, &dark));
+    let end = match (word, dot) {
+        (Some((_, wide)), _) => row.right() - wide - UNDER_GAP,
+        (None, Some(_)) => row.right() - heading::DOT - UNDER_GAP,
+        (None, None) => row.right(),
+    };
+    for (words, (font, ink)) in words {
+        if words.is_empty() || left >= end {
+            continue;
+        }
+        let galley = ui_theme::text::line(ui, words, font, ink, end - left + 0.5);
+        let at = pos2(left, row.center().y - galley.size().y / 2.0);
+        left += galley.size().x + UNDER_GAP;
+        ui.painter().galley(at, galley, ink);
+    }
+    let at = pos2(left, row.center().y);
+    match (word, dot) {
+        (Some((chip, _)), _) => heading::paint_chip(ui, at, (chip, small), &dark),
+        (None, Some(color)) => heading::paint_dot(ui, at, color),
+        (None, None) => {}
+    }
+}
+
+/// Whether the secondary button goes down on the tile, or the pointer is on its More plate.
+fn may_open(ui: &Ui, response: &Response, frame: Rect) -> bool {
+    response.contains_pointer()
+        && ui.input(|input| {
+            let [_, more] = picture::plates(frame);
+            let is_on_more = input.pointer.latest_pos().is_some_and(|at| more.contains(at));
+            is_on_more || input.pointer.button_down(PointerButton::Secondary)
+        })
+}
+
 /// The star and More plates of a lit tile; what a click on one asks.
 fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
     let [star_rect, more_rect] = picture::plates(tile.rect);
@@ -324,7 +480,7 @@ fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
         (icons::STAR, is_favourite),
         star_name,
     );
-    let more_name = t!("tile.more", title = &tile.texts.title);
+    let more_name = t!("tile.more", title = tile.title());
     let more = picture::plate(
         ui,
         response.id.with("more"),
@@ -337,13 +493,17 @@ fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
     }
     let star = star.on_hover_text(star_name);
     let ask = Ask::Favourite(!is_favourite);
-    (star.clicked() && menu::allows(&facts(tile), ask)).then_some(ask)
+    (star.clicked() && menu::allows(&facts(tile), &ask)).then_some(ask)
 }
 
 /// Whether the tile's star is lit: its clip is a favourite, or every clip of the selection it is
 /// in is (module doc).
 fn is_starred(tile: &Tile<'_>) -> bool {
-    tile.many.map_or(tile.entry.sidecar.favourite, |many| many.is_all_starred)
+    is_all_starred(&facts(tile))
+}
+
+fn is_all_starred(facts: &menu::Facts<'_>) -> bool {
+    facts.many.map_or(facts.is_favourite, |many| many.is_all_starred)
 }
 
 /// Whether the pointer is on the plates (with the gap between them) of `frame`, while
@@ -356,17 +516,49 @@ fn on_buttons(ui: &Ui, frame: Rect, has_plates: bool, has_check: bool) -> bool {
 
 /// What the hover overlay grown from the tile of `clip` asks: the overlay is the tile grown, so
 /// a click on it asks what a click on the tile asks, and a secondary click opens the tile's menu
-/// at the pointer (`response` is the overlay's).
+/// at the pointer (`response` is the overlay's); and whether the menu is open or about to.
 pub(super) fn on_overlay(
     ui: &Ui,
     response: &Response,
     facts: &menu::Facts<'_>,
     (chosen, has_panel): (Chosen, bool),
-) -> Option<Ask> {
+) -> (Option<Ask>, bool) {
     let mut owner = response.clone();
     owner.id = tile_id(facts.clip);
+    let is_pressed = ui.input(|input| input.pointer.button_down(PointerButton::Secondary));
     let chosen_item = menu::show(ui, &owner, facts);
-    click(ui, (chosen, has_panel), response, false).or(chosen_item)
+    let opens = (response.contains_pointer() && is_pressed) || menu::is_open(ui, &owner);
+    (click(ui, (chosen, has_panel), response, false).or(chosen_item), opens)
+}
+
+/// What the user asks of a clip that an add-on draws (`super::card::rows`), at `response`: what is
+/// asked of its tile, but for what the add-on has there of its `own`. Its menu opens under it.
+pub(super) fn on_row(
+    ui: &Ui,
+    response: &Response,
+    own: Own,
+    facts: &menu::Facts<'_>,
+    (chosen, has_panel): (Chosen, bool),
+) -> Out {
+    let has_keyboard = response.has_focus();
+    // egui has read Space as a click on it already.
+    let is_spaced = has_keyboard && ui.input(|input| input.key_pressed(Key::Space));
+    let below = (!own.has_menu).then_some(response.rect);
+    let keyed = has_keyboard.then(|| keys(ui, response, below, facts)).flatten();
+    let picked = (!own.has_menu).then(|| menu::show(ui, response, facts)).flatten();
+    let clicked = match click(ui, (chosen, has_panel), response, false) {
+        _ if is_spaced => Some(Ask::Toggle),
+        Some(Ask::Open) if facts.is_blocked => Some(Ask::Blocked),
+        clicked => clicked,
+    };
+    let is_pressed = ui.input(|input| input.pointer.button_down(PointerButton::Secondary));
+    Out {
+        is_hovered: response.hovered(),
+        is_menu_open: menu::is_open(ui, response),
+        may_open: response.contains_pointer() && is_pressed && !own.has_menu,
+        is_dragged: response.drag_started() && !own.is_carried,
+        ask: clicked.or(picked).or(keyed),
+    }
 }
 
 /// What the menu of `tile` depends on.
@@ -383,6 +575,7 @@ fn facts<'a>(tile: &Tile<'a>) -> menu::Facts<'a> {
         copies: tile.copies,
         joined: tile.joined,
         export: card::answer::export_of(tile.offered, tile.entry, tile.many),
+        added: tile.added,
     }
 }
 
@@ -412,13 +605,10 @@ fn click(
     (response.clicked() && !is_broken).then_some(Ask::Open)
 }
 
-/// The tile's keys while it has the keyboard (module doc). A key rests where its menu entry
-/// rests ([`menu::allows`]): the writes while one runs, the file keys without the video here,
-/// the keys of one clip on a selection.
-fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Option<Ask> {
-    if !has_keyboard {
-        return None;
-    }
+/// The keys of a clip while its tile has the keyboard (module doc); those for its menu open it under
+/// `below`, where it has one. A key rests where its menu entry rests ([`menu::allows`]): the writes
+/// while one runs, the file keys without the video here, the keys of one clip on a selection.
+fn keys(ui: &Ui, response: &Response, below: Option<Rect>, facts: &menu::Facts<'_>) -> Option<Ask> {
     let ctx = ui.ctx();
     let step = ui.input_mut(|input| {
         [
@@ -434,40 +624,35 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     if let Some(step) = step {
         return Some(Ask::Extend(step));
     }
-    let menu_key = ui.input_mut(|input| {
+    let is_menu_key = |input: &mut InputState| {
         input.consume_key(Modifiers::SHIFT, Key::F10)
             || input.consume_key(Modifiers::NONE, Key::Menu)
-    });
-    if menu_key {
-        let [_, more] = picture::plates(tile.rect);
-        menu::open_below(ui, response, more);
+    };
+    if let Some(below) = below.filter(|_| ui.input_mut(is_menu_key)) {
+        menu::open_below(ui, response, below);
         ui_widgets::focus::use_keyboard(ctx);
         return None;
     }
-    let facts = facts(tile);
     if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::C)) {
-        return menu::allows(&facts, Ask::CopyFile).then_some(Ask::CopyFile);
+        return menu::allows(facts, &Ask::CopyFile).then_some(Ask::CopyFile);
     }
     // X: the menu with Export's presets open, where Export does not rest.
-    if keys::plain_key(ctx, Key::X) {
-        if menu::allows(&facts, Ask::Export(0)) {
-            let [_, more] = picture::plates(tile.rect);
-            menu::open_export_below(ui, response, more, &facts);
+    if let Some(below) = below.filter(|_| keys::plain_key(ctx, Key::X)) {
+        if menu::allows(facts, &Ask::Export(0)) {
+            menu::open_export_below(ui, response, below, facts);
         }
         return None;
     }
     [
-        (Key::F, Ask::Favourite(!is_starred(tile))),
+        (Key::F, Ask::Favourite(!is_all_starred(facts))),
         (Key::F2, Ask::Rename),
         (Key::I, Ask::Details),
-        (Key::T, Ask::AddTag),
-        (Key::C, Ask::AddToCollection),
         (Key::Delete, Ask::Delete),
     ]
     .into_iter()
     .find(|(key, _)| keys::plain_key(ctx, *key))
     .map(|(_, ask)| ask)
-    .filter(|ask| menu::allows(&facts, *ask))
+    .filter(|ask| menu::allows(facts, ask))
 }
 
 /// The folder a clip's video lies in.
@@ -487,7 +672,11 @@ fn tooltip(response: Response, tile: &Tile<'_>, reason: Unplayable) {
 /// "best of the day" on a hero, "favourite" when starred, and why it cannot play and where when
 /// it cannot.
 fn spoken(tile: &Tile<'_>, broken: Option<Unplayable>) -> String {
-    let mut said = format!("{}, {}", tile.texts.title, tile.texts.meta);
+    let mut said = format!("{}, {}", tile.title(), tile.texts.meta);
+    if let Some(over) = tile.single {
+        said.push_str(", ");
+        said.push_str(&heading::sentence(&over.heading(), None));
+    }
     if tile.is_hero {
         said.push_str(", ");
         said.push_str(t!("tile.spoken.best"));
@@ -497,6 +686,7 @@ fn spoken(tile: &Tile<'_>, broken: Option<Unplayable>) -> String {
         said.push_str(t!("tile.spoken.favourite"));
     }
     said.push_str(&card::spoken(tile.mark));
+    said.push_str(&cards::spoken(&tile.face));
     if let Some(reason) = broken {
         let why = format!("{} {}", reason.sentence(), reason.place(folder(tile.entry)));
         said.push_str(", ");

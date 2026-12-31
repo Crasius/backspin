@@ -1,0 +1,9 @@
+{
+  "addon": {
+    "name": "League of Legends",
+    "description": "Auto clips of your multi-kills."
+  },
+  "may": {
+    "game": "to notice kills and other moments"
+  }
+}

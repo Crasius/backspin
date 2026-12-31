@@ -10,6 +10,8 @@ use bsp_media::{
 };
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
+use bsp_model::unfinished;
+use bsp_testkit::killed::{at_work, killed_at_work, part, work_dir};
 
 #[test]
 fn clip_round_trip_keeps_every_sample_with_moov_first() {
@@ -72,6 +74,47 @@ fn a_window_starts_presentation_inside_the_first_gop_and_ends_after_its_out_fram
     assert_eq!(audio.presentation_time(audio.edit.media_time), TimeSpan::ZERO);
 }
 
+/// A video that lies over a clip is asked for its picture at a time of the clip.
+#[test]
+fn a_picture_is_the_one_of_its_time_and_there_is_none_outside_the_video() {
+    let dir = TempDir::new("clip-shown-at");
+    let path = dir.join("clip.mp4");
+    let frame = fixture().frame_ticks();
+    let window = Window {
+        start: MediaTime::new(5 * frame, 90_000),
+        end: MediaTime::new(21 * frame, 90_000),
+    };
+    write_clip(&path, &[], Some(window));
+    let file = Mp4File::open(&path).unwrap();
+    let cut = file.track(0).unwrap();
+    // Two of three frames begin a third of 100 ns beside the time they are asked for with.
+    for (n, sample) in (0..16).zip(5..) {
+        assert_eq!(cut.shown_at(frames(n)), Some(sample), "frame {n}");
+        let before = frames(n) - TimeSpan::from_hns(1);
+        assert_eq!(cut.shown_at(before), (n > 0).then(|| sample - 1), "before frame {n}");
+    }
+    assert_eq!(cut.shown_at(frames(16)), None, "its end");
+
+    let mut late = cut.clone();
+    late.edit = Edit { empty: 500, ..Edit::IDENTITY };
+    let start = late.presentation_time(0);
+    assert!(start > TimeSpan::ZERO);
+    assert_eq!(late.shown_at(TimeSpan::ZERO), None, "not there yet");
+    assert_eq!((late.shown_at(start), late.shown_at(start + frames(1))), (Some(0), Some(1)));
+
+    // A file that counts in its frames: the second half of one is still that one.
+    let mut coarse = cut.clone();
+    coarse.edit = Edit::IDENTITY;
+    if let TrackSpec::Video(spec) = &mut coarse.spec {
+        spec.timescale = 30;
+    }
+    for (pts, sample) in (0..).zip(&mut coarse.samples) {
+        (sample.pts, sample.duration) = (pts, 1);
+    }
+    let halves = (0..6).map(|n| coarse.shown_at(TimeSpan::from_hns((n * 10_000_000 + 30) / 60)));
+    assert_eq!(halves.collect::<Vec<_>>(), [0, 0, 1, 1, 2, 2].map(Some));
+}
+
 #[test]
 fn three_audio_tracks_keep_their_kinds_and_only_the_first_plays_by_default() {
     let dir = TempDir::new("clip-three-audio");
@@ -116,7 +159,7 @@ fn writer_rejects_input_it_cannot_represent() {
     for (name, tracks) in cases {
         assert!(matches!(write(&tracks), Err(MediaError::InvalidInput(_))), "{name}");
     }
-    assert!(!dir.join("bad.mp4").exists() && !dir.join("bad.mp4.part").exists());
+    assert_eq!(dir.names(), [""; 0]);
     let empty = [Sample { data: &[], pts: 0, duration: 1, keyframe: true }];
     assert!(write(&[ClipTrack { spec: &fx.audio, samples: &empty }]).is_err());
 }
@@ -135,6 +178,23 @@ fn a_clip_cut_inside_mdat_keeps_its_complete_samples_and_a_cut_moov_is_an_error(
     assert!(kept > 0 && kept < fixture().frames.len(), "{kept}");
     fs::write(&cut, &bytes[..600]).unwrap();
     assert!(matches!(Mp4File::open(&cut), Err(MediaError::Truncated(_))));
+}
+
+/// Regression (Astra, 30 December): a clip that was written to its end and had no name yet when the program died
+/// was deleted as a half one. What tells the two apart knows this writer's files.
+#[test]
+fn a_clip_is_whole_only_once_all_of_it_is_written() {
+    let dir = TempDir::new("clip-whole");
+    let path = dir.join("clip.mp4");
+    write_clip(&path, &[AudioTrackKind::Game], None);
+    let is_whole = || unfinished::is_whole(&fs::File::open(&path).unwrap()).unwrap();
+    assert!(is_whole());
+    // The room for all of it, in whole blocks, is there from the start.
+    let len = fs::metadata(&path).unwrap().len();
+    for other in [len.next_multiple_of(64 << 10), len - 1, 600, 0] {
+        fs::File::options().write(true).open(&path).unwrap().set_len(other).unwrap();
+        assert!(!is_whole(), "{other} of {len} bytes");
+    }
 }
 
 #[test]
@@ -239,7 +299,36 @@ fn a_sourced_clip_is_the_clip_writers_file_with_each_sample_asked_once_in_file_o
 
     // A source that fails ends the write with its error and leaves no file behind.
     let mut failing = Lender { tracks: vec![Vec::new(), Vec::new()], asked: Vec::new() };
-    let broken = dir.join("broken.mp4");
-    assert!(clip.write(&broken, &mut failing).is_err());
-    assert!(!broken.exists() && !dir.join("broken.mp4.part").exists());
+    let before = dir.names();
+    assert!(clip.write(&dir.join("broken.mp4"), &mut failing).is_err());
+    assert_eq!(dir.names(), before);
+}
+
+/// Is in the middle of a sample when its program ends.
+struct Killed;
+
+impl SampleSource for Killed {
+    fn bytes(&mut self, _: usize, _: usize) -> bsp_media::Result<&[u8]> {
+        at_work()
+    }
+}
+
+#[test]
+#[ignore = "a part of the test after it, which starts it"]
+fn writes_a_clip_until_it_is_killed() {
+    let samples = [SampleMeta { size: 100, pts: 0, duration: 512, keyframe: true }];
+    let tracks = [SourcedTrack { spec: &fixture().video, samples: &samples }];
+    let clip = SourcedClip { tracks: &tracks, window: None, created: None };
+    clip.write(&work_dir().join("Ace.mp4"), &mut Killed).unwrap();
+}
+
+/// Regression: the half video of a program that died stayed in the clips folder, gigabytes at times,
+/// and nobody deleted it.
+#[test]
+fn a_program_that_dies_while_it_writes_a_clip_leaves_nothing() {
+    let dir = TempDir::new("clip-killed");
+    let test = "clip::writes_a_clip_until_it_is_killed";
+    let there = killed_at_work(&mut part(test, dir.path()), || dir.names());
+    assert!(matches!(there.as_slice(), [half] if half != "Ace.mp4"), "{there:?}");
+    assert_eq!(dir.names(), [""; 0]);
 }

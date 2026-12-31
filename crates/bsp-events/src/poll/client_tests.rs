@@ -203,8 +203,8 @@ fn a_get_sends_its_one_header_and_a_get_without_one_sends_none() {
     let root = ca("Test Root");
     let (port, heads) = recording_server(&root, vec![OK_JSON, OK_JSON]);
     let mut client = client(port, &root);
-    let header = Some(("Authorization", "Basic c2VjcmV0"));
-    assert_eq!(client.fetch_with("/entitlements", header), Ok(&b"{\"a\":1}"[..]));
+    let header = [("Authorization", "Basic c2VjcmV0")];
+    assert_eq!(client.fetch_with("/entitlements", &header), Ok(&b"{\"a\":1}"[..]));
     assert!(client.request.is_empty(), "no credential stays in the client");
     assert_eq!(client.fetch("/plain"), Ok(&b"{\"a\":1}"[..]));
     let with = heads.recv().unwrap();
@@ -215,4 +215,20 @@ fn a_get_sends_its_one_header_and_a_get_without_one_sends_none() {
     assert_eq!(with, expected);
     let without = heads.recv().unwrap();
     assert!(without.starts_with("GET /plain ") && !without.contains("Authorization"), "{without}");
+}
+
+/// The host's request to a program that takes the connection and never says a word: it waits as
+/// long as it may, or until the add-on it is for is gone.
+#[test]
+fn a_get_of_the_host_ends_with_its_time_and_with_its_socket() {
+    let root = ca("Test Root");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let ends = |wait: Timeouts, connected: fn(TcpStream)| {
+        let pinned = PinnedRoot::from_der(root.der.as_ref()).unwrap();
+        ApiClient::new(port, pinned, wait).unwrap().fetch_once("/a", &[], connected)
+    };
+    assert_eq!(ends(Timeouts::waiting(Duration::from_millis(1)), drop), Err(GetError::Late));
+    let hang_up = |socket: TcpStream| socket.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(ends(Timeouts::NONE, hang_up), Err(GetError::Unreachable));
 }

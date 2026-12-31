@@ -19,13 +19,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bsp_media::RgbaImage;
-use bsp_model::collection::filter::EventRule;
-use bsp_model::collection::{ClipFilter, CollectionId, Collections};
+use bsp_model::collection::CollectionId;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{LibrarySettings, Settings};
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
-use bsp_store::collections::{CollectionWrites, DiskWrites as DiskCollections};
 use bsp_store::library::picture::{self, Moment};
 use egui::accesskit::Role;
 use egui::{
@@ -37,6 +35,7 @@ use ui_library::PictureSource;
 use ui_library::logic::words::Day;
 
 use super::clips::{Clip, NEWEST_MS};
+use super::file::{ClipFilter, Collections, EventRule};
 use super::{Stage, World};
 use crate::app::Parts;
 use crate::app::ui_state::UiState;
@@ -181,7 +180,7 @@ pub(super) fn world(name: &str, shots: &[Shot], library: LibrarySettings, has_ra
         fs::write(picture::picture_path(&video), jpeg).unwrap();
     }
     world.write_settings(&Settings { library, ..Settings::default() });
-    world.write_ui_state(&UiState { collections_rail: has_rail, ..UiState::default() });
+    world.write_ui_state(&UiState { library_rail: has_rail, ..UiState::default() });
     world.recorder.serve();
     world
 }
@@ -196,6 +195,7 @@ pub(super) fn open_with(world: World, shots: &[Shot], setup: impl FnOnce(&mut Pa
     let mut parts = world.parts();
     let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(BOARD_NOW_MS));
     parts.clock = Arc::new(clock);
+    parts.host = world.host(BOARD_NOW_MS);
     parts.pictures = board_pictures(shots);
     setup(&mut parts);
     let mut stage = world.start_with(parts);
@@ -236,7 +236,7 @@ pub(super) fn has_check(stage: &Stage) -> bool {
 
 /// Renders the frame to `<BSP_SHOTS>/<board>.png` when the variable is set.
 pub(super) fn shoot(stage: &mut Stage, board: &str) {
-    ui_theme::test_support::shots::save(&mut stage.harness, board).unwrap();
+    ui_theme::test_support::shots::save(&stage.harness, board).unwrap();
 }
 
 /// The shot's rect at `(x, y)` of `size`, in the app's points.
@@ -560,21 +560,20 @@ fn board_wall_hover_the_overlay_plays_the_cut_at_six_seconds() {
 /// 2 with a headshot) and Clutches, For video with Raw, and Funny; the ids of Highlights, Clutches,
 /// Raw and Funny, the collections a clip joins by hand.
 pub(super) fn write_shelf(world: &World) -> [CollectionId; 4] {
-    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(BOARD_NOW_MS));
-    let mut held = Collections::default();
-    let highlights = held.create(&clock, "Highlights", None).unwrap();
-    let headshots = held.create(&clock, "Headshots", Some(highlights)).unwrap();
+    let mut held = Collections::new();
+    let highlights = held.create("Highlights", None);
+    let headshots = held.create("Headshots", Some(highlights));
     let rule = ClipFilter {
         games: vec![GameId::new("cs2")],
         events: vec![EventRule { kind: HEADSHOT.to_owned(), at_least: 1 }],
         ..ClipFilter::default()
     };
-    held.set_filter(headshots, Some(rule)).unwrap();
-    let clutches = held.create(&clock, "Clutches", Some(highlights)).unwrap();
-    let for_video = held.create(&clock, "For video", None).unwrap();
-    let raw = held.create(&clock, "Raw", Some(for_video)).unwrap();
-    let funny = held.create(&clock, "Funny", None).unwrap();
-    DiskCollections::new(&world.scratch.paths()).save_definitions(&held).unwrap();
+    held.get_mut(headshots).set_filter(rule);
+    let clutches = held.create("Clutches", Some(highlights));
+    let for_video = held.create("For video", None);
+    let raw = held.create("Raw", Some(for_video));
+    let funny = held.create("Funny", None);
+    held.save(&world.scratch.paths());
     [highlights, clutches, raw, funny]
 }
 

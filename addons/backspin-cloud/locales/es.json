@@ -1,0 +1,204 @@
+{
+  "addon": {
+    "name": "Backspin Cloud",
+    "description": "Guarda tus clips en Backspin Cloud y los reproduce desde ahí."
+  },
+  "page": {
+    "title": "Backspin Cloud"
+  },
+  "may": {
+    "network": "Se conecta solo a los servidores de Backspin Cloud.",
+    "clips": "Sube los clips que eligen tus reglas y los que eliges tú. Un clip recibe un enlace solo cuando lo compartes.",
+    "remove_videos": "Solo tras una subida verificada, y solo si lo configuras o lo pides.",
+    "credentials": "Guarda tu inicio de sesión en el Administrador de credenciales de Windows.",
+    "background": "Sigue subiendo con la ventana de Backspin cerrada. Las subidas automáticas esperan mientras hay un juego abierto.",
+    "browser": "Abre el inicio de sesión y tu cuenta en el navegador cuando haces clic en ellos.",
+    "graphics_card": "Convierte un clip que compartes si los navegadores no lo reproducen o si eliges una calidad menor."
+  },
+  "uploads": {
+    "title": "Subidas",
+    "switch": "Subir clips",
+    "stored": "En la nube",
+    "no_space": "Las subidas esperan espacio libre."
+  },
+  "account": {
+    "title": "Cuenta",
+    "invited": "Por ahora en prueba cerrada. Necesitas una invitación o un regalo.",
+    "start": "Empezar",
+    "in_browser": "Termina en tu navegador. Esta página se actualiza sola.",
+    "open_again": "Abrir de nuevo",
+    "unread": "Tu plan se está cargando.",
+    "plan": "Plan",
+    "no_plan": "Sesión iniciada. Aún sin plan.",
+    "open_page": "Abrir página de la cuenta",
+    "no_answer": "Backspin Cloud no respondió: {trouble}. Backspin lo intenta de nuevo por sí solo.",
+    "sign_out_ask": "¿Cerrar sesión?",
+    "sign_out": "Cerrar sesión",
+    "stay": "Mantener la sesión",
+    "signed_in_as": "Sesión iniciada como",
+    "signed_in": "Sesión iniciada",
+    "open": "Abrir cuenta",
+    "leaving": "{only, plural, one {{only} clip está solo en Backspin Cloud. Se podrá reproducir de nuevo cuando inicies sesión.} many {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.} other {{only} clips están solo en Backspin Cloud. Se podrán reproducir de nuevo cuando inicies sesión.}}"
+  },
+  "restore": {
+    "title": "Agregando tus clips a esta biblioteca",
+    "searching": "Buscando clips en Backspin Cloud…",
+    "progress": "{done} de {total}",
+    "added": "{count, plural, =0 {No faltaba ningún clip en esta biblioteca.} one {Se agregó {count} clip a esta biblioteca.} many {Se agregaron {count} clips a esta biblioteca.} other {Se agregaron {count} clips a esta biblioteca.}}",
+    "missing": "{count, plural, one {Falta {count} clip en esta biblioteca} many {Faltan {count} clips en esta biblioteca} other {Faltan {count} clips en esta biblioteca}}",
+    "missing_hint": "Guardados en Backspin Cloud.",
+    "add": "Agregar a la biblioteca",
+    "not_added": "No se agregaron todos los clips: {why}. Backspin lo intenta de nuevo por sí solo."
+  },
+  "space": {
+    "full": "Tu almacenamiento está lleno. Los clips nuevos se quedan en esta PC.",
+    "held": "Subidas que nunca terminaron ocupan el espacio que necesita este clip. Backspin las borra y lo intenta de nuevo en menos de una hora.",
+    "title": "Almacenamiento",
+    "change_plan": "Cambiar plan",
+    "used": "{used} de {limit} en uso",
+    "more": "Obtener más espacio",
+    "almost_full": "Casi lleno: {used}."
+  },
+  "payment": {
+    "failed": "Tu último pago falló. Revísalo en la página de tu cuenta.",
+    "check": "Revisar pago"
+  },
+  "ended": {
+    "deleting": "Tu plan terminó. Tus clips en Backspin Cloud se están eliminando.",
+    "until": "Tu plan terminó. Tus clips se pueden reproducir hasta {until}; después se eliminan de Backspin Cloud. Para conservarlos, usa “Mover clips…” arriba.",
+    "none_left": "Tu plan terminó. No quedan clips en Backspin Cloud."
+  },
+  "plays": {
+    "original": "Los enlaces reproducen tu clip tal como se grabó, con tu overlay de inputs si está activado. Algunos dispositivos antiguos quizá no lo reproduzcan.",
+    "high": "Los enlaces reproducen una copia de hasta 1440p y 40 Mbps. Ocupa un poco de tu almacenamiento.",
+    "balanced": "Los enlaces reproducen una copia en 1080p60 a 16 Mbps, que funciona en cualquier teléfono y PC. Ocupa un poco de tu almacenamiento.",
+    "small": "Los enlaces reproducen una copia en 1080p60 a 8 Mbps, que funciona en cualquier teléfono y PC y es la que empieza más rápido. Ocupa un poco de tu almacenamiento."
+  },
+  "rules": {
+    "what": "Qué se sube",
+    "age": "Subir clips con más de",
+    "after": "Después de subir",
+    "kept": "El video se queda en esta PC; Backspin Cloud guarda una copia.",
+    "remove_explained": "Tras una subida verificada, el video se elimina de esta PC para liberar el disco y el clip queda solo en Backspin Cloud. Sigue en tu biblioteca con su imagen, título y etiquetas, y se reproduce desde ahí mientras tu plan esté activo.",
+    "question": "¿Quitar los videos tras una subida verificada?",
+    "confirm": "Quitar después de subir"
+  },
+  "speed": {
+    "to": "a Backspin Cloud",
+    "line": "¿Muy baja? Escribe la tuya.",
+    "typed": "Las subidas necesitan el {free} % libre.",
+    "at": "en Backspin Cloud"
+  },
+  "link": {
+    "copied": "Enlace copiado.",
+    "shared": "Enlace copiado. Cualquiera que lo tenga puede ver el clip.",
+    "out_of_reach": "El video de este clip no está en esta PC ni en Backspin Cloud.",
+    "copied_stale": "Enlace copiado. Su página muestra los datos anteriores: {error}.",
+    "not_allowed": "Tu plan no incluye compartir enlaces.",
+    "not_allowed_none": "Tu plan no incluye compartir enlaces. No se creó ningún enlace.",
+    "signed_out": "Inicia sesión en Backspin Cloud en los ajustes para compartir clips.",
+    "still_works": "El enlace aún funciona: {error}.",
+    "not_made": "No se creó ningún enlace: {error}.",
+    "unsure": "Backspin no pudo averiguar si el enlace se creó: {error}. Si el clip muestra un enlace, deja de compartirlo.",
+    "being_made": "Se está creando un enlace a este clip.",
+    "none": "Este clip no tiene enlace.",
+    "ended": "El enlace ya no funciona. Tu clip se conserva.",
+    "blocked": "Este enlace fue bloqueado y no se reproduce.",
+    "title": "Enlaces",
+    "quality": "Calidad predeterminada"
+  },
+  "quality": {
+    "original": "Calidad original",
+    "high": "Alta",
+    "balanced": "Equilibrada",
+    "small": "Pequeña"
+  },
+  "note": {
+    "cancelled": "Se canceló el inicio de sesión.",
+    "ended": "Tu sesión terminó. Inicia sesión de nuevo para continuar."
+  },
+  "waits": {
+    "signed_out": "Inicia sesión en Backspin Cloud para subir.",
+    "no_answer": "Backspin Cloud no responde. Backspin lo intenta de nuevo por sí solo.",
+    "unread": "Backspin Cloud aún no ha respondido.",
+    "no_plan": "Elige un plan para subir.",
+    "away": "Inicia sesión en Backspin Cloud en los ajustes para usar este clip."
+  },
+  "badge": {
+    "signed_out": "En espera: inicia sesión",
+    "unread": "En espera: sin respuesta aún",
+    "no_plan": "En espera: sin plan"
+  },
+  "menu": {
+    "stop_sharing": "Dejar de compartir",
+    "copy_link": "Copiar enlace",
+    "share_link": "Compartir enlace",
+    "share_again": "Compartir de nuevo",
+    "stop_link": "Dejar de crear el enlace"
+  },
+  "share": {
+    "edited": "El clip cambió, así que su enlace anterior termina.",
+    "older_devices": "La calidad original quizá no se reproduzca en dispositivos antiguos.",
+    "shows_overlay": "El video muestra tu overlay de inputs.",
+    "other_overlay": "El overlay de inputs cambió. Un enlace nuevo lo incluye y el anterior termina."
+  },
+  "making": {
+    "download": "Descargando",
+    "download_long": "Compartir, paso {at} de {of}: descargando el clip",
+    "prepare": "Preparando",
+    "prepare_long": "Compartir, paso {at} de {of}: preparando el video",
+    "encode": "Recodificando",
+    "encode_long": "Compartir, paso {at} de {of}: recodificando el video",
+    "upload": "Subiendo",
+    "upload_long": "Compartir, paso {at} de {of}: subiendo",
+    "link": "Creando enlace",
+    "link_long": "Compartir, paso {at} de {of}: creando el enlace",
+    "begun": "Compartiendo",
+    "begun_long": "Creando el enlace",
+    "stopped": "No se creó ningún enlace."
+  },
+  "card": {
+    "shared": "Compartido por enlace",
+    "shared_long": "Compartido: cualquiera con el enlace puede verlo",
+    "blocked": "Enlace bloqueado",
+    "blocked_long": "Su enlace se bloqueó y no se reproduce"
+  },
+  "call": {
+    "account": "Leer la cuenta",
+    "storage": "Leer el espacio usado",
+    "links": "Leer los enlaces",
+    "make_link": "Crear el enlace",
+    "end_link": "Terminar el enlace",
+    "delete": "Eliminar el clip",
+    "list": "Listar los clips",
+    "start": "Iniciar la subida",
+    "finish": "Finalizar la subida",
+    "unfinished": "Listar las subidas sin terminar",
+    "clear": "Borrar una subida sin terminar",
+    "resume": "Reanudar la subida",
+    "where": "Consultar el destino de las partes",
+    "ask": "Solicitar el clip"
+  },
+  "why": {
+    "answered": "{what}: {why} (HTTP {status})",
+    "no_clip": "ese clip no existe",
+    "signed_out": "no has iniciado sesión en Backspin Cloud",
+    "foreign_link": "su dirección no es de Backspin Cloud",
+    "unreadable": "no se pudo leer la respuesta",
+    "no_plan": "no hay ningún plan activo",
+    "no_links": "el plan no incluye enlaces",
+    "full": "el almacenamiento está lleno",
+    "too_many_uploads": "hay demasiadas subidas sin terminar a la vez",
+    "expired": "se agotó el tiempo de la subida",
+    "lacks_part": "al almacenamiento le falta una parte de la subida",
+    "other_content": "el almacenamiento tenía algo distinto del clip",
+    "store_refused_call": "el almacenamiento rechazó la llamada",
+    "too_many_calls": "demasiadas llamadas a la vez",
+    "service_busy": "el servicio no puede hacerlo ahora",
+    "missing": "no está en Backspin Cloud",
+    "service_refused": "el servicio lo rechazó",
+    "other_account": "otra cuenta ha iniciado sesión",
+    "of_call": "{what}: {why}"
+  },
+  "date": "{day}/{month}/{year} {clock}"
+}

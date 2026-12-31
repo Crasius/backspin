@@ -3,16 +3,81 @@
 
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
+pub(in crate::read) mod order;
+
+use std::fs::File;
+use std::ops::Range;
 use std::path::Path;
 
 use bsp_model::time::TimeSpan;
 
 use crate::error::{MediaError, Result};
+use crate::read::file::order::Stored;
 use crate::read::layout::Layout;
 use crate::read::source::{ByteSource, FileSource, read_exact_at};
 use crate::read::walk::{Assembly, walk};
 use crate::read::{SampleInfo, Track};
 use crate::track::MediaTime;
+
+/// What a decoder takes for one frame of a video ([`Mp4File::read_frame`]): stored samples in the order
+/// they are decoded in, each with the frame it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrameData {
+    frame: usize,
+    bytes: Vec<u8>,
+    /// Where each sample ends in `bytes`, and its frame.
+    samples: Vec<(usize, usize)>,
+}
+
+impl FrameData {
+    /// The sample `bytes`, which is frame `frame`.
+    pub fn of(frame: usize, bytes: Vec<u8>) -> Self {
+        Self { frame, samples: vec![(bytes.len(), frame)], bytes }
+    }
+
+    /// The frame it is for, by its place among the track's samples.
+    pub const fn frame(&self) -> usize {
+        self.frame
+    }
+
+    /// The samples one after the other.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Where each sample lies in the bytes, and its frame.
+    pub fn samples(&self) -> impl Iterator<Item = (Range<usize>, usize)> + '_ {
+        let starts = std::iter::once(0).chain(self.samples.iter().map(|(end, _)| *end));
+        starts.zip(&self.samples).map(|(start, (end, frame))| (start..*end, *frame))
+    }
+
+    /// `samples`, each with its frame, for frame `frame`: what a damaged file would give.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with(frame: usize, samples: &[(usize, Vec<u8>)]) -> Self {
+        let mut data = Self { frame, ..Self::default() };
+        for (own, bytes) in samples {
+            data.bytes.extend_from_slice(bytes);
+            data.samples.push((data.bytes.len(), *own));
+        }
+        data
+    }
+
+    /// Reads what `frame` needs in place of what it held.
+    fn read(&mut self, frame: usize, source: &dyn ByteSource, needs: &[Stored]) -> Result<()> {
+        self.frame = frame;
+        self.bytes.clear();
+        self.samples.clear();
+        for stored in needs {
+            let at = self.bytes.len();
+            let size = usize::try_from(stored.size).map_err(|_| MediaError::TooLarge("sample"))?;
+            self.bytes.resize(at + size, 0);
+            let own = self.bytes.get_mut(at..).unwrap_or_default();
+            read_exact_at(source, own, stored.offset)?;
+            self.samples.push((at + size, stored.frame as usize));
+        }
+        Ok(())
+    }
+}
 
 pub struct Mp4File {
     source: Box<dyn ByteSource>,
@@ -29,6 +94,11 @@ impl Mp4File {
     /// Opens the file at `path`.
     pub fn open(path: &Path) -> Result<Self> {
         Self::from_source(Box::new(FileSource::open(path)?))
+    }
+
+    /// [`Self::open`] of `file`, open already, which lay at `path`.
+    pub fn of_file(file: File, path: &Path) -> Result<Self> {
+        Self::from_source(Box::new(FileSource::of(file, path)?))
     }
 
     /// Opens `source` by walking its top-level boxes: one small read per box, and the bodies of
@@ -162,12 +232,41 @@ impl Mp4File {
     /// Reads sample `index` of `track` into `buf` (resized to the sample; no allocation when its
     /// capacity suffices).
     pub fn read_sample(&self, track: usize, index: usize, buf: &mut Vec<u8>) -> Result<()> {
-        let track = self.tracks.get(track).ok_or(MediaError::InvalidInput("sample index"))?;
-        let sample = track.samples.get(index).ok_or(MediaError::InvalidInput("sample index"))?;
-        let source = self.source_of(track);
+        let (track, sample) = self.sample(track, index)?;
         let len = usize::try_from(sample.size).map_err(|_| MediaError::TooLarge("sample"))?;
         buf.resize(len, 0);
-        read_exact_at(source, buf, sample.offset)
+        read_exact_at(self.source_of(track), buf, sample.offset)
+    }
+
+    /// Reads what a decoder needs for frame `index` of the video `track` beyond what the frames before it
+    /// needed: its sample, or in a video that is stored in another order than shown (`order`)
+    /// several, one or none.
+    pub fn read_frame(&self, track: usize, index: usize, data: &mut FrameData) -> Result<()> {
+        let (track, sample) = self.sample(track, index)?;
+        let source = self.source_of(track);
+        match &track.order {
+            Some(order) => data.read(index, source, order.of_frame(index)),
+            None => data.read(index, source, &[own(index, sample)?]),
+        }
+    }
+
+    /// The same for the keyframe a decoder starts at: its own sample alone, without the frames that lead
+    /// it, which nobody can decode from here (`order`).
+    pub fn read_start(&self, track: usize, keyframe: usize, data: &mut FrameData) -> Result<()> {
+        let (track, sample) = self.sample(track, keyframe)?;
+        data.read(keyframe, self.source_of(track), &[own(keyframe, sample)?])
+    }
+
+    fn sample(&self, track: usize, index: usize) -> Result<(&Track, &SampleInfo)> {
+        let track = self.tracks.get(track);
+        let both = track.and_then(|track| Some((track, track.samples.get(index)?)));
+        both.ok_or(MediaError::InvalidInput("sample index"))
+    }
+
+    /// Fills `buf` with the bytes from `offset` on of the file `track` lies in.
+    pub(crate) fn read_at(&self, track: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
+        let track = self.tracks.get(track).ok_or(MediaError::InvalidInput("track"))?;
+        read_exact_at(self.source_of(track), buf, offset)
     }
 
     /// Tells the source of `track` that sample `index` is read soon ([`ByteSource::will_read`]).
@@ -189,4 +288,10 @@ impl Mp4File {
     pub fn samples(&self, track: usize) -> &[SampleInfo] {
         self.tracks.get(track).map_or(&[], |t| t.samples.as_slice())
     }
+}
+
+/// `sample`, which is frame `index`, where its bytes lie.
+fn own(index: usize, sample: &SampleInfo) -> Result<Stored> {
+    let frame = u32::try_from(index).map_err(|_| MediaError::TooLarge("sample table"))?;
+    Ok(Stored { offset: sample.offset, size: sample.size, frame })
 }

@@ -5,6 +5,7 @@
 //! `poll`).
 
 use bsp_integration::{LoopbackGet, PollRound, RoundError};
+use serde::{Deserialize, Serialize};
 
 use crate::payload::{LeagueEvents, LeagueGameStats, LeagueSnapshot};
 
@@ -12,7 +13,7 @@ const ACTIVE_PLAYER: &str = "/liveclientdata/activeplayername";
 const EVENTS: &str = "/liveclientdata/eventdata";
 const GAME_STATS: &str = "/liveclientdata/gamestats";
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct LeagueRound {
     player: Option<String>,
 }

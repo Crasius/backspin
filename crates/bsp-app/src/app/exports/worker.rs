@@ -1,138 +1,140 @@
-//! The export worker's process, as the app starts and follows it: the recorder's binary beside the
-//! app, started as `Backspin Recorder.exe --export <job file>` without a window
-//! (`crate::platform::start_export_worker`; the messages are `bsp_ipc::protocol::export`). The app
-//! links no encoder and no decode loop, and the recorder that holds the replay buffer must not run
-//! an export inside itself, so each export is a process of its own.
+//! The export worker, as the app starts and follows it (`bsp_ipc::Worker`): the recorder's binary beside
+//! the app. The app links no encoder and no decode loop, and the recorder that holds the replay buffer
+//! must not run an export inside itself, so exports have a process of their own.
 //!
-//! - **The job** is a JSON file in the app's local data folder, written before the start and
-//!   removed when the worker has ended ([`JobFile`]). Its name carries the app's process id and
-//!   a count, so a queue's export, a "Save with overlay" beside it and a second app (a shot
-//!   start) never share one.
-//! - **The queue's worker** ([`Processes`], behind [`Workers`] so the tests start none): a
-//!   thread per export (`bsp-app-export`) picks the new file's free name in the Exports folder,
-//!   writes the job, starts the process and reads its standard output line by line. Everything
-//!   it learns goes through [`Tell`], which wakes the window; [`Told::Gone`] is the last, after
-//!   the process ended. No file is touched and no process is started on the window's thread.
-//! - **The words** ([`Worker::say`]) go to the worker's standard input. One said before the
-//!   process stands is kept and written as its first. The input stays open while the app runs:
-//!   its end means cancel to the worker, so an app that exits or dies ends its export, and the
-//!   worker removes what it wrote.
+//! - **One worker for a queue** ([`Kept`]). Its start costs half a second, most of it the graphics
+//!   card's driver. So after a job it waits for the next, and it ends as soon as none follows or
+//!   the next one is paused, also while that one is still being got ready ([`Said`]): nothing of it stays
+//!   beside a game. "Save with overlay" has a
+//!   worker for its one job ([`start`]), which holds the new clip's name for as long as it runs.
+//! - **What lies over the clip** is a file the worker reads ([`super::layers`]).
+//! - **The queue's worker** ([`Processes`], behind [`Workers`] so the tests start none): a thread per
+//!   export (`bsp-app-export`) picks the new file's free name in the Exports folder, gives the worker its
+//!   job and hears its notices. Everything it learns goes through [`Tell`], which wakes the window;
+//!   [`Told::Gone`] is the last. No file is touched and no process is started on the window's thread.
+//! - **The words** ([`Said`]) go to the job, which the worker gets with what was said before
+//!   (`bsp_ipc::Words`). The worker's input stays open while the app runs: its end means cancel, so an app
+//!   that exits or dies ends its export, and the worker removes what it wrote.
 //! - **The worker's own words** about a failure go to the app's log; the user reads the sentence of
 //!   its kind (UW-03).
 
-use std::io::{self, BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::io;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bsp_ipc::{EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportJob, ExportNotice};
+use bsp_ipc::{Asked, ExportFailure, ExportJob, ExportNotice, Standing, Words, Worker as Process};
 use bsp_model::settings::export_file_name;
+use bsp_store::library::ClipName;
 
+use super::layers::{Layers, NoLayers, Stop};
 use super::queue::{Order, Told, Word};
 use crate::platform;
-
-/// The start of a job file's name (module doc).
-const JOB_FILE: &str = "export-job";
-
-/// Counts the job files of this process.
-static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
 
 /// How the supervisor of a worker tells what it learns; it wakes the window.
 pub type Tell = Arc<dyn Fn(Told) + Send + Sync>;
 
-/// Starts export workers: the shipped app's processes, or a test's fake.
+/// Starts exports: the shipped app's worker, or a test's fake.
 pub trait Workers {
-    /// Starts the worker of `order`. What it tells arrives through `tell`, [`Told::Gone`] last.
+    /// Starts the export of `order`. What it tells arrives through `tell`, [`Told::Gone`] last.
     fn start(&mut self, order: Order, tell: Tell) -> Box<dyn Worker>;
+
+    /// No export follows the last one now: nothing of it stays.
+    fn rest(&mut self);
 }
 
-/// A started worker, as the queue speaks to it.
+/// A started export, as the queue speaks to it.
 pub trait Worker {
     fn say(&self, word: Word);
 }
 
-/// The job file of one export, removed when the export has ended.
-pub struct JobFile(PathBuf);
-
-impl JobFile {
-    pub fn write(dir: &Path, job: &ExportJob) -> io::Result<Self> {
-        let text = job.to_json()?;
-        std::fs::create_dir_all(dir)?;
-        let count = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("{JOB_FILE}-{}-{count}.json", std::process::id()));
-        std::fs::write(&path, text)?;
-        Ok(Self(path))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
+/// Starts a worker for `job` alone, which holds `name` when it writes a clip of the library; `words` go to
+/// the job.
+pub fn start(job: ExportJob, name: Option<&ClipName>, words: &Words) -> io::Result<Process> {
+    let started = platform::recorder_path().and_then(|exe| {
+        let name = name.map_or_else(|| Ok(Stdio::null()), ClipName::for_the_writer)?;
+        let mut worker = Process::start(&exe, name)?;
+        worker.ask(Asked::Export(job), words)?;
+        Ok(worker)
+    });
+    started.inspect_err(|error| tracing::warn!(%error, "export: the worker did not start"))
 }
 
-impl Drop for JobFile {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_file(&self.0)
-            && error.kind() != io::ErrorKind::NotFound
+/// A queue's worker between two of its jobs (module doc).
+#[derive(Clone, Default)]
+pub struct Kept(Arc<Mutex<Option<Process>>>);
+
+impl Kept {
+    /// Gives the job of `said` to the worker that waits, else to a new one.
+    pub fn ask(&self, job: ExportJob, said: &Said) -> io::Result<Process> {
+        if let Some(mut worker) = self.take()
+            && worker.ask(Asked::Export(job.clone()), &said.words).is_ok()
         {
-            tracing::warn!(%error, "export: the job file stays in the data folder");
+            return Ok(worker);
+        }
+        start(job, None, &said.words)
+    }
+
+    /// `worker`, which told the last of the job of `said`, waits for the next one. One that crashed ends,
+    /// and one whose job was paused meanwhile: the queue waits too, with nothing of it beside the game.
+    pub fn keep(&self, worker: Process, said: &Said) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if worker.is_free() && said.words.stands() != Standing::Paused {
+            *kept = Some(worker);
+        } else {
+            drop(kept);
+            end(worker);
         }
     }
+
+    /// Ends the worker that waits.
+    pub fn end(&self) {
+        // Its input closes here, and nobody waits for the process.
+        drop(self.take());
+    }
+
+    fn take(&self) -> Option<Process> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
 }
 
-/// Why no worker runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotStarted {
-    /// The recorder's program is not beside the app, or did not start.
-    NoWorker,
-    /// The job file could not be written.
-    NoJobFile,
+/// Ends `worker` and waits until it is gone.
+pub fn end(worker: Process) {
+    if let Err(error) = worker.end() {
+        tracing::warn!(%error, "export: the worker's end was not seen");
+    }
 }
 
-/// Writes `job` into `job_dir` and starts its worker; the caller follows the worker's pipes,
-/// waits for it and then drops the job file.
-pub fn start(job_dir: &Path, job: &ExportJob) -> Result<(JobFile, Child), NotStarted> {
-    let no_worker = |error: io::Error| {
-        tracing::warn!(%error, "export: the worker did not start");
-        NotStarted::NoWorker
-    };
-    let exe = platform::recorder_path().map_err(no_worker)?;
-    let job_file = JobFile::write(job_dir, job).map_err(|error| {
-        tracing::warn!(%error, "export: the job file was not written");
-        NotStarted::NoJobFile
-    })?;
-    let worker = platform::start_export_worker(&exe, job_file.path()).map_err(no_worker)?;
-    Ok((job_file, worker))
+/// Writes the worker's own words about a failure to the log.
+pub fn log(reason: ExportFailure, detail: &str) {
+    if reason != ExportFailure::Cancelled {
+        tracing::warn!(?reason, %detail, "export: the worker failed");
+    }
 }
 
-/// Writes `word` as one line; a worker that is gone has ended its export already.
-pub fn write_word(input: &mut impl Write, word: Word) {
-    let line = match word {
-        Word::Pause => EXPORT_PAUSE,
-        Word::Resume => EXPORT_RESUME,
-        Word::Cancel => EXPORT_CANCEL,
-    };
-    let _worker_gone = writeln!(input, "{line}").and_then(|()| input.flush());
-}
-
-/// The shipped app's workers: one process per export, its job file in `job_dir` (module doc).
+/// The shipped app's workers (module doc). The files of the layers go to `dir`.
 pub struct Processes {
-    job_dir: PathBuf,
+    dir: PathBuf,
+    layers: Layers,
+    kept: Kept,
 }
 
 impl Processes {
-    pub const fn new(job_dir: PathBuf) -> Self {
-        Self { job_dir }
+    pub fn new(dir: PathBuf, layers: Layers) -> Self {
+        Self { dir, layers, kept: Kept::default() }
     }
 }
 
 impl Workers for Processes {
     fn start(&mut self, order: Order, tell: Tell) -> Box<dyn Worker> {
-        let input = Arc::new(Input::default());
-        let (heard, told, job_dir) = (Arc::clone(&input), Arc::clone(&tell), self.job_dir.clone());
+        let said = Arc::new(Said::over(&self.kept));
+        let (heard, told) = (Arc::clone(&said), Arc::clone(&tell));
+        let (dir, layers, kept) = (self.dir.clone(), self.layers.clone(), self.kept.clone());
         let thread =
             std::thread::Builder::new().name("bsp-app-export".to_owned()).spawn(move || {
-                supervise(&order, &job_dir, &told, &heard);
+                if let Some(worker) = supervise(&order, (&dir, &layers, &kept), &told, &heard) {
+                    kept.keep(worker, &heard);
+                }
                 told(Told::Gone);
             });
         if let Err(error) = thread {
@@ -140,167 +142,246 @@ impl Workers for Processes {
             tell(Told::NoWorker);
             tell(Told::Gone);
         }
-        Box::new(Hand(input))
+        Box::new(said)
+    }
+
+    fn rest(&mut self) {
+        self.kept.end();
     }
 }
 
-/// The worker's standard input, shared by the window's thread, which says the words, and the
-/// worker's thread, which brings the pipe once the process stands.
-#[derive(Default)]
-struct Input(Mutex<Pipe>);
-
-#[derive(Default)]
-struct Pipe {
-    stdin: Option<ChildStdin>,
-    /// The words said before the process stood.
-    held: Vec<Word>,
+/// The words to one job from the moment the user asked for it, shared by the window's thread, which says
+/// them, and the job's thread.
+///
+/// A pause also ends the worker that waits for the queue's next job: while this one is still being got
+/// ready, or its result is taken in, that worker hears nothing, and it holds a device on the graphics card.
+pub struct Said {
+    words: Words,
+    /// What ends the wait for the layers of add-ons, before the worker.
+    stop: Mutex<Option<Stop>>,
+    kept: Kept,
 }
 
-impl Input {
-    /// The process stands: the kept words go first.
-    fn attach(&self, mut stdin: ChildStdin) {
-        let mut pipe = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for word in pipe.held.drain(..) {
-            write_word(&mut stdin, word);
+impl Said {
+    /// The words to a job of the queue whose worker waits in `kept`.
+    pub fn over(kept: &Kept) -> Self {
+        Self { words: Words::default(), stop: Mutex::default(), kept: kept.clone() }
+    }
+
+    /// Says `word` to the job, wherever it is.
+    pub fn say(&self, word: Word) {
+        match word {
+            // The word first: `Kept::keep` sees it, or the worker is in there by now.
+            Word::Pause => {
+                self.words.pause();
+                self.kept.end();
+            }
+            Word::Resume => self.words.resume(),
+            Word::Cancel => {
+                self.words.cancel();
+                if let Some(stop) = &*self.stop() {
+                    stop.now();
+                }
+            }
         }
-        pipe.stdin = Some(stdin);
+    }
+
+    /// Whether a cancel was said, also one that came after the worker's result.
+    pub fn is_cancelled(&self) -> bool {
+        self.words.stands() == Standing::Cancelled
+    }
+
+    /// The export waits for the layers of add-ons: a cancel ends that.
+    fn waits(&self, stop: Stop) {
+        let mut slot = self.stop();
+        if self.is_cancelled() {
+            stop.now();
+        }
+        *slot = Some(stop);
+    }
+
+    fn stop(&self) -> MutexGuard<'_, Option<Stop>> {
+        self.stop.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// The queue's hold on a started worker.
-struct Hand(Arc<Input>);
-
-impl Worker for Hand {
+impl Worker for Arc<Said> {
     fn say(&self, word: Word) {
-        // The other side holds the lock only to hand the pipe over.
-        let mut pipe = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match &mut pipe.stdin {
-            Some(stdin) => write_word(stdin, word),
-            None => pipe.held.push(word),
-        }
+        Said::say(self, word);
     }
 }
 
-/// One export on its thread, from the file's name to the worker's end (module doc).
-fn supervise(order: &Order, job_dir: &Path, tell: &Tell, input: &Input) {
+/// One export on its thread, from the file's name to the worker's last notice (module doc); the worker,
+/// when one had the job.
+fn supervise(
+    order: &Order,
+    (dir, layers, kept): (&std::path::Path, &Layers, &Kept),
+    tell: &Tell,
+    said: &Said,
+) -> Option<Process> {
     // The queue starts no export whose preset was gone.
     let Some(make) = &order.make else {
         tell(Told::NoWorker);
-        return;
+        return None;
     };
     let is_taken = |name: &str| order.folder.join(name).exists();
     let Some(name) = export_file_name(&order.stem, &order.preset_name, is_taken) else {
         tell(Told::NoName);
-        return;
+        return None;
     };
     let destination = order.folder.join(name);
     tell(Told::Named(destination.clone()));
+    let mut drawn = None;
+    if let Some(clip) = make.over.clone() {
+        match layers.gather(clip, dir, |stop| said.waits(stop)) {
+            Ok(file) => drawn = file,
+            // A copy of a clip whose track does not read is the clip without it.
+            Err(NoLayers::NoInput) => {}
+            // The queue reads an end without a result as a crash, which "Try again" follows; a
+            // cancelled export tells its end alone.
+            Err(NoLayers::Cancelled | NoLayers::NoFile) => return None,
+        }
+    }
     let job = ExportJob {
         source: order.source.clone(),
         destination,
         range: order.range,
         video: make.video,
         sound: make.sound.clone(),
-        overlay: make.overlay.clone(),
+        layers: drawn.as_ref().map(|file| file.path().to_path_buf()),
     };
-    let (job_file, mut worker) = match start(job_dir, &job) {
-        Ok(started) => started,
-        Err(NotStarted::NoWorker) => {
-            tell(Told::NoWorker);
-            return;
-        }
-        // The queue reads an end without a result as a crash, which "Try again" follows.
-        Err(NotStarted::NoJobFile) => return,
+    let Ok(mut worker) = kept.ask(job, said) else {
+        tell(Told::NoWorker);
+        return None;
     };
-    if let Some(stdin) = worker.stdin.take() {
-        input.attach(stdin);
-    }
-    if let Some(output) = worker.stdout.take() {
-        follow(BufReader::new(output), tell);
-    }
-    if let Err(error) = worker.wait() {
-        tracing::warn!(%error, "export: the worker's end was not seen");
-    }
-    drop(job_file);
+    follow(&mut worker, tell);
+    Some(worker)
 }
 
-/// Reads the worker's notices from `output` to its end and tells each; a line that is none
-/// (another version's, or noise) is left out.
-fn follow(output: impl BufRead, tell: &Tell) {
-    for line in output.lines() {
-        let Ok(line) = line else { break };
-        let Some(notice) = ExportNotice::from_line(&line) else { continue };
-        if let ExportNotice::Failed { reason, detail } = &notice
-            && *reason != bsp_ipc::ExportFailure::Cancelled
-        {
-            tracing::warn!(?reason, %detail, "export: the worker failed");
+/// Tells each notice of the worker's job.
+fn follow(worker: &mut Process, tell: &Tell) {
+    while let Some(notice) = worker.hear::<ExportNotice>() {
+        if let ExportNotice::Failed { reason, detail } = &notice {
+            log(*reason, detail);
         }
         tell(Told::Notice(notice));
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use bsp_ipc::{ExportFailure, ExportStep, SoundAsk, VideoAsk};
-    use bsp_media::test_support::TempDir;
-    use bsp_model::clip::InputOverlay;
+pub(super) mod tests {
+    use std::io::{Cursor, empty, pipe};
+    use std::sync::mpsc::channel;
+
+    use bsp_ipc::test_support;
+    use bsp_ipc::{ExportStep, Line, SoundAsk, ToWorker, VideoAsk};
 
     use super::*;
 
-    #[test]
-    fn the_job_file_holds_the_job_and_goes_when_the_export_has_ended() {
-        let dir = TempDir::new("export-job");
-        let job = ExportJob {
-            source: dir.join("clip.mp4"),
-            destination: dir.join("clip (2).mp4"),
+    fn job() -> ExportJob {
+        ExportJob {
+            source: "clip.mp4".into(),
+            destination: "clip (2).mp4".into(),
             range: None,
             video: VideoAsk::AsSource,
             sound: SoundAsk::copy_all(),
-            overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
-        };
-        let folder = dir.join("local");
-        let file = JobFile::write(&folder, &job).unwrap();
-        let other = JobFile::write(&folder, &job).unwrap();
-        assert_ne!(file.path(), other.path(), "two exports at once keep their own files");
-        let read = ExportJob::from_json(&std::fs::read_to_string(file.path()).unwrap()).unwrap();
-        assert_eq!(read, job);
-        let path = file.path().to_path_buf();
-        drop(file);
-        assert!(!path.exists(), "removed with the export");
+            layers: None,
+        }
+    }
+
+    /// A worker that told `notices` of its first job and is gone then.
+    pub fn telling(notices: &[ExportNotice]) -> Process {
+        let line = |says: &ExportNotice| Line { job: 1, says }.to_text().unwrap() + "\n";
+        let said: String = notices.iter().map(line).collect();
+        let mut worker = Process::over(io::sink(), Cursor::new(said), || Ok(()));
+        worker.ask(Asked::Export(job()), &Words::default()).unwrap();
+        worker
+    }
+
+    fn failed() -> ExportNotice {
+        ExportNotice::Failed { reason: ExportFailure::DiskFull, detail: "no room".to_owned() }
     }
 
     #[test]
-    fn every_notice_is_told_in_order_and_a_line_that_is_none_is_left_out() {
+    fn every_notice_is_told_in_order() {
         let progress = ExportNotice::Progress {
             step: ExportStep::Encoding,
             pass: 1,
             frames_done: 45,
             frames: 90,
         };
-        let failed =
-            ExportNotice::Failed { reason: ExportFailure::DiskFull, detail: "no room".to_owned() };
-        let lines: String =
-            [&progress, &failed].iter().map(|notice| notice.to_line().unwrap() + "\r\n").collect();
-        let noisy = format!("a line that is no notice\n{lines}");
         let heard = Arc::new(Mutex::new(Vec::new()));
         let told = Arc::clone(&heard);
         let tell: Tell = Arc::new(move |notice| told.lock().unwrap().push(notice));
-        follow(noisy.as_bytes(), &tell);
+        follow(&mut telling(&[progress.clone(), failed()]), &tell);
         let heard = heard.lock().unwrap().clone();
-        assert_eq!(heard, [Told::Notice(progress), Told::Notice(failed)]);
+        assert_eq!(heard, [Told::Notice(progress), Told::Notice(failed())]);
     }
 
     #[test]
-    fn a_word_said_before_the_process_stands_is_kept_and_each_word_is_one_line() {
-        let hand = Hand(Arc::new(Input::default()));
-        hand.say(Word::Pause);
-        hand.say(Word::Cancel);
-        let kept = hand.0.0.lock().unwrap().held.clone();
-        assert_eq!(kept, [Word::Pause, Word::Cancel], "written first once the pipe is there");
-        let mut written = Vec::new();
-        for word in [Word::Pause, Word::Resume, Word::Cancel] {
-            write_word(&mut written, word);
-        }
-        assert_eq!(String::from_utf8(written).unwrap(), "pause\nresume\ncancel\n");
+    fn a_worker_waits_for_the_next_job_and_one_that_crashed_does_not() {
+        let kept = Kept::default();
+        let said = Said::over(&kept);
+        let mut crashed = telling(&[]);
+        assert_eq!(crashed.hear::<ExportNotice>(), None);
+        kept.keep(crashed, &said);
+        assert!(kept.take().is_none());
+        let mut done = telling(&[failed()]);
+        assert!(done.hear::<ExportNotice>().is_some());
+        kept.keep(done, &said);
+        let worker = kept.ask(job(), &said).unwrap();
+        assert!(!worker.is_free(), "the same one has the next job");
+        assert!(kept.take().is_none());
+    }
+
+    /// The queue's worker after a job: it says when it is gone, and holds a device until then.
+    fn parked(gone: impl FnOnce() + Send + 'static) -> Process {
+        let mut worker = test_support::worker(move |mut side| {
+            side.job();
+            side.tell(&failed());
+            assert_eq!(side.hear(), None, "no other job came");
+            gone();
+        })
+        .unwrap();
+        worker.ask(Asked::Export(job()), &Words::default()).unwrap();
+        assert!(worker.hear::<ExportNotice>().is_some());
+        worker
+    }
+
+    /// A game comes in front while the next export still waits for the layers of add-ons.
+    #[test]
+    fn a_pause_ends_the_worker_that_waits_and_goes_out_with_the_job() {
+        let (tell, gone) = channel();
+        let kept = Kept::default();
+        kept.keep(parked(move || tell.send(()).unwrap()), &Said::over(&kept));
+        let next = Said::over(&kept);
+        next.say(Word::Pause);
+        gone.recv().expect("it ended, before the next one was ready");
+        assert!(!next.is_cancelled());
+        // The new worker's job is paused from its first moment.
+        let (heard, input) = pipe().unwrap();
+        let mut worker = Process::over(input, empty(), || Ok(()));
+        worker.ask(Asked::Export(job()), &next.words).unwrap();
+        next.say(Word::Cancel);
+        assert!(next.is_cancelled());
+        worker.end().unwrap();
+        let heard = io::read_to_string(heard).unwrap();
+        let heard: Vec<_> =
+            heard.lines().map(|line| Line::<ToWorker>::of_text(line).unwrap().says).collect();
+        let paused = ToWorker::Job { asks: Asked::Export(job()), stands: Standing::Paused };
+        assert_eq!(heard, [paused, ToWorker::Cancel]);
+    }
+
+    /// The pause crossed the result: it finds the worker neither with a job nor waiting.
+    #[test]
+    fn a_worker_whose_job_was_paused_as_it_ended_does_not_wait() {
+        let (tell, gone) = channel();
+        let kept = Kept::default();
+        let said = Said::over(&kept);
+        let worker = parked(move || tell.send(()).unwrap());
+        said.say(Word::Pause);
+        kept.keep(worker, &said);
+        gone.recv().expect("it ended");
+        assert!(kept.take().is_none());
     }
 }

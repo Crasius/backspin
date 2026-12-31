@@ -2,17 +2,18 @@
 //! keep or remove).
 //!
 //! # The proof
-//! Every part is hashed with MD5 while it is read ([`PartHasher`]) and sent with `Content-MD5`, so
-//! the target refuses a part that arrived damaged. From the MD5s that were sent follows the `ETag`
+//! What proves the parts of a file is the target's to show ([`crate::target::Proof`]). One that keeps
+//! the CRC64NVME of every object is asked for it, and no MD5 is made. For any other every part is
+//! hashed with MD5 and sent with `Content-MD5`, so the target refuses a part that arrived damaged. From the MD5s that were sent follows the `ETag`
 //! an S3 target must report ([`expected_etag`]): the MD5 itself for one `PutObject`, the MD5 of the
 //! parts' binary MD5s, a dash and the part count for a multipart upload \[docs\]. A copy is
 //! **verified** when the target reports the file's size and that `ETag`, and, for a target whose
 //! connection test showed that it stores a full-object CRC64NVME, that checksum too ([`judge`]).
 //!
-//! A target that answers with another kind of `ETag` (server-side encryption with its own
-//! keys, a gateway) gives an **unverified** copy: recorded, shown as such, never a reason to
-//! remove anything. A size that differs, or an `ETag` of the expected kind with another value,
-//! is no copy at all ([`Verdict::Wrong`]); the upload failed.
+//! Where a target answers with another kind of `ETag` (server-side encryption with its own keys, a
+//! gateway, a share) the checksum alone decides. Without one the copy is **unverified**: recorded,
+//! shown as such, never a reason to remove anything. A size that differs, or an `ETag` of the
+//! expected kind with another value, is no copy at all ([`Verdict::Wrong`]); the upload failed.
 //!
 //! # Removal
 //! [`removal`] is the one home of the rule that lets a video leave this PC: the target proves
@@ -23,24 +24,22 @@
 //! # CRC64NVME
 //! [`Crc64Nvme`] is the CRC-64/NVME of the checksum headers (`x-amz-checksum-crc64nvme`):
 //! reflected polynomial `0x9A6C9329AC4BC9B5`, initial value and final xor all ones \[docs: the
-//! catalogue of parametrised CRC algorithms; its check value is this module's test\]. Eight
-//! tables of 256 entries, built at compile time, take eight bytes a step. A crate for it would
-//! bring SIMD kernels for a rate the line never reaches (RS-AGENT-07).
+//! catalogue of parametrised CRC algorithms; its check value is this module's test\]. The sum is
+//! `crc-fast`'s, which folds with the processor's carry-less multiplication: tables of our own took
+//! 0.38 s for a gigabyte, more than sending it over TLS costs, and it takes 0.02 s.
 //!
 //! # Joining
 //! Parts go up side by side, so each is summed alone and the whole object's checksum is joined
 //! from the parts' own ([`crc64_of_parts`]): the checksum of bytes `A` followed by `B` is the
-//! one of `A`, moved on by the length of `B` in zero bytes, xor the one of `B`. Moving a
-//! register on by `n` zero bytes is a multiplication by `x^(8n)` modulo the polynomial, found
-//! by squaring, so a part of any length joins in about a hundred steps \[docs: zlib's
-//! `crc32_combine`, the same rule for another polynomial; this module's test holds it against
-//! the checksum of the joined bytes\].
+//! one of `A`, moved on by the length of `B` in zero bytes, xor the one of `B`. This module's test
+//! holds it against the checksum of the joined bytes.
 
 use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::{Text, text};
+use crc_fast::{CrcAlgorithm, Digest, checksum_combine};
 use md5::{Digest as _, Md5 as Md5State};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -114,6 +113,12 @@ impl<'de> Deserialize<'de> for Md5 {
     }
 }
 
+/// The `ETag` of the parts' own MD5s, for an object of several; `None` when one has none.
+pub fn etag_of_parts(parts: &[Option<Md5>], single: bool) -> Option<String> {
+    let parts: Option<Vec<Md5>> = parts.iter().copied().collect();
+    parts.map(|parts| expected_etag(&parts, single))
+}
+
 /// The MD5 of a part while it is read.
 #[derive(Default)]
 pub struct PartHasher(Md5State);
@@ -153,6 +158,14 @@ pub fn is_of_parts(etag: &str) -> bool {
     etag.contains('-')
 }
 
+/// Of how many parts the object with this `etag` was made; `None` for one in one piece and for another
+/// kind of `ETag`.
+pub fn count_of_parts(etag: &str) -> Option<u32> {
+    let bare = bare_etag(etag);
+    let (_, count) = bare.split_once('-').filter(|_| md5_kind(&bare))?;
+    count.parse().ok()
+}
+
 /// An `ETag` as targets and the sidecar spell it, reduced to what is compared: without the
 /// weak mark, the quotes and upper case.
 pub fn bare_etag(etag: &str) -> String {
@@ -163,7 +176,7 @@ pub fn bare_etag(etag: &str) -> String {
 
 /// Whether a bare `ETag` has the form an MD5 or a multipart `ETag` has, so a differing value
 /// means differing bytes, not another kind of `ETag`.
-fn md5_kind(bare: &str) -> bool {
+pub fn md5_kind(bare: &str) -> bool {
     let (digest, count) = bare.split_once('-').map_or((bare, None), |(d, c)| (d, Some(c)));
     let counted = count.is_none_or(|count| count.parse::<u32>().is_ok_and(|count| count > 0));
     Md5::from_hex(digest).is_some() && counted
@@ -173,8 +186,8 @@ fn md5_kind(bare: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
     pub size: ByteSize,
-    /// [`expected_etag`] of the parts.
-    pub etag: String,
+    /// [`expected_etag`] of the parts; none where the checksum is the proof.
+    pub etag: Option<String>,
     /// The full-object CRC64NVME, when the target stores one.
     pub crc64nvme: Option<u64>,
 }
@@ -222,17 +235,18 @@ pub fn judge(sent: &Sent, stat: &RemoteStat) -> Verdict {
         return Verdict::Wrong(Mismatch::Size);
     }
     let reported = bare_etag(&stat.etag);
-    if reported != bare_etag(&sent.etag) {
-        let kind = if md5_kind(&reported) {
-            Verdict::Wrong(Mismatch::Etag)
-        } else {
-            Verdict::Unverified(Doubt::OtherKindOfEtag)
-        };
-        return kind;
+    let is_other = sent.etag.as_ref().is_some_and(|etag| reported != bare_etag(etag));
+    if is_other && md5_kind(&reported) {
+        return Verdict::Wrong(Mismatch::Etag);
     }
     match (sent.crc64nvme, stat.crc64nvme) {
         (Some(sent), Some(stored)) if sent != stored => Verdict::Wrong(Mismatch::Checksum),
+        // Whatever kind of `ETag` the target has.
+        (Some(_), Some(_)) => Verdict::Verified,
+        _ if is_other => Verdict::Unverified(Doubt::OtherKindOfEtag),
         (Some(_), None) => Verdict::Unverified(Doubt::ChecksumMissing),
+        // Neither an `ETag` nor a checksum to hold it against.
+        (None, _) if sent.etag.is_none() => Verdict::Unverified(Doubt::ChecksumMissing),
         _ => Verdict::Verified,
     }
 }
@@ -292,14 +306,7 @@ pub fn removal(
     if !copy.matches_video(now.size, now.modified) {
         return Err(Keep::FileChanged);
     }
-    if is_same_object(copy, stat) { Ok(()) } else { Err(Keep::TargetChanged) }
-}
-
-/// Whether the target reports the object `copy` records.
-pub fn is_same_object(copy: &CloudCopy, stat: &RemoteStat) -> bool {
-    stat.size == copy.size
-        && bare_etag(&stat.etag) == bare_etag(&copy.etag)
-        && (copy.crc64nvme.is_none() || stat.crc64nvme == copy.crc64nvme)
+    if copy.video().stat.matches(stat) { Ok(()) } else { Err(Keep::TargetChanged) }
 }
 
 /// The running CRC-64/NVME of a byte stream (module doc, CRC64NVME).
@@ -325,21 +332,9 @@ impl Crc64Nvme {
     }
 
     pub fn update(&mut self, bytes: &[u8]) {
-        let mut crc = self.0;
-        let (eights, rest) = bytes.as_chunks::<8>();
-        for eight in eights {
-            let mixed = (crc ^ u64::from_le_bytes(*eight)).to_le_bytes();
-            crc = TABLES
-                .iter()
-                .rev()
-                .zip(mixed)
-                .fold(0, |acc, (table, byte)| acc ^ entry(table, byte));
-        }
-        for &byte in rest {
-            let low = crc.to_le_bytes()[0];
-            crc = entry(&TABLES[0], low ^ byte) ^ (crc >> 8);
-        }
-        self.0 = crc;
+        let mut sum = Digest::new_with_init_state(CrcAlgorithm::Crc64Nvme, self.0);
+        sum.update(bytes);
+        self.0 = sum.get_state();
     }
 
     /// The checksum of everything so far.
@@ -349,8 +344,8 @@ impl Crc64Nvme {
 
     /// The checksum of some bytes followed by `second_len` more, from the checksum of each
     /// (module doc, Joining).
-    pub const fn joined(first: u64, second: u64, second_len: u64) -> u64 {
-        times(x_to_the_bytes(second_len), first) ^ second
+    pub fn joined(first: u64, second: u64, second_len: u64) -> u64 {
+        checksum_combine(CrcAlgorithm::Crc64Nvme, first, second, second_len)
     }
 }
 
@@ -365,36 +360,6 @@ pub fn crc64_of_parts(parts: impl IntoIterator<Item = (Option<u64>, u64)>) -> Op
     whole
 }
 
-/// `a` times `b` modulo the polynomial, both reflected: bit 63 is the power 0.
-const fn times(a: u64, mut b: u64) -> u64 {
-    let mut product = 0;
-    let mut power = 1_u64 << 63;
-    while power != 0 {
-        if a & power != 0 {
-            product ^= b;
-        }
-        power >>= 1;
-        b = if b & 1 == 1 { (b >> 1) ^ POLY } else { b >> 1 };
-    }
-    product
-}
-
-/// `x` to the power of the bits in `len` bytes, modulo the polynomial: what `len` more bytes
-/// move a register by.
-const fn x_to_the_bytes(len: u64) -> u64 {
-    let mut power = 1_u64 << 63;
-    let mut square = 1_u64 << 62;
-    let mut bits = len as u128 * 8;
-    while bits != 0 {
-        if bits & 1 == 1 {
-            power = times(square, power);
-        }
-        square = times(square, square);
-        bits >>= 1;
-    }
-    power
-}
-
 /// The value of an `x-amz-checksum-crc64nvme` header: base64 of the eight bytes, high first.
 pub fn crc64_to_base64(crc: u64) -> String {
     BASE64.encode(crc.to_be_bytes())
@@ -404,42 +369,6 @@ pub fn crc64_to_base64(crc: u64) -> String {
 pub fn crc64_from_base64(text: &str) -> Option<u64> {
     let bytes = BASE64.decode(text.trim()).ok()?;
     Some(u64::from_be_bytes(bytes.try_into().ok()?))
-}
-
-fn entry(table: &[u64; 256], byte: u8) -> u64 {
-    table[usize::from(byte)]
-}
-
-/// CRC-64/NVME, reflected.
-const POLY: u64 = 0x9A6C_9329_AC4B_C9B5;
-
-/// `TABLES[k][b]` is the register after byte `b` and `k` zero bytes.
-static TABLES: [[u64; 256]; 8] = tables();
-
-const fn tables() -> [[u64; 256]; 8] {
-    let mut tables = [[0_u64; 256]; 8];
-    let mut byte = 0;
-    while byte < 256 {
-        let mut crc = byte as u64;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = if crc & 1 == 1 { (crc >> 1) ^ POLY } else { crc >> 1 };
-            bit += 1;
-        }
-        tables[0][byte] = crc;
-        byte += 1;
-    }
-    let mut k = 1;
-    while k < 8 {
-        let mut byte = 0;
-        while byte < 256 {
-            let before = tables[k - 1][byte];
-            tables[k][byte] = (before >> 8) ^ tables[0][(before & 0xff) as usize];
-            byte += 1;
-        }
-        k += 1;
-    }
-    tables
 }
 
 #[cfg(test)]

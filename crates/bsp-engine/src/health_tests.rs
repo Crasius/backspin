@@ -187,6 +187,7 @@ fn a_codec_fallback_is_one_note_for_the_session() {
     use bsp_model::control::codec_test::CodecVerdict;
     use bsp_model::control::{CodecSupport, EncodeSupport};
 
+    use crate::devices::Asked;
     use crate::frame::encode::{EncoderHealth, Fallback};
 
     let encoder = EncoderHealth::default();
@@ -196,19 +197,20 @@ fn a_codec_fallback_is_one_note_for_the_session() {
         h264: CodecSupport::EightBit,
         ..EncodeSupport::default()
     };
-    assert_eq!(encoder.choose(Hevc, older), Hevc, "a codec the GPU has is taken");
+    let of = |encode| Asked { luid: 7, driver: 1, encode };
+    assert_eq!(encoder.choose(Hevc, of(older)), Hevc, "a codec the GPU has is taken");
     assert_eq!(encoder.fallback(), None);
-    assert_eq!(encoder.choose(Av1, older), Hevc, "AV1 falls back to HEVC");
+    assert_eq!(encoder.choose(Av1, of(older)), Hevc, "AV1 falls back to HEVC");
     let missing = Fallback { wanted: Av1, used: Hevc, is_broken: false };
-    assert_eq!((encoder.fallback(), encoder.support()), (Some(missing), older));
+    assert_eq!((encoder.fallback(), encoder.asked()), (Some(missing), of(older)));
     // A codec the test found broken falls back too, and the issue tells the two apart.
     let mut failed = EncodeSupport { av1: CodecSupport::TenBit, ..older };
     failed.tests.set(Av1, CodecVerdict::PlaybackFailed);
     let other = EncoderHealth::default();
-    assert_eq!(other.choose(Av1, failed), Hevc);
+    assert_eq!(other.choose(Av1, of(failed)), Hevc);
     assert_eq!(other.fallback(), Some(Fallback { is_broken: true, ..missing }));
     // A GPU that names no codec keeps the choice: the open then says why it fails.
-    assert_eq!(EncoderHealth::default().choose(Av1, EncodeSupport::default()), Av1);
+    assert_eq!(EncoderHealth::default().choose(Av1, Asked::default()), Av1);
 
     let mut health = HealthMonitor::default();
     let inputs = |now| HealthInputs {
@@ -289,56 +291,41 @@ fn regions_an_encoder_cannot_take_are_one_note() {
     assert_eq!(health.issues(), []);
 }
 
-/// The session records 4:4:4 only where its codec is one this GPU encodes in 4:4:4 and
-/// the player said it plays that on this GPU with this driver; every other wish records 4:2:0
-/// and says why, as one note.
+/// The session records 4:4:4 only where its codec is one this GPU encodes in 4:4:4 and plays, and
+/// the device converts to it; every other wish records 4:2:0 and says why, as one note.
 #[test]
-fn full_chroma_is_recorded_only_where_this_gpu_and_driver_also_play_it() {
+fn full_chroma_is_recorded_only_where_the_card_has_it_for_the_codec_and_converts() {
     use bsp_model::clip::VideoCodec::{Av1, H264, Hevc};
-    use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma, PlaybackSupport};
+    use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma};
     use bsp_model::stats::FullChromaBlock;
 
-    use crate::frame::encode::{ChromaGpu, EncoderHealth};
+    use crate::devices::Asked;
+    use crate::frame::encode::EncoderHealth;
 
     let encode = EncodeSupport {
         av1: CodecSupport::TenBit,
         hevc: CodecSupport::TenBit,
         h264: CodecSupport::EightBit,
-        full_chroma: FullChroma {
-            av1: CodecSupport::No,
-            hevc: CodecSupport::TenBit,
-            h264: CodecSupport::EightBit,
-        },
+        full_chroma: FullChroma { hevc: CodecSupport::TenBit, ..FullChroma::default() },
         ..EncodeSupport::default()
     };
-    let plays = FullChroma { hevc: CodecSupport::TenBit, ..FullChroma::default() };
-    let answer = |driver| PlaybackSupport { gpu: "GPU".to_owned(), driver, full_chroma: plays };
-    let gpu = ChromaGpu { name: "GPU", driver: 7, converts: true };
-    let decide = |wanted, codec, gpu, playback: &[PlaybackSupport]| {
+    let decide = |wanted, codec, converts| {
         let health = EncoderHealth::default();
-        assert_eq!(health.choose(codec, encode), codec);
-        (health.choose_chroma(wanted, codec, gpu, playback), health.chroma_block())
+        assert_eq!(health.choose(codec, Asked { encode, ..Asked::default() }), codec);
+        (health.choose_chroma(wanted, codec, converts), health.chroma_block())
     };
-    let known = [answer(7)];
-    assert_eq!(decide(true, Hevc, gpu, &known), (true, None));
-    assert_eq!(decide(false, Hevc, gpu, &known), (false, None), "not asked for: no note");
-    // The encoder would, the decoder does not: H.264 4:4:4 would not play.
-    assert_eq!(decide(true, H264, gpu, &known), (false, Some(FullChromaBlock::Codec(H264))));
-    assert_eq!(decide(true, Av1, gpu, &known), (false, Some(FullChromaBlock::Codec(Av1))));
-    // No answer, one for another driver, one for another GPU, an unknown driver version.
-    let unknown = Some(FullChromaBlock::PlaybackUnknown);
-    assert_eq!(decide(true, Hevc, gpu, &[]), (false, unknown));
-    assert_eq!(decide(true, Hevc, gpu, &[answer(6)]), (false, unknown));
-    assert_eq!(decide(true, Hevc, ChromaGpu { name: "Other", ..gpu }, &known), (false, unknown));
-    assert_eq!(decide(true, Hevc, ChromaGpu { driver: 0, ..gpu }, &[answer(0)]), (false, unknown));
-    let no_convert = ChromaGpu { converts: false, ..gpu };
-    assert_eq!(decide(true, Hevc, no_convert, &known), (false, Some(FullChromaBlock::Conversion)));
+    assert_eq!(decide(true, Hevc, true), (true, None));
+    assert_eq!(decide(false, Hevc, true), (false, None), "not asked for: no note");
+    assert_eq!(decide(true, H264, true), (false, Some(FullChromaBlock::Codec(H264))));
+    let why = FullChromaBlock::Codec(Av1);
+    assert_eq!(decide(true, Av1, true), (false, Some(why)));
+    assert_eq!(decide(true, Hevc, false), (false, Some(FullChromaBlock::Conversion)));
 
     let mut health = HealthMonitor::default();
     let inputs =
-        HealthInputs { now: t(1_000), full_chroma_off: unknown, ..HealthInputs::default() };
+        HealthInputs { now: t(1_000), full_chroma_off: Some(why), ..HealthInputs::default() };
     assert!(health.update(&inputs), "raised once");
-    let issue = HealthIssue::FullChromaOff { why: FullChromaBlock::PlaybackUnknown };
+    let issue = HealthIssue::FullChromaOff { why };
     assert_eq!(health.issues(), std::slice::from_ref(&issue));
     assert!(issue.is_note());
 }

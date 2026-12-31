@@ -1,45 +1,43 @@
-//! The add-on host inside the app: what the app needs to run its add-ons' jobs, play a clip an
-//! add-on serves and show an add-on's view. Nothing here links an add-on or the kit: both sides
-//! share only `bsp-addon`'s formats, and the app reaches an add-on through pipes and sections.
+//! The storages in the app: what it needs to run a storage's jobs and to play a clip that lies
+//! only there. A storage is an add-on of the host that keeps clips elsewhere (`crate::app::host`);
+//! the host runs the engine, and the app speaks to it over a pipe of the storage's own
+//! (`bsp_ipc::storage`).
 //!
 //! [`Addons`] is what the shell holds:
-//! - **Discovery** (`bsp_store::addons::discover`) beside the app, once at the start: every
-//!   package is listed, and only one of a contract this build speaks and switched on gets a link
-//!   ([`Addons::follow`]). An add-on with a wrong contract is listed and never started.
-//! - **Links** (`link`, `dial`): one per usable add-on, each reached and greeted on a thread of
-//!   its own; the frame reads what they pushed and never a pipe.
+//! - **The storages** ([`Storage`]): at the start those the packages on the disk and the user's
+//!   choices name ([`on_disk`]), so a clip's card is right in the first frame; then those the host
+//!   tells ([`Addons::follow`], `crate::app::host::storages`). One that is on and has a place gets
+//!   a link.
+//! - **Links** (`link`, `dial`): each reached and greeted on a thread of its own; the frame reads
+//!   what they pushed and never a pipe.
 //! - **Jobs**: the app's actions on a clip's copy (`upload_now`, `bring_back`, `remove_from_pc`,
 //!   `delete_remote`) are `Invoke` messages under a job number; their end comes back through
-//!   [`Addons::poll`]. The app writes no copy's entry itself: an add-on patches its own entry
+//!   [`Addons::poll`]. The app writes no copy's entry itself: a storage patches its own entry
 //!   (`bsp_store::library::patch_copy`) and says `ClipChanged`. A job that runs on a clip can be
-//!   stopped from the clip's menu ([`Addons::stop_job`]); the add-on's own uploads are no jobs
+//!   stopped from the clip's menu ([`Addons::stop_job`]); a storage's own uploads are no jobs
 //!   of the app's and pause only as a whole.
 //! - **Streams** (`stream`): [`Streamer::open`] on a worker turns a clip's copy into the
-//!   player's byte source over the add-on's data pipes.
-//! - **A trim of a clip only on its copy** (`trim`): the app's own job over an add-on's fetch, the
-//!   editor's save on this PC, the add-on's upload and its removal.
-//! - **Moving clips away** (`moving`): from a storage place to another one, to this PC or into
-//!   a folder: the app's own job.
-//! - **Views** (`view`): an add-on's page or sheet drawn in the app's frame. A declared sheet
-//!   opens in the foreground and takes the keyboard (`ui::sheet` hosts it over the app).
+//!   player's byte source over the files the storage writes.
+//! - **A trim of a clip only on its copy** (`trim`): the app's own job over a storage's fetch, the
+//!   editor's save on this PC, the storage's upload and its removal.
+//! - **Moving clips away** (`moving`): from a storage to another one, to this PC or into a folder:
+//!   the app's own job.
 //!
-//! **A clip whose add-on is missing** keeps its card and everything on the disk; what needs the
-//! add-on answers with [`needs_addon`]'s sentence, and nothing is ever deleted remotely.
+//! **A clip whose storage is missing** keeps its card and everything on the disk; what needs the
+//! storage answers with [`needs_addon`]'s sentence, and nothing is ever deleted remotely.
 //!
 //! - **The library's view of them** ([`Addons::live`], [`Addons::offers`], [`Addons::serves`]):
-//!   what runs on a clip (the user's upload from the frame it was picked, an add-on's slot, a job
-//!   of the app's, an add-on's upload in flight; a Bring back in the library's words is
-//!   `ui::bringing_back`), the menu entries an add-on answered (asked with [`Addons::ask_offers`]
+//!   what runs on a clip (the user's upload from the frame it was picked, a storage's slot, a job
+//!   of the app's, a storage's upload in flight; a Bring back in the library's words is
+//!   `ui::bringing_back`), the menu entries a storage answered (asked with [`Addons::ask_offers`]
 //!   when a clip's menu opens: one ask for that clip and, in a multi-selection, for every selected
-//!   clip, whose entries for the selection join the menu; `bsp_addon::message::action`, One ask per
-//!   menu and A selection), and whether a clip only on a copy can be reached. Each link that is
-//!   ready gets `Watch` once, so its add-on pushes its slots. A clip whose slot turned to done is
-//!   stamped with the frame's time ([`Addons::poll`]) for the card's "Uploaded" moment, and the
-//!   stamp goes once the moment passed.
+//!   clip, whose entries for the selection join the menu; `bsp_ipc::storage::message::action`, One
+//!   ask per menu and A selection), and whether a clip only on a copy can be reached. Each link
+//!   that is ready gets `Watch` once, so its storage pushes its slots. A clip whose slot turned to
+//!   done is stamped with the frame's time ([`Addons::poll`]) for the card's "Uploaded" moment, and
+//!   the stamp goes once the moment passed.
 //!
-//! # What the hosting UI wires
-//! `ui` draws them in the app: the Add-ons page in the settings, an add-on's page in the settings'
-//! sidebar, and the library's [`ui_library::Copies`].
+//! `ui` draws them in the app: the library's [`ui_library::Copies`] and the settings' places.
 
 pub mod deletes;
 pub mod dial;
@@ -49,50 +47,110 @@ mod platform;
 pub mod stream;
 pub mod trim;
 pub mod ui;
-pub mod view;
 
 #[cfg(test)]
 pub(in crate::app) mod fake;
 #[cfg(test)]
-pub(in crate::app) mod fake_sheet;
-#[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc;
 
-use bsp_addon::manifest::ViewKind;
-use bsp_addon::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
-use bsp_addon::message::{ClipSlot, Phase, Progress, Status, ToAddon};
+use backspin_contract::package::Package;
+use backspin_contract::place::Place;
 use bsp_i18n::{Kept, kept, language, text};
-use bsp_model::addon::AddonSettings;
+use bsp_ipc::storage::message::action::{Action, MAX_ASKED, UPLOAD_EDITED, UPLOAD_NOW};
+use bsp_ipc::storage::message::{ClipSlot, Phase, Progress, Status, ToStorage};
+use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::time::Clock;
-use bsp_store::addons::{Discovered, UsableAddons};
+use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
+use bsp_store::packages::{self, Choices};
+use bsp_store::retention::UsableAddons;
+use ui_theme::theme::icons::Icon;
 
-use self::link::{Addon, Dial, Link, LinkState, Note};
+use self::link::{Dial, Link, LinkState, Note};
 use self::stream::open::{self, Prepared};
-use self::view::page::OpenView;
-use self::view::platform::Hosted;
 
-/// The shell's add-on host (module doc).
+/// A storage add-on of this PC.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Storage {
+    /// What clips know their copies there by, and its pipe is named by.
+    pub id: AddonId,
+    /// The id of its package.
+    pub addon: String,
+    pub name: String,
+    /// The title of its page in the settings, which is short, and its icon.
+    pub title: String,
+    pub icon: Option<Icon>,
+    pub standing: Standing,
+}
+
+/// Whether a storage takes clips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Off,
+    /// It cannot run here.
+    Broken,
+    /// It is on and has no place yet.
+    Unset,
+    /// The host runs its engine.
+    On,
+}
+
+impl Storage {
+    /// The storage of `package`, when it is one.
+    pub fn of(package: &Package, standing: Standing) -> Option<Self> {
+        let at = |place| package.setup.contributions.iter().find(|own| own.place == place);
+        at(Place::Storage)?;
+        let id = AddonId::new(packages::name_in_sidecars(&package.id))?;
+        Some(Self {
+            id,
+            addon: package.id.clone(),
+            name: package.name.clone(),
+            title: packages::title_of(package).to_owned(),
+            icon: at(Place::Settings)
+                .and_then(|page| page.icon.as_ref())
+                .or(package.icon.as_ref())
+                .and_then(|icon| Icon::named(&icon.0)),
+            standing,
+        })
+    }
+}
+
+/// The storages the packages on the disk name, until the host tells more (module doc): one that is
+/// on counts as set up.
+pub fn on_disk(paths: &AppPaths, programs: &Path) -> Vec<Storage> {
+    let (choices, _) = Choices::load(paths, false);
+    let found = packages::find(paths, programs);
+    let works = packages::working(&found, &choices);
+    let storage = |own: &packages::Found| {
+        let standing = match (&own.problem, choices.is_on(own)) {
+            _ if works(own) => Standing::On,
+            (None, false) => Standing::Off,
+            (_, true) => Standing::Broken,
+            // Nobody can switch it on: it is no place to pick.
+            (Some(_), false) => return None,
+        };
+        Storage::of(&own.package, standing)
+    };
+    found.iter().filter_map(storage).collect()
+}
+
+/// The shell's storages (module doc).
 pub struct Addons {
-    found: Vec<Discovered>,
+    storages: Vec<Storage>,
     links: Vec<Arc<Link>>,
     dial: Arc<dyn Dial>,
     wake: Arc<dyn Fn() + Send + Sync>,
     clock: Arc<dyn Clock>,
-    /// The usable set the links were last made for.
-    usable: Option<UsableAddons>,
     next_job: u64,
     /// The number of the next menu's ask ([`Self::ask_offers`]).
     next_ask: u64,
     next_stream: Arc<AtomicU32>,
-    next_view: u32,
-    views: Vec<OpenView>,
     /// Clips that went up while the app looked, with the frame time it saw that (module doc).
     moments: Vec<(String, f64)>,
 }
@@ -110,118 +168,90 @@ pub struct OnClip {
 /// moment's end still finds it, then it goes).
 const MOMENT_KEPT: f64 = ui_library::logic::upload::MOMENT_HOLD + 1.0;
 
-/// The add-on `found` as the app runs it, when its manifest was accepted.
-fn addon_of(found: &Discovered) -> Option<Addon> {
-    let manifest = found.manifest.as_ref().ok()?;
-    let exe = manifest.exe.as_ref().map(|exe| found.folder.join(exe));
-    Some(Addon { id: manifest.id.clone(), manifest: Arc::new(manifest.clone()), exe })
-}
-
-/// The sentence for what needs `copy`'s add-on while it is not running here (module doc): an
-/// installed add-on by its name; one that is not installed by no name at all, since its id may
+/// The sentence for what needs `copy`'s storage while it is not running here (module doc): an
+/// installed one by its name; one that is not installed by no name at all, since its id may
 /// belong to an add-on that no longer exists.
-pub fn needs_addon(copy: &ClipCopy, found: &[Discovered]) -> Kept {
-    let id = copy.addon.as_str();
-    let installed = found.iter().find(|found| found.id() == Some(id));
-    match installed {
+pub fn needs_addon(copy: &ClipCopy, storages: &[Storage]) -> Kept {
+    match storages.iter().find(|own| own.id == copy.addon) {
         None => kept!("addons.not_installed", place = &copy.label),
-        Some(found) => {
-            let tag = language().tag;
-            let name = found.manifest.as_ref().map_or(id, |manifest| manifest.name_in(tag));
-            kept!("addons.needed", place = &copy.label, name = name)
-        }
+        Some(own) => kept!("addons.needed", place = &copy.label, name = &own.name),
     }
 }
 
 impl Addons {
-    /// The host over the add-ons `found`, reaching them with `dial`; `wake` asks for a frame.
+    /// No storage yet, each reached with `dial` once there are some; `wake` asks for a frame.
     pub fn new(
-        found: Vec<Discovered>,
         dial: Arc<dyn Dial>,
         wake: Arc<dyn Fn() + Send + Sync>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            found,
+            storages: Vec::new(),
             links: Vec::new(),
             dial,
             wake,
             clock,
-            usable: None,
             next_job: 1,
             next_ask: 1,
             next_stream: Arc::new(AtomicU32::new(1)),
-            next_view: 1,
-            views: Vec::new(),
             moments: Vec::new(),
         }
     }
 
-    /// Every package discovery found, with why one does not run.
-    pub fn listed(&self) -> &[Discovered] {
-        &self.found
+    /// Every storage of this PC, by the names clips know them by: the order of their entries in a
+    /// clip's menu.
+    pub fn storages(&self) -> &[Storage] {
+        &self.storages
     }
 
-    /// The installed, accepted add-ons of a spoken contract that `switches` turn on.
-    pub fn usable(&self, switches: &AddonSettings) -> UsableAddons {
-        UsableAddons::of(&self.found, switches)
+    pub fn storage(&self, id: &str) -> Option<&Storage> {
+        self.storages.iter().find(|own| own.id.as_str() == id)
     }
 
-    /// Uninstalls the add-on at `at` of the list (`bsp_store::addons::uninstall`) and takes it off
-    /// the list; its link closes with the next [`Self::follow`].
-    pub fn uninstall(&mut self, at: usize) -> std::io::Result<Discovered> {
-        let found = self.found.get(at).ok_or(std::io::ErrorKind::NotFound)?;
-        bsp_store::addons::uninstall(&found.folder)?;
-        Ok(self.found.remove(at))
+    /// The storages the host runs, which retention relies on.
+    pub fn usable(&self) -> UsableAddons {
+        let on = self.storages.iter().filter(|own| own.standing == Standing::On);
+        UsableAddons::from_ids(on.map(|own| own.id.as_str()))
     }
 
-    /// Links every usable add-on and closes the link of one switched off (it gets `Shutdown`).
-    /// Cheap when nothing changed.
-    pub fn follow(&mut self, switches: &AddonSettings) {
-        let usable = self.usable(switches);
-        if self.usable.as_ref() == Some(&usable) {
-            return;
+    /// Takes the storages as they are now: one that is on gets a link, one that is no more loses
+    /// it. Whether they are others than before.
+    pub fn follow(&mut self, mut storages: Vec<Storage>) -> bool {
+        storages.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        if storages == self.storages {
+            return false;
         }
-        self.links.retain(|link| {
-            let keep = usable.contains(&link.addon.id);
-            if !keep {
-                link.close(true);
-            }
-            keep
-        });
-        for addon in self.found.iter().filter(|found| found.runs_here()).filter_map(addon_of) {
-            if usable.contains(&addon.id) && self.link(&addon.id).is_none() {
-                let link = Link::start(addon, Arc::clone(&self.dial), Arc::clone(&self.wake));
-                self.links.push(Arc::new(link));
+        self.storages = storages;
+        let is_on = |own: &&Storage| own.standing == Standing::On;
+        let on: Vec<&Storage> = self.storages.iter().filter(is_on).collect();
+        self.links.retain(|link| on.iter().any(|own| own.id == link.storage.id));
+        for storage in on {
+            if !self.links.iter().any(|link| link.storage.id == storage.id) {
+                let (dial, wake) = (Arc::clone(&self.dial), Arc::clone(&self.wake));
+                self.links.push(Arc::new(Link::start(storage.clone(), dial, wake)));
             }
         }
-        self.usable = Some(usable);
+        true
     }
 
     pub fn link(&self, id: &str) -> Option<&Arc<Link>> {
-        self.links.iter().find(|link| link.addon.id == id)
+        self.links.iter().find(|link| link.storage.id.as_str() == id)
     }
 
-    /// The add-on `id`'s last status.
+    /// The last status of the storage `id`.
     pub fn status(&self, id: &str) -> Option<Status> {
         self.link(id)?.board().status.clone()
     }
 
     /// Runs action `action` of add-on `id` on `clip` as a job; its number, or why not.
-    pub fn start(
-        &mut self,
-        id: &str,
-        action: &str,
-        clip: Option<String>,
-        choice: Option<String>,
-    ) -> Result<u64, Kept> {
+    pub fn start(&mut self, id: &str, action: &str, clip: Option<String>) -> Result<u64, Kept> {
         let link = self.link(id).ok_or_else(|| kept!("addons.off", id = id))?;
         let job = self.next_job;
-        let invoke = ToAddon::Invoke { job, action: action.to_owned(), clip: clip.clone(), choice };
+        let invoke = ToStorage::Invoke { job, action: action.to_owned(), clip: clip.clone() };
         // On the board before it is sent: the add-on may answer before `send` returns.
         let queues = clip.clone().filter(|_| matches!(action, UPLOAD_NOW | UPLOAD_EDITED));
         let action = action.to_owned();
-        let running = link::Job { number: job, clip, action, progress: None, step: None };
+        let running = link::Job { number: job, clip, action, progress: None };
         let mut board = link.board();
         board.jobs.push(running);
         // Queued from this frame on (`link`, An upload's first and last moment).
@@ -242,7 +272,7 @@ impl Addons {
     pub fn cancel(&self, id: &str, job: u64) {
         if let Some(link) = self.link(id) {
             // A gone add-on ends the job by itself (`link`, a link that ends).
-            let _gone = link.send(&ToAddon::Cancel { job });
+            let _gone = link.send(&ToStorage::Cancel { job });
         }
     }
 
@@ -269,36 +299,23 @@ impl Addons {
         self.links.iter().find_map(|link| {
             let board = link.board();
             let job = board.jobs.iter().find(|job| job.clip.as_deref() == Some(clip))?;
-            Some((link.addon.id.clone(), job.clone()))
+            Some((link.storage.id.to_string(), job.clone()))
         })
     }
 
-    /// Ends the app's job on `clip`, if one runs (the clip menu's Stop, `ui::HostCopies`); the
-    /// job's number.
-    pub fn stop_job(&self, clip: &str) -> Option<u64> {
-        let (id, job, _) = self.job_on(clip)?;
-        self.cancel(&id, job);
-        Some(job)
+    /// Ends job `job` of add-on `id` on `clip` (the clip menu's Stop, `ui::HostCopies`), and no
+    /// other: one that began there since is not what the user stopped. Whether it still ran.
+    pub fn stop_job(&self, id: &str, clip: &str, job: u64) -> bool {
+        let is_it = |own: &link::Job| own.number == job && own.clip.as_deref() == Some(clip);
+        let runs = self.link(id).is_some_and(|link| link.board().jobs.iter().any(is_it));
+        if runs {
+            self.cancel(id, job);
+        }
+        runs
     }
 
-    /// Whether `clip` has a public link; `Some(true)` for one the service blocked.
-    pub fn link_on(&self, clip: &str) -> Option<bool> {
-        self.links.iter().find_map(|link| link.board().links.get(clip).copied())
-    }
-
-    /// The add-on that makes public links now and did not say yet what it offers for `clip`: its
-    /// id, whether it makes new ones and whether the clip has one.
-    pub fn sharing(&self, clip: &str) -> Option<(String, bool, bool)> {
-        self.links.iter().find_map(|link| {
-            let board = link.board();
-            let has_link = board.links.contains_key(clip);
-            let is_open = (board.can_share || has_link) && !board.actions.contains_key(clip);
-            is_open.then(|| (link.addon.id.clone(), board.can_share, has_link))
-        })
-    }
-
-    /// What the links noted since the last call; a failed view is marked here. A link that
-    /// became ready is asked to `Watch` (module doc).
+    /// What the links noted since the last call. A link that became ready is asked to `Watch`
+    /// (module doc).
     pub fn poll(&mut self, ctx: &egui::Context) -> Vec<Note> {
         let mut notes = Vec::new();
         let now = ctx.input(|input| input.time);
@@ -320,27 +337,20 @@ impl Addons {
             }
             drop(board);
             if tells
-                && let Err(error) = link.send(&ToAddon::SetLanguage { tag: language.to_owned() })
+                && let Err(error) = link.send(&ToStorage::SetLanguage { tag: language.to_owned() })
             {
                 tracing::info!(
                     "add-on {}: not told the language: {}",
-                    link.addon.id,
+                    link.storage.id,
                     error.source()
                 );
                 link.board().language = None;
             }
-            if watch && let Err(error) = link.send(&ToAddon::Watch { on: true }) {
-                tracing::info!("add-on {}: no watch: {}", link.addon.id, error.source());
+            if watch && let Err(error) = link.send(&ToStorage::Watch { on: true }) {
+                tracing::info!("add-on {}: no watch: {}", link.storage.id, error.source());
                 link.board().watching = false;
             }
         }
-        notes.retain(|note| {
-            let Note::ViewFailed { open, sentence } = note else { return true };
-            if let Some(view) = self.views.iter_mut().find(|view| view.open == *open) {
-                view.fail(ctx, sentence.clone());
-            }
-            false
-        });
         notes
     }
 
@@ -363,7 +373,7 @@ impl Addons {
             for (at, part) in clips.chunks(MAX_ASKED).enumerate() {
                 let video = video.filter(|_| at == 0).map(str::to_owned);
                 let clips = part.to_vec();
-                let message = ToAddon::ClipActions { ask, clips, copies_text: true, video };
+                let message = ToStorage::ClipActions { ask, clips, video };
                 // A link that went meanwhile answers nothing; the menu keeps the app's entries.
                 if link.send(&message).is_err() {
                     let mut board = link.board();
@@ -373,14 +383,6 @@ impl Addons {
                 }
             }
         }
-    }
-
-    /// Whether every open view answered every frame-in it was sent: the walkthroughs run no
-    /// frame ahead of a view's answer, which would replace the input the view has not read yet
-    /// (a view reads the newest frame-in, `bsp_addon::section`).
-    #[cfg(test)]
-    pub fn views_answered(&self) -> bool {
-        self.views.iter().filter_map(OpenView::view).all(view::View::answered_all)
     }
 
     /// Whether an add-on still owes the answer to what the app asked it ([`Self::ask_offers`]):
@@ -400,8 +402,8 @@ impl Addons {
         let mut offers = Vec::new();
         for link in &self.links {
             let board = link.board();
-            for action in board.actions.get(clip).map(Vec::as_slice).unwrap_or_default() {
-                offers.push((link.addon.id.clone(), action.clone()));
+            for action in board.actions.get(clip).map_or_default(Vec::as_slice) {
+                offers.push((link.storage.id.to_string(), action.clone()));
             }
         }
         offers
@@ -412,8 +414,11 @@ impl Addons {
     /// status; `None` while nothing does.
     pub fn live(&self, clip: &str) -> Option<OnClip> {
         let done_at = self.moments.iter().find(|(held, _)| held == clip).map(|(_, at)| *at);
-        let on =
-            |addon: &Link, slot: ClipSlot| OnClip { addon: addon.addon.id.clone(), slot, done_at };
+        let on = |link: &Link, slot: ClipSlot| OnClip {
+            addon: link.storage.id.to_string(),
+            slot,
+            done_at,
+        };
         let bare = |phase, progress| ClipSlot {
             clip: clip.to_owned(),
             badge: None,
@@ -459,8 +464,10 @@ impl Addons {
                 return Ok(());
             }
         }
-        Err(first
-            .map_or_else(|| text!("addons.no_copy").into(), |copy| needs_addon(copy, &self.found)))
+        Err(first.map_or_else(
+            || text!("addons.no_copy").into(),
+            |copy| needs_addon(copy, &self.storages),
+        ))
     }
 
     /// Starts add-on `id` again: its link dials anew when the connection is gone.
@@ -474,88 +481,11 @@ impl Addons {
     pub fn streamer(&self) -> Streamer {
         Streamer {
             links: self.links.clone(),
-            found: self.found.clone(),
+            storages: self.storages.clone(),
             next: Arc::clone(&self.next_stream),
             clock: Arc::clone(&self.clock),
             wake: Arc::clone(&self.wake),
         }
-    }
-
-    /// Opens add-on `id`'s declared view `view` (for `clip` or none); its number, or why not.
-    /// The section is made and `OpenView` sent off the UI thread (`view::page`). A sheet is
-    /// drawn in the foreground and takes the keyboard once it is open.
-    pub fn open_view(&mut self, id: &str, view: &str, clip: Option<String>) -> Result<u32, Kept> {
-        let link = Arc::clone(self.link(id).ok_or_else(|| kept!("addons.off", id = id))?);
-        let declared = self.found.iter().find(|found| found.id() == Some(id));
-        let declared = declared.and_then(|found| found.manifest.as_ref().ok()?.view(view));
-        let Some(declared) = declared else {
-            return Err(kept!("addons.no_view", id = id, view = view));
-        };
-        let is_sheet = declared.kind == ViewKind::Sheet;
-        let open = self.next_view;
-        self.next_view += 1;
-        let (ready, readied) = mpsc::channel();
-        let (wake, view) = (Arc::clone(&self.wake), view.to_owned());
-        let made = std::thread::Builder::new().name("view-open".to_owned()).spawn(move || {
-            let waker = Arc::clone(&wake);
-            let hosted = platform::random_token().and_then(|token| {
-                let hosted = Hosted::create(&token, move || waker())?;
-                Ok((token, hosted))
-            });
-            let result = hosted
-                .map_err(|error| kept!("addons.no_section", error = error.to_string()))
-                .and_then(|(section, hosted)| {
-                    link.board().views.push(open);
-                    link.send(&ToAddon::OpenView { open, view, clip, section })?;
-                    Ok(Box::new(hosted) as Box<dyn view::Transport>)
-                });
-            // The page closed before the view opened; the section goes with it.
-            if ready.send(result).is_ok() {
-                // The page takes the transport, or the sentence why it failed, at its next frame.
-                wake();
-            }
-        });
-        made.map_err(|error| kept!("addons.view_unopened", error = error.to_string()))?;
-        let order = if is_sheet { egui::Order::Foreground } else { egui::Order::Middle };
-        let mut opened =
-            OpenView::opening((id.to_owned(), open), readied, Arc::clone(&self.clock), order);
-        if is_sheet {
-            opened.take_focus();
-        }
-        self.views.push(opened);
-        Ok(open)
-    }
-
-    /// Draws open view `open` as a page into `rect`.
-    pub fn page(&mut self, ui: &mut egui::Ui, open: u32, rect: egui::Rect) {
-        if let Some(view) = self.views.iter_mut().find(|view| view.open == open) {
-            view.page(ui, rect);
-        }
-    }
-
-    /// The entry add-on `addon` last offered as `action` for `clip`.
-    pub fn offer(&self, addon: &str, clip: &str, action: &str) -> Option<Action> {
-        let offers = self.offers(clip).into_iter();
-        offers
-            .filter(|(id, _)| id == addon)
-            .map(|(_, offer)| offer)
-            .find(|offer| offer.id == action)
-    }
-
-    pub fn view(&self, open: u32) -> Option<&OpenView> {
-        self.views.iter().find(|view| view.open == open)
-    }
-
-    /// Closes open view `open` here and at its add-on.
-    pub fn close_view(&mut self, ctx: &egui::Context, open: u32) {
-        let Some(at) = self.views.iter().position(|view| view.open == open) else { return };
-        let view = self.views.swap_remove(at);
-        if let Some(link) = self.link(&view.addon) {
-            link.board().views.retain(|kept| *kept != open);
-            // A gone add-on has nothing to close.
-            let _gone = link.send(&ToAddon::CloseView { open });
-        }
-        view.close(ctx);
     }
 }
 
@@ -563,7 +493,7 @@ impl Addons {
 #[derive(Clone)]
 pub struct Streamer {
     links: Vec<Arc<Link>>,
-    found: Vec<Discovered>,
+    storages: Vec<Storage>,
     next: Arc<AtomicU32>,
     clock: Arc<dyn Clock>,
     /// Asks the app for a frame: the map of what a stream's add-on holds changed.
@@ -587,14 +517,13 @@ impl Streamer {
         let mut first = None;
         for copy in plays {
             first.get_or_insert(copy);
-            if let Some(link) = self.links.iter().find(|link| link.addon.id == copy.addon.as_str())
-            {
+            if let Some(link) = self.links.iter().find(|link| link.storage.id == copy.addon) {
                 let stream = self.next.fetch_add(1, Ordering::Relaxed);
                 return open::open(link, (stream, near), entry, (&self.clock, &self.wake));
             }
         }
         match first {
-            Some(copy) => Err(needs_addon(copy, &self.found)),
+            Some(copy) => Err(needs_addon(copy, &self.storages)),
             None => Err(text!("addons.no_player").into()),
         }
     }

@@ -49,9 +49,9 @@
 //!   holder's state with every running game beside it; `StatusChanged` when the state (its
 //!   elapsed time aside), the game's process, the running games or an issue changed. Every
 //!   status publish ends with the integration status (`integrations`, Sending). A stuck or black
-//!   capture is rebuilt on the tick its rebuild falls due (`crate::health`, Rebuild); the rebuild
-//!   blocks this thread for the session setup, which `bsp_capture::session` allows on a control
-//!   thread.
+//!   capture is rebuilt on the tick its rebuild falls due (`crate::health`, Rebuild), and so is
+//!   one whose window has a new size and stands still (`bsp_capture`'s `size`); the rebuild blocks
+//!   this thread for the session setup, which `bsp_capture::session` allows on a control thread.
 //! - **Disk space** (every 30 s, and at once after a change of the settings): the free space of
 //!   the clips volume against `config::disk_low_threshold` of the sum of the runs' ring budgets
 //!   (a parked buffer keeps its file, and a released one may start again with the next hold of
@@ -76,8 +76,8 @@ use super::live::{self, Live};
 use super::run::front::MAX_RUNS;
 use super::session::Input;
 use super::{
-    Control, DISK_EVERY, clips, effects, games, integrations, log_tail, meter, report, settings,
-    stats,
+    Control, DISK_EVERY, clips, cuts, effects, games, integrations, late, log_tail, meter, polls,
+    report, settings, sources, stats,
 };
 
 const HEALTH_EVERY: TimeSpan = TimeSpan::from_secs(1);
@@ -88,7 +88,7 @@ pub(super) fn tick(control: &mut Control) {
     watch(control, now);
     follow_focus(control, now);
     if control.polls.reap() {
-        clips::follow_polls(control);
+        polls::follow(control);
     }
     if control.stats.retry_due(now) {
         stats::follow(control);
@@ -96,6 +96,7 @@ pub(super) fn tick(control: &mut Control) {
     if control.log.retry_due(now) {
         log_tail::follow(control);
     }
+    cuts::follow(control);
     clips::poll_policies(control, now);
     report::tick(control, now);
     effects::release_parked(control, now);
@@ -103,6 +104,7 @@ pub(super) fn tick(control: &mut Control) {
     // holder's encoder runs to refuse a rate control.
     for live in control.runs.iter_mut().filter_map(|run| run.live.as_mut()) {
         live::changes::follow_budget(live, now);
+        live::stages::flush(live);
     }
     let holder = control.holder();
     let live = holder.and_then(|at| control.runs[at].live.as_ref());
@@ -124,23 +126,22 @@ pub(super) fn tick(control: &mut Control) {
         control.next_health = now + HEALTH_EVERY;
         let changed = check_health(control, now);
         rebuild_capture(control, now);
+        settle_capture(control, now);
         publish_status(control, now, changed);
     }
     follow_colour(control);
 }
 
 fn watch(control: &mut Control, now: Timestamp) {
-    let events = control.watcher.as_mut().map(|w| w.scan_all(now)).unwrap_or_default();
+    let events = control.watcher.as_mut().map_or_default(|w| w.scan_all(now));
     for event in events {
-        follow_watcher(control, event, now);
+        late::watched(control, event, now);
     }
     // A run the catalog ended between scans makes room too.
     if control.runs.len() < MAX_RUNS && !control.waiting.is_empty() {
         admit_waiting(control, now);
         effects::follow_front(control, now);
-        clips::follow_polls(control);
-        stats::follow(control);
-        log_tail::follow(control);
+        sources::follow(control);
         publish_status(control, now, false);
     }
     let switched_off = control.watcher.as_ref().and_then(GameWatcher::switched_off).cloned();
@@ -170,9 +171,7 @@ fn follow_focus(control: &mut Control, now: Timestamp) {
     let begun = admit_focused(control, now);
     if effects::follow_front(control, now) || begun {
         if begun {
-            clips::follow_polls(control);
-            stats::follow(control);
-            log_tail::follow(control);
+            sources::follow(control);
         }
         publish_status(control, now, true);
     }
@@ -218,9 +217,7 @@ pub(super) fn follow_watcher(control: &mut Control, event: WatchEvent, now: Time
     }
     admit_waiting(control, now);
     effects::follow_front(control, now);
-    clips::follow_polls(control);
-    stats::follow(control);
-    log_tail::follow(control);
+    sources::follow(control);
     publish_status(control, now, false);
 }
 
@@ -287,7 +284,7 @@ fn check_health(control: &mut Control, now: Timestamp) -> bool {
     let holder = control.holder().map(|at| &control.runs[at]);
     let live = holder.and_then(|run| run.live.as_ref());
     let audio = live.and_then(Live::audio);
-    let lost_audio = audio.map(AudioTracks::lost_devices).unwrap_or_default();
+    let lost_audio = audio.map_or_default(AudioTracks::lost_devices);
     let encoder_failure = live.and_then(|l| l.encoder_health().failure());
     let capture = live.and_then(Live::capture_health);
     // The signal only explains a failing capture (`crate::health`), so it is asked only then.
@@ -311,6 +308,7 @@ fn check_health(control: &mut Control, now: Timestamp) -> bool {
         lost_audio: &lost_audio,
         game_audio_whole_system: audio.is_some_and(AudioTracks::game_whole_system),
         disk_low: control.disk_low,
+        buffer_lost: live.map(|l| l.ring().given_up()).filter(|lost| *lost > TimeSpan::ZERO),
         gsi_port_in_use: control.gsi.port_in_use(),
         silent_integration: silent_integration.as_ref(),
     };
@@ -337,6 +335,20 @@ fn rebuild_capture(control: &mut Control, now: Timestamp) {
             crate::frame::encode::seam::capture_rebuilt();
         }
         Err(error) => tracing::warn!("the capture could not be rebuilt ({issue:?}): {error}"),
+    }
+}
+
+/// Rebuilds the holder's capture session when its window stands still at a new size (module doc,
+/// Health and status).
+fn settle_capture(control: &mut Control, now: Timestamp) {
+    let live = control.holder().and_then(|at| control.runs[at].live.as_mut());
+    match live.and_then(Live::running_capture).map(|capture| capture.settle(now)) {
+        None | Some(Ok(None)) => {}
+        Some(Ok(Some(size))) => {
+            tracing::info!("the capture was rebuilt for a window that stands still at {size}");
+            crate::frame::encode::seam::capture_rebuilt();
+        }
+        Some(Err(error)) => tracing::warn!("the capture could not follow a new size: {error}"),
     }
 }
 
@@ -391,7 +403,7 @@ pub(super) fn publish_status(control: &mut Control, now: Timestamp, changed: boo
     let state =
         holder.map_or(RecorderState::WaitingForGame, |at| control.runs[at].session.state(now));
     let live = holder.and_then(|at| control.runs[at].live.as_mut());
-    let outer = live.map(|live| live.publish(&control.counters)).unwrap_or_default();
+    let outer = live.map_or_default(|live| live.publish(&control.counters));
     let game_pid = holder.map(|at| control.runs[at].sighting.pid);
     let others = (0..control.runs.len()).filter(|at| Some(*at) != holder);
     let running: Vec<RunningGame> = holder
@@ -418,6 +430,7 @@ pub(super) fn publish_status(control: &mut Control, now: Timestamp, changed: boo
         switched_off: control.switched_off.clone(),
         game_pid,
         running,
+        is_recording_lent: control.addons.is_recording(),
     };
     drop(shared);
     #[cfg(test)]
@@ -433,8 +446,9 @@ pub(super) fn publish_status(control: &mut Control, now: Timestamp, changed: boo
 /// The state with a recording's elapsed time zeroed, so its passing is no change.
 fn without_elapsed(state: &RecorderState) -> RecorderState {
     match state {
-        RecorderState::Recording { game, buffering, .. } => RecorderState::Recording {
+        RecorderState::Recording { game, id, buffering, .. } => RecorderState::Recording {
             game: game.clone(),
+            id: *id,
             buffering: *buffering,
             elapsed: TimeSpan::ZERO,
         },
@@ -445,6 +459,7 @@ fn without_elapsed(state: &RecorderState) -> RecorderState {
 #[cfg(test)]
 mod tests {
     use bsp_model::game::GameId;
+    use bsp_model::ids::RecordingId;
 
     use super::*;
 
@@ -453,12 +468,14 @@ mod tests {
         let game = GameId::new("cs2");
         let at = |secs| RecorderState::Recording {
             game: game.clone(),
+            id: RecordingId(1),
             buffering: true,
             elapsed: TimeSpan::from_secs(secs),
         };
         assert_eq!(without_elapsed(&at(1)), without_elapsed(&at(9)));
         let other = RecorderState::Recording {
             game: game.clone(),
+            id: RecordingId(1),
             buffering: false,
             elapsed: TimeSpan::ZERO,
         };

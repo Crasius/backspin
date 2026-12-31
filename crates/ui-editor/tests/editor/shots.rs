@@ -17,9 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bsp_media::test_support::{TempDir, frames};
-use bsp_model::clip::tags::TagIndex;
 use bsp_model::clip::{AudioTrackKind, Trim};
-use bsp_model::collection::{ClipFilter, Collections};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp};
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
@@ -36,6 +34,7 @@ use ui_theme::test_support::clip_audit::{self, MINIMUM_WINDOW, Window};
 use ui_theme::test_support::shots;
 
 use crate::fixture;
+use crate::organise::with_organization;
 use crate::rig::{BOARD, Rig, Setup};
 
 /// The caption strip's room above the stage.
@@ -51,6 +50,10 @@ pub(crate) const EVENTS: &str = "3 kills, 2 headshots";
 /// The sixteen sample pictures (`ui_editor::test_support`), flat grey where one is missing.
 fn pictures() -> Vec<image::RgbaImage> {
     let grey = || image::RgbaImage::from_pixel(1280, 720, image::Rgba([72, 72, 78, 255]));
+    if let Ok(folder) = std::env::var("BSP_SHOT_PICTURES") {
+        let hero = image::open(Path::new(&folder).join("hero.png")).unwrap().to_rgba8();
+        return vec![hero; 16];
+    }
     let folder = test_support::picture_folder();
     (0..16)
         .map(|n| {
@@ -64,20 +67,18 @@ fn pictures() -> Vec<image::RgbaImage> {
 struct PictureSurface {
     picture: Option<ColorImage>,
     texture: Option<TextureHandle>,
-    has_picture: bool,
 }
 
 impl PictureSurface {
     fn new(frame: &image::RgbaImage) -> Self {
         let size = [frame.width() as usize, frame.height() as usize];
         let picture = ColorImage::from_rgba_unmultiplied(size, frame.as_raw());
-        Self { picture: Some(picture), texture: None, has_picture: false }
+        Self { picture: Some(picture), texture: None }
     }
 }
 
 impl Surface for PictureSurface {
-    fn show(&mut self, painter: &Painter, rect: Rect, upload: Option<Picture>) {
-        self.has_picture |= upload.is_some();
+    fn show(&mut self, painter: &Painter, rect: Rect, _upload: Option<Picture>) {
         if let Some(picture) = self.picture.take() {
             let texture =
                 painter.ctx().load_texture("shot picture", picture, TextureOptions::LINEAR);
@@ -87,16 +88,6 @@ impl Surface for PictureSurface {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(texture.id(), rect, uv, Color32::WHITE);
         }
-    }
-
-    fn release(&mut self, _painter: &Painter) {
-        self.has_picture = false;
-    }
-
-    fn release_again(&mut self, _painter: &Painter) {}
-
-    fn has_picture(&self) -> bool {
-        self.has_picture
     }
 }
 
@@ -122,7 +113,12 @@ fn strip_image(frames: &[image::RgbaImage]) -> StripImage {
 /// (game 80 %, microphone 55 %, listening 70 %), the strip from the stand-in frames. The second
 /// value holds the strip's disk tier for the test's length; the moments are of `moments`' kinds at
 /// the sample clip's times.
-fn board(name: &str, mode: Mode, trim: Option<Trim>, moments: [&str; 5]) -> (Rig, TempDir) {
+pub(crate) fn board(
+    name: &str,
+    mode: Mode,
+    trim: Option<Trim>,
+    moments: [&str; 5],
+) -> (Rig, TempDir) {
     board_at(name, (mode, trim), moments, (BOARD, CAPTION))
 }
 
@@ -231,7 +227,7 @@ fn popup(rig: &Rig) -> Option<(String, Rect)> {
 fn overlay_grid(rig: &Rig) {
     let places = rig.places();
     let around = places.around;
-    assert!(around.is_wide);
+    assert!(around.margins.is_wide);
     at(places.aside, (1076.0, 104.0, 348.0, 701.0), "the separate details card");
     assert_eq!(around.card.y_range(), places.aside.y_range());
     let ratio = places.picture.width() / places.picture.height();
@@ -264,7 +260,7 @@ fn pixel(shot: &image::RgbaImage, (x, y): (u32, u32)) -> Color32 {
 /// and the picture up to the panel's line at both sides. The shot, for the caller's own pixel
 /// checks.
 fn save(rig: &mut Rig, name: &str) -> Option<image::RgbaImage> {
-    let path = shots::save(&mut rig.harness, name).unwrap()?;
+    let path = shots::save(&rig.harness, name).unwrap()?;
     println!("shot {}", path.display());
     let shot = image::open(&path).unwrap().to_rgba8();
     let ground = ui_theme::theme::palette(&rig.harness.ctx).frame;
@@ -291,27 +287,6 @@ fn save(rig: &mut Rig, name: &str) -> Option<image::RgbaImage> {
         }
     }
     Some(shot)
-}
-
-/// Show the assigned chips, quick suggestions, manual folders and a matching rule together.
-fn with_organization(rig: &mut Rig) {
-    let clock = ManualClock::new(Timestamp::from_hns(0), fixture::NOW);
-    let mut entry = rig.shell().editor().clip().unwrap().clone();
-    let mut tree = Collections::default();
-    let highlights = tree.create(&clock, "Highlights", None).unwrap();
-    entry.sidecar.collections.push(highlights);
-    tree.create(&clock, "Clutch plays", None).unwrap();
-    tree.create(&clock, "Weekly picks", None).unwrap();
-    let auto = tree.create(&clock, "CS2 rounds", None).unwrap();
-    let filter = ClipFilter { games: vec![entry.sidecar.game.clone()], ..ClipFilter::default() };
-    tree.set_filter(auto, Some(filter)).unwrap();
-    let other = ["clutch", "headshot", "entry"].map(str::to_owned);
-    let tags = TagIndex::new([entry.sidecar.tags.as_slice(), other.as_slice()]);
-    rig.editor().set_organizer(Arc::new(tags), Some(Arc::new(tree)), &entry, true);
-    rig.harness.run_steps(3);
-    let automatic = rig.harness.get_by_role_and_label(Role::CheckBox, "CS2 rounds");
-    assert!(automatic.accesskit_node().is_disabled());
-    assert!(rig.harness.query_by_role_and_label(Role::Button, "+ clutch").is_some());
 }
 
 /// All the sections share the space between the facts and the file actions. On a
@@ -344,7 +319,7 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
             (Role::Button, "Jump to the headshot at 0:32"),
             (Role::Button, "Jump to the round won at 0:40"),
             (Role::Heading, "Listening mix"),
-            (Role::Slider, "Microphone volume"),
+            (Role::Slider, "Game volume"),
             (Role::Button, "Export"),
         ];
         let mut top = rig.places().aside.top();
@@ -354,29 +329,31 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
             top = row.bottom();
         }
         check_detail_spacing(&rig);
-        shots::save(&mut rig.harness, &format!("Viewer-tall-{tone}")).unwrap();
+        shots::save(&rig.harness, &format!("Viewer-tall-{tone}")).unwrap();
         rig.press(Key::C);
         rig.settle_on_label("Done Collections");
         let choice = rect_of(&rig, Role::CheckBox, "Highlights");
         assert!(choice.height() >= 44.0, "search keeps the same target size");
-        shots::save(&mut rig.harness, &format!("Viewer-picker-{tone}")).unwrap();
+        shots::save(&rig.harness, &format!("Viewer-picker-{tone}")).unwrap();
         rig.press(Key::Escape);
         rig.settle_on_label("Listening mix");
         let small = Window { size: MINIMUM_WINDOW.into(), pixels_per_point: 1.25 };
         clip_audit::resize(&mut rig.harness, small);
-        shots::save(&mut rig.harness, &format!("Viewer-small-{tone}")).unwrap();
+        // Of another scale they are made anew.
+        rig.settle("the strips of this scale", |shell| shell.editor().held_strips() == 3);
+        shots::save(&rig.harness, &format!("Viewer-small-{tone}")).unwrap();
         scroll_details(&mut rig, tone);
     }
 }
 
 fn check_detail_spacing(rig: &Rig) {
-    let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
-    let keys = rect_of(rig, Role::ComboBox, "Keys look");
+    let mouse = rect_of(rig, Role::Switch, "Mouse");
+    let keys = rect_of(rig, Role::Switch, "Keys");
     let assigned = rect_of(rig, Role::Label, "mirage");
     let field = rect_of(rig, Role::Button, "Find or create a tag");
     let suggestion = rect_of(rig, Role::Button, "+ clutch");
     let collections = rect_of(rig, Role::Button, "All Collections");
-    for (above, below) in [(mouse, keys), (assigned, field), (field, suggestion)] {
+    for (above, below) in [(keys, mouse), (assigned, field), (field, suggestion)] {
         assert!(below.top() - above.bottom() >= 12.0, "controls too close: {above:?} {below:?}");
     }
     assert!(collections.top() - suggestion.bottom() >= 28.0, "separate the two groups");
@@ -398,8 +375,8 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
         ]
     };
     let before = fixed(rig);
-    let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
-    assert!(mouse.bottom() < before[2].top(), "the first dropdown stays above Export");
+    let first = rect_of(rig, Role::Switch, "Keys");
+    assert!(first.bottom() < before[2].top(), "the first switch stays above Export");
     let mix = |rig: &Rig| rect_of(rig, Role::Slider, "Microphone volume");
     assert!(mix(rig).top() > before[2].bottom(), "the mix starts below the fold");
     rig.harness.hover_at(rig.places().aside.center());
@@ -418,7 +395,7 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
     assert_eq!(fixed(rig), before);
     let heading = rect_of(rig, Role::Heading, "Listening mix");
     assert!(heading.top() > before[1].bottom() && bottom.top() > heading.bottom());
-    shots::save(&mut rig.harness, &format!("Viewer-scrolled-{tone}")).unwrap();
+    shots::save(&rig.harness, &format!("Viewer-scrolled-{tone}")).unwrap();
     rig.press(Key::C);
     rig.settle_tree("collection search has focus", |tree| {
         tree.get_by_role_and_label(Role::TextInput, "Find or create a collection").is_focused()
@@ -534,7 +511,7 @@ fn the_trim_board_and_its_handle_popup() {
     rig.harness.get_by_role_and_label(Role::Button, "Trim this clip").click();
     rig.harness.run_steps(3);
     assert!(rig.harness.query_by_role_and_label(Role::Button, "Trim clip").is_some());
-    if let Some(path) = shots::save(&mut rig.harness, "Trim-question").unwrap() {
+    if let Some(path) = shots::save(&rig.harness, "Trim-question").unwrap() {
         println!("shot {}", path.display());
     }
     rig.press(Key::Escape);

@@ -16,7 +16,8 @@
 //!   dB), so the pass stays as it is. What a one-pixel coloured line loses is the 4:2:0 format's,
 //!   not this filter's.
 //! - **Scaling:** the [`ScalePlan`] of the source and output sizes (`size.rs`): texel loads when
-//!   both axes are 1:1, bilinear taps over each output pixel's footprint otherwise.
+//!   both axes are 1:1, bilinear taps over each output pixel's footprint otherwise. A source of
+//!   another shape than the output lies in its middle between black bars.
 //! - **HDR capture, SDR clip**: an FP16 scRGB source is tone-mapped to SDR in the same
 //!   dispatch (module `tone`), each output pixel once, after its scaling taps, which the sampler
 //!   averages in linear light; then the colour math above. The engine sets the map's state
@@ -25,31 +26,27 @@
 //!
 //! Per frame the pass rewrites nothing but the bindings: the constants change only with the
 //! source or output size, the source's format and the tone map's state. No call allocates
-//! (RS-ENG-02). Every pass is timed: timing one in eight left a GPU-bound load's rate beside the
-//! recorder and the 3D node's packets per frame where they were, as the queries add no
-//! submission of their own \[measured\], and the once-a-second mean keeps one sample per frame.
+//! (RS-ENG-02). Two passes are timed after each look at the mean, so two a second in a session
+//! ([`Converter::take_mean_gpu_us`]). The queries add no submission of their own and leave a
+//! GPU-bound load's rate where it is; what they cost is the video thread's time \[measured\].
 
-use bsp_model::units::CaptureFormat;
+use bsp_model::units::{CaptureFormat, FrameSize};
 
 use crate::error::GpuError;
-use crate::platform::compute::{
-    ComputeShader, ConstantBuffer, FloatRules, LinearSampler, Pass, dispatch,
-};
+use crate::later::timer::GpuTimer;
+use crate::platform::compute::{ComputeShader, ConstantBuffer, LinearSampler, Pass, dispatch};
 use crate::platform::{CaptureTexture, GpuDevice, OutputFormat, OutputTexture};
+use crate::shaders;
 use crate::size::ScalePlan;
-use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
 
-const SHADER: &str = include_str!("shaders/convert.hlsl");
-
-/// 32-bit words of the shader's `Params` constant buffer (four 16-byte registers).
-const WORDS: usize = 16;
+/// 32-bit words of the shader's `Params` constant buffer (five 16-byte registers).
+const WORDS: usize = 20;
 
 /// Threads per group side (`numthreads(8, 8, 1)`); each thread writes a 2x2 block.
 const GROUP_SIDE: u32 = 8;
-
-/// The line that turns the shader into its 4:4:4 variant.
-const FULL_CHROMA: &str = "#define FULL_CHROMA 1\n";
+/// The passes timed after each look at the mean (module doc).
+const TIMED: u32 = 2;
 
 /// The capture to NV12 or AYUV compute pass (module doc).
 pub struct Converter {
@@ -58,32 +55,30 @@ pub struct Converter {
     constants: ConstantBuffer<WORDS>,
     sampler: LinearSampler,
     timer: GpuTimer,
+    /// The passes still to time.
+    to_time: u32,
     /// The tone map's state for an HDR source ([`Converter::set_tone`]).
     tone: ToneState,
     /// What the constant buffer holds: the scaling, the source format (with its levels) and the
     /// tone map's state.
-    plan: Option<(ScalePlan, CaptureFormat, ToneState)>,
+    /// What the constants were made of: the plan, the source's surface, its format and the tone.
+    plan: Option<(ScalePlan, FrameSize, CaptureFormat, ToneState)>,
 }
 
 impl Converter {
     /// A converter that writes textures of `format`.
     pub fn new(device: &GpuDevice, format: OutputFormat) -> Result<Self, GpuError> {
         let shader = match format {
-            OutputFormat::Nv12 => {
-                let source = [tone::SOURCE, SHADER].concat();
-                ComputeShader::compile(device, "convert", &source, FloatRules::Fast)?
-            }
-            OutputFormat::Ayuv => {
-                let source = [FULL_CHROMA, tone::SOURCE, SHADER].concat();
-                ComputeShader::compile(device, "convert 4:4:4", &source, FloatRules::Fast)?
-            }
+            OutputFormat::Nv12 => shaders::CONVERT,
+            OutputFormat::Ayuv => shaders::CONVERT_444,
         };
         Ok(Self {
             format,
-            shader,
+            shader: ComputeShader::new(device, shader)?,
             constants: ConstantBuffer::new(device)?,
             sampler: LinearSampler::new(device)?,
             timer: GpuTimer::new(device)?,
+            to_time: TIMED,
             tone: ToneState::SDR,
             plan: None,
         })
@@ -96,7 +91,7 @@ impl Converter {
         self.tone = state;
     }
 
-    /// Queues the conversion of `source` into `target`, scaled to `target`'s size. Nothing waits;
+    /// Queues the conversion of `source` into `target`, scaled to fit it. Nothing waits;
     /// NVENC reads `target` after the dispatch because both use the one immediate context.
     pub fn convert(
         &mut self,
@@ -108,22 +103,26 @@ impl Converter {
             return Err(GpuError::Unsupported("a target of another format than the converter's"));
         }
         let (src, dst, colour, tone) = (source.size(), target.size(), source.format(), self.tone);
-        let planned = self.plan.is_some_and(|(plan, format, state)| {
-            plan.src == src && plan.dst == dst && format == colour && state == tone
+        let whole = source.surface_size();
+        let planned = self.plan.is_some_and(|(plan, surface, format, state)| {
+            (plan.src, plan.dst, surface) == (src, dst, whole) && format == colour && state == tone
         });
         if !planned {
             let plan = ScalePlan::new(src, dst)?;
-            self.constants.update(device, &constants(&plan, colour, tone));
-            self.plan = Some((plan, colour, tone));
+            self.constants.update(device, &constants(&plan, whole, colour, tone));
+            self.plan = Some((plan, whole, colour, tone));
         }
         let groups = [(dst.width / 2).div_ceil(GROUP_SIDE), (dst.height / 2).div_ceil(GROUP_SIDE)];
         self.timer.poll(device)?;
-        self.timer.begin(device);
+        if self.to_time > 0 {
+            self.to_time -= 1;
+            self.timer.begin(device);
+        }
         let pass = Pass {
             shader: &self.shader,
             constants: &self.constants,
             sampler: Some(&self.sampler),
-            source: source.srv_slot(),
+            sources: source.srv_slot(),
             targets: target.uav_slots(),
         };
         dispatch(device, &pass, groups);
@@ -131,15 +130,23 @@ impl Converter {
         Ok(())
     }
 
-    /// The mean GPU time of the conversions since the last call, in microseconds
-    /// (`PipelineStats::convert_gpu_us`); `None` before the first sample.
+    /// The mean GPU time of the conversions timed since the last call, in microseconds
+    /// (`PipelineStats::convert_gpu_us`); `None` without a sample. The next two are timed
+    /// for the next call.
     pub fn take_mean_gpu_us(&mut self) -> Option<u32> {
+        self.to_time = TIMED;
         self.timer.take_mean_us()
     }
 }
 
-/// The `Params` constant buffer of `convert.hlsl` for `plan` and a source of `format` in `tone`.
-fn constants(plan: &ScalePlan, format: CaptureFormat, tone: ToneState) -> [u32; WORDS] {
+/// The `Params` constant buffer of `convert.hlsl` for `plan` over a `surface` of `format` in
+/// `tone`.
+fn constants(
+    plan: &ScalePlan,
+    surface: FrameSize,
+    format: CaptureFormat,
+    tone: ToneState,
+) -> [u32; WORDS] {
     let inverse =
         |side: u32| u16::try_from(side).map_or(0.0, |side| 1.0 / f32::from(side)).to_bits();
     let [t0, t1, t2, t3] = tone::constants(format, tone);
@@ -150,8 +157,8 @@ fn constants(plan: &ScalePlan, format: CaptureFormat, tone: ToneState) -> [u32; 
         plan.src.height,
         plan.scale[0].to_bits(),
         plan.scale[1].to_bits(),
-        inverse(plan.src.width),
-        inverse(plan.src.height),
+        inverse(surface.width),
+        inverse(surface.height),
         plan.taps[0],
         plan.taps[1],
         u32::from(plan.is_direct()),
@@ -160,5 +167,9 @@ fn constants(plan: &ScalePlan, format: CaptureFormat, tone: ToneState) -> [u32; 
         t1,
         t2,
         t3,
+        plan.at[0],
+        plan.at[1],
+        plan.picture.width,
+        plan.picture.height,
     ]
 }

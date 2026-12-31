@@ -4,8 +4,8 @@
 //! - **Not a control.** It only senses the hover, so the title bar carves no hole for it and the
 //!   window drags by it as by the rest of the head's free part. Screen readers get an image named
 //!   "Backspin".
-//! - **Sharp at every scale.** The picture is the window icon the app already embeds (64 px,
-//!   `tools/render-icon`). Scaled by the GPU from 64 px to the 28, 35 or 42 px of a 100, 125 or
+//! - **Sharp at every scale.** The picture is 64 px large (`tools/render-icon`, from the master of the
+//!   program's own icon). Scaled by the GPU from 64 px to the 28, 35 or 42 px of a 100, 125 or
 //!   150 % display it would take one sample per pixel and lose the ring's edge, so it is
 //!   resampled here once per display scale by area ([`resample`]) to exactly the pixels it is
 //!   drawn at, and drawn on the physical pixel grid. A scale that needs more than the 64 px
@@ -25,12 +25,14 @@ pub const SIZE: f32 = 28.0;
 /// What the mark is called.
 pub const NAME: &str = "Backspin";
 
-/// The embedded window icon: its side in pixels and its pixels, RGBA with straight alpha.
+const MARK_PNG: &[u8] = include_bytes!("../../../../../assets/icon/backspin-64.png");
+
+/// The embedded picture: its side in pixels and its pixels, RGBA with straight alpha.
 fn source() -> &'static (usize, Vec<u8>) {
     static SOURCE: OnceLock<(usize, Vec<u8>)> = OnceLock::new();
     SOURCE.get_or_init(|| {
-        let icon = super::super::window_icon();
-        (icon.width as usize, icon.rgba)
+        let picture = image::load_from_memory(MARK_PNG).expect("the embedded mark is a PNG");
+        (picture.width() as usize, picture.into_rgba8().into_raw())
     })
 }
 
@@ -77,10 +79,18 @@ fn float(side: usize) -> f32 {
     side as f32
 }
 
+fn drawn_id() -> Id {
+    Id::unique("bsp-app head mark")
+}
+
+/// Lets the mark's texture go; it is made again when the mark is drawn next.
+pub fn forget(ctx: &Context) {
+    ctx.data_mut(|data| data.remove::<Drawn>(drawn_id()));
+}
+
 /// The mark `side` pixels square, made once per side and kept in the context's memory.
 fn texture(ctx: &Context, side: usize) -> TextureHandle {
-    let id = Id::unique("bsp-app head mark");
-    if let Some(drawn) = ctx.data(|data| data.get_temp::<Drawn>(id))
+    if let Some(drawn) = ctx.data(|data| data.get_temp::<Drawn>(drawn_id()))
         && drawn.side == side
     {
         return drawn.texture;
@@ -92,7 +102,7 @@ fn texture(ctx: &Context, side: usize) -> TextureHandle {
         ColorImage::from_rgba_unmultiplied([*from, *from], rgba)
     };
     let texture = ctx.load_texture("bsp-app head mark", image, TextureOptions::LINEAR);
-    ctx.data_mut(|data| data.insert_temp(id, Drawn { side, texture: texture.clone() }));
+    ctx.data_mut(|data| data.insert_temp(drawn_id(), Drawn { side, texture: texture.clone() }));
     texture
 }
 

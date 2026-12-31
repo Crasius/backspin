@@ -73,6 +73,9 @@ pub trait Players {
     /// Draws its film into `rect`, and says what is there now.
     fn film(&mut self, ui: &mut Ui, whose: Whose<'_>, rect: Rect, corners: CornerRadius) -> Film;
 
+    /// What its film waits for, in the user's words, for whoever draws its picture.
+    fn waits(&self, whose: Whose<'_>) -> Option<String>;
+
     /// Why it does not play, for whoever draws its controls.
     fn fault(&self, whose: Whose<'_>) -> Option<String>;
 

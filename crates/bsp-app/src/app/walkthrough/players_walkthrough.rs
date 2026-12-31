@@ -33,7 +33,7 @@ use crate::app::nav::Page;
 /// What the add-on hears of a player.
 const TELLS: u32 = 7;
 /// The page these stand on.
-const MATCHES: &str = "matches/matches";
+pub(super) const MATCHES: &str = "matches/matches";
 
 /// What a view says of the player `key` with clip `id`, which lasts three seconds.
 pub(super) fn played(key: &str, id: u128, own: Played) -> Live {
@@ -54,12 +54,20 @@ pub(super) fn page(kind: Kind, children: Vec<Node>, lives: Vec<Live>) -> Node {
 
 /// The app with two real clips, one that is none, and a clock that stands, where an add-on shows `view` as its `piece`.
 fn started(name: &str, piece: &str, view: Node) -> (Stage, FakeHost, Arc<ManualClock>) {
+    let world = World::new(name);
+    world.write_clips(&[Clip::new(1).real(), Clip::new(2).real(), Clip::new(3)]);
+    started_in(world, piece, view)
+}
+
+pub(super) fn started_in(
+    world: World,
+    piece: &str,
+    view: Node,
+) -> (Stage, FakeHost, Arc<ManualClock>) {
     let host = FakeHost::new(fake::addons())
         .with_view(piece, view)
         .with_view("matches/round", words("A stage"));
-    let world = World::new(name);
     world.recorder.serve();
-    world.write_clips(&[Clip::new(1).real(), Clip::new(2).real(), Clip::new(3)]);
     let start = WallTime::from_unix_millis(NOW_MS);
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), start));
     let mut parts = world.parts();

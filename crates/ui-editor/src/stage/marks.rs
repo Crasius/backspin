@@ -21,11 +21,11 @@ use ui_theme::theme::tokens;
 use ui_widgets::controls::filmstrip;
 
 use super::layout::Places;
+use super::remote::Remote;
 use super::session::{self, Session};
 use super::{Editor, act, overlay, video};
 
 const SECOND: TimeSpan = TimeSpan::from_secs(1);
-const FAR_AWAY: TimeSpan = TimeSpan::from_millis(100);
 /// The strip's cells, from which the ambient fill takes its picture.
 const CELLS: usize = tokens::FILMSTRIP_FRAMES;
 
@@ -80,7 +80,7 @@ pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
         let moments = moments.chain(editor.adds.changes.iter().copied());
         let has_fill = is_full && video::has_room_beside(&session.entry, places.picture);
         Marks {
-            every: if editor.remote.is_some() { FAR_AWAY } else { SECOND },
+            every: if editor.remote.is_some() { Remote::EVERY } else { SECOND },
             at: at((session.duration(), if has_fill { CELLS } else { 1 }), moments),
             head: Some(step(session.duration(), line.width() * ctx.pixels_per_point())),
             over: over.changes,

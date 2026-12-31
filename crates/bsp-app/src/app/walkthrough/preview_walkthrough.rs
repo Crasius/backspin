@@ -19,6 +19,7 @@ use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::Queryable;
@@ -114,11 +115,8 @@ struct OnACopy {
     clock: Arc<ManualClock>,
 }
 
-fn on_a_copy(name: &str) -> OnACopy {
-    const ID: &str = "cloud-s3";
-    let world = World::new(name);
-    let paths = world.scratch.paths();
-    let entry = Clip::new(2).real().write(&paths);
+/// Has `entry`'s video only in a storage from now on: where it went, for a stream that reads it from there.
+pub(super) fn leaves(world: &World, entry: &ClipEntry) -> PathBuf {
     let copy = ClipCopy {
         addon: AddonId::cloud_s3(),
         label: "Backblaze B2 \u{b7} backspin".to_owned(),
@@ -130,13 +128,20 @@ fn on_a_copy(name: &str) -> OnACopy {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    bsp_store::library::update_sidecar(&world.library(), &entry, |sidecar| {
+    bsp_store::library::update_sidecar(&world.library(), entry, |sidecar| {
         sidecar.copies.push(copy);
     })
     .unwrap();
-    // The video left this PC: the stream of the walkthrough reads it from where it went.
     let away = world.scratch.root.join("in-the-bucket.mp4");
     std::fs::rename(&entry.video_path, &away).unwrap();
+    away
+}
+
+fn on_a_copy(name: &str) -> OnACopy {
+    const ID: &str = "cloud-s3";
+    let world = World::new(name);
+    let entry = Clip::new(2).real().write(&world.scratch.paths());
+    let away = leaves(&world, &entry);
     let dial = FakeDial::new(Arc::new(|message: &ToStorage| match message {
         ToStorage::Hello { .. } => fake::hello(ID),
         _ => Vec::new(),

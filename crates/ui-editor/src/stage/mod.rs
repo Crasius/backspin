@@ -111,7 +111,9 @@ pub use on_copy::{CopyJob, CopySave, JobState};
 pub use overlay::{OverlayShown, TrackShown};
 pub use parts::play_disc_id;
 use receive::Saving;
-pub use remote::{Buffered, Fare, Opened, Opener, RemoteClip, RemoteStream, open_on_thread};
+pub use remote::{
+    Buffered, Fare, Opened, Opener, Remote, RemoteClip, RemoteStream, Says, open_on_thread,
+};
 use session::{Course, Session};
 pub use shell::{EditorAction, EditorEnv, Neighbour, OpenClip};
 use steered::Steered;

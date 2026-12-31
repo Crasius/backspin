@@ -187,6 +187,31 @@ fn a_file_that_is_left_at_x_alone_keeps_the_clip_unmarked() {
     }
 }
 
+/// Regression: Y's video was looked at once, and then what lacked beside it went there, for as long as that
+/// took. X's copy was deleted because of a video that was gone by then. A share holds its file meanwhile.
+#[test]
+fn a_video_that_y_lost_while_another_file_went_goes_again() {
+    for place in ["plain", "versions", "ids"] {
+        let (town, at_y) = clip_at_x(&format!("whole-while-{place}"), place);
+        let (x, pc) = (town.end("x", &town.x), town.reads());
+        let (library, y_too) = (Arc::clone(&town.library), Arc::clone(&town.y));
+        let (tells, told) = channel();
+        x.before_delete(move || {
+            let gives = |own: &mut Sidecar| own.title = Some("Ace".to_owned());
+            update_sidecar(&library, &pc.entry(0), gives).unwrap();
+            // The sidecar goes once more.
+            y_too.meanwhile(Call::Send, move |y| {
+                goes_at_y(&pc, y, VIDEO);
+                tells.send(()).unwrap();
+            });
+        });
+        town.board.comes(Arc::new(x));
+        let shown = runs(&town, town.order(y()));
+        told.try_recv().unwrap();
+        has_moved(&town, at_y.as_ref(), (&shown, place));
+    }
+}
+
 /// The same when it went after the program ended there.
 #[test]
 fn a_file_that_y_lost_while_the_program_was_down_goes_again() {
@@ -335,6 +360,25 @@ fn lays_over(library: &Catalogue, entry: &ClipEntry, id: FilmId) {
     let film = picture(id, "Logo");
     let lays = |own: &mut Sidecar| own.overlay.get_or_insert_default().films.add(film);
     update_sidecar(library, entry, lays).unwrap();
+}
+
+/// Regression: a film whose file lay beside the clip before its sidecar named it was deleted with the clip that
+/// left the library, and the folder did not have it. The user may lay one over the clip until it leaves.
+#[test]
+fn a_film_that_was_just_laid_over_the_clip_goes_along_into_the_folder() {
+    let (town, _y) = clip_at_x("whole-film", "plain");
+    let folder = town.dir.join("disk");
+    fs::create_dir_all(&folder).unwrap();
+    let [before, last] = [1, 2].map(|id| film_path(&town.clips[0].1, FilmId::from_u32(id)));
+    fs::write(&before, b"before").unwrap();
+    let too = last.clone();
+    town.x.meanwhile(Call::Delete, move |_x| fs::write(too, b"last").unwrap());
+    let shown = runs(&town, town.order(Goes::Out(Out::Folder(folder.clone()))));
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+    for (here, bytes) in [(before, b"before".to_vec()), (last, b"last".to_vec())] {
+        let there = folder.join("cs2").join(here.file_name().unwrap());
+        assert_eq!((fs::read(there).unwrap(), here.exists()), (bytes, false), "{}", here.display());
+    }
 }
 
 /// What the clip got while it went into a folder is there before X's copy goes, whether the clip stays in

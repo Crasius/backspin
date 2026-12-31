@@ -198,11 +198,7 @@ pub trait Target: Send + Sync {
     /// The object that was recorded, asked for at this moment and held where the target can hold one.
     /// `None` when it is gone or another one is in its place; every other failure is no answer.
     fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
-        match self.stat(&RemoteRef::of(own)) {
-            Ok(now) => Ok(own.is(&now).then(Hold::default)),
-            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
-            Err(error) => Err(error),
-        }
+        looked_at(self, own)
     }
     /// The same with its bytes looked at once more, where all that is known of them is what was sent:
     /// what another copy's delete rests on.
@@ -263,6 +259,18 @@ impl Hold {
     /// Whether a file is held: it is there as long as this lives.
     pub const fn is_of_a_file(&self) -> bool {
         self.file.is_some()
+    }
+}
+
+/// [`Target::hold`] where nothing can be held: by what the `target` says of the object.
+pub fn looked_at<T: Target + ?Sized>(
+    target: &T,
+    own: &Recorded,
+) -> Result<Option<Hold>, TargetError> {
+    match target.stat(&RemoteRef::of(own)) {
+        Ok(now) => Ok(own.is(&now).then(Hold::default)),
+        Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

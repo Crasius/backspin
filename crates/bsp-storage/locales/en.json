@@ -39,7 +39,7 @@
     "one_at_a_time": "Other clips are still on their way.",
     "other_place": "{name} leads to another place than at the start. Set up the old one again, or close this.",
     "same_place": "{name} keeps its clips in {folder}. Choose another folder.",
-    "two_titles": "Its title or tags were changed here and on another PC. Give it the ones you want, then try again.",
+    "two_details": "Its details, such as its title, tags or overlay, were changed here and on another PC. Set them here the way you want them, then try again.",
     "two_versions": "{from} and {to} have two versions of this clip. Delete the one you do not want in the clip's menu, then try again.",
     "unmarked": "The clip's file could not be written: {error}.",
     "unproven": "{name} has no checked copy of it after the upload.",

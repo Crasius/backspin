@@ -13,8 +13,10 @@ use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target as _, TargetError, names};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_i18n::{Kept, kept, text};
-use bsp_model::clip::Sidecar;
-use bsp_model::time::WallTime;
+use bsp_model::clip::overlay::InputOverlay;
+use bsp_model::clip::{Label, Sidecar};
+use bsp_model::collection::CollectionId;
+use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::clip_move::order::{Goes, Order, Out, Stand};
 use bsp_store::library::{CopyPatch, patch_copy, read_listed, update_sidecar};
 
@@ -320,8 +322,8 @@ fn a_sidecar_nobody_noted_counts_by_the_version_that_sent_it() {
         let town = Town::new(&format!("rule-noted-{version}-{there}"), 1);
         town.comes("y", &town.y);
         let own = sidecar(town.clips[0].0);
-        // Not the very same file either way: the other PC kept its input track away.
-        let says = format!(r#""version":{version},"title":"{there}","input_removed":true,"#);
+        // Not the very same file either way: an add-on of the other PC wrote something down.
+        let says = format!(r#""version":{version},"title":"{there}","ext":{{"other/a":"YQ=="}},"#);
         let object = town.puts_beside(0, SIDECAR, own.as_bytes()).object;
         town.x.put_object(&object, own.replace(r#""version":3,"#, &says).as_bytes());
         let mut copy = town.copy(0, "x").unwrap();
@@ -336,10 +338,88 @@ fn a_sidecar_nobody_noted_counts_by_the_version_that_sent_it() {
             assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{name}: {:?}", shown.failed);
             assert_eq!((town.held(0), town.x.objects().len()), (vec!["y".into()], 0), "{name}");
         } else {
-            assert_eq!(*shown.failed, [(town.clips[0].0, text!("carry.two_titles").into())]);
+            assert_eq!(*shown.failed, [(town.clips[0].0, text!("carry.two_details").into())]);
             assert_eq!((town.held(0), all(&town.x)), (vec!["x".into()], before), "{name}");
         }
     }
+}
+
+/// What a PC writes into a clip's sidecar.
+type Change = fn(&mut Sidecar);
+
+/// Regression: of what two PCs changed of a clip only the title, the tags and the favourite counted. Anything
+/// else another PC had written went with X's sidecar, and Y never had it. What an add-on wrote keeps no clip:
+/// a fact that is missing here comes along, and one that is here stays as it is.
+#[test]
+fn what_another_pc_wrote_beside_the_title_is_not_deleted_unread() {
+    let facts = |own: &mut Sidecar| {
+        own.ext = [("own/note", "dGhlcmU="), ("other/note", "dGhlcmU=")]
+            .map(|(name, fact)| (name.to_owned(), fact.to_owned()))
+            .into();
+    };
+    let changes: [(&str, Change); 5] = [
+        ("overlay", |own| own.overlay = Some(InputOverlay::default())),
+        ("collection", |own| own.collections = vec![CollectionId::from_u128(7)]),
+        ("label", |own| own.labels = vec![Label::Kept]),
+        ("input", |own| own.input_removed = true),
+        ("facts", facts),
+    ];
+    for (name, changes) in changes {
+        let town = Town::new(&format!("rule-details-{name}"), 1);
+        town.comes("y", &town.y);
+        let own = sidecar(town.clips[0].0);
+        let object = town.puts_beside(0, SIDECAR, own.as_bytes()).object;
+        let mut theirs: Sidecar = serde_json::from_str(&own).unwrap();
+        theirs.version = SENT_AGAIN;
+        changes(&mut theirs);
+        town.x.put_object(&object, &serde_json::to_vec(&theirs).unwrap());
+        // Something was changed here since too, and nothing the user wrote.
+        let notes = |own: &mut Sidecar| {
+            own.ext.insert("own/note".to_owned(), "aGVyZQ==".to_owned());
+        };
+        update_sidecar(&town.library, &town.entry(0), notes).unwrap();
+        let before = all(&town.x);
+        let shown = moved(&town, town.order(y()));
+        if name != "facts" {
+            assert_eq!(*shown.failed, [(town.clips[0].0, text!("carry.two_details").into())]);
+            assert_eq!((town.held(0), all(&town.x)), (vec!["x".into()], before), "{name}");
+            continue;
+        }
+        assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+        let sent = beside(&town, ("y", &town.y), SIDECAR).unwrap();
+        for own in [town.entry(0).sidecar, serde_json::from_slice(&sent).unwrap()] {
+            let facts: Vec<_> = own.ext.iter().map(|(name, fact)| (&**name, &**fact)).collect();
+            assert_eq!(facts, [("other/note", "dGhlcmU="), ("own/note", "aGVyZQ==")]);
+        }
+    }
+}
+
+/// Regression: the title another PC gave the clip took the place of the one the user gave it here in the moment
+/// in which X was asked. That is a clip that was changed on both.
+#[test]
+fn a_title_given_while_x_is_asked_stays() {
+    let town = Town::new("rule-title-asked", 1);
+    town.comes("y", &town.y);
+    let own = sidecar(town.clips[0].0);
+    let object = town.puts_beside(0, SIDECAR, own.as_bytes()).object;
+    let theirs = own.replace(r#""version":3,"#, r#""version":8,"title":"There","#);
+    town.x.put_object(&object, theirs.as_bytes());
+    let (library, pc) = (Arc::clone(&town.library), town.reads());
+    town.x.meanwhile(Call::Read, move |_x| {
+        let titled = |own: &mut Sidecar| own.title = Some("Here".to_owned());
+        update_sidecar(&library, &pc.entry(0), titled).unwrap();
+    });
+    let before = all(&town.x);
+    let (carrier, hears) = town.carrier();
+    carrier.start(town.order(y())).unwrap();
+    // It is tried once more after a rest.
+    until(&hears, |shown| shown.waits.is_some() && shown.under_way.is_empty());
+    town.steps.advance(TimeSpan::from_secs(30));
+    carrier.rest();
+    let shown = carrier.shown().unwrap();
+    assert_eq!(town.entry(0).sidecar.title.as_deref(), Some("Here"));
+    assert_eq!(*shown.failed, [(town.clips[0].0, text!("carry.two_details").into())]);
+    assert_eq!((town.held(0), all(&town.x)), (vec!["x".into()], before));
 }
 
 /// Regression: the clip was marked as one that left X as soon as Y had it. A move that ended there for good

@@ -12,7 +12,7 @@ use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::folder::{
-    CopyError, MEMORY, Told, complete_in_folder, copy_video, is_same_video, lies_in_folder,
+    Beside, CopyError, MEMORY, Told, complete_in_folder, copy_video, is_same_video, lies_in_folder,
     put_in_folder,
 };
 use bsp_store::library::{
@@ -184,7 +184,7 @@ impl Way {
         sidecar
     }
 
-    /// Has the folder hold what the clip of `entry` has beside its video, as it is here now; those files, held.
+    /// Has the folder hold what the clip of `entry` has beside its video, as it is here now.
     /// Its `video` there is the one of this turn, or, when the program ended since, the one that lies there.
     /// It goes on while it `is_on`.
     pub(super) fn completes(
@@ -193,7 +193,7 @@ impl Way {
         entry: &ClipEntry,
         video: Option<&HeldFile>,
         is_on: Told<'_>,
-    ) -> Result<Vec<HeldFile>, Unable> {
+    ) -> Result<Beside, Unable> {
         let failed = |why| unable(&folder.at, why);
         let video = match video {
             Some(video) => Some(video.path().to_owned()),
@@ -205,7 +205,7 @@ impl Way {
     }
 
     /// The clip is in the folder and nowhere else: it leaves the library, with its folder's copy
-    /// brought up to date first.
+    /// brought up to date first. What goes here is what the folder took and nothing else.
     pub(super) fn leave(&self, entry: &ClipEntry, turn: &Turn) -> Result<(), Unable> {
         let To::Folder(folder) = &self.to else { return Err(self.nowhere()) };
         let library = self.index.library();
@@ -213,10 +213,11 @@ impl Way {
         for _ in 0..TRIES {
             let now = self.now(entry.id)?;
             // Nothing stops it any more: X's copy is gone.
-            let _held = self.completes(folder, &now, turn.rests.as_ref(), &|_gone| true)?;
+            let there = self.completes(folder, &now, turn.rests.as_ref(), &|_gone| true)?;
             let is_that = |seen: &ClipEntry, now: &HeldClip| seen == now.entry();
             let going = std::slice::from_ref(&now);
-            let left = library::delete_clips_if(library, going, Trigger::MovedOut, &is_that);
+            let moved = Trigger::MovedOut { taken: there.taken() };
+            let left = library::delete_clips_if(library, going, moved, &is_that);
             match left.kept_reason(now.id) {
                 None => return Ok(()),
                 // What the user changed meanwhile goes there too.

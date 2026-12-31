@@ -1,12 +1,14 @@
 //! What lies beside a clip's video at X when the clip begins its way (`super`, The order of a clip,
 //! step 1). It goes with the video or X keeps its copy: nothing is deleted there that is nowhere else.
 //!
-//! - **Title and tags.** The sidecar at X is another one than this PC sent when another PC changed it. When
-//!   nothing was changed here since, that one is the clip's from now on. When both were changed only the
-//!   user can say which one is wanted, and the copy stays; what counts is what the user writes: the title,
-//!   the tags and the favourite. A copy that does not say what was sent of it is from before 0.8.0 or was
-//!   found at the place. A sidecar there from before [`SENT_AGAIN`] is the one of the first upload and
-//!   nothing newer (`bsp_cloud::beside`, Which version sent a sidecar), so what is here counts.
+//! - **What the user wrote.** The sidecar at X is another one than this PC sent when another PC changed it.
+//!   When nothing was changed here since, that one is the clip's from now on. When both were changed only the
+//!   user can say which one is wanted, and the copy stays; what counts is what the user writes
+//!   ([`is_same_to_the_user`]). The rest is Backspin's own and keeps no copy: what is here counts, and of the
+//!   add-ons' facts those that only X has come here. A copy that does not say what was sent of it is from
+//!   before 0.8.0 or was found at the place. A sidecar there from before [`SENT_AGAIN`] is the one of the
+//!   first upload and nothing newer (`bsp_cloud::beside`, Which version sent a sidecar), so what is here
+//!   counts.
 //! - **The picture and the input track** go to Y from here, so what is missing here comes here first. What
 //!   X does not give, or this PC cannot write, keeps the copy there. Under a name that was given once lies
 //!   the clip's own file, whoever put it there last, and it goes along as it is; under any other name it may
@@ -28,7 +30,7 @@ use bsp_cloud::target::names::LARGEST_SIDECAR;
 use bsp_cloud::target::{Recorded, RemoteStat, Target, read_named, there};
 use bsp_cloud::transfer::HELD;
 use bsp_cloud::verify::{PartHasher, bare_etag};
-use bsp_i18n::text;
+use bsp_i18n::{kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_store::library::clip_move::folder::CopyError;
 use bsp_store::library::{ClipEntry, update_sidecar};
@@ -117,24 +119,38 @@ impl Way {
             Some(sent) => sent == there,
             None => theirs.version < SENT_AGAIN,
         };
+        let library = self.index.library();
         let entry = if here == there || is_ours {
-            entry
+            Ok(entry)
         } else if sent == Some(here) {
             tracing::info!("Clip {} takes what another PC changed of it.", entry.id);
-            let adopts = |own: &mut Sidecar| {
-                let was = std::mem::replace(own, theirs);
-                // What only this library knows of its copies.
-                (own.version, own.copies) = (was.version, was.copies);
-                (own.brought_back, own.moved_from) = (was.brought_back, was.moved_from);
-            };
-            update_sidecar(self.index.library(), &entry, adopts)
-                .map_err(|error| unmarked(&error))?
-        } else if of_the_user(&entry.sidecar) == of_the_user(&theirs) {
-            entry
+            let mut is_as_read = false;
+            let taken = update_sidecar(library, &entry, |own| {
+                // The user may have changed it while X was asked.
+                is_as_read = digest(own) == here;
+                if is_as_read {
+                    let was = std::mem::replace(own, theirs);
+                    // What only this library knows of its copies.
+                    (own.version, own.copies) = (was.version, was.copies);
+                    (own.brought_back, own.moved_from) = (was.brought_back, was.moved_from);
+                }
+            });
+            if taken.is_ok() && !is_as_read {
+                return Err(Unable::Again(kept!("carry.changed", name = self.from.name())));
+            }
+            taken
+        } else if !is_same_to_the_user(&entry.sidecar, &theirs) {
+            return Err(Unable::Stays(text!("carry.two_details").into()));
+        } else if theirs.ext.keys().all(|own| entry.sidecar.ext.contains_key(own)) {
+            Ok(entry)
         } else {
-            return Err(Unable::Stays(text!("carry.two_titles").into()));
+            update_sidecar(library, &entry, |own| {
+                for (name, fact) in theirs.ext {
+                    own.ext.entry(name).or_insert(fact);
+                }
+            })
         };
-        Ok((entry, Some(Recorded { object, stat })))
+        Ok((entry.map_err(|error| unmarked(&error))?, Some(Recorded { object, stat })))
     }
 
     /// Brings here what X has beside the video and this PC does not, and records in `copy` what it was
@@ -184,9 +200,16 @@ impl Way {
     }
 }
 
-/// What the user writes of a clip.
-fn of_the_user(own: &Sidecar) -> (Option<&str>, &[String], bool) {
-    (own.title.as_deref(), &own.tags, own.favourite)
+/// Whether two sidecars of a clip say the same of what the user writes: its name, where it is filed, what they
+/// said of its moments, the look over it, and whether its input track was removed.
+fn is_same_to_the_user(own: &Sidecar, other: &Sidecar) -> bool {
+    own.title == other.title
+        && own.tags == other.tags
+        && own.favourite == other.favourite
+        && own.collections == other.collections
+        && own.labels == other.labels
+        && own.overlay == other.overlay
+        && own.input_removed == other.input_removed
 }
 
 /// Whether the file here holds the very bytes `stat` is of.

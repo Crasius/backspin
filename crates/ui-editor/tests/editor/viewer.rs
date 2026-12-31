@@ -253,6 +253,30 @@ fn a_paused_clip_opens_the_next_paused() {
     assert_eq!(rig.shell().editor().player().state(), PlayerState::Ready, "paused as it was");
 }
 
+/// Regression: a clip that was to play on after the one before, and whose file did not open, stood still once it
+/// did.
+#[test]
+fn try_again_plays_a_clip_that_was_to_play_and_leaves_a_paused_one_paused() {
+    for plays in [true, false] {
+        let (mut rig, next) = viewer("viewer-try-again");
+        if plays {
+            rig.press(Key::Space);
+        }
+        let video = next.entry.video_path.clone();
+        let away = video.with_extension("away");
+        std::fs::rename(&video, &away).unwrap();
+        open_next(&mut rig, &next);
+        rig.settle_on_label("Try again");
+        std::fs::rename(&away, &video).unwrap();
+        rig.harness.get_by_role_and_label(Role::Button, "Try again").click();
+        rig.harness.step();
+        rig.settle("its picture", |shell| shell.editor().player().shown().is_some());
+        rig.harness.run_steps(2);
+        let expected = if plays { PlayerState::Playing } else { PlayerState::Ready };
+        assert_eq!(rig.shell().editor().player().state(), expected);
+    }
+}
+
 /// Whether the moment row `name` is the lit one.
 fn is_lit(rig: &Rig, name: &str) -> bool {
     let row = rig.harness.get_by_role_and_label(Role::Button, name);

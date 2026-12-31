@@ -26,8 +26,9 @@
 //!   clip first, then its neighbours (US-02), so the visible strip never waits behind one off
 //!   screen. A job reads the cold tier, else decodes and writes it there. The strip never gates the
 //!   first frame: the cells show the field's ground until they arrive. Whose strip is not kept any more
-//!   ([`Strips::keep_only`]) hands nothing over, also where the same one is asked for again by
-//!   then, so a page that changes before its jobs are done holds the pixels of one page.
+//!   ([`Strips::keep_only`]) hands nothing over at its end, so a page that changes before its jobs are done
+//!   holds the pixels of one page. A strip that is asked for again before that is the running job's: who goes
+//!   back and forth between clips has none of them read twice.
 //! - **Memory (UM-04).** The decoded pixels move into the textures; nothing else keeps them.
 //! - **The ambient fill.** Each cell is also shrunk to the full-screen player's ambient picture
 //!   (`crate::logic::ambient`) as it arrives, so that fill never decodes and changes only when
@@ -38,7 +39,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_media::RgbaImage;
 use bsp_model::ids::ClipId;
@@ -65,11 +66,62 @@ pub type StripMaker = Arc<dyn Fn(usize, u32) -> Result<Vec<RgbaImage>, String> +
 pub struct Made {
     key: StripKey,
     strip: Result<StripImage, String>,
-    ask: Weak<Ask>,
 }
 
-/// One time a strip was asked for: it is there for as long as that is wanted.
-struct Ask;
+/// The one job for a strip, as its thread and the page see it.
+#[derive(Clone)]
+struct Job(Arc<Mutex<Wish>>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wish {
+    Wanted,
+    /// Nobody wants its strip now.
+    Dropped,
+    /// So it was when the job ended: whoever wants the strip has another one make it.
+    Over,
+}
+
+impl Job {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Wish::Wanted)))
+    }
+
+    fn wish(&self) -> MutexGuard<'_, Wish> {
+        // Whoever panicked left one of the three.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_wanted(&self) -> bool {
+        *self.wish() == Wish::Wanted
+    }
+
+    /// Nobody wants its strip any more; whether the job still runs.
+    fn is_dropped(&self) -> bool {
+        let mut wish = self.wish();
+        if *wish == Wish::Wanted {
+            *wish = Wish::Dropped;
+        }
+        *wish == Wish::Dropped
+    }
+
+    /// Its strip is wanted again; whether that is still in time.
+    fn is_taken_up(&self) -> bool {
+        let mut wish = self.wish();
+        if *wish == Wish::Dropped {
+            *wish = Wish::Wanted;
+        }
+        *wish == Wish::Wanted
+    }
+
+    /// The job has the strip; whether anybody wants it.
+    fn hands_over(&self) -> bool {
+        let mut wish = self.wish();
+        if *wish == Wish::Dropped {
+            *wish = Wish::Over;
+        }
+        *wish == Wish::Wanted
+    }
+}
 
 /// Where a strip job reads and writes besides the clip's video.
 #[derive(Clone, Default)]
@@ -262,8 +314,9 @@ fn bytes_of_all(films: &[[u32; 2]], height: u16) -> usize {
 pub struct Strips {
     memory: TextureMemory<StripKey>,
     held: HashMap<StripKey, Strip>,
-    /// Those a job works on, and those it could not make; both with whether the video was on this PC then.
-    loading: HashMap<StripKey, (Arc<Ask>, bool)>,
+    /// Those a job works on, wanted or not, and those it could not make; both with whether the video was on
+    /// this PC then.
+    loading: HashMap<StripKey, (Job, bool)>,
     failed: HashMap<StripKey, bool>,
 }
 
@@ -293,40 +346,39 @@ impl Strips {
         if self.knows(&key, here) {
             return;
         }
-        let ask = self.asks(key, here);
+        let job = self.begins(key, here);
         let (stores, path) = (stores.clone(), video.to_path_buf());
         spawner.spawn(move || {
             let strip = load(key, here.then_some(path.as_path()), &stores, maker.as_ref());
             // On the disk it is found the next time.
-            if ask.strong_count() > 0 {
-                deliver(Made { key, strip, ask });
+            if job.hands_over() {
+                deliver(Made { key, strip });
             }
         });
     }
 
-    fn asks(&mut self, key: StripKey, here: bool) -> Weak<Ask> {
-        let ask = Arc::new(Ask);
-        let wanted = Arc::downgrade(&ask);
-        self.loading.insert(key, (ask, here));
-        wanted
+    fn begins(&mut self, key: StripKey, here: bool) -> Job {
+        let job = Job::new();
+        self.loading.insert(key, (job.clone(), here));
+        job
     }
 
     /// Whether nothing is to be made for `key`: its strip is held or loading, or it failed and its video is
-    /// where it was then.
+    /// where it was then. A job that still runs is for whoever asks now, also when nobody wanted its strip
+    /// meanwhile.
     fn knows(&self, key: &StripKey, here: bool) -> bool {
         self.held.contains_key(key)
-            || self.loading.contains_key(key)
+            || self.loading.get(key).is_some_and(|(job, _)| job.is_taken_up())
             || self.failed.get(key) == Some(&here)
     }
 
-    /// Takes a finished job's strip and uploads it, unless it was asked for another time since.
+    /// Takes a finished job's strip and uploads it, unless nobody wants it any more.
     pub fn arrived(&mut self, ctx: &Context, made: Made, (pass, now): (u64, f64)) {
-        let Made { key, strip, ask } = made;
-        let Some(ask) = ask.upgrade() else { return };
-        if self.loading.get(&key).is_none_or(|(own, _)| !Arc::ptr_eq(own, &ask)) {
+        let Made { key, strip } = made;
+        let Some((_, was_here)) = self.loading.remove(&key).filter(|(job, _)| job.is_wanted())
+        else {
             return;
-        }
-        let Some((_, was_here)) = self.loading.remove(&key) else { return };
+        };
         let image = match strip {
             Ok(image) => image,
             Err(reason) => {
@@ -371,7 +423,7 @@ impl Strips {
     }
 
     pub fn is_loading(&self, key: &StripKey) -> bool {
-        self.loading.contains_key(key)
+        self.loading.get(key).is_some_and(|(job, _)| job.is_wanted())
     }
 
     /// Lets go of every strip but those of `keys` (the open clip and its neighbours, US-02),
@@ -383,7 +435,7 @@ impl Strips {
             self.memory.remove(&key);
             self.held.remove(&key);
         }
-        self.loading.retain(|key, _| keys.contains(key));
+        self.loading.retain(|key, (job, _)| keys.contains(key) || job.is_dropped());
         self.failed.retain(|key, _| keys.contains(key));
         for key in self.memory.sweep(pass, now) {
             self.held.remove(&key);
@@ -397,7 +449,7 @@ impl Strips {
             self.memory.remove(key);
         }
         self.held.clear();
-        self.loading.clear();
+        self.loading.retain(|_, (job, _)| job.is_dropped());
         self.failed.clear();
     }
 
@@ -521,9 +573,9 @@ mod tests {
         let key =
             StripKey { id: ClipId::from_u128(4), bytes: 9, modified: 0, cells: 2, height: 99 };
         let mut strips = Strips::default();
-        let made = Err("nothing to make it from".to_owned());
-        let made = Made { key, strip: made, ask: strips.asks(key, false) };
-        strips.arrived(&ctx, made, (0, 0.0));
+        assert!(strips.begins(key, false).hands_over());
+        let strip = Err("nothing to make it from".to_owned());
+        strips.arrived(&ctx, Made { key, strip }, (0, 0.0));
         assert!(strips.knows(&key, false));
         assert!(!strips.knows(&key, true), "its video is here now");
         strips.keep_only(&[key], (1, 0.0));
@@ -538,20 +590,45 @@ mod tests {
         let ctx = Context::default();
         let key = StripKey { id: ClipId::from_u128(5), bytes: 9, modified: 0, cells: 2, height: 2 };
         let mut strips = Strips::default();
-        let made = |ask| {
-            let strip = Ok(StripImage::join(&[cell(1), cell(2)]).expect("joins"));
-            Made { key, strip, ask }
-        };
-        let first = strips.asks(key, true);
+        let image = || Ok(StripImage::join(&[cell(1), cell(2)]).expect("joins"));
+        let made = || Made { key, strip: image() };
+        let first = strips.begins(key, true);
         strips.keep_only(&[], (1, 0.0));
-        assert_eq!(first.strong_count(), 0, "its job hands nothing over");
-        strips.arrived(&ctx, made(first.clone()), (2, 0.0));
-        assert_eq!(strips.held(), 0);
-        let second = strips.asks(key, true);
-        strips.arrived(&ctx, made(first), (3, 0.0));
-        assert!(strips.is_loading(&key), "the late one is not the one that was asked for since");
-        strips.arrived(&ctx, made(second), (4, 0.0));
+        assert!(!first.hands_over(), "nobody wants it");
+        assert!(!strips.knows(&key, true), "its job is over: another one makes it");
+
+        // One that is dropped on its way to the page.
+        assert!(strips.begins(key, true).hands_over());
+        strips.keep_only(&[], (2, 0.0));
+        strips.arrived(&ctx, made(), (3, 0.0));
+        assert_eq!((strips.held(), strips.loading.len()), (0, 0));
+
+        assert!(strips.begins(key, true).hands_over());
+        strips.arrived(&ctx, made(), (4, 0.0));
         assert_eq!((strips.held(), strips.is_loading(&key)), (1, false));
+    }
+
+    /// Regression: whoever went back and forth between clips whose strips were not there yet had a job read the
+    /// same clip again each time, beside the one that still did.
+    #[test]
+    fn a_strip_that_is_wanted_again_comes_from_the_job_that_still_runs() {
+        let ctx = Context::default();
+        let key = StripKey { id: ClipId::from_u128(6), bytes: 9, modified: 0, cells: 2, height: 2 };
+        let mut strips = Strips::default();
+        let job = strips.begins(key, true);
+        for pass in 1..4 {
+            strips.keep_only(&[], (pass, 0.0));
+            assert!(!strips.is_loading(&key), "nobody waits for it");
+            assert!(strips.knows(&key, true), "no other job begins");
+            assert!(strips.is_loading(&key));
+        }
+        // The same when the page closes and opens again.
+        strips.clear();
+        assert!(strips.knows(&key, true));
+        assert!(job.hands_over());
+        let strip = Ok(StripImage::join(&[cell(1), cell(2)]).expect("joins"));
+        strips.arrived(&ctx, Made { key, strip }, (4, 0.0));
+        assert_eq!(strips.held(), 1);
     }
 
     #[test]

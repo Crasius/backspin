@@ -28,6 +28,7 @@ use ui_player::PlayerState;
 use super::act::Intent;
 use super::jobs::{self, Op};
 use super::on_copy::{self, CopySave};
+use super::opening;
 use super::receive::Saving;
 use super::session::{Cut, Delete};
 use super::{Editor, EditorAction, TrackLevel, overlay};
@@ -193,12 +194,7 @@ pub(super) fn file(editor: &mut Editor, intent: &Intent) {
     let Some(session) = editor.session.as_mut() else { return };
     let path = &session.entry.video_path;
     match intent {
-        Intent::Reopen => {
-            session.has_levels = false;
-            editor.opens += 1;
-            editor.player.open(path);
-            editor.take_over();
-        }
+        Intent::Reopen => opening::try_again(editor),
         Intent::OpenFolder => {
             let folder = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
             editor.actions.push(EditorAction::OpenFolder(folder));

@@ -184,6 +184,11 @@ impl Player {
         self.seen.state
     }
 
+    /// Whether its clip failed while it played, until it opens another one.
+    pub fn broke_off(&self) -> bool {
+        lock(&self.core).broke_off
+    }
+
     /// Whether a play holds the clock and the sound until its first picture is on the screen
     /// (`transport`, The first picture).
     pub fn waits_for_picture(&self) -> bool {

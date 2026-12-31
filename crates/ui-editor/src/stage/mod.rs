@@ -453,8 +453,10 @@ impl Editor {
             if let Some(session) = self.session.as_mut().filter(|_| !places.strip.is_positive()) {
                 act::drag_back(session, &mut self.player, self.mode);
             }
-            if let Some(remote) = self.remote.as_mut() {
-                remote::show(ui, remote, places.picture, &mut self.player);
+            let state = self.player.state();
+            if self.remote.as_ref().is_some_and(|own| remote::show(ui, own, places.picture, state))
+            {
+                self.intents.push(Intent::Reopen);
             }
             on_copy::show(self, ui, places.picture);
             act::apply(self, &ctx, others);

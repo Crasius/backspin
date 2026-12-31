@@ -7,8 +7,8 @@
 //!   ([`open_on_thread`]); the stage asks for no frame to look for it.
 //! - **Playing.** While the stream waits for its bytes the picture says "Buffering…"; a stream
 //!   that is lost, or an open that failed, shows its sentence and "Try again", which opens the
-//!   copy anew and goes back to the position the clip stood at. The stream wakes the UI when how it
-//!   fares changes ([`RemoteStream::fare`]).
+//!   copy anew (`super::opening::try_again`). The stream wakes the UI when how it fares changes
+//!   ([`RemoteStream::fare`]).
 //! - **One message** (`Remote::words`). A clip on a copy has one layer that says what is wrong,
 //!   this one. The player, whose read failed with the stream, draws no state of its own for such a
 //!   clip (`super::video`): its words are a file's ("Windows could not read the clip file. Check
@@ -246,13 +246,11 @@ impl Remote {
         }
     }
 
-    /// "Try again": the copy opens anew and shows the moment the clip stood at. Its picture is wanted, whoever
-    /// had the decoder meanwhile.
-    fn try_again(&mut self, player: &mut Player) {
+    /// "Try again": the copy opens anew and shows the moment the clip stood at.
+    pub(super) fn try_again(&mut self, player: &mut Player) {
         let at = player.position();
         self.resume = self.resume.or(Some(at)).filter(|at| *at > TimeSpan::ZERO);
         player.close();
-        player.take_over();
         self.timed = None;
         let old = std::mem::replace(&mut self.phase, connect(&self.open, &self.wake));
         if let Phase::Playing(stream) = old {
@@ -299,13 +297,11 @@ fn connect(open: &Opener, wake: &Wake) -> Phase {
     }
 }
 
-/// Draws the copy's state over `picture` (module doc); "Try again" acts at once.
-pub(super) fn show(ui: &mut Ui, remote: &mut Remote, picture: Rect, player: &mut Player) {
-    if let Some((words, failed)) = remote.words(player.state())
-        && plate(ui, picture, (&words, failed))
-    {
-        remote.try_again(player);
-    }
+/// Draws the copy's state over `picture` (module doc), for a player in the state `player`; whether the user
+/// clicked "Try again".
+pub(super) fn show(ui: &mut Ui, remote: &Remote, picture: Rect, player: PlayerState) -> bool {
+    let words = remote.words(player);
+    words.is_some_and(|(words, failed)| plate(ui, picture, (&words, failed)))
 }
 
 /// The words over the picture's upper middle, with "Try again" under a failure; whether it

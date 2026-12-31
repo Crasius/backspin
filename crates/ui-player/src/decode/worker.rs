@@ -167,7 +167,7 @@ impl Worker {
             if let Some(reason) = lost {
                 // The clip's bytes are gone (`video`, Errors): the thread ends with the clip.
                 outbox.push(Output::Failed(reason));
-                while outbox.blocked() && !outbox.closed {
+                while outbox.blocked() && !self.is_left() {
                     // The UI unparks after it took outputs, and when it drops the player.
                     std::thread::park();
                     outbox.flush();
@@ -180,6 +180,13 @@ impl Worker {
                 std::thread::park();
             }
         }
+    }
+
+    /// Whether the UI dropped the player, whose commands go before it unparks the thread for that. What it still
+    /// asked of a clip that is lost is for nobody.
+    fn is_left(&self) -> bool {
+        self.inbox.try_iter().for_each(drop);
+        matches!(self.inbox.try_recv(), Err(TryRecvError::Disconnected))
     }
 
     /// Takes every command that arrived; `false` once the UI dropped the player.
@@ -241,5 +248,96 @@ fn describe(file: &Mp4File, video: &VideoPart) -> ClipInfo {
         truncated: file.truncated(),
         tracks,
         index: Arc::clone(video.index()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    use bsp_media::read::CountingSource;
+    use bsp_media::test_support::{TempDir, write_clip};
+    use bsp_media::{ByteSource, SourceIdentity};
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
+
+    use super::*;
+    use crate::decode::DecodeThread;
+    use crate::share::OneDecoder;
+
+    /// A clip whose byte `lost` does not read.
+    struct Torn {
+        whole: CountingSource,
+        lost: u64,
+        has_failed: Arc<AtomicBool>,
+        /// Hears that the thread that read it is over.
+        ended: mpsc::Sender<()>,
+    }
+
+    impl Drop for Torn {
+        fn drop(&mut self) {
+            self.ended.send(()).unwrap();
+        }
+    }
+
+    impl ByteSource for Torn {
+        fn len(&self) -> u64 {
+            self.whole.len()
+        }
+
+        fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+            let is_in = |at: u64| usize::try_from(at).is_ok_and(|at| at < buf.len());
+            if self.lost.checked_sub(offset).is_some_and(is_in) {
+                self.has_failed.store(true, Ordering::SeqCst);
+                return Err(io::ErrorKind::Other.into());
+            }
+            self.whole.read_at(offset, buf)
+        }
+
+        fn identity(&self) -> &SourceIdentity {
+            self.whole.identity()
+        }
+
+        fn path(&self) -> &Path {
+            self.whole.path()
+        }
+    }
+
+    /// Regression: the thread of a clip that was lost waited for good to say so, when its player closed at that
+    /// moment: it looked only whether its words fit, and was woken before they had nowhere to go. It kept its
+    /// decoder, and no other clip got one.
+    #[test]
+    fn a_player_that_closes_ends_a_thread_that_still_has_to_say_its_clip_is_lost() {
+        let dir = TempDir::new("lost-and-closed");
+        let path = dir.join("clip.mp4");
+        write_clip(&path, &[], None);
+        let file = Mp4File::open(&path).unwrap();
+        // The clip and three pictures fill the channel, which nobody empties here.
+        let lost = file.samples(file.video_track().unwrap())[3].offset;
+        let has_failed = Arc::new(AtomicBool::new(false));
+        let (ended, has_ended) = mpsc::channel();
+        let whole = CountingSource::new(std::fs::read(&path).unwrap(), "torn");
+        let source = Box::new(Torn { whole, lost, has_failed: Arc::clone(&has_failed), ended });
+        let (says, said) = mpsc::channel();
+        let wake: Wake = Arc::new(move || {
+            if has_failed.load(Ordering::SeqCst) {
+                says.send(()).unwrap();
+            }
+        });
+        let share = OneDecoder::default().share().for_clip(Arc::clone(&wake));
+        share.takes();
+        let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+        let clip = ClipSource::Bytes { source, layout: None };
+        let gpu = Some(bsp_decode::test_support::pattern());
+        let clock = Arc::new(clock);
+        let mut thread = DecodeThread::spawn(clip, Sound::Off, (gpu, share), clock, wake).unwrap();
+        said.recv().unwrap();
+
+        // Halfway through closing it: what it says could still be heard.
+        drop(thread.commands.take());
+        thread.unpark();
+        has_ended.recv().unwrap();
     }
 }

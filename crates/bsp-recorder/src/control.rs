@@ -21,6 +21,8 @@
 //!   length of the game that runs, its own where the user set one; "Don't record `<name>`"
 //!   switches the detected
 //!   game that records off, "Record `<name>`" the switched-off game that runs back on.
+//! - The add-ons that the host put back after the PC went down in an installation
+//!   ([`ControlMsg::AddonsBack`]) are read again, as with `ReloadSettings`.
 //! - Pipeline events: `ClipSaved` plays the clip sound and goes to every app, `CommandFailed`
 //!   goes to every app, `StatusChanged` reads the status and sends it to every app,
 //!   `GameRemembered` updates `games.json` (submodule `games`, the file's only writer),
@@ -366,6 +368,7 @@ impl ControlLoop {
                 }
             }
             ControlMsg::Said(balloon) => self.desktop.show_balloon(balloon),
+            ControlMsg::AddonsBack => self.apply(self.settings.clone()),
             ControlMsg::Quit => {
                 info!("quit");
                 return Flow::Stop;

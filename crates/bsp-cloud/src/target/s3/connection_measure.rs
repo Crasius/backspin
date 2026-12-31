@@ -4,8 +4,9 @@
 //! The store is a process of its own (this program again, [`serves`]), so its CPU is not counted. It
 //! can stand for a line ([`Line`]): so much on one connection, so much on all, a round trip before
 //! each answer and two before a new connection. A connection does not have its rate at once ([`Grows`]).
-//! What this store needs itself for an answer is part of that round trip, and what goes beyond it, for the
-//! end of an upload of 400 MB some 0.2 s of copying, is taken off the time and said.
+//! What this store needs itself for an answer is part of that round trip. What goes beyond it is said, added
+//! up over all answers. It stays in the time: the answers go side by side, so nobody can tell how much of it
+//! the clip waited for, and a time without it was shorter than the line allows.
 //! The loopback itself has none of that; without a line the numbers are what the machine can do. Nothing
 //! here leaves this PC.
 //!
@@ -356,7 +357,7 @@ fn told(what: &str, bytes: u64, before: ([usize; 4], cpu::Mark), store: &Other) 
     let [connections, resumed, requests, own] = [0, 1, 2, 3].map(|at| after[at] - counts[at]);
     #[expect(clippy::cast_precision_loss, reason = "a clip's size is far below 2^52")]
     let gigabytes = bytes as f64 / 1e9;
-    let seconds = used.span_seconds() - f64::from(u32::try_from(own).unwrap()) / 1000.0;
+    let seconds = used.span_seconds();
     println!(
         "  {what}: {seconds:.2} s, {:.2} Gbit/s, {:.2} CPU s/GB, {connections} connections \
          ({resumed} resumed), {} requests, {own} ms of the store's own",

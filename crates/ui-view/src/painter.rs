@@ -16,7 +16,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use backspin_contract::link::About;
-use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::place::{Content, Place};
 use backspin_contract::view::Node;
 use bsp_view::{Id, View, root_id};
 use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
@@ -32,6 +32,7 @@ use crate::nodes::clips::order;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
+use crate::sheet::cards::Cards;
 use crate::stage::{area, eid, lifted, scrolling};
 
 /// What a view needs of the app to be drawn.
@@ -115,6 +116,8 @@ pub(crate) struct Hand<'d, 'a> {
     /// node.
     pub has_clips: bool,
     pub shown: Vec<(Id, usize)>,
+    /// What the cards of a stage have beside the view, while it is one.
+    pub cards: Option<Cards<'d>>,
     /// The ids egui has for the app's own controls ([`Self::knows`]).
     controls: HashMap<Id, egui::Id>,
 }
@@ -163,7 +166,7 @@ impl<'a> Painter<'a> {
     }
 
     /// The hand on a view as it stands in `ui`, to ask it something.
-    fn hand<'d>(
+    pub(crate) fn hand<'d>(
         &'d mut self,
         ui: &Ui,
         own: (&'d Added, &'d About, &'d Node),
@@ -366,18 +369,6 @@ impl Painter<'_> {
         }
         node.is_some()
     }
-
-    /// An open sheet of `addon`, as wide as `ui`. Whether something stands there now.
-    pub fn sheet(&mut self, ui: &mut Ui, (addon, addon_name): (&str, &str), id: &str) -> bool {
-        self.view(ui, &sheet(addon, addon_name, id), &About::None)
-    }
-}
-
-/// The contribution a sheet's view stands for ([`Places::show_sheet`]).
-fn sheet(addon: &str, addon_name: &str, id: &str) -> Added {
-    let contribution = Contribution::new(id, Place::Sheet, "");
-    let (addon, addon_name) = (addon.to_owned(), addon_name.to_owned());
-    Added { addon, addon_name, stamp: 0, contribution }
 }
 
 /// What is left to do with a view that is measured.
@@ -387,14 +378,20 @@ trait PutDown<'d> {
 }
 
 impl<'d> PutDown<'d> for Drawer<'d, '_> {
-    fn put_down(&mut self, ui: &mut Ui, (node, id): (&'d Node, Id), size: Vec2) {
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        let most = node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY);
-        let own = Rect::from_min_size(rect.min, vec2(size.x.min(most), size.y));
-        self.stage.stands_in(own);
-        self.draw(ui, node, id, area(own));
+    fn put_down(&mut self, ui: &mut Ui, own: (&'d Node, Id), size: Vec2) {
+        lay(self, ui, own, size);
         done(self, ui);
     }
+}
+
+/// Draws a node where `ui` stands. What the user does in it happens once all of its view is drawn
+/// ([`done`]).
+pub(crate) fn lay<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, (node, id): (&'d Node, Id), size: Vec2) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let most = node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY);
+    let own = Rect::from_min_size(rect.min, vec2(size.x.min(most), size.y));
+    d.stage.stands_in(own);
+    d.draw(ui, node, id, area(own));
 }
 
 /// The view is drawn: what the hands did in it happens.
@@ -444,6 +441,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             picked: Vec::new(),
             has_clips: false,
             shown: Vec::new(),
+            cards: None,
             controls: HashMap::new(),
         };
         View::new(hand, answers, heard).watched(probe)

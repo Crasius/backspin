@@ -17,11 +17,12 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, JobState, MOVES, STAND, ToHost, Who, Whose,
+    About, AddonState, Cause, Condition, FromHost, JobState, MOVES, STAND, ToHost, Who, Whose,
 };
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::FaultKind;
 use backspin_contract::package::Package;
+use backspin_contract::view::Value;
 use backspin_contract::{CONTRACT, answer};
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
@@ -122,11 +123,8 @@ impl Core {
                     self.hide(view);
                 }
             }
-            ToHost::Act { view, revision, action, value, by_itself } => {
-                let Some(&view) = self.view_of.get(&(client, view)) else { return };
-                let Some(id) = self.views.get(&view).map(|open| open.addon.clone()) else { return };
-                let click = Click { window: client, number: 0, is_waited_for: !by_itself };
-                self.act(&id, Letter::Act { click, view, revision, action, value });
+            ToHost::Act { view, revision, action, value, cause } => {
+                self.act((client, view), cause, (revision, action, value));
             }
             ToHost::Run(whose) => self.picked(client, whose),
             ToHost::Answer { ask, result } => self.answered(client, ask, result),
@@ -201,21 +199,27 @@ impl Core {
         self.storage_changed(id);
     }
 
-    /// The user did something in what the add-on `id` showed. It never starts one: what it means
-    /// went with the start that drew it.
-    fn act(&mut self, id: &str, act: Letter) {
-        let Letter::Act { click, view, revision, action, value } = act else { return };
-        let up = self.addons.get(id).and_then(|own| own.up.as_ref());
+    /// Something happened in a view, which has a number of the window's own. It never starts an
+    /// add-on: what it means went with the start that drew it.
+    fn act(
+        &mut self,
+        (window, view): (ClientId, ViewId),
+        cause: Cause,
+        (revision, action, value): (u64, u32, Value),
+    ) {
+        let Some(&view) = self.view_of.get(&(window, view)) else { return };
+        let Some(id) = self.views.get(&view).map(|open| open.addon.clone()) else { return };
+        let up = self.addons.get(&id).and_then(|own| own.up.as_ref());
         let is_its = up.is_some_and(|up| up.run == start_of(revision));
-        let window = click.window;
-        let own = match (is_its, click.is_waited_for) {
-            (true, true) => self.clicked(window, id),
-            (true, false) => self.passed(window, id),
-            (false, true) => return self.is_stale(window, id),
-            (false, false) => None,
+        let click = match (is_its, cause) {
+            (true, Cause::User) => self.used(window, &id),
+            (true, Cause::Arrival) => self.clicked(window, &id),
+            (true, Cause::Page) => self.passed(window, &id),
+            (false, Cause::User | Cause::Arrival) => return self.is_stale(window, &id),
+            (false, Cause::Page) => None,
         };
-        if let Some(click) = own {
-            self.wake(id, Letter::Act { click, view, revision, action, value });
+        if let Some(click) = click {
+            self.wake(&id, Letter::Act { click, view, revision, action, value });
         }
     }
 
@@ -224,7 +228,7 @@ impl Core {
         let Whose { addon, stamp, contribution, about, .. } = whose;
         let is_it = |own: &Own| stamp == 0 || stamp == own.found.stamp;
         let runs = self.addons.get(&addon).is_some_and(is_it) && self.start(&addon).is_some();
-        let Some(click) = runs.then(|| self.clicked(window, &addon)).flatten() else {
+        let Some(click) = runs.then(|| self.used(window, &addon)).flatten() else {
             return self.is_stale(window, &addon);
         };
         let wall = self.parts.shared.wall();
@@ -245,16 +249,23 @@ impl Core {
         self.send(window, &message);
     }
 
-    /// The user did something of a running add-on; it may open one thing for it.
-    fn clicked(&mut self, window: ClientId, id: &str) -> Option<Click> {
-        let click = Click { window, number: self.next_number(), is_waited_for: true };
+    /// The user did something of a running add-on, which its `State` may hold ([`Core::runs_on`]).
+    fn used(&mut self, window: ClientId, id: &str) -> Option<Click> {
         let is_in_a_window = self.clients.get(&window).is_some_and(|own| own.is_window());
         let up = self.addons.get_mut(id)?.up.as_mut()?;
-        up.openings.truncate(MOST_OPENINGS - 1);
-        up.openings.push_front(click.number);
         if is_in_a_window && !std::mem::replace(&mut up.is_used, true) {
             up.mail.stay(true);
         }
+        self.clicked(window, id)
+    }
+
+    /// The user came to a view of a running add-on, or did something in it; it may open one thing
+    /// for it.
+    fn clicked(&mut self, window: ClientId, id: &str) -> Option<Click> {
+        let click = Click { window, number: self.next_number(), is_waited_for: true };
+        let up = self.addons.get_mut(id)?.up.as_mut()?;
+        up.openings.truncate(MOST_OPENINGS - 1);
+        up.openings.push_front(click.number);
         Some(click)
     }
 

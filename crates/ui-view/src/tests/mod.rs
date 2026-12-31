@@ -11,6 +11,7 @@ mod menus;
 mod pages;
 mod palette;
 mod sorting;
+mod stage;
 mod walks;
 
 use backspin_contract::clip::ClipId;

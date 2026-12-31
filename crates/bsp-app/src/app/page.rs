@@ -109,6 +109,7 @@ fn show_stage(app: &mut App, ui: &mut Ui, (body, view): (Rect, frame::View), out
         addons::ui::copy_line(ui.ctx(), &app.addons, entry, is_here)
     });
     app.stage.set_copy_lines(line, job);
+    app.stage.set_covered(app.host.asks.is_open());
     app.stage.follow(&app.library);
     poll_library(app, ui.ctx(), out);
     let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));

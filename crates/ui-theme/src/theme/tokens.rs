@@ -345,6 +345,8 @@ pub mod viewer {
     pub const COMPACT_FROM: f32 = 1100.0;
     pub const COMPACT_LANE: f32 = 50.0;
     pub const COMPACT_INSET: f32 = SPACE_M;
+    /// The second card in a compact window.
+    pub const COMPACT_PANEL: f32 = 256.0;
     pub const MIN_PICTURE: f32 = 120.0;
     pub const STRIP: f32 = 64.0;
 }

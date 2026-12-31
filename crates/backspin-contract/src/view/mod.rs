@@ -17,6 +17,7 @@ mod kind;
 mod lay;
 mod live;
 mod lives;
+mod sheet;
 mod style;
 pub(crate) mod when;
 
@@ -40,6 +41,7 @@ pub use kind::{
 };
 pub use live::{Amount, Curve, Ease, Follows, Live, LiveValue, Motion};
 pub use lives::{Heard, Lives, Ticked, eased};
+pub use sheet::{SheetParts, SheetWidth};
 pub use style::{
     Axis, Column, Corners, Cursor, Dist, Edge, Length, Letters, Pads, Paint, Room, Scrolls, Shade,
     Sides, Spread,
@@ -444,6 +446,7 @@ impl Node {
         self.look.each_action(change);
         match &mut self.kind {
             Kind::Menu { entries: own, .. } => entries(own, change),
+            Kind::Sheet(own) => entries(&mut own.keys, change),
             Kind::Text { runs, .. } => {
                 runs.iter_mut().filter_map(|own| own.action.as_mut()).for_each(&mut *change);
             }
@@ -517,6 +520,7 @@ impl Node {
                 }
             }
             Kind::Picker { rows, .. } => words.extend(rows.iter().map(|row| row.label.as_str())),
+            Kind::Sheet(own) => words.extend(own.keys.iter().map(|key| key.label.as_str())),
             Kind::Board { parts, .. } => words.extend(parts.iter().map(|part| part.label.as_str())),
             Kind::Stat { value, label } => words.extend([value.as_str(), label.as_str()]),
             Kind::Empty { title, text, .. } => words.extend([title.as_str(), text.as_str()]),
@@ -536,6 +540,7 @@ impl Node {
             | Kind::Columns { .. }
             | Kind::Scroll
             | Kind::Card
+            | Kind::Surface
             | Kind::Spacer
             | Kind::Divider
             | Kind::Level(_)
@@ -609,16 +614,18 @@ mod tests {
             picked: String::new(),
             may_overlap: false,
         };
+        let keys = vec![entry(Some(10), Vec::new())];
+        let sheet = Kind::Sheet(Box::new(SheetParts { keys, ..SheetParts::default() })).into();
         let mut tree = Node {
             on: on(0),
             look: Box::new(look),
-            children: vec![Kind::Drawing(drawn).into(), words.into(), board.into()],
+            children: vec![Kind::Drawing(drawn).into(), words.into(), board.into(), sheet],
             tools: vec![menu.into()],
             ..Node::default()
         };
         let mut found = Vec::new();
         tree.each_action(&mut |own| found.push(*own));
         found.sort_unstable();
-        assert_eq!(found, [0, 1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9]);
+        assert_eq!(found, [0, 1, 2, 3, 4, 5, 6, 6, 7, 7, 8, 9, 10]);
     }
 }

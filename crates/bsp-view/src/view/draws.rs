@@ -160,7 +160,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 let rim = self.rim(node, rect, seen);
                 (Here { node, id, rect, owner: None, corners }, rim)
             }
-            Stands::Plate | Stands::Bare | Stands::Card => {
+            Stands::Plate | Stands::Bare | Stands::Card | Stands::Surface => {
                 let (owner, rim) = self.surface(on, (node, id), rect, stands, seen);
                 (Here { node, id, rect: rect.inset(pad), owner, corners }, rim)
             }
@@ -175,12 +175,13 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             return None;
         }
         let bad = is_wrong.then(|| ([1.0; 4], self.stage.tint(Color::Tone(Tone::Bad))));
-        let ground = Ground { fill: None, edge: bad, corners: [Round::Control.radius(); 4] };
+        let corners = [Round::Control.radius(); 4];
+        let ground = Ground { edge: bad, corners, ..Ground::default() };
         let surface = seen.unwrap_or_default().surface(rect, &ground);
         surface.line.is_some().then(|| Surface { fills: Vec::new(), shade: 0.0, ..surface })
     }
 
-    /// What lies under a node that is no control: a card's surface, and the plate of what can be
+    /// What lies under a node that is no control: the ground of a card, and the plate of what can be
     /// clicked; who it is when the user can click it, and the line that goes over what is in it.
     fn surface(
         &mut self,
@@ -225,16 +226,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             Owner { id: own_id, is_hovered: touch.is_hovered }
         });
         let owner = owner.filter(|_| is_used);
-        let is_card = matches!(stands, Stands::Card);
-        let is_bare = matches!(stands, Stands::Bare);
-        let round = if is_card { Round::Medium } else { Round::Control };
-        let fill = match (is_card, is_selected && !is_bare) {
-            (true, _) => Color::Panel,
-            (false, true) => Color::Raise,
-            (false, false) => Color::Clear,
-        };
-        let edge = if is_selected { (look::RING, Color::Inverse) } else { (1.0, Color::Line) };
-        let edge = is_card.then_some(edge);
+        let is_surface = matches!(stands, Stands::Surface);
+        let is_bare = matches!(stands, Stands::Bare) || is_surface;
+        let (round, fill, edge) = usual(stands, is_selected);
         let of = owner.filter(|_| !is_bare).map(|owner| owner.id);
         // A node that says itself how it looks under the hand is left at that.
         let says = node.look.when.iter().any(|own| own.on.is_of_the_hand());
@@ -242,7 +236,9 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let forced = at.filter(|_| of.is_some() || turned(&node.look).is_some());
         let is_left = says || of.is_none();
         let Some(seen) = seen else {
-            if of.is_some() || fill != Color::Clear || edge.is_some() {
+            if is_surface {
+                self.stage.paint(on, Paint::Card { rect });
+            } else if of.is_some() || fill != Color::Clear || edge.is_some() {
                 self.stage.paint(on, Paint::Plate { rect, round, fill, of, edge });
             }
             if let Some(at) = forced {
@@ -254,6 +250,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             fill: (fill != Color::Clear).then(|| self.stage.tint(fill)),
             edge: edge.map(|(width, own)| ([width; 4], self.stage.tint(own))),
             corners: [round.radius(); 4],
+            shade: if is_surface { FLOATS } else { 0.0 },
         };
         let corners = seen.corners(ground.corners);
         let cuts = seen.cuts;
@@ -271,6 +268,21 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             self.show_forced(on, (node, at), rect, is_left);
         }
         (owner, rim)
+    }
+}
+
+/// How far a card over the app stands above what is under it ([`Surface::shade`]).
+const FLOATS: f32 = 2.0;
+
+/// What a node that is no control has under it by itself: its corners, its colour, and the line inside
+/// its edge.
+const fn usual(stands: Stands, is_selected: bool) -> (Round, Color, Option<(f32, Color)>) {
+    let edge = if is_selected { (look::RING, Color::Inverse) } else { (1.0, Color::Line) };
+    match stands {
+        Stands::Card => (Round::Medium, Color::Panel, Some(edge)),
+        Stands::Surface => (Round::Own([look::SURFACE_CORNER; 4]), Color::Panel, Some(edge)),
+        Stands::Plate if is_selected => (Round::Control, Color::Raise, None),
+        _ => (Round::Control, Color::Clear, None),
     }
 }
 

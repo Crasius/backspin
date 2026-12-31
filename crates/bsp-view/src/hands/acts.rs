@@ -8,6 +8,7 @@
 //! until the add-on is done with the one before ([`View::heard`]), whether it shows something new
 //! then or not, and only the newest is sent. Its start and its end are always sent.
 
+use backspin_contract::link::Cause;
 use backspin_contract::packed::Packed;
 use backspin_contract::view::{
     Behaviour, Button, Effect, Gesture, HandAt, Heard as Told, Keys, Look, On, Phase, Place as At,
@@ -151,7 +152,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     }
 
     pub(super) fn tell(&mut self, (action, value): Told) {
-        self.stage.send(action, value, false);
+        self.stage.send(action, value, Cause::User);
     }
 
     /// Does what a hand does in the app by itself: a painter's menu has entries that say so too.
@@ -219,14 +220,14 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                     self.does(&heard.does);
                 }
                 if let Some(action) = heard.action {
-                    self.stage.send(action, Value::Bool(*is_over), true);
+                    self.stage.send(action, Value::Bool(*is_over), Cause::Page);
                 }
             }
             Did::Wheel(heard, by) => {
                 self.does(&heard.does);
                 if let Some(action) = heard.action {
                     let hand = HandAt { by: *by, ..self.hand_at(act, Phase::Whole, 0) };
-                    self.stage.send(action, Value::Hand(hand), false);
+                    self.stage.send(action, Value::Hand(hand), Cause::User);
                 }
             }
             Did::Hand(heard, phase) => self.hand(act, heard, *phase),
@@ -248,13 +249,13 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let Some(action) = heard.action else { return };
         match phase {
             Phase::Whole => {
-                self.stage.send(action, Value::Hand(hand), false);
+                self.stage.send(action, Value::Hand(hand), Cause::User);
                 if let Some(at) = self.alive.with_id(act.who) {
                     self.may_open_under(at);
                 }
             }
             Phase::Start => {
-                self.stage.send(action, Value::Hand(hand.clone()), false);
+                self.stage.send(action, Value::Hand(hand.clone()), Cause::User);
                 let (sent, path) = (hand.at, Vec::new());
                 let flow = Flow {
                     who: act.who,
@@ -286,7 +287,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                     kept.flow = None;
                     last
                 };
-                self.stage.send(action, last, false);
+                self.stage.send(action, last, Cause::User);
             }
         }
     }
@@ -311,7 +312,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         // The add-on may have shown the view anew since, with other numbers.
         let turns = || self.alive.entry(self.alive.with_id(who)?)?.what.action(On::Change);
         if let Some(action) = action.or_else(turns) {
-            self.stage.send(action, value, true);
+            self.stage.send(action, value, Cause::Page);
         }
     }
 
@@ -339,7 +340,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let did = Did::Click;
         let act = Act { who: id, did, at: middle, from: middle, button: Button::Left, keys };
         let hand = self.hand_at(&act, Phase::Whole, 0);
-        self.stage.send(action, Value::Hand(hand), false);
+        self.stage.send(action, Value::Hand(hand), Cause::User);
         Some(true)
     }
 
@@ -371,7 +372,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// Sends what an entry has for `on`; whether it has something.
     pub(super) fn sends(&mut self, what: What<'d>, on: On, value: Value) -> bool {
         let Some(action) = what.action(on) else { return false };
-        self.stage.send(action, value, false);
+        self.stage.send(action, value, Cause::User);
         true
     }
 

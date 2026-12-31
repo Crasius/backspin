@@ -8,6 +8,7 @@
 
 use backspin_contract::clip::Span;
 use backspin_contract::drawing::{Part, Shape};
+use backspin_contract::op::SheetKind;
 use backspin_contract::place::{Content, Contribution};
 use backspin_contract::view::{
     Around, Behaviour, Button, Cond, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live,
@@ -69,7 +70,11 @@ impl Eyes {
     }
 
     /// `tree` as it is seen now, for somebody who was not there: each value begins where it is.
-    pub fn hands_over(&self, own: Contribution, mut tree: Node) -> Shot {
+    pub fn hands_over(
+        &self,
+        (own, sheet): (Contribution, Option<SheetKind>),
+        mut tree: Node,
+    ) -> Shot {
         for own in &mut tree.look.lives {
             self.begins_here(own);
         }
@@ -77,7 +82,8 @@ impl Eyes {
         let held = self.held.as_ref().map(|own| own.0.clone());
         let (content, size, is_still) = (Content::View(tree), self.size, self.is_still);
         let film = self.film.map(|own| u32::try_from(own.millis()).unwrap_or_default());
-        Shot { own, content, size, hovered, focused, held, hand: self.hand.clone(), film, is_still }
+        let hand = self.hand.clone();
+        Shot { own, sheet, content, size, hovered, focused, held, hand, film, is_still }
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a clock's share is drawn with it")]
@@ -341,8 +347,11 @@ fn meets(node: &Node, name: &str, hand: (&Gesture, Keys)) -> Found {
     if is_it && let Some(own) = own() {
         return Found::Answers(own);
     }
-    let of_kind =
-        if let Kind::Menu { entries, .. } = &node.kind { entries.as_slice() } else { &[] };
+    let of_kind = match &node.kind {
+        Kind::Menu { entries, .. } => entries.as_slice(),
+        Kind::Sheet(own) => own.keys.as_slice(),
+        _ => &[],
+    };
     let drawn = match &node.kind {
         Kind::Drawing(drawn) => part(&drawn.shapes, name, hand),
         Kind::Text { runs, .. } => {
@@ -568,7 +577,8 @@ mod tests {
         ];
         let page = Contribution::new("page", Place::Page, "");
         let mut eyes = Eyes::default();
-        assert_eq!(eyes.hands_over(page.clone(), tree.clone()).size, None, "nobody gave it a room");
+        let shot = eyes.hands_over((page.clone(), None), tree.clone());
+        assert_eq!(shot.size, None, "nobody gave it a room");
         eyes.look_at(&tree.look.lives);
         eyes.does(&[Effect::Flip("open".into())]);
         eyes.now = 2.0;
@@ -576,7 +586,7 @@ mod tests {
         eyes.now = 4.0;
         let ace = Some(OnIt { name: "Ace".into(), at: None });
         (eyes.size, eyes.hovered) = (Some([380.0, 700.0]), ace.clone());
-        let shot = eyes.hands_over(page, tree);
+        let shot = eyes.hands_over((page, None), tree);
         assert_eq!((shot.size, shot.hovered), (Some([380.0, 700.0]), ace));
         let Content::View(tree) = shot.content else { panic!("a view") };
         let values: Vec<LiveValue> = tree.look.lives.into_iter().map(|own| own.value).collect();

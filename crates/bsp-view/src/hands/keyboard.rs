@@ -5,6 +5,7 @@
 //! drawing too, wherever the pointer is. A key is heard once: one of the app's own controls has
 //! answered by the time the view is drawn, and what is around it does not hear the key again.
 
+use backspin_contract::link::Cause;
 use backspin_contract::view::{
     Behaviour, Button, Gesture, Keys, Node, Phase, Value, Walk, answering,
 };
@@ -80,7 +81,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                     let (did, button) = (Did::Click, Button::Left);
                     let act = Act { who: own.id, did, at, from: at, button, keys };
                     let hand = self.hand_at(&act, Phase::Whole, 0);
-                    self.stage.send(action, Value::Hand(hand), false);
+                    self.stage.send(action, Value::Hand(hand), Cause::User);
                 }
             }
             if is_it

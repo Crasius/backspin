@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ShownWall, ToHost, Who, Whose,
+    About, AddonState, Cause, Condition, FromHost, GAME_INTERFACE, SPEAKS, ShownWall, ToHost, Who,
+    Whose,
 };
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, SignIn, Target};
@@ -73,14 +74,14 @@ fn open(ticket: u64, address: &str) -> FromAddon {
 
 /// Shows the page of `addon` as view 1 and clicks on it.
 fn click(app: &App, addon: &str) {
-    acts(app, addon, false);
+    acts(app, addon, Cause::User);
 }
 
-/// The same, or it happens on the page `by_itself`.
-fn acts(app: &App, addon: &str, by_itself: bool) {
+/// The same, whoever caused it.
+fn acts(app: &App, addon: &str, cause: Cause) {
     app.show(1, addon, "page", About::None);
     let (revision, _) = app.shown(1);
-    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None, by_itself });
+    app.send(ToHost::Act { view: ViewId(1), revision, action: 0, value: Value::None, cause });
 }
 
 /// What the app is asked next.
@@ -152,7 +153,7 @@ fn a_passing_pointer_opens_nothing_and_a_question_comes_up_where_it_was() {
     let (revision, _) = app.shown(1);
 
     let (view, value) = (ViewId(1), Value::None);
-    app.send(ToHost::Act { view, revision, action: 0, value, by_itself: true });
+    app.send(ToHost::Act { view, revision, action: 0, value, cause: Cause::Page });
 
     assert!(matches!(asked(&app).1, Op::Confirm { .. }), "nothing was opened before it");
 }
@@ -441,7 +442,7 @@ fn an_add_on_nobody_looks_at_rests_once_nothing_of_it_is_open() {
     let app = place.app(Who::App);
     app.switch("own", true);
     // What the user did would keep it.
-    acts(&app, "own", true);
+    acts(&app, "own", Cause::Page);
     let (ask, _) = asked(&app);
 
     app.send(ToHost::Hide(ViewId(1)));
@@ -755,7 +756,7 @@ fn a_video_nobody_clicked_for_waits_for_the_end_of_the_game() {
         revision,
         action: 0,
         value: Value::None,
-        by_itself: false,
+        cause: Cause::User,
     });
     assert_eq!(begins.recv().unwrap(), ClipId(2), "a click does not wait");
     ends.send(()).unwrap();

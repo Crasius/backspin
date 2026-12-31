@@ -97,11 +97,11 @@ pub(in crate::stage) fn show(
     around::scrim(ui, stage, places.around.scrim);
     let whole = places.player();
     if stood.is_any() {
-        let ground = around::Ground::new(ui, whole);
-        around::chevron(ui, stage, places.around.previous, Step::Previous);
+        let ground = around::ground(ui, whole);
+        around::arrow(ui, stage, places.around.previous, Step::Previous);
         own.area(ui, stage, PLAYER, room(laid));
         if stood.is_replaced {
-            around::chevron(ui, stage, places.around.next, Step::Next);
+            around::arrow(ui, stage, places.around.next, Step::Next);
             ground.paint(ui, whole);
         } else if !drawn.whole.get().is_some_and(|own| is_same(own, whole)) {
             let window = places.around.scrim.shrink(tokens::SPACE_XS);
@@ -157,7 +157,7 @@ impl Page for Own<'_> {
         match area {
             PICTURE => {
                 self.drawn.picture.set(Some(rect));
-                around::frame(ui, rect);
+                around::picture(ui, rect);
                 video::show(ui, stage, rect.shrink(1.0), video::Frame::Panel);
                 parts::round_picture(ui, rect);
             }
@@ -243,13 +243,13 @@ impl Own<'_> {
         let places = self.cards(ui, stage, rect);
         around::cards(ui, &places);
         if !self.stood.is_any() {
-            around::chevron(ui, stage, places.around.previous, Step::Previous);
+            around::arrow(ui, stage, places.around.previous, Step::Previous);
         }
         self.area(ui, stage, PICTURE, places.picture);
         self.area(ui, stage, TIMELINE, places.timeline);
         self.area(ui, stage, CONTROLS, places.controls);
         if !self.stood.is_replaced {
-            around::chevron(ui, stage, places.around.next, Step::Next);
+            around::arrow(ui, stage, places.around.next, Step::Next);
         }
         let own = self.aside(ui, stage, places.aside);
         self.area(ui, stage, DETAILS, own.details);

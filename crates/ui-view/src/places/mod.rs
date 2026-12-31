@@ -658,7 +658,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use backspin_contract::clip::Span;
-    use backspin_contract::link::{About, Condition};
+    use backspin_contract::link::{About, Cause, Condition};
     use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
     use backspin_contract::place::{Content, Contribution, Does};
@@ -917,7 +917,7 @@ mod tests {
         assert_eq!(title(&places.show(&added, About::None).unwrap()), "Today");
         places.act(&added, &About::None, 7, Value::None);
         let act =
-            ToHost::Act { view, revision: 2, action: 7, value: Value::None, by_itself: false };
+            ToHost::Act { view, revision: 2, action: 7, value: Value::None, cause: Cause::User };
         assert_eq!(host.said.borrow().last(), Some(&act));
     }
 
@@ -1022,7 +1022,7 @@ mod tests {
         assert_eq!(title(&places.show(&added, About::None).unwrap()), "Yesterday");
         places.act(&added, &About::None, 7, Value::None);
         let act =
-            ToHost::Act { view, revision: 6, action: 7, value: Value::None, by_itself: false };
+            ToHost::Act { view, revision: 6, action: 7, value: Value::None, cause: Cause::User };
         assert_eq!(host.said.borrow().last(), Some(&act));
     }
 

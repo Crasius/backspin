@@ -64,7 +64,7 @@
 //! | ask, say or open something | [`app`] |
 //! | say when something was | [`time`]: the user's own day and clock |
 //! | make a part with a state of its own | [`mod@component`] |
-//! | open a dialog | [`sheet`] |
+//! | open a dialog, or a window like the clip viewer | [`sheet`] |
 //! | show long work | [`jobs`] |
 //! | make a video, change sound | [`media`] |
 //! | save clips, record | [`recorder`] |
@@ -226,7 +226,7 @@ pub mod prelude {
     pub use crate::region::{Arrange, Part, Parts, added, original, region};
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
-    pub use crate::sheet::Sheet;
+    pub use crate::sheet::{Sheet, Width};
     pub use crate::time::{Day, TimeExt};
     pub use crate::view::{
         Alive, Area, Busy, CanDrop, Checked, Click, Clock, Condition, Dark, Disabled, DoubleClick,
@@ -245,8 +245,8 @@ pub mod prelude {
         keyed_list, label, lead, letters, level, link, list, menu, message, meter, number, opener,
         options, phrase, pick_action, pick_choice, pick_row, picker, picture, player, progress, qr,
         rate, row, scroll, secret_field, section, segments, select, sentence, separator, setting,
-        shelf, shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, switch,
-        table, tabs, text, text_field, tick, title, toggle, tokens, wrap,
+        shelf, shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, surface,
+        switch, table, tabs, text, text_field, tick, title, toggle, tokens, wrap,
     };
     pub use crate::words::{Text, message, t, text};
     pub use crate::{

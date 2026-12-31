@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::link::{About, Cause, Condition, FromHost, ToHost, Who};
 use backspin_contract::message::ViewId;
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode};
@@ -72,7 +72,7 @@ impl Window<'_> {
             revision,
             action: 0,
             value: Value::None,
-            by_itself: false,
+            cause: Cause::User,
         });
     }
 }

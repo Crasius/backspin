@@ -28,7 +28,8 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
-use backspin_contract::view::{Align, Around, Axis, Kind, Letters, Node, On, Room, Value};
+use backspin_contract::link::Cause;
+use backspin_contract::view::{Align, Around, Axis, Kind, Letters, Node, On, Room, Scrolls, Value};
 
 use crate::alive::Alive;
 use crate::geometry::{Inset, Rect};
@@ -39,7 +40,7 @@ use crate::id::{Id, Mix};
 use crate::kind::{Gives, Stands, Widget, column, list, nature, table, widget};
 use crate::paint::surface::{Group, Rgba};
 use crate::probe::Probe;
-use crate::stage::Stage;
+use crate::stage::{Scrolled, Stage};
 use crate::{look, state};
 
 pub(crate) type ByNode<K, V> = HashMap<K, V, BuildHasherDefault<Mix>>;
@@ -60,6 +61,8 @@ pub struct View<'d, S> {
     pub is_centred: bool,
     /// Whether the tree being drawn has lines to fold, which keep room for a caret.
     pub has_carets: bool,
+    /// How surfaces stand beside each other, where the painter has a rule for that.
+    pub lane: Option<Lane>,
     /// The answers of this frame, by the node's address and the room it stands in: a row inside a
     /// row asks for them again.
     pub(crate) widths: ByNode<(usize, u32), f32>,
@@ -83,6 +86,15 @@ pub struct View<'d, S> {
     pub(crate) due: Option<f64>,
     /// The tool that watches it ([`Self::watched`]).
     pub(crate) probe: Option<Rc<Probe>>,
+}
+
+/// How the surfaces of a row stand beside each other over the app.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lane {
+    /// Between two of them, where their row names no gap.
+    pub gap: f32,
+    /// The most that one is wide which names its width in points.
+    pub most: f32,
 }
 
 /// What a node hands down to what stands in it.
@@ -193,6 +205,18 @@ pub fn id_of(node: &Node, all: Id, place: impl FnOnce() -> Id) -> Id {
     }
 }
 
+/// The parts of a [`Kind::Sheet`] in the order of the contract, each with its id: its head, its view,
+/// its foot, the button before it and the one after it. A node of another kind is the view itself.
+pub fn sheet_parts(node: &Node, id: Id) -> [Option<(&Node, Id)>; 5] {
+    if !matches!(node.kind, Kind::Sheet(_)) {
+        return [None, Some((node, id)), None, None, None];
+    }
+    std::array::from_fn(|at| {
+        let own = node.children.get(at).filter(|own| !own.kind.is_nothing())?;
+        Some((own, child_id((node, id), own, at)))
+    })
+}
+
 #[expect(clippy::cast_precision_loss, reason = "a view's children")]
 pub(crate) fn gaps(count: usize, gap: f32) -> f32 {
     count.saturating_sub(1) as f32 * gap
@@ -233,6 +257,12 @@ fn parts_beside(node: &Node, own: &Own) -> Beside {
     Beside { is_across, gap: if is_across { across } else { down }, is_open: makes_room(node) }
 }
 
+/// Whether it is a row of cards that stand over the app.
+fn holds_surfaces(node: &Node) -> bool {
+    matches!(node.kind, Kind::Row)
+        && node.children.iter().any(|own| matches!(own.kind, Kind::Surface))
+}
+
 /// Whether a click on a node does something.
 pub fn takes_click(node: &Node) -> bool {
     let look = &node.look;
@@ -260,6 +290,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             heard,
             is_centred: false,
             has_carets: false,
+            lane: None,
             widths: ByNode::default(),
             heights: ByNode::default(),
             rooms: ByNode::default(),
@@ -313,7 +344,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         let pad = said.and_then(|own| own.pad.as_ref()).map(Inset::of);
         let pad = pad.unwrap_or_else(|| Inset::all(look.pad.map_or(nature.pad, look::space)));
         let gap = said.and_then(|own| own.gap);
-        let usual = look.gap.map_or(nature.gap, look::space);
+        let lane = self.lane.filter(|_| holds_surfaces(node)).map(|own| own.gap);
+        let usual = look.gap.map_or(lane.unwrap_or(nature.gap), look::space);
+        let is_beside = matches!((&node.kind, &width), (Kind::Surface, Some(Long::Points(_))));
+        let most = self.lane.filter(|_| is_beside).map_or(f32::INFINITY, |own| own.most);
         let share = self.shares.get(&address(node)).copied();
         let grow = share.or(said.and_then(|own| own.grow)).unwrap_or(look.grow);
         let is_gone = said.and_then(|own| own.is_gone).unwrap_or_default();
@@ -332,7 +366,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
                 size(said.and_then(|own| own.least_height), 0.0),
             ],
             most: [
-                size(said.and_then(|own| own.most_width).or(look.max_width), f32::INFINITY),
+                size(said.and_then(|own| own.most_width).or(look.max_width), f32::INFINITY)
+                    .min(most),
                 size(said.and_then(|own| own.most_height), f32::INFINITY),
             ],
             ratio: said.and_then(|own| own.ratio).filter(|own| own.is_finite() && *own > 0.0),
@@ -573,6 +608,23 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         column::column(self, on, (node, id), rect);
     }
 
+    /// [`Self::column`] for a part that has no other room: they scroll in `rect` where they are higher
+    /// and nothing in them does.
+    pub fn filled(&mut self, on: &mut S::Floor, node: &'d Node, id: Id, rect: Rect) {
+        let high = self.stacked(on, node, id, rect.width());
+        let fits = high <= rect.height() + 0.5;
+        if fits || node.children.iter().any(|own| self.gives_way(on, own)) {
+            self.given.holds.from = rect.min;
+            return self.column(on, node, id, rect);
+        }
+        let scroll = Scrolled { id, rect, how: Scrolls::default(), stops: &[] };
+        let long = |view: &mut Self, on: &S::Floor, width| view.stacked(on, node, id, width);
+        S::scroll(self, on, scroll, long, |view, on, whole| {
+            view.given.holds.from = whole.min;
+            view.column(on, node, id, whole);
+        });
+    }
+
     /// The value the control `id` shows now while the add-on says `theirs` ([`crate::state`]).
     pub fn shown<T>(&mut self, on: &S::Floor, id: Id, theirs: &T) -> T
     where
@@ -592,7 +644,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// Sends the action the node has for `on`; whether it has one.
     pub fn act(&mut self, node: &Node, on: On, value: Value) -> bool {
         let Some(action) = node.action(on) else { return false };
-        self.stage.send(action, value, false);
+        let cause = if on == On::Arrive { Cause::Arrival } else { Cause::User };
+        self.stage.send(action, value, cause);
         true
     }
 

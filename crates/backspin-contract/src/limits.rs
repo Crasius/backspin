@@ -354,6 +354,10 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             true
         }
         Kind::Menu { entries: all, .. } => return entries(all, level, size),
+        Kind::Sheet(own) => {
+            size.nodes += own.unsaved.len() / WORDS;
+            return entries(&own.keys, level, size);
+        }
         Kind::Arranged(own) => {
             size.nodes += own.known.iter().map(|own| 1 + own.len() / WORDS).sum::<usize>();
             true
@@ -386,6 +390,7 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
         | Kind::Stack
         | Kind::Scroll
         | Kind::Card
+        | Kind::Surface
         | Kind::Section { .. }
         | Kind::Titled { .. }
         | Kind::Setting { .. }

@@ -319,6 +319,10 @@ Placed
 Blob is written by hand
 
 == link
+Cause
+  | User
+  | Arrival
+  | Page
 About
   | None
   | Whether (Box<Self>)
@@ -355,7 +359,7 @@ ToHost
   | Hello who: Who contract: u32 speaks?: u32
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
-  | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
+  | Act view: ViewId revision: u64 action: u32 value: Value cause: Cause
   | Run (Whose)
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob
@@ -593,6 +597,10 @@ Query
   only_favourites?: bool
   fact?: Option<String>
   limit?: Option<u32>
+SheetKind
+  | Dialog
+  | Popup
+  | Stage
 Op
   | Sleep (Span)
   | Save name: String value: Blob
@@ -614,7 +622,7 @@ Op
   | Open (Target)
   | Copy (String)
   | PickFolder title: String
-  | Sheet id: String title: String subject: Blob is_popup?: bool
+  | Sheet id: String title: String subject: Blob kind?: SheetKind
   | CloseSheet id: String
   | Job title: String
   | JobProgress job: Ticket part?: Option<f32> text: String
@@ -1543,6 +1551,7 @@ Kind
   | Columns least: f32
   | Scroll
   | Card
+  | Surface
   | Section title: String
   | Setting label: String
   | Spacer
@@ -1593,6 +1602,7 @@ Kind
   | Added
   | Arranged (Arranged)
   | Guest (String)
+  | Sheet (Box<SheetParts>)
   | Titled title: String
   | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
   | Newer (and whatever is newer)
@@ -1689,6 +1699,14 @@ Motion
   ease?: Ease
   after_ms?: u16
 Heard = (u32, Value)
+SheetParts
+  keys?: Vec<MenuEntry>
+  width?: SheetWidth
+  unsaved?: String
+SheetWidth
+  | Small
+  | Normal
+  | Wide
 Paint
   fill?: Option<Vec<Fill>>
   ink?: Option<Color>

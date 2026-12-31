@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who, Whose};
+use backspin_contract::link::{About, Cause, Condition, FromHost, SPEAKS, ToHost, Who, Whose};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
 use backspin_contract::op::Question;
 use backspin_contract::package::{Package, Permission, Setup, Wish};
@@ -253,13 +253,13 @@ fn what_the_user_did_keeps_an_add_on_while_a_window_is_open() {
     let (_app, _notices) = window(core, arrived, pipe);
     let window = *core.clients.keys().next().unwrap();
     // Shows its page, where something happens, and leaves it: which start that was.
-    let visit = |core: &mut Core, by_itself: bool| {
+    let visit = |core: &mut Core, cause: Cause| {
         let (view, about) = (ViewId(1), About::None);
         let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
         core.told(window, ToHost::Show { view, addon, contribution, about });
         let run = core.addons["bad"].up.as_ref().unwrap().run;
         let (revision, value) = (run << 32 | 1, Value::None);
-        core.told(window, ToHost::Act { view, revision, action: 0, value, by_itself });
+        core.told(window, ToHost::Act { view, revision, action: 0, value, cause });
         core.told(window, ToHost::Hide(view));
         run
     };
@@ -278,13 +278,18 @@ fn what_the_user_did_keeps_an_add_on_while_a_window_is_open() {
         core.addons["bad"].up.as_ref().map(|up| up.run)
     };
 
-    visit(core, true);
-    assert_eq!(an_hour_later(core), None, "a clock ran on its page, and nobody did anything");
-    while !core.leaving.is_empty() {
-        core.take(arrived.recv().unwrap());
+    for (cause, why) in [
+        (Cause::Page, "a clock ran on its page, and nobody did anything"),
+        (Cause::Arrival, "its page loaded a list as the user came, and they only looked"),
+    ] {
+        visit(core, cause);
+        assert_eq!(an_hour_later(core), None, "{why}");
+        while !core.leaving.is_empty() {
+            core.take(arrived.recv().unwrap());
+        }
     }
 
-    let used = visit(core, false);
+    let used = visit(core, Cause::User);
     assert!(!core.needs_clips(), "it is awake for its `State` alone");
     assert_eq!(an_hour_later(core), Some(used));
 
@@ -790,7 +795,7 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
         _ => None,
     });
     let revision = revision.unwrap();
-    app.send(&ToHost::Act { view, revision, action: 0, value: Value::None, by_itself: false })
+    app.send(&ToHost::Act { view, revision, action: 0, value: Value::None, cause: Cause::User })
         .unwrap();
 
     // The next start is up before the core is done with the end of this one.
@@ -833,21 +838,17 @@ fn a_pick_goes_to_the_package_that_was_read_or_its_window_hears_that_it_is_gone(
     let (view, about) = (ViewId(1), About::None);
     let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
     core.told(client, ToHost::Show { view, addon, contribution, about });
-    let act = |revision: u64, by_itself: bool| ToHost::Act {
-        view,
-        revision,
-        action: 0,
-        value: Value::None,
-        by_itself,
-    };
+    let value = Value::None;
+    let act =
+        |revision, cause| ToHost::Act { view, revision, action: 0, value: value.clone(), cause };
     // The start before this one drew it, and starts are counted above an add-on's own revisions.
-    core.told(client, act((run - 1) << 32 | 1, false));
+    core.told(client, act((run - 1) << 32 | 1, Cause::User));
     assert!(is_gone());
 
     core.addons.get_mut("bad").unwrap().found.stamp += 1;
     core.close("bad");
     core.addons.get_mut("bad").unwrap().condition = Condition::Paused("it broke".to_owned());
-    core.told(client, act(run << 32 | 1, true));
+    core.told(client, act(run << 32 | 1, Cause::Page));
     runs(core, stamp + 1);
     assert!(core.addons["bad"].up.is_none());
     assert!(is_gone(), "a paused one says so too");

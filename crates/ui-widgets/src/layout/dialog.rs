@@ -153,6 +153,11 @@ pub fn ask(ctx: &Context, question: &Question<'_>) -> Answer {
 
 /// [`ask`] for somebody else, with who asks over the title ([`signature`]).
 pub fn ask_signed(ctx: &Context, from: Option<&str>, question: &Question<'_>) -> Answer {
+    ask_or(ctx, from, question, t!("dialog.cancel"))
+}
+
+/// [`ask_signed`] whose other button says `no`: what goes on when the user does not do it.
+pub fn ask_or(ctx: &Context, from: Option<&str>, question: &Question<'_>, no: &str) -> Answer {
     let modal = show(ctx, question.id, WIDTH, |ui| {
         if let Some(from) = from {
             signature(ui, from);
@@ -168,7 +173,7 @@ pub fn ask_signed(ctx: &Context, from: Option<&str>, question: &Question<'_>) ->
                 Button::primary(question.yes)
             };
             let yes = yes.show(ui);
-            let no = Button::secondary(t!("dialog.cancel")).show(ui);
+            let no = Button::secondary(no).show(ui);
             if question.is_new {
                 match question.focus {
                     Focus::Yes => yes.request_focus(),

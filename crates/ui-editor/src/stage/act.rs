@@ -204,7 +204,7 @@ pub(super) fn focus(editor: &Editor, ctx: &Context) -> Option<Focus> {
         || matches!(session.cut, Cut::Asking { .. })
         || is_removing;
     // The Export list has the keyboard while it stands open (`presets`, Keys).
-    if is_asking || editor.list.is_open {
+    if is_asking || editor.list.is_open || editor.is_covered {
         return None;
     }
     // egui lets go of a focused field when Escape comes in, before the stage reads the keys: the

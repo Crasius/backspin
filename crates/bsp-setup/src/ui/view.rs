@@ -47,7 +47,7 @@ pub fn show(setup: &mut Setup, ui: &mut Ui) {
             dialog::title(&mut page, "Backspin Setup");
             dialog::text(&mut page, t!("window.reading"));
         }
-        Page::Broken(reason) => broken(setup, &mut page, &reason),
+        Page::Broken => broken(setup, &mut page),
         Page::Choose => choose(setup, &mut page),
         Page::ConfirmUninstall => confirm_uninstall(setup, &mut page),
         Page::Working(work, progress) => working(&mut page, work, progress),
@@ -56,9 +56,8 @@ pub fn show(setup: &mut Setup, ui: &mut Ui) {
     }
 }
 
-fn broken(setup: &mut Setup, ui: &mut Ui, reason: &str) {
+fn broken(setup: &mut Setup, ui: &mut Ui) {
     dialog::title(ui, t!("broken.title"));
-    dialog::text(ui, reason);
     dialog::text(ui, t!("broken.again"));
     if foot_close(ui) {
         setup.wants_close = true;

@@ -321,7 +321,7 @@ fn other_pages() -> [(&'static str, Page); 10] {
     let runs = t!("failed.still_running", program = r"D:\Apps\Backspin\Backspin.exe");
     [
         ("asks-uninstall", Page::ConfirmUninstall),
-        ("broken", Page::Broken(t!("archive.damaged").to_owned())),
+        ("broken", Page::Broken),
         ("installs", Page::Working(Work::Install, Progress::Copying(0.5))),
         ("changes", Page::Working(Work::Change, Progress::Stopping)),
         ("uninstalls", Page::Working(Work::Uninstall, Progress::Finishing)),

@@ -81,7 +81,7 @@ pub enum Work {
 pub enum Page {
     Loading,
     /// The payload could not be read.
-    Broken(String),
+    Broken,
     Choose,
     ConfirmUninstall,
     Working(Work, Progress),
@@ -174,7 +174,7 @@ impl Setup {
         while let Ok(message) = self.receiver.try_recv() {
             match message {
                 Message::Loaded(Ok(loaded)) => self.take_loaded(loaded),
-                Message::Loaded(Err(error)) => self.page = Page::Broken(error.to_string()),
+                Message::Loaded(Err(_)) => self.page = Page::Broken,
                 Message::Counted(counts) => self.leaving.counted(counts),
                 Message::Progress(progress) => {
                     if let Page::Working(work, _) = self.page {

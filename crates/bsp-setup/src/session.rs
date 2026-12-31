@@ -6,8 +6,6 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use bsp_i18n::t;
-
 use crate::cli::Args;
 use crate::host::Host;
 use crate::install::{self, Progress, Request};
@@ -45,8 +43,9 @@ pub fn existing(
 
 /// Reads the payload of the setup file `exe`.
 pub fn read_payload(exe: &Path) -> io::Result<(Payload, Contents)> {
-    let payload = Payload::of_file(exe)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, t!("setup.no_payload")))?;
+    let payload = Payload::of_file(exe)?.ok_or_else(|| {
+        io::Error::new(io::ErrorKind::NotFound, "this setup holds no programs (no payload)")
+    })?;
     let contents = payload.contents()?;
     Ok((payload, contents))
 }

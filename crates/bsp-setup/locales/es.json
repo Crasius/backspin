@@ -1,40 +1,20 @@
 {
   "refusal": {
-    "unknown_addon": "este instalador no contiene el add-on \"{id}\"",
-    "foreign_folder": "{folder} ya contiene otros archivos; elige una carpeta vacía o la carpeta de Backspin"
-  },
-  "setup": {
-    "no_payload": "este instalador no contiene programas (sin contenido)"
+    "unknown_addon": "Este instalador no contiene el add-on \"{id}\".",
+    "foreign_folder": "{folder} ya contiene otros archivos. Elige una carpeta vacía o la carpeta donde está Backspin."
   },
   "failed": {
-    "not_moved": "{file} está en uso o no se puede mover: {error}",
-    "still_running": "{program} sigue abierto y no se pudo detener",
+    "not_moved": "No se puede reemplazar {file}, seguramente porque otro programa lo usa. Windows dice: {error}",
+    "still_running": "{program} sigue abierto. Ciérralo y vuelve a intentarlo.",
     "not_removed": "No se pudo quitar Backspin",
     "not_finished": "La instalación no pudo terminar",
-    "not_started": "Backspin no se inició: {error}",
+    "not_started": "Backspin no se inició. Windows dice: {error}",
     "back": "Atrás"
   },
   "payload": {
-    "path": "ruta del contenido {path}: {why}",
-    "plain_names": "cada parte debe ser un nombre simple de archivo o carpeta",
-    "other_files": "solo puede contener archivos base y archivos de addons2/<id>/",
-    "trailer_length": "la longitud del bloque final",
-    "trailer_too_long": "el bloque final indica más bytes que los del archivo",
-    "no_manifest": "addons2/{id}/ no tiene {file}",
-    "manifest": "addons2/{id}/{file}: {why}",
     "and": "{first} y {second}",
     "adds": "Agrega {name} a Backspin.",
     "keeps": "Guarda copias de tus clips en {places}."
-  },
-  "archive": {
-    "ends": "el archivo comprimido termina a mitad de un archivo",
-    "entry_type": "{path} tiene el tipo de entrada {kind}, que el instalador no escribe",
-    "too_long": "un archivo de {bytes} bytes, más de {limit}",
-    "checksum_unread": "la suma de comprobación de un encabezado no es octal",
-    "damaged": "la suma de comprobación de un encabezado no coincide; el contenido está dañado",
-    "not_ustar": "una entrada no está en formato ustar",
-    "size_unread": "{path}: su tamaño no es octal",
-    "not_utf8": "una ruta del archivo comprimido no es UTF-8"
   },
   "window": {
     "reading": "Leyendo el instalador…",
@@ -42,7 +22,7 @@
   },
   "broken": {
     "title": "Este instalador no puede instalar",
-    "again": "Vuelve a descargar el instalador."
+    "again": "El archivo está dañado o incompleto. Vuelve a descargar el instalador."
   },
   "choose": {
     "install_title": "Instalar Backspin",

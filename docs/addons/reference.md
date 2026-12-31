@@ -201,7 +201,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `recorder::save_clip().await -> Result` | Saves what just happened as a clip, as the key does. |
 | `recorder::save_last(length: Span).await -> Result` | Saves the last `length`. |
 | `recorder::bookmark(label: impl Into<String>)` | A mark at this point of whatever is being recorded. |
-| `recorder::record(run: &GameRun, title: impl Into<String>).await -> Result<Recording>` | Records this run of a game from now on (`crate::app::run_of`), and never another one: when it is over by then, this is an error. |
+| `recorder::record(run: &GameRun, title: impl Into<String>).await -> Result<Recording>` | Records this run of a game from now on (`app::run_of`), and never another one: when it is over by then, this is an error. |
 | `recorder::now(fact: &F)` | What the game says now. |
 | `recorder::no_longer()` | The game no longer says anything of this: the match is over. |
 | `recorder::happened(kind: &str, at: Time)` | Something happened in the game: one of the kinds it declared, at a time. |
@@ -387,8 +387,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.busy(is_busy: bool)` | It is at work: a button turns, and `.when(Busy, ..)` holds. |
 | `.read_only()` | It can be read, marked and copied, and not changed. |
 | `.comes_into_view(now: bool)` | What scrolls around it goes to where it is seen, once, when this begins to be true. |
-| `.hue(place: u32)` | The place of a `super::tick` among its kind: the app gives neighbours different colours. |
-| `.by_itself(reason: impl Into<String>)` | Why a `super::tick` is on without the user, `Auto`: it cannot be switched then. |
+| `.hue(place: u32)` | The place of a `tick` among its kind: the app gives neighbours different colours. |
+| `.by_itself(reason: impl Into<String>)` | Why a `tick` is on without the user, `Auto`: it cannot be switched then. |
 | `.shortcut(key: impl Into<String>)` | Its key, `Ctrl+Z`: it does what a click does, in `app.player_details`. |
 | `.listed_as(does: impl Into<String>)` | What its key does, as the player's list of keys says it: `Add to collection`. |
 | `.alone(is_alone: bool)` | Stands alone in its place for as long as this says so: the root of a view in which the user opened a list to find something in. |
@@ -558,7 +558,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## How words are set: `.letters(..)`
 
-`Letters`: How words are set, beyond their `super::TextStyle`. What is not said is the style's.
+`Letters`: How words are set, beyond their `TextStyle`. What is not said is the style's.
 
 | | |
 |---|---|
@@ -1202,6 +1202,109 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `Picture::Game(String)` | The art of a game by its id. |
 | `Picture::Letters(String)` | The first letter or two of a name on a quiet surface, for a face whose picture is not here. |
 
+## How long a change takes: `.eases(..)`
+
+`Ease`: How long a change takes and how it runs. The user's wish for less motion makes all of it nothing.
+
+| | |
+|---|---|
+| `ms: u16` | At most `Ease::LONGEST`. |
+| `curve: Curve` |  |
+| `Ease::LONGEST` |  |
+| `Ease::spring(ms: u16)` | A little beyond its end, and back. |
+| `Ease::even(ms: u16)` | As fast at each moment: what goes on and on. |
+
+## A row to pick: `pick_action(key, words)`
+
+`PickRow`: A row of a `Kind::Picker`.
+
+| | |
+|---|---|
+| `key: String` |  |
+| `label: String` |  |
+| `path: String` | Quieter words before it, `For video / `: where it is. |
+| `icon: Option<Icon>` |  |
+| `is_on: Option<bool>` | Whether it is picked; `None` when it is for some of what this is about. |
+| `is_action: bool` | It has no box: it is something to do. |
+| `is_danger: bool` |  |
+| `detail: String` | Quieter words at its end: `1 of 3`. |
+| `hint: String` |  |
+| `group: String` | Rows that follow each other with the same group stand under it as their heading; under a line when the next ones have none. |
+| `count: Option<Count>` | A number that belongs to it, at its end between `−` and `+` (`On::Set`). |
+| `choices: Vec<String>` | In place of a row that is picked: its label and these side by side, one of them chosen (`On::Set` with its place). |
+| `chosen: u32` |  |
+| `.path(path: impl Into<String>)` | Quieter words before it: where it is. |
+| `.hint(hint: impl Into<String>)` | The words of its tooltip. |
+| `.danger()` | Something that cannot be taken back. |
+| `.count((value, least): (u32, u32), fewer: impl Into<String>, more: impl Into<String>)` | A number at its end, at least `least`, and what `−` and `+` are called. |
+| `.detail(detail: impl Into<String>)` | Quieter words at its end. |
+| `.group(group: impl Into<String>)` | The heading it stands under. |
+| `.icon(icon: Icon)` |  |
+
+## A part of a board: `board_part(key, words, at, size)`
+
+`BoardPart`: A part of a `Kind::Board`, in the board's units.
+
+| | |
+|---|---|
+| `key: String` |  |
+| `label: String` | What a screen reader calls it. |
+| `at: [f32; 2]` | Its top left corner. |
+| `size: [f32; 2]` |  |
+| `least: [f32; 2]` | The smallest it can be made. |
+| `sizing: Sizing` |  |
+| `drawing: Drawing` | What it looks like, fitted into its size. |
+| `BoardPart::MOST` | The most parts of a board. |
+
+## What the wall shows: with `area::LIBRARY`
+
+`OnWall`: What the wall shows: how the user narrowed it, how many clips that leaves, and the clips by their places, the newest first. A place stays that of its clip as long as the add-on sees this wall, also when a clip is deleted meanwhile. Only the clips that are asked for are read, so a list of thousands costs what is in view:
+
+| | |
+|---|---|
+| `filter: WallFilter` |  |
+| `count: usize` | How many clips it shows. |
+| `all: usize` | How many there are without the filter and the search. |
+| `.clip(at: usize) -> Option<Rc<Clip>>` | The clip at a place of the wall; nothing past its end, and none where it is gone meanwhile. |
+| `.clips(places: Range<usize>) -> Vec<Clip>` | The clips of these places, `0..wall.count` for all of them, without those that are gone meanwhile. |
+
+## What belongs together on the wall: `.group(..)`
+
+`Group`: A name for what belongs together (module doc).
+
+| | |
+|---|---|
+| `Group::own(key: &str, word: impl Into<String>)` | One of this add-on alone: no other means it by the same key. |
+| `Group::named(key: &str, word: impl Into<String>)` | One of everybody who says the same key. |
+| `.sub(key: &str, word: impl Into<String>)` | One below it, of everybody who says the same: `group::UPLOADS.sub("backups", "Backups")`. |
+| `.icon(icon: Icon)` | Its icon, where a place shows one. |
+| `.of(entries: impl IntoIterator<Item = Entry>) -> Entry` | Entries that stand in it, for a menu that is made anew each time (module doc). |
+
+## A run of a game: `app::running_games()`
+
+`GameRun`: A run of a game, from its start to its end.
+
+| | |
+|---|---|
+| `id: RunId` | This run and no other; the same game started again has another one. |
+| `game: String` |  |
+| `game_name: String` |  |
+| `started: crate::clip::Time` |  |
+| `ended: crate::clip::Time` | Zero while it runs. |
+
+## Colours of your own: `app.theme(..)`
+
+`Theme`: A look: colours by role as `#rrggbb`, for dark and for light. `frame`, `text_primary` and `accent` are enough: the other surfaces, words and lines follow them, and a colour that would not read is moved until it does. A half that names nothing is ours.
+
+| | |
+|---|---|
+| `name: String` | What the user picks it by; the add-on's name when empty. |
+| `dark: std::collections::BTreeMap<String, String>` |  |
+| `light: std::collections::BTreeMap<String, String>` |  |
+| `radius: Option<u8>` | The corner of a card in points; the others follow it. |
+| `Theme::dark(colors: [(&str, &str); N])` | A look for the dark half; the light one stays Backspin's. |
+| `Theme::both(dark: [(&str, &str); N], light: [(&str, &str); M])` | A look for both halves. |
+
 ## What a colour says
 
 `Tone`: What a colour says. The theme decides how it looks.
@@ -1254,7 +1357,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.is_set() -> bool` | Whether the user has given it. |
 | `.ask_if_missing().await -> crate::Result` | Asks the user to enter it when it is not set, and goes on once it is; when they close the dialog, the handler ends there. |
 | `.forget()` | Forgets it, as when a server no longer knows it: `Secret::ask_if_missing` then asks anew. |
-| `.name() -> String` | The name it is kept under, for a place that takes one: `crate::storage::S3::key`. |
+| `.name() -> String` | The name it is kept under, for a place that takes one: `storage::S3::key`. |
 | `.sign_in(service: SignIn).await -> crate::Result` | Has the user sign in to a service in the browser. |
 | `.lead_on(page: Option<String>)` | Where the browser goes that waits at the end of a sign-in with `SignIn::leads_on`: a page of the service, or none to say that the user can go back to Backspin. |
 | `.open_again()` | Opens the page of a sign-in that still waits for the browser once more. |
@@ -1315,7 +1418,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.url() -> &str` | Its address for the other device. |
 | `.fetched().await -> Result` | Waits until somebody fetched it. |
 
-## An error
+## An error, and `.context("Could not read the match")` on a result or an option
 
 `Error`: An error with the words the user reads first and its causes behind them.
 
@@ -1328,6 +1431,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.kind() -> Option<FaultKind>` | Why an operation of the app failed, when that is what this is. |
 | `.is(kind: FaultKind) -> bool` | Whether it is an operation of the app that failed for this reason: `error.is(FaultKind::Missing)`. |
 | `.context(text: impl Into<String>)` | The same error behind better words. |
+| `.context(text: impl Into<String>) -> Result<T>` |  |
 
 ## Why something failed
 
@@ -1416,7 +1520,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.loses_addon(addon: &str)` | The other add-on is off or uninstalled from now on. |
 | `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |
 | `.saves_clip(mut clip: Clip) -> ClipId` | The recorder saves a clip: it carries what the game says now, and the add-on hears of it. |
-| `.described(described: Described)` | The words of the clips' moments and sessions (`crate::clips::described`); a kind that is not among them reads as its moments do. |
+| `.described(described: Described)` | The words of the clips' moments and sessions (`clips::described`); a kind that is not among them reads as its moments do. |
 | `.edit(id: ClipId, change: impl Fn(&mut Clip))` | Something else changes a clip: the user, the app, another add-on. |
 | `.clip_now(id: ClipId) -> Clip` | The clip as it is now. |
 | `.fact(clip: ClipId, by: &str, fact: &F)` | Puts something an add-on knows on a clip. |
@@ -1443,10 +1547,10 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.changes(id: ClipId, change: impl Fn(&mut Clip))` | The user, or another add-on, changes a clip. |
 | `.titled(title: &str) -> ClipId` | The clip of this title, to find one the add-on made. |
 | `.ends(which: impl Fn(&Op) -> bool)` | Something the add-on holds open ends by itself: an offer was fetched, the user stopped its recording. |
-| `.questions() -> &[String]` | What the user was asked so far: the titles of `crate::app::confirm`, and the app's own question before clips go to a new place, `May clips go to {webhook}?`. |
+| `.questions() -> &[String]` | What the user was asked so far: the titles of `app::confirm`, and the app's own question before clips go to a new place, `May clips go to {webhook}?`. |
 | `.says_no()` | The user says no to every question from here on. |
-| `.links_play(clip: ClipId, plays: Plays)` | What public links to the clip play, as `crate::storage::plays` says it. |
-| `.storage_does(state: StorageState)` | How the add-on's storage does, as `crate::storage::state` says it. |
+| `.links_play(clip: ClipId, plays: Plays)` | What public links to the clip play, as `storage::plays` says it. |
+| `.storage_does(state: StorageState)` | How the add-on's storage does, as `storage::state` says it. |
 | `.storage() -> Option<Storage>` | Where the add-on's clips go; `None` while it is not set up. |
 | `.page(id: &str) -> Shown<'_, T>` | Opens a page by its id or its title. |
 | `.settings_page(title: &str) -> Shown<'_, T>` | Opens a page of the settings the add-on draws itself, by its title. |
@@ -1454,7 +1558,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.player_details(clip: ClipId) -> Shown<'_, T>` | Opens a clip in the player and looks at the part of its details beside it. |
 | `.leaves(place: &Place)` | The user leaves a place, as when they close the player: `app.leaves(&Place::PlayerDetails)`. |
 | `.clip_details(clip: ClipId) -> Shown<'_, T>` | Looks at what stands in the details of a clip beside the wall. |
-| `.has_page(id: &str) -> bool` | Whether the page is in the navigation now (`crate::setup::AddedPage::when`). |
+| `.has_page(id: &str) -> bool` | Whether the page is in the navigation now (`setup::AddedPage::when`). |
 | `.has_settings_page(title: &str) -> bool` | Whether a page of the settings, by its title, stands there now (`when`). |
 | `.place(place: &Place, subject: Subject) -> Shown<'_, T>` | Any other place that shows a view: `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`. |
 | `.fills(view: &Node) -> Option<Shown<'_, T>>` | What this add-on puts into the places that `view` of another one opens; `None` where it draws nothing. |
@@ -1544,6 +1648,45 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.all() -> Vec<A>` | Everything it brought so far, the first one first. |
+
+## What happens
+
+`app.on(Self::saved)` hears it, and the method takes it apart: `fn saved(&self, ClipSaved(clip): ClipSaved)`. Events of another add-on are its own structs with `#[event("..")]`.
+
+| | |
+|---|---|
+| `ClipSaved(Clip)` | A clip was saved, by the key, by a game's moment, or by an add-on. |
+| `Started` | This add-on starts: for a library that has something to do then; an add-on itself has `Addon::started`. |
+| `SettingsChanged` | The user changed a setting of this add-on: for one that starts work. |
+| `MenuAsked` | The user is about to open a clip's menu that has entries of this add-on which depend on the clip (`Setup::clip_entries`), or came to the clip with the keyboard, where their keys work: for one that asks somebody whether what it knows still holds. |
+| `GameStarted(GameRun)` | A game was started. |
+| `GameEnded(GameRun)` | A game was closed. |
+
+## What you pick from
+
+| | What there is | For |
+|---|---|---|
+| `Align::` | `Auto`, `Start`, `Center`, `End`, `Stretch`, `Baseline` | `.align(..)`, across the way the children run |
+| `Anchor::` | `LeftTop`, `CenterTop`, `RightTop`, `LeftMiddle`, `Center`, `RightMiddle` | which point of a drawing's words stands at their place |
+| `Arrange::` | `Below`, `Beside`, `Flow`, `Grid(u16)`, `Tabs`, `Fold` | `.arrange(..)`, on a place of your own |
+| `Axis::` | `Across`, `Down` | the way of `Fill`, `Scrolls` and `Turn` |
+| `Column::` | `Points(f32)`, `Share(f32)`, `Fit`, `Between(f32, f32)` | `.columns(..)` of a `grid` or a `table` |
+| `Cursor::` | `Arrow`, `Hand`, `Grab`, `Cross`, `Text`, `SizeAcross`, `SizeDown`, `Forbidden` | `.cursor(..)` |
+| `Curve::` | `Out`, `In`, `InOut`, `Even`, `Spring` | `Ease` |
+| `Dist::` | `Named(Space)`, `Points(f32)` | `.gap(..)`, `.pad(..)` |
+| `Hue::` | `Tone(Tone)`, `Ink`, `Text`, `Muted`, `Faint`, `Line`, `Edge`, `Ground`, `Surface`, `Control`, `Field`, `Hover`, `Pressed`, `OnAccent`, `Scrim`, `OnPicture` | `Color::Of(..)` |
+| `Media::` | `Clip(ClipId)`, `Picture(ClipId)`, `Temp(String)` | in a test, what a request sent: `.file("file")` |
+| `Origin::` | `Hotkey`, `Auto`, `Recording`, `Export` | `clip.origin` |
+| `Phase::` | `Whole`, `Start`, `Move`, `End`, `Cancel` | `HandAt`, of a drag |
+| `Side::` | `Below`, `Over`, `Left`, `Right` | `.opens_at(..)` |
+| `Sizing::` | `No`, `Free`, `Shape` | how the user sizes a `BoardPart` |
+| `Space::` | `None`, `Tiny`, `Small`, `Medium`, `Large` | `.gap(..)`, `.pad(..)` |
+| `Spot::` | `Before`, `After`, `On` | `Carried`, where it was dropped |
+| `Spread::` | `Start`, `Center`, `End`, `Between`, `Around` | `.spread(..)`, along the way the children run |
+| `Target::` | `Page(String)`, `Settings(String)`, `Clip { clip: ClipId, at: Option<Span> }`, `Details(ClipId)`, `Wall(Shows)`, `Url(String)`, `Folder(ClipId)` | `app::open(..)` |
+| `Track::` | `Game`, `Others`, `Microphone` | `media::sound(..)`, `.tracks(..)` |
+| `Walk::` | `Across`, `Down`, `Both` | `walk(..)` |
+| `Width::` | `Small`, `Normal`, `Wide` | `Sheet::width` |
 
 ## The areas of the app
 

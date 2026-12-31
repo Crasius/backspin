@@ -243,7 +243,7 @@ pub mod prelude {
     };
     pub use crate::contract::view::{
         Amount, Axis, Column, Corners, Cursor, Curve, Dist, Ease, Fill, HandAt, Length, Letters,
-        Pads, Phase, Scrolls, Side, Sides, Spread, TextStyle, Turn, Walk,
+        Pads, Phase, Scrolls, Side, Sides, Spread, Turn, Walk,
     };
     pub use crate::event::{
         ClipSaved, Event, GameEnded, GameStarted, MenuAsked, SettingsChanged, Started, event,

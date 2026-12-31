@@ -39,7 +39,7 @@
     "one_at_a_time": "Otros clips aún están en camino.",
     "other_place": "{name} lleva a otro lugar que al principio. Configura de nuevo el anterior o cierra esto.",
     "same_place": "{name} guarda sus clips en {folder}. Elige otra carpeta.",
-    "two_titles": "Su título o sus etiquetas se cambiaron aquí y en otra PC. Ponle los que quieras e inténtalo de nuevo.",
+    "two_details": "Sus datos, como el título, las etiquetas o el overlay, se cambiaron aquí y en otra PC. Déjalos aquí como los quieras e inténtalo de nuevo.",
     "two_versions": "{from} y {to} tienen dos versiones de este clip. Elimina en el menú del clip la que no quieras e inténtalo de nuevo.",
     "unmarked": "No se pudo escribir el archivo del clip: {error}.",
     "unproven": "{name} no tiene una copia verificada del clip después de la subida.",

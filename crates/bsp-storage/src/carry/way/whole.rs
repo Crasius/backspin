@@ -8,10 +8,13 @@
 //!   share read back from its disk (`bsp_cloud::target`, `Target::prove`). What this PC wrote down of an
 //!   upload, in its journal or beside the clip, says where to look and never that it is there. The video
 //!   comes first: on a share it may take a while, and the user may give the clip a title meanwhile.
-//! - **What is missing beside the video, or is not what the clip has now, goes there once more**, and is asked
-//!   for again. When it is not there after that either, the clip stays at X and says why.
-//! - **What was held is held** until X's copy is gone. Where nothing can be held, a delete that is asked for a
-//!   second time asks for every one of them first ([`Whole::is_there`]).
+//! - **What is missing beside the video, or is not what the clip has now, goes there once more**. When it is
+//!   not there after that either, the clip stays at X and says why.
+//! - **All of them are there at one time**: what counts is a round in which nothing was sent. After one that
+//!   sent something every file is asked for again, for that may have taken minutes; only a video that is held
+//!   as a file nobody can have taken away.
+//! - **What was held is held** until X's copy is gone. Where nothing can be held, a delete that had to wait,
+//!   or is asked for a second time, asks for every one of them first ([`Whole::is_there`]).
 
 use std::sync::Arc;
 
@@ -22,6 +25,7 @@ use bsp_cloud::target::{Hold, Recorded, Target, TargetError};
 use bsp_cloud::transfer::Transfer;
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::ids::ClipId;
+use bsp_store::library::clip_move::folder::Beside;
 use bsp_store::library::{ClipEntry, HeldFile};
 
 use super::super::ends::{End, Takes};
@@ -46,7 +50,7 @@ pub(super) struct Whole {
     stored: Vec<(Recorded, Hold)>,
     at: Option<Arc<dyn Target>>,
     /// Those in a folder beside the video.
-    _in_folder: Vec<HeldFile>,
+    _in_folder: Beside,
 }
 
 impl Whole {
@@ -103,10 +107,15 @@ impl Way {
     ) -> Result<Option<Whole>, Unable> {
         let takes = self.takes(end)?;
         let at = takes.target.as_ref();
-        let video = self.now_in(end, clip)?.1.video();
-        let Some(video) = self.proves(at, video)? else { return Ok(None) };
-        let mut is_sent = false;
+        let (mut held, mut is_sent) = (None, false);
         loop {
+            let video = match held.take() {
+                Some(video) => video,
+                None => match self.proves(at, self.now_in(end, clip)?.1.video())? {
+                    Some(video) => video,
+                    None => return Ok(None),
+                },
+            };
             // As its files are now: the video may have taken a while.
             let (entry, own) = self.now_in(end, clip)?;
             let (mut stored, mut lacks) = (Vec::new(), Vec::new());
@@ -133,6 +142,7 @@ impl Way {
             }
             // Nothing of what goes is held any more.
             drop(stored);
+            held = Some(video).filter(|(_, hold)| hold.is_of_a_file());
             tracing::info!("Of clip {clip} {lacks:?} go to {} once more.", end.addon());
             self.sends(end, &takes, (&entry, &own), &lacks)?;
         }

@@ -48,8 +48,9 @@ use bsp_cloud::http::{Calls, Line, Lines, Ranged, fetch_range, read_into, read_r
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, HeldPiece, Hold, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    looked_at,
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
@@ -178,7 +179,8 @@ pub(super) struct SignedTarget {
     calls: Mutex<HashMap<u64, SyncSender<Result<Blob, Fault>>>>,
     number: AtomicU64,
     open: Mutex<Option<Open>>,
-    /// The object the last `finish` made, for the look at it that follows.
+    /// The object the last `finish` made, for the one look that ends its upload. What was made is no word on
+    /// what is there ([`Target::hold`]).
     finished: Mutex<Option<Stored>>,
     /// The last upload whose completion was asked for here: giving it up takes its object too,
     /// should the store have made it.
@@ -544,6 +546,12 @@ impl Target for SignedTarget {
         // Their time is over by the service's own clock.
         let since = Some(WallTime::from_unix_millis(0));
         Ok(ended.into_iter().map(|id| Unfinished { session: session(id), since }).collect())
+    }
+
+    fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
+        // The service says it now, also of what it made a moment ago.
+        *lock(&self.finished) = None;
+        looked_at(self, own)
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {

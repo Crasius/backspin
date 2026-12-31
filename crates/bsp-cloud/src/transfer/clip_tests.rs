@@ -325,3 +325,41 @@ fn a_sweep_leaves_what_is_on_its_way_alone() {
     let parts = store.asked().iter().filter(|asked| asked.part().is_some()).count();
     assert_eq!((parts, store.unfinished()), (4, 0), "it went on");
 }
+
+/// Regression: what the journal named beside the video counted as there. A picture that somebody deleted
+/// between two tries of one upload was recorded in a copy that did not have it.
+#[test]
+fn a_file_that_went_between_two_tries_goes_again() {
+    let store = bucket(true);
+    let (bench, video) = pc("once-between", 700);
+    fs::write(video.with_extension(PICTURE), b"picture").unwrap();
+    fs::write(video.with_extension(SIDECAR), Bench::sidecar()).unwrap();
+    store.meets(|asked| {
+        let is_sidecar = asked.method == "PUT" && asked.object.ends_with(SIDECAR);
+        let refused = || Act::Answer(Reply::error("403 Forbidden", "AccessDenied"));
+        if is_sidecar { refused() } else { Act::Serve }
+    });
+    let (id, journal) = (Bench::target_id(), bench.journal());
+    let upload = ClipUpload {
+        clip: Bench::clip(),
+        target: &id,
+        video: &video,
+        recording: false,
+        journal: &journal,
+        checksum: false,
+    };
+    bench.with(&way(&store), |transfer| transfer.upload_clip(&upload)).unwrap_err();
+    let noted = Journal::load(&journal).unwrap().objects;
+    let picture = noted.keys().next().expect("the picture is noted").clone();
+    assert_eq!((noted.len(), picture.as_str()), (1, PICTURE));
+    let is_picture = |asked: &Asked| asked.method == "PUT" && asked.object.ends_with(PICTURE);
+    let sent = store.asked().into_iter().find(is_picture).unwrap().object;
+    store.remove(&sent);
+
+    store.meets(|_| Act::Serve);
+    let copy = bench.upload_to(&way(&store), &video);
+    assert_whole(&store, &copy, &video);
+    let stored = copy.stored(PICTURE).expect("the copy names its picture");
+    let there = store.object(&stored.object);
+    assert_eq!(there.as_deref().map(Vec::as_slice), Some(&b"picture"[..]), "and has it");
+}

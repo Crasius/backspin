@@ -278,7 +278,7 @@ pub fn fetch_range(
     Ok(came)
 }
 
-/// The bytes of `range` that an answer to a ranged request holds ([`held_from`]), for whoever reads
+/// The bytes of the asked range that an answer to a ranged request holds, for whoever reads
 /// them at a pace of their own. They end early only with an error.
 pub struct Ranged {
     body: BodyReader<'static>,

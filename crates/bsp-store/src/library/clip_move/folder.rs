@@ -13,8 +13,11 @@
 //!   sidecar takes that, and the picture and the input track follow. So a video under a clip's name is a
 //!   whole one, whatever cut the copy off, and a copy that starts again goes on under the name it took. No
 //!   name is ever taken from another file.
-//! - **A film may be as large as the video**, so it goes to a temp name before the sidecar takes its own: a
-//!   stop in the middle of one leaves nothing. One that is missing here is missing there.
+//! - **Every film that lies here goes** (`crate::library::films`, Whose they are), also one the sidecar does
+//!   not name: it leaves this PC with the clip, and it is nowhere else. One that is missing here is missing
+//!   there, and where nobody can say which there are the clip does not go. A film may be as large as the
+//!   video, so it goes to a temp name before the sidecar takes its own: a stop in the middle of one leaves
+//!   nothing.
 //! - **There already** ([`find_in_folder`]): the clip's own sidecar with a video of the same length
 //!   and time. The time tells it from a copy another program did not finish, and may be
 //!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds. It is what the user is told.
@@ -24,6 +27,8 @@
 //! - **Brought up to date** ([`complete_in_folder`]) before the copy it came from goes and before the clip
 //!   leaves the library: the user may have tagged it since the proof. What lies beside the video goes there in
 //!   small pieces, however long it is, and is read back from the folder's disk and held as the video is.
+//!   Which files here that was held against is said ([`Beside::taken`]): only they leave this PC with the clip
+//!   (`crate::library::Trigger::MovedOut`).
 //! - **The folder that is away** ([`CopyError::Away`]) is told from a clip that does not go: the
 //!   folder itself is never created.
 
@@ -42,7 +47,7 @@ use serde::Deserialize;
 use crate::library::films::{self, film_path};
 use crate::library::input::input_path;
 use crate::library::picture::picture_path;
-use crate::library::{ClipEntry, HeldFile, wall_time};
+use crate::library::{ClipEntry, HeldFile, KnownFile, wall_time};
 use crate::paths::game_folder_name;
 use crate::{at_path, atomic};
 
@@ -76,6 +81,20 @@ pub enum CopyError {
     Stopped,
     /// This clip does not go.
     Failed(io::Error),
+}
+
+/// What lies beside a clip's video in the folder, on its disk and held.
+#[derive(Debug, Default)]
+pub struct Beside {
+    _there: Vec<HeldFile>,
+    here: Vec<KnownFile>,
+}
+
+impl Beside {
+    /// The files on this PC it holds what they do, as they were read for that.
+    pub fn taken(&self) -> &[KnownFile] {
+        &self.here
+    }
 }
 
 /// What a name in the folder holds (module doc).
@@ -127,14 +146,16 @@ pub fn put_in_folder<E: From<CopyError>>(
     let temp = dir.join(format!(".{}.{own}.tmp", entry.id));
     // What an earlier try left is not known to be whole.
     let _absent = fs::remove_file(&temp);
+    let mut films = Vec::new();
     let put = write(&temp).and_then(|()| {
         let mut held = hold(&temp).map_err(failed)?;
         if !proves(&temp)? {
             return Ok(None);
         }
-        let mut films = films_here(entry, sidecar);
+        films = films_here(entry).map_err(failed)?;
         films
-            .try_for_each(|(film, here)| stage(&here, &staged(&dir, entry.id, film), told))
+            .iter()
+            .try_for_each(|(film, here)| stage(here, &staged(&dir, entry.id, *film), told))
             .and_then(|()| place(root, (entry, sidecar), &mut held, told))
             .map_err(failed)?;
         Ok(Some(held))
@@ -143,7 +164,7 @@ pub fn put_in_folder<E: From<CopyError>>(
         let _left_behind = fs::remove_file(&temp);
     }
     // Those that did not get their names, or were there already.
-    for (film, _) in films_here(entry, sidecar) {
+    for (film, _) in films {
         let _absent = fs::remove_file(staged(&dir, entry.id, film));
     }
     put
@@ -182,13 +203,13 @@ pub fn prove_in_folder<E: From<CopyError>>(
 }
 
 /// Writes the clip's sidecar and what else belongs to it beside its `video` in the folder `root` as it is here
-/// now; those files, held (module doc).
+/// now (module doc).
 pub fn complete_in_folder(
     root: &Path,
     clip: (&ClipEntry, &Sidecar),
     video: &Path,
     told: Told<'_>,
-) -> Result<Vec<HeldFile>, CopyError> {
+) -> Result<Beside, CopyError> {
     settle_beside(video, clip, told).map_err(|error| failed(root, error))
 }
 
@@ -297,40 +318,45 @@ fn takes(path: &Path) -> io::Result<bool> {
 }
 
 /// Writes what belongs to the clip `entry` beside its `video` in the folder, whose name is the
-/// clip's: `sidecar`, the picture, the input track and the films it has here. Each is on the folder's disk
-/// then and held. `told` hears of the films alone: the others are short.
+/// clip's: `sidecar`, the picture, the input track and the films it has here. `told` hears of the films
+/// alone: the others are short.
 fn settle_beside(
     video: &Path,
     (entry, sidecar): (&ClipEntry, &Sidecar),
     told: Told<'_>,
-) -> io::Result<Vec<HeldFile>> {
+) -> io::Result<Beside> {
     let (path, json) = (video.with_extension("json"), serde_json::to_vec_pretty(sidecar)?);
     let writes = || atomic::write(&path, &json);
     let (is_on, small) = (|_gone| true, SMALL_STEP);
-    let is_it = |path: &Path| is_same((json.as_slice(), small), path, &is_on);
-    let mut held = vec![settle(&path, writes, is_it)?];
+    let is_it = |path: &Path| Ok(is_same((json.as_slice(), small), path, &is_on)?.then_some(()));
+    let (mut there, mut here) = (vec![settle(&path, writes, is_it)?.0], Vec::new());
+    let mut takes = |(held, own): (HeldFile, KnownFile)| {
+        there.push(held);
+        here.push(own);
+    };
     for beside in [picture_path, input_path] {
-        let (here, there) = (beside(&entry.video_path), beside(video));
-        if !fs::exists(&here).map_err(|error| at_path(error, &here))? {
+        let (from, to) = (beside(&entry.video_path), beside(video));
+        if !fs::exists(&from).map_err(|error| at_path(error, &from))? {
             continue;
         }
-        let temp = atomic::temp_path(&there)?;
-        let writes = || take_the_place((&here, small), &temp, &there, &is_on);
-        held.push(settle(&there, writes, |there| is_as_here((&here, small), there, &is_on))?);
+        let temp = atomic::temp_path(&to)?;
+        let writes = || take_the_place((&from, small), &temp, &to, &is_on);
+        takes(settle(&to, writes, |to| as_here((&from, small), to, &is_on))?);
     }
-    for (film, here) in films_here(entry, sidecar) {
-        let there = film_path(video, film);
+    for (film, from) in films_here(entry)? {
+        let to = film_path(video, film);
         let temp = staged(video.parent().unwrap_or(video), entry.id, film);
-        let writes = || take_the_place((&here, FILM_STEP), &temp, &there, told);
-        held.push(settle(&there, writes, |there| is_as_here((&here, FILM_STEP), there, told))?);
+        let writes = || take_the_place((&from, FILM_STEP), &temp, &to, told);
+        takes(settle(&to, writes, |to| as_here((&from, FILM_STEP), to, told))?);
     }
-    Ok(held)
+    Ok(Beside { _there: there, here })
 }
 
-/// The films over the clip `entry` whose files are here, each with where.
-fn films_here(entry: &ClipEntry, sidecar: &Sidecar) -> impl Iterator<Item = (FilmId, PathBuf)> {
-    let films = sidecar.films().ids().map(|film| (film, film_path(&entry.video_path, film)));
-    films.filter(|(_, here)| here.exists())
+/// The films over the clip `entry` that are here, each with where: every file that is one by its name.
+fn films_here(entry: &ClipEntry) -> io::Result<Vec<(FilmId, PathBuf)>> {
+    let id_of = |path: &Path| FilmId::of_extension(&path.extension()?.to_string_lossy());
+    let films = films::of(&entry.video_path)?.into_iter();
+    Ok(films.filter_map(|path| Some((id_of(&path)?, path))).collect())
 }
 
 /// The temp name in the folder `dir` of the film `film` over the clip `clip`.
@@ -343,13 +369,13 @@ fn stage(here: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
     write((here, FILM_STEP), temp, told)
 }
 
-/// The file at `path`, on its disk and held, once it `is_it`; `write` puts it there where it is not. One that
-/// was there is read once.
-fn settle(
+/// The file at `path`, on its disk and held, once it `is_it`, with what that said; `write` puts it there where
+/// it is not. One that was there is read once.
+fn settle<T>(
     path: &Path,
     write: impl Fn() -> io::Result<()>,
-    is_it: impl Fn(&Path) -> io::Result<bool>,
-) -> io::Result<HeldFile> {
+    is_it: impl Fn(&Path) -> io::Result<Option<T>>,
+) -> io::Result<(HeldFile, T)> {
     for is_written in [false, true] {
         if is_written {
             write()?;
@@ -359,8 +385,8 @@ fn settle(
         // Nobody may write to it while it is held, and a flush is a write.
         flush_all(&[path])?;
         let held = HeldFile::open(path).map_err(|error| at_path(error, path))?;
-        if is_it(path)? {
-            return Ok(held);
+        if let Some(own) = is_it(path)? {
+            return Ok((held, own));
         }
     }
     Err(unlike(path))
@@ -374,10 +400,15 @@ fn is_free(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// [`is_same`] with the file `here`.
-fn is_as_here((here, step): (&Path, usize), there: &Path, told: Told<'_>) -> io::Result<bool> {
+/// The file `here`, as it was before it was read, when the one at `there` [`is_same`].
+fn as_here(
+    (here, step): (&Path, usize),
+    there: &Path,
+    told: Told<'_>,
+) -> io::Result<Option<KnownFile>> {
     let source = File::open(here).map_err(|error| at_path(error, here))?;
-    is_same((&source, step), there, told)
+    let own = KnownFile::of(&source).map_err(|error| at_path(error, here))?;
+    Ok(is_same((&source, step), there, told)?.then_some(own))
 }
 
 /// Copies `from` into the place of `to` through `temp`, whole or not at all. A whole copy that is at `temp`

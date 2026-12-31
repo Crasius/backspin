@@ -312,6 +312,29 @@ fn a_move_leaves_a_newer_title_beside_a_name_that_was_given_once() {
     }
 }
 
+/// Regression: among many a file beside the video that has no version, because the bucket kept none when it was
+/// sent, went by its name when the video had one, and with it what another PC had put there since.
+#[test]
+fn a_file_without_a_version_is_looked_at_also_among_many() {
+    for extension in [PICTURE, SIDECAR] {
+        let place = FakeTarget::new();
+        place.keep_versions();
+        place.takes_many();
+        let [mut own, whole] = [1, 2].map(|nth| {
+            (CLIP, send_as(&place, &marked("Test/clip.mp4", nth), (7, b"one"), &BESIDE))
+        });
+        let sent = own.1.objects.beside.get_mut(extension).unwrap();
+        place.delete(sent).unwrap();
+        sent.stat.version = None;
+        let (object, theirs) = (sent.object.clone(), sidecar(7, "of another PC"));
+        place.put_object(&object, &theirs);
+        let came_to = leave(&place, &[own, whole]);
+        assert_eq!(came_to, [Ok(Deleted::Video(None)), Ok(Deleted::Whole)], "{extension}");
+        assert!(place.objects().iter().eq([&object]), "{extension}: {:?}", place.objects());
+        assert_eq!(place.object(&object).unwrap(), theirs, "{extension}");
+    }
+}
+
 /// Regression: what a copy came in the place of was forgotten when anything else of the copy stayed. Whatever
 /// comes of the delete, the one who asked hears which of them are still there, and of no other.
 #[test]

@@ -1,5 +1,12 @@
-//! The user's key file, read by the test process alone.
+//! The user's key, read by the test process alone: from a file they made for the check, or, when
+//! [`KEYS_PATH`] says [`STORED`], the one their S3 storage has in Windows' Credential Manager.
 //!
+//! # The stored key
+//! Read through our own [`KeyStore`], as the add-on's host reads it, and never written: the two secrets of
+//! the add-on, else the pair from before the storages were add-ons. It is the one of the profile the test
+//! runs in (`bsp_model::profile`): without one the installed Backspin's.
+//!
+//! # The key file
 //! The file is the text Backblaze shows once when an application key is made: a line
 //! `keyID: <value>` and a line `applicationKey: <value>`. The name is taken without regard to
 //! case, the separator is `:` or `=`, and a value may stand on the line under its name, which
@@ -12,7 +19,7 @@
 //! stands \[untested: B2's ids are said to be that and its keys not; no documented rule, so
 //! the order decides when both or neither are\].
 //!
-//! # Nothing of the file leaves this module but the keys
+//! # Nothing leaves this module but the keys
 //! The values go straight into [`S3Keys`], which has no `Debug` and zeroes itself on drop; the
 //! file's text is zeroed when the parse ends. A failure says which field names were found, and
 //! only names from [`KNOWN`]: the text left of a separator in a line this module does not know
@@ -22,9 +29,16 @@ use std::fmt;
 use std::io;
 
 use bsp_cloud::secret::{S3Keys, Secret};
+use bsp_cloud::{KeyStore, TargetId};
+use bsp_store::packages::file_name;
 
-/// The variable that holds the key file's path. The only place the path is taken from.
+/// The variable that holds the key file's path, or [`STORED`]. The only place either is taken from.
 pub const KEYS_PATH: &str = "BSP_B2_LIVE_KEYS";
+/// The word for the key of the user's S3 storage (module doc, The stored key).
+pub const STORED: &str = "stored";
+/// The add-on that key belongs to, and the target it was kept for before there were add-ons.
+const ADDON: &str = "s3-storage";
+const BEFORE: &str = "main";
 
 /// The field names this module shows in an error: lower case without separators, and the
 /// spelling Backblaze uses.
@@ -40,12 +54,16 @@ const KNOWN: [(&str, &str); 9] = [
     ("nameprefix", "namePrefix"),
 ];
 
-/// Why no keys came out of the file. Holds no byte of a value.
+/// Why no keys came. Holds no byte of a value.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyFileError {
     /// The variable is not set.
     NoPath,
     Unreadable(io::ErrorKind),
+    /// Windows' Credential Manager gives no answer.
+    Store(io::ErrorKind),
+    /// The S3 storage has no key there.
+    NotStored,
     /// The text is neither UTF-8 nor UTF-16.
     NotText,
     /// `keyID` or `applicationKey` is missing: the known names that were found, how many
@@ -57,7 +75,7 @@ pub enum KeyFileError {
         /// How many of those values have a `=` inside: a name this module does not know.
         with_equals: usize,
     },
-    /// Both fields are there, and one is empty or too long to be a key.
+    /// Both halves are there, and one is empty or too long to be a key.
     Unusable,
 }
 
@@ -66,6 +84,8 @@ impl fmt::Display for KeyFileError {
         match self {
             Self::NoPath => write!(f, "{KEYS_PATH} is not set to the key file's path"),
             Self::Unreadable(kind) => write!(f, "the key file cannot be read ({kind})"),
+            Self::Store(kind) => write!(f, "the Credential Manager cannot be read ({kind})"),
+            Self::NotStored => f.write_str("the S3 storage has no key in the Credential Manager"),
             Self::NotText => f.write_str("the key file is not text"),
             Self::Fields { found, other_lines, values, with_equals } => write!(
                 f,
@@ -74,19 +94,34 @@ impl fmt::Display for KeyFileError {
                  holding {values} values, {with_equals} of them with a `=` inside",
                 found.join(", ")
             ),
-            Self::Unusable => f.write_str("a key in the key file is empty or too long"),
+            Self::Unusable => f.write_str("a half of the key is empty or too long"),
         }
     }
 }
 
-/// The keys of the file [`KEYS_PATH`] names.
+/// The keys [`KEYS_PATH`] leads to.
 pub fn load() -> Result<S3Keys, KeyFileError> {
     let path = std::env::var_os(KEYS_PATH).ok_or(KeyFileError::NoPath)?;
+    if path == STORED {
+        return stored(&KeyStore::of_addon(ADDON));
+    }
     let bytes = std::fs::read(path).map_err(|error| KeyFileError::Unreadable(error.kind()))?;
     let text = Secret::new(decoded(&bytes).ok_or(KeyFileError::NotText)?);
     let mut bytes = bytes;
     bytes.fill(0);
     parse(text.expose())
+}
+
+/// The key the S3 storage has in `own` (module doc, The stored key).
+pub fn stored(own: &KeyStore) -> Result<S3Keys, KeyFileError> {
+    let failed = |error: io::Error| KeyFileError::Store(error.kind());
+    let half = |name: &str| own.load_secret(&file_name(name)).map_err(failed);
+    if let (Some(id), Some(key)) = (half("key_id")?, half("key")?) {
+        let [id, key] = [id, key].map(|half| half.expose().trim().to_owned());
+        return S3Keys::new(id, key).ok_or(KeyFileError::Unusable);
+    }
+    let before = TargetId::new(BEFORE).ok_or(KeyFileError::NotStored)?;
+    own.before().load(&before).map_err(failed)?.ok_or(KeyFileError::NotStored)
 }
 
 /// The file's bytes as text: UTF-16 with a byte order mark, else UTF-8.

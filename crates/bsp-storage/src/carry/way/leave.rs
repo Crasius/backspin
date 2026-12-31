@@ -66,12 +66,13 @@ impl Way {
         let target = self.reach(copy)?;
         self.from.unshare(entry.id, copy).map_err(Unable::Clip)?;
         let mut is_first = true;
+        let looks = || whole.is_there();
         let answer = self.ask(|| {
             let is_again = !std::mem::replace(&mut is_first, false);
-            if is_again && !whole.is_there()? {
+            if is_again && !looks()? {
                 return Ok(None);
             }
-            self.together.delete(target.as_ref(), (entry.id, copy), &self.stop).map(Some)
+            self.together.delete(target.as_ref(), (entry.id, copy), &looks, &self.stop)
         })?;
         let Some(Answer { came_to, left: before }) = answer else {
             turn.leaves = Some(leaves);

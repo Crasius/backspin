@@ -39,7 +39,7 @@
     "one_at_a_time": "Andere Clips sind noch unterwegs.",
     "other_place": "{name} führt zu einem anderen Ort als am Anfang. Richte den alten wieder ein, oder schließe das hier.",
     "same_place": "{name} hat seine Clips in {folder}. Wähle einen anderen Ordner.",
-    "two_titles": "Sein Titel oder seine Tags wurden hier und auf einem anderen PC geändert. Gib ihm die, die du willst, und versuche es dann erneut.",
+    "two_details": "Seine Angaben, etwa Titel, Tags oder Overlay, wurden hier und auf einem anderen PC geändert. Stelle sie hier so ein, wie du sie willst, und versuche es dann erneut.",
     "two_versions": "{from} und {to} haben zwei Fassungen dieses Clips. Lösche im Menü des Clips die, die du nicht willst, und versuche es dann erneut.",
     "unmarked": "Die Datei des Clips ließ sich nicht schreiben: {error}.",
     "unproven": "{name} hat nach dem Hochladen keine geprüfte Kopie davon.",

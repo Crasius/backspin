@@ -8,7 +8,7 @@ use bsp_model::clip::overlay::films::FilmId;
 use super::*;
 use crate::AppPaths;
 use crate::library::catalogue::Catalogue;
-use crate::library::{read_entry, scan, update_sidecar};
+use crate::library::{KeptReason, Trigger, delete_clips_if, read_entry, scan, update_sidecar};
 use crate::scratch::{Scratch, films, sidecar, write_clip};
 
 /// Longer than one step, and no whole number of sectors.
@@ -301,6 +301,53 @@ fn the_films_go_along_and_the_proof_mends_one_that_is_not_the_same() {
     renew();
     assert_eq!(fs::read(&there).unwrap(), whole);
     assert_eq!(files(&root), FILMED);
+}
+
+/// Regression: a film whose file came beside the clip before its sidecar named it did not go into the folder,
+/// and was deleted here with the clip.
+#[test]
+fn a_film_that_no_sidecar_names_goes_along() {
+    let (_scratch, entry, root, _film) = with_films("folder-films-unnamed");
+    let own = (&entry, &entry.sidecar);
+    let [before, since] = [7, 8].map(FilmId::from_u32);
+    fs::write(film_path(&entry.video_path, before), b"before").unwrap();
+    let video = copy(&root, own, &on).unwrap();
+    assert_eq!(fs::read(film_path(&video, before)).unwrap(), b"before");
+    fs::write(film_path(&entry.video_path, since), b"since").unwrap();
+    let there = complete_in_folder(&root, own, &video, &on).unwrap();
+    assert_eq!(there.taken().len(), 5, "the picture, the input track and three films");
+    assert_eq!(fs::read(film_path(&video, since)).unwrap(), b"since");
+}
+
+/// A clip leaves this PC with the very files the folder took. One that came since, or that somebody wrote anew,
+/// is nowhere else: the clip stays whole until the folder has that too.
+#[test]
+fn a_clip_leaves_only_with_the_files_the_folder_took() {
+    let (scratch, entry, root, film) = with_films("folder-leaves");
+    let (library, own) = (Catalogue::of(&scratch.paths()), (&entry, &entry.sidecar));
+    let video = copy(&root, own, &on).unwrap();
+    let takes = || complete_in_folder(&root, own, &video, &on).unwrap();
+    let leaves = |there: &Beside| {
+        let moved = Trigger::MovedOut { taken: there.taken() };
+        let left = delete_clips_if(&library, std::slice::from_ref(&entry), moved, &|_, _| true);
+        left.kept_reason(entry.id).cloned()
+    };
+    assert_eq!(leaves(&takes()), Some(KeptReason::Changed), "a video here that did not go");
+    fs::remove_file(&entry.video_path).unwrap();
+    let new = film_path(&entry.video_path, FilmId::from_u32(9));
+    let here = [new, film, picture_path(&entry.video_path)];
+    for meanwhile in &here {
+        let there = takes();
+        fs::write(meanwhile, b"of just now").unwrap();
+        assert_eq!(leaves(&there), Some(KeptReason::Changed), "{}", meanwhile.display());
+        assert!(entry.sidecar_path.exists() && meanwhile.exists(), "nothing of it went");
+    }
+    assert_eq!(leaves(&takes()), None);
+    for own in &here {
+        let there = video.with_extension(own.extension().unwrap());
+        assert_eq!((fs::read(there).unwrap(), own.exists()), (b"of just now".to_vec(), false));
+    }
+    assert!(!entry.sidecar_path.exists());
 }
 
 /// The video is there whole and its film half when the user stops, or when the program dies.

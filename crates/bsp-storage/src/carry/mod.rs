@@ -38,6 +38,8 @@ mod crew_tests;
 pub(crate) mod ends;
 mod index;
 #[cfg(test)]
+mod live_keys_tests;
+#[cfg(test)]
 mod live_measure;
 mod moving;
 #[cfg(test)]

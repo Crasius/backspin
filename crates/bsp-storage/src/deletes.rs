@@ -141,15 +141,18 @@ fn delete_all(
 
 /// [`delete_recorded`] of each of `copies`, all at the place `line`, in as few calls as it has for them
 /// ([`Target::delete_many`]; module doc). One that does not record all of its files, came in the place of
-/// another one, or has to be looked at first ([`delete_own`], [`is_found`]), goes by itself.
+/// another one, was found under a name that others may have too, or has a file with a name that was given once
+/// and no version, has to be looked at first and goes by itself.
 pub fn delete_copies(
     line: &dyn Target,
     copies: &[(ClipId, CloudCopy)],
 ) -> Vec<Result<Answer, TargetError>> {
+    // Whatever lies there now is not taken for it.
+    let is_sure = |own: Recorded| own.stat.version.is_some() || !line.is_once(&own.object);
     let goes_along = |(clip, copy): &(ClipId, CloudCopy)| {
         let is_recorded = copy.left.is_empty() && copy.stored(SIDECAR).is_some();
-        let is_sure = copy.objects.version.is_some() || !line.is_once(&copy.object);
-        let is_sure = is_sure && !is_found(line, copy);
+        let mut beside = BESIDE.iter().filter_map(|own| copy.stored(own));
+        let is_sure = is_sure(copy.video()) && beside.all(is_sure) && !is_found(line, copy);
         is_recorded && is_sure && line.names(&copy.object, *clip).unwrap_or(false)
     };
     let along: Vec<_> = copies.iter().enumerate().filter(|(_, own)| goes_along(own)).collect();

@@ -16,6 +16,7 @@ use crate::is_default;
 /// | `finish` | the upload's name | [`Stored`] |
 /// | `give_up` | the upload's name | nothing |
 /// | `ended` | nothing | `Vec<String>`: uploads whose time ran out and that still take space |
+/// | `look` | the object's name | [`Stored`]: what lies there now; nobody reads it |
 /// | `read` | the object's name | [`ReadAddress`] |
 /// | `reads` | `Vec<String>`: objects' names | `Vec<`[`ObjectAddress`]`>`, of the small ones |
 /// | `list` | nothing | `Vec<`[`Stored`]`>` |

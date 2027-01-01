@@ -48,7 +48,7 @@ fn net_a_check_asks_the_service_now_and_a_clip_that_is_gone_goes_up_again() {
     let _played = first_block(&running, 1, 1);
 
     let held = Rig::copy(&video).expect("recorded");
-    let away = ("GET", "/read-url", 503, Value::Null);
+    let away = ("GET", "/storage/objects/", 503, Value::Null);
     rig.service.set(|state| state.once = vec![away.clone(), away.clone(), away.clone()]);
     assert!(check(&running).is_err(), "the service did not answer");
     assert_eq!(Rig::copy(&video).as_ref(), Some(&held), "nothing is known, nothing changed");

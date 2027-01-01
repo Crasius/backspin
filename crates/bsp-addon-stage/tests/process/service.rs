@@ -533,6 +533,9 @@ fn api(state: &mut State, call: &Call) -> Reply {
             let next = left.next().and_then(|_| page.last()).map(|last| last["id"].clone());
             reply(200, &json!({ "objects": page, "next": next }))
         }
+        ("GET", ["storage", "objects", id]) => {
+            state.objects.get(*id).map_or_else(missing, |own| reply(200, &stored(id, own)))
+        }
         ("GET", ["storage", "objects", id, "read-url"]) => {
             let Some(object) = state.objects.get(*id).cloned() else { return missing() };
             let url = state.sign(&format!("object/{id}"));

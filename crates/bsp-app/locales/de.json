@@ -209,9 +209,9 @@
     "uploads": "Uploads",
     "downloads": "Downloads",
     "uploading": "Lädt hoch: {done} von {of} Clips",
-    "bringing": "Holt zurück: {done} von {of} Clips",
+    "bringing": "Lädt runter: {done} von {of} Clips",
     "uploaded": "{all, select, true {{of} Clips} other {{done} von {of} Clips}} hochgeladen",
-    "brought": "{all, select, true {{of} Clips} other {{done} von {of} Clips}} zurückgeholt",
+    "brought": "{all, select, true {{of} Clips} other {{done} von {of} Clips}} runtergeladen",
     "more": "Und {count, plural, one {1 weiterer Clip} other {{count} weitere Clips}}."
   },
   "trims": {

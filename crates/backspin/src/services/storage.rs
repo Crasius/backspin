@@ -181,6 +181,9 @@ pub trait Signs {
     async fn give_up(&self, upload: String) -> Result;
     /// Uploads whose time ran out and that still take space.
     async fn ended(&self) -> Result<Vec<String>>;
+    /// What lies there now, without reading it: a service may count every address it gives out as
+    /// a reading.
+    async fn look(&self, object: String) -> Result<Stored>;
     /// Where a file is read from.
     async fn read(&self, object: String) -> Result<ReadAddress>;
     /// Where many small files are read from; those the service does not give out so are left out.

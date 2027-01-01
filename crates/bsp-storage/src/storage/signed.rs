@@ -62,7 +62,7 @@ use serde::de::DeserializeOwned;
 use ureq::SendBody;
 use ureq::http::{Request, Uri};
 
-use self::calls::{READ, Wanted};
+use self::calls::READ;
 use super::missing::Known;
 use super::speed_test;
 
@@ -567,8 +567,8 @@ impl Target for SignedTarget {
         let (size, etag) = if let Some(stored) = just_made {
             (stored.bytes, stored.etag)
         } else {
-            let address = self.read_address(&remote.object, Wanted::New)?;
-            (address.bytes, address.etag)
+            let now: Stored = self.call(text!("storage.call.ask"), "look", (&remote.object,))?;
+            (now.bytes, now.etag)
         };
         let (size, etag) = (ByteSize::from_bytes(size), bare_etag(&etag));
         Ok(RemoteStat { size, etag, ..RemoteStat::default() })

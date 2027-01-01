@@ -316,6 +316,12 @@ pub async fn ended_uploads() -> Result<Vec<EndedUpload>> {
     Ok(ended.collect())
 }
 
+/// What lies there as `object`. The service counts an address to read from as a clip watched.
+pub async fn look(object: &str) -> Result<Stored> {
+    let object: Object = ask(t!("call.ask"), http::get(of_object(object, "")?)).await?;
+    Ok(object.into())
+}
+
 pub async fn read(object: &str) -> Result<ReadAddress> {
     #[derive(Deserialize)]
     struct Address {

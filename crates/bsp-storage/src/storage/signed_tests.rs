@@ -12,6 +12,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::time::ManualClock;
 use bsp_store::AppPaths;
 
+use super::calls::Wanted;
 use super::*;
 
 const OWN: &str = "the test's own loopback listener is sound";
@@ -24,6 +25,8 @@ struct Inside {
     ran_out: (u32, u16),
     /// The addresses asked for to read.
     reads: u32,
+    /// The questions what lies there.
+    looks: u32,
     /// The one file is not there any more.
     is_gone: bool,
     /// The store answers everything with a status of 200 and the text of an error.
@@ -127,15 +130,20 @@ impl Signs for SigningStore {
                 encode(&Stored { object, name, bytes, etag, at: 0 })
             }
             "read" => {
+                lock(&self.inside).reads += 1;
+                let (url, bytes) = (self.address(), self.bytes.len() as u64);
+                encode(&ReadAddress { url, bytes, etag: "e".to_owned(), holds: mins(15) })
+            }
+            "look" => {
                 let mut inside = lock(&self.inside);
-                inside.reads += 1;
+                inside.looks += 1;
                 if inside.is_gone {
                     let gone = Fault { kind: FaultKind::Missing, text: "it is gone".to_owned() };
                     return answer.send(Err(gone)).unwrap();
                 }
                 drop(inside);
-                let (url, bytes) = (self.address(), self.bytes.len() as u64);
-                encode(&ReadAddress { url, bytes, etag: "e".to_owned(), holds: mins(15) })
+                let bytes = self.bytes.len() as u64;
+                encode(&Stored { bytes, etag: "e".to_owned(), ..Stored::default() })
             }
             other => panic!("nobody expected `{other}`"),
         };
@@ -330,13 +338,15 @@ fn net_what_was_just_made_is_asked_for_before_anything_rests_on_it() {
         lock(&service.inside).is_gone = is_gone;
         let made = target.finish(&session, &[], None).expect("it is made");
         let stat = target.stat(&made).expect("the upload ends with this look");
-        assert_eq!(lock(&service.inside).reads, 2 * u32::from(is_gone), "the answer says it");
+        assert_eq!(lock(&service.inside).looks, 2 * u32::from(is_gone), "the answer says it");
         target.finish(&session, &[], None).expect("it is made");
         let own = Recorded { object: made.object, stat };
         for _look in 0..2 {
             let held = target.prove(&own).expect("the service answers");
             assert_eq!(held.is_some(), !is_gone);
         }
-        assert_eq!(lock(&service.inside).reads, 2 * u32::from(is_gone) + 2, "each look asks");
+        assert_eq!(lock(&service.inside).looks, 2 * u32::from(is_gone) + 2, "each look asks");
     }
+    // Regression: a look took an address to read from, which the service counts as a clip watched.
+    assert_eq!(lock(&service.inside).reads, 0, "a look reads nothing");
 }

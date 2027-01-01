@@ -167,6 +167,10 @@ impl ProvideSigns for Cloud {
         Ok(service::ended_uploads().await?.into_iter().map(|upload| upload.id).collect())
     }
 
+    async fn look(&self, object: String) -> Result<Stored> {
+        service::look(&object).await
+    }
+
     async fn read(&self, object: String) -> Result<ReadAddress> {
         service::read(&object).await
     }

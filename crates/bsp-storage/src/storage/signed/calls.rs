@@ -16,8 +16,6 @@ use super::{SignedTarget, lock};
 pub(super) enum Wanted<'a> {
     /// Any that holds.
     Held,
-    /// One the add-on says now, with what the store has now.
-    New,
     /// Any but this one, which the store refused.
     Not(&'a str),
 }
@@ -26,7 +24,6 @@ impl Wanted<'_> {
     fn will_do(self, address: &str) -> bool {
         match self {
             Self::Held => true,
-            Self::New => false,
             Self::Not(refused) => refused != address,
         }
     }

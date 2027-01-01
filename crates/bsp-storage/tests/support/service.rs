@@ -347,6 +347,12 @@ impl Cloud {
                 self.changed.notify_all();
                 encode(&Stored { object, bytes, etag, ..Stored::default() })
             }
+            "look" => {
+                let object: String = only(args);
+                let held = inside.held.get(&object).ok_or_else(missing)?;
+                let (bytes, etag) = (len(held), etag_of(&inside, &object, held));
+                encode(&Stored { object, bytes, etag, ..Stored::default() })
+            }
             "read" => {
                 let object: String = only(args);
                 let held = inside.held.get(&object).ok_or_else(missing)?;

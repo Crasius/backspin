@@ -41,7 +41,8 @@
 //! ([`super::host::saved`]). What the user took on it is carried out after the page drew ([`run`]).
 //!
 //! The re-encodes' card (`super::recodes`) stands above the export card, drawn here so both stand
-//! in the same corner on every page.
+//! in the same corner on every page, and above it those of the uploads and the downloads
+//! (`super::addons::transfers`).
 //!
 //! [`LOOK`] and [`LOOK_WAITING`] are our own numbers.
 
@@ -81,6 +82,7 @@ pub(super) use self::queue::Word;
 use self::queue::{Effect, Event, JobId, Make, Order, Queue, Told};
 use self::worker::{Processes, Tell, Worker, Workers};
 use super::App;
+use super::addons::transfers::{self, batch::Way};
 use super::host::saved::Notes;
 use super::link::Status;
 
@@ -135,6 +137,10 @@ pub struct Exports {
     /// The re-encodes' card this pass (`super::recodes`), and what the user took on it.
     pub(super) recode_card: Option<super::recodes::words::Standing>,
     pub(super) recode_took: Option<Act>,
+    /// The cards of the uploads and the downloads this pass (`super::addons::transfers`), and what
+    /// the user took on one.
+    pub(super) transfer_cards: [Option<(Way, transfers::words::Standing)>; 2],
+    transfer_took: Option<(Way, Act)>,
     /// The add-ons' jobs, on the card above them (`super::host::jobs`).
     pub(super) addon_jobs: super::host::jobs::Jobs,
 }
@@ -163,6 +169,8 @@ impl Exports {
             close: Close::default(),
             recode_card: None,
             recode_took: None,
+            transfer_cards: [None, None],
+            transfer_took: None,
             addon_jobs: super::host::jobs::Jobs::default(),
         }
     }
@@ -213,8 +221,8 @@ impl Exports {
         }
     }
 
-    /// Draws the card at the lower right of `free`, the re-encodes' card above it; the room
-    /// above them.
+    /// Draws the card at the lower right of `free`, the others above it (module doc, The card); the
+    /// room above them.
     fn show(&mut self, ctx: &Context, free: Rect) -> Rect {
         let mut free = free;
         if let Some(card) = words::card(&self.queue) {
@@ -226,6 +234,12 @@ impl Exports {
             let lines = super::recodes::words::card(standing);
             let shown = job_card::show_lines(ctx, t!("recode.name"), &lines, free);
             self.recode_took = self.recode_took.or(shown.act);
+            free = above(free, shown.rect);
+        }
+        for (way, standing) in self.transfer_cards.iter().flatten() {
+            let lines = transfers::words::card(standing);
+            let shown = job_card::show_lines(ctx, transfers::words::name(*way), &lines, free);
+            self.transfer_took = self.transfer_took.or_else(|| Some((*way, shown.act?)));
             free = above(free, shown.rect);
         }
         if let Some(card) = self.addon_jobs.show(ctx, free) {
@@ -394,6 +408,9 @@ pub fn run(app: &mut App, (ctx, window): (&Context, Option<NonZeroIsize>)) {
     }
     if let Some(act) = app.exports.recode_took.take() {
         super::recodes::on_act(app, act);
+    }
+    if let Some(took) = app.exports.transfer_took.take() {
+        transfers::on_act(app, ctx, took);
     }
 }
 

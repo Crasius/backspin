@@ -22,6 +22,7 @@
 //!   editor's save on this PC, the storage's upload and its removal.
 //! - **Moving clips away** (`moving`): from a storage to another one, to this PC or into a folder:
 //!   the app's own job.
+//! - **How far many uploads or downloads are** (`transfers`): the two cards in the window's corner.
 //!
 //! **A clip whose storage is missing** keeps its card and everything on the disk; what needs the
 //! storage answers with [`needs_addon`]'s sentence, and nothing is ever deleted remotely.
@@ -45,6 +46,7 @@ pub mod link;
 pub mod moving;
 mod platform;
 pub mod stream;
+pub mod transfers;
 pub mod trim;
 pub mod ui;
 

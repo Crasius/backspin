@@ -45,6 +45,7 @@ use ui_theme::theme::icons;
 
 use super::Addons;
 use super::deletes::Deletes;
+use super::transfers::Transfers;
 use super::trim::Trims;
 use crate::app::nav::Page;
 
@@ -55,6 +56,8 @@ pub struct Kept {
     pub storage: storage::Figures,
     /// The library's deletes that wait for a storage to delete the clip's copy first.
     pub deletes: Deletes,
+    /// The uploads and downloads the user asked for.
+    pub transfers: Transfers,
     /// The jobs the user stopped ([`STOP`]): their end is what they asked for, said as information
     /// and never as an error.
     pub stopped: Vec<u64>,

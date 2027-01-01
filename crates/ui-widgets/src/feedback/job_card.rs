@@ -530,7 +530,10 @@ fn two_words(
     let right_width = if right.is_empty() { 0.0 } else { elide::width(ui, right, role.font()) };
     let split = band.right() - right_width - if right.is_empty() { 0.0 } else { tokens::SPACE_M };
     let left_part = Rect::from_min_max(band.min, pos2(split, band.bottom()));
-    elide::in_rect(ui, left_part, id.with("left"), (left, role.font(), left_ink), Align::Min);
+    // A line that waits for its words keeps its place and names nothing to a screen reader.
+    if !left.is_empty() {
+        elide::in_rect(ui, left_part, id.with("left"), (left, role.font(), left_ink), Align::Min);
+    }
     if !right.is_empty() {
         let right_part = Rect::from_min_max(pos2(band.right() - right_width, band.top()), band.max);
         elide::in_rect(

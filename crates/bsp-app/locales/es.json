@@ -205,6 +205,15 @@
   "a_clip": "Un clip",
   "try_again": "Reintentar",
   "start_again_name": "Volver a iniciar {name}",
+  "transfers": {
+    "uploads": "Subidas",
+    "downloads": "Descargas",
+    "uploading": "Subiendo: {done} de {of} clips",
+    "bringing": "Trayendo de vuelta: {done} de {of} clips",
+    "uploaded": "{all, select, true {{of} clips subidos} other {{done} de {of} clips subidos}}",
+    "brought": "{all, select, true {{of} clips traídos de vuelta} other {{done} de {of} clips traídos de vuelta}}",
+    "more": "Y {count, plural, one {1 clip más} many {{count} clips más} other {{count} clips más}}."
+  },
   "trims": {
     "getting_part": "Obteniendo el clip… {part}",
     "getting": "Obteniendo el clip…",

@@ -145,7 +145,7 @@
   },
   "making": {
     "download": "Lädt herunter",
-    "download_long": "Teilen, Schritt {at} von {of}: Der Clip wird heruntergeladen",
+    "download_long": "Teilen, Schritt {at} von {of}: Der Clip wird runtergeladen",
     "prepare": "Bereitet vor",
     "prepare_long": "Teilen, Schritt {at} von {of}: Das Video wird vorbereitet",
     "encode": "Kodiert neu",

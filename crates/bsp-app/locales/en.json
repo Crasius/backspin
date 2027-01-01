@@ -205,6 +205,15 @@
   "a_clip": "A clip",
   "try_again": "Try again",
   "start_again_name": "Start again {name}",
+  "transfers": {
+    "uploads": "Uploads",
+    "downloads": "Downloads",
+    "uploading": "Uploading: {done} of {of} clips",
+    "bringing": "Bringing back: {done} of {of} clips",
+    "uploaded": "{all, select, true {{of} clips} other {{done} of {of} clips}} uploaded",
+    "brought": "{all, select, true {{of} clips} other {{done} of {of} clips}} brought back",
+    "more": "And {count, plural, one {1 more clip} other {{count} more clips}}."
+  },
   "trims": {
     "getting_part": "Getting the clip… {part}",
     "getting": "Getting the clip…",

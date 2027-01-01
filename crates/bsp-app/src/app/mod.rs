@@ -199,6 +199,7 @@ impl App {
         }
         split::follow(self, ctx);
         recodes::every_pass(self, ctx);
+        addons::transfers::every_pass(self, ctx);
         // What would be lost on an add-on's stage comes first, then the exports: a close that one of
         // them took back is none for the next.
         let is_held = host::sheets::holds_close(self, ctx);

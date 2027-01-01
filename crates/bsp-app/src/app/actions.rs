@@ -42,7 +42,7 @@ use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
 use super::App;
 use super::addons::link::Note;
 use super::addons::ui::places;
-use super::addons::{deletes, trim};
+use super::addons::{deletes, transfers, trim};
 use super::drag_out;
 use super::exports;
 use super::frame::sidebar::{Asked, SUPPORT_URL};
@@ -210,8 +210,9 @@ pub fn run_library_actions(
 
 /// Carries out a storage's entry the user picked (module doc): the app's own Stop ends its job on
 /// the clip; any other runs as a job, unless the same action of that storage already runs on the
-/// clip (a selection picked twice). A refused start toasts why.
-fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
+/// clip (a selection picked twice). An upload and a Bring back join the card of their batch
+/// (`addons::transfers`). A refused start toasts why.
+pub(super) fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
     let now = ctx.input(|input| input.time);
     let clip = ask.clip.to_string();
     if let Some(job) = ask.job {
@@ -228,11 +229,13 @@ fn run_addon(app: &mut App, ctx: &egui::Context, ask: AddonAsk) {
     if runs {
         return;
     }
-    let started = app.addons.start(&ask.addon, &ask.action, Some(clip));
-    if let Err(sentence) = started {
-        let sentence = sentence.said();
-        let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), sentence.clone()));
-        app.toasts.error(now, sentence, ways);
+    match app.addons.start(&ask.addon, &ask.action, Some(clip)) {
+        Ok(job) => transfers::add(app, ctx, &ask, job),
+        Err(sentence) => {
+            let sentence = sentence.said();
+            let ways = WaysOut::new(ToastAction::copy(t!("copy_message"), sentence.clone()));
+            app.toasts.error(now, sentence, ways);
+        }
     }
 }
 
@@ -267,6 +270,8 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
     if trim::on_note(app, ctx, &note, stopped) || super::recodes::on_note(app, ctx, &note) {
         return;
     }
+    // Of many uploads or downloads their card says what came of each.
+    let is_on_card = transfers::on_note(app, &note, stopped);
     match note {
         Note::Finished { clip, result: Ok((outcome, sentence)), .. } => {
             let id = clip.as_deref().and_then(|clip| clip.parse::<ClipId>().ok());
@@ -278,7 +283,7 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 }
                 app.library.refresh(&app.background);
             }
-            match sentence {
+            match sentence.filter(|_| !is_on_card) {
                 // Not all of what the user asked for was done: the sentence says what stayed.
                 Some(sentence) if outcome == Outcome::ChangedInPart => {
                     app.toasts.warning(now, sentence, None);
@@ -286,6 +291,9 @@ pub fn on_addon(app: &mut App, ctx: &egui::Context, note: Note) {
                 Some(sentence) if !is_one_of_many => app.toasts.success(now, sentence, None),
                 _ => {}
             }
+        }
+        Note::Finished { result: Err(_), .. } if is_on_card => {
+            app.library.refresh(&app.background);
         }
         Note::Finished { result: Err(sentence), .. } if stopped => {
             app.library.refresh(&app.background);

@@ -222,8 +222,10 @@ fn an_upload_shows_queued_at_once_then_its_progress_its_wait_its_failure_and_its
     assert!(stage.harness.query_by_label("Uploaded").is_none(), "no lasting label");
     shoot(&mut stage, "upload-quiet");
 
-    // Try again asks the add-on again and shows the clip queued at once.
-    stage.harness.get_by_role_and_label(Role::Button, "Try again").click();
+    // Try again asks the add-on again and shows the clip queued at once. The selection's card in the
+    // lower corner has one too (`transfers_walkthrough`); this is the clip's own.
+    let tries = stage.harness.query_all_by_role_and_label(Role::Button, "Try again");
+    tries.min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
     stage.harness.run();
     assert_eq!(uploads_asked(&dial).last(), Some(&3), "{:?}", uploads_asked(&dial));
     assert!(spoken(&stage, 3).contains(", queued for upload"), "{}", spoken(&stage, 3));

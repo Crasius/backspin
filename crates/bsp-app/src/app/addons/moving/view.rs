@@ -252,7 +252,7 @@ fn amount(state: &MoveState) -> String {
 }
 
 /// The number of `size` alone where `all`, which follows it, has the same unit.
-fn without_unit<'a>(size: &'a str, all: &str) -> &'a str {
+pub fn without_unit<'a>(size: &'a str, all: &str) -> &'a str {
     match (size.rsplit_once('\u{a0}'), all.rsplit_once('\u{a0}')) {
         (Some((number, own)), Some((_, unit))) if own == unit => number,
         _ => size,
@@ -260,7 +260,7 @@ fn without_unit<'a>(size: &'a str, all: &str) -> &'a str {
 }
 
 /// About how long `secs` seconds are, for a person who plans by it.
-fn time_left(secs: u64) -> String {
+pub fn time_left(secs: u64) -> String {
     match told(secs) {
         Told::Seconds(_) => t!("moves.left_moment").to_owned(),
         Told::Minutes(count) => t!("moves.left_minutes", count),
@@ -268,7 +268,7 @@ fn time_left(secs: u64) -> String {
     }
 }
 
-fn lasts(secs: u64) -> String {
+pub fn lasts(secs: u64) -> String {
     match told(secs) {
         Told::Seconds(count) => t!("moves.seconds", count),
         Told::Minutes(count) => t!("moves.minutes", count),

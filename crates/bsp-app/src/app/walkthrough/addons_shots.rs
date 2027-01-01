@@ -29,7 +29,7 @@ const GERMAN: [(&str, &str, &str); 15] = [
     ("notes", "description", "Deine Notizen zu jedem Match."),
     ("notes", "needs_addons.league.why", "um deine Notizen neben jedem Match zu zeigen"),
     ("notes", "goes_with.discord.why", "um eine Notiz mit ihrem Clip zu schicken"),
-    ("cloud-s3", "description", "Legt ältere Clips in deinen S3-Speicher."),
+    ("cloud-s3", "description", "Speichert ältere Clips in deinem S3-Speicher."),
 ];
 
 fn german(name: &str, addons: Vec<AddonState>) -> Stage {

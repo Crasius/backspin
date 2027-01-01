@@ -37,7 +37,7 @@
     "unread": "das JSON der API ließ sich nicht lesen: {error}"
   },
   "report": {
-    "not_described": "Das beendete Match war nicht beschrieben"
+    "not_described": "Zum beendeten Match gab es keine Daten"
   },
   "stats": {
     "incomplete": "die Statistikdatei ist nicht vollständig",

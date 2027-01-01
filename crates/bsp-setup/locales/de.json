@@ -22,7 +22,7 @@
   },
   "broken": {
     "title": "Dieses Setup kann nicht installieren",
-    "again": "Die Datei ist beschädigt oder unvollständig. Lade das Setup noch einmal herunter.",
+    "again": "Die Datei ist beschädigt oder unvollständig. Lade das Setup noch einmal runter.",
     "unread": "Das Backspin auf diesem PC lässt sich nicht lesen. Windows sagt: {error}"
   },
   "choose": {

@@ -14,14 +14,14 @@
   },
   "overlay": {
     "pad": {
-      "plate": "Platte",
+      "plate": "Fläche",
       "ink": "Tinte",
-      "heat": "Hitze"
+      "heat": "Heatmap"
     },
     "trail": {
-      "wrap": "Umlauf",
-      "pan": "Mitlauf",
-      "spring": "Feder"
+      "wrap": "Endlos",
+      "pan": "Mittig",
+      "spring": "Federnd"
     },
     "speed": {
       "off": "Aus",
@@ -30,14 +30,14 @@
     },
     "behind": {
       "none": "Keiner",
-      "plate": "Platte",
+      "plate": "Fläche",
       "grid": "Raster"
     }
   },
   "search": "look platte tinte heat spur",
   "customize": "Maus-Overlay anpassen",
   "mouse": {
-    "place": "Platz",
+    "place": "Position",
     "size": "Größe",
     "movement": "Bewegung",
     "trail": "Spur",
@@ -59,11 +59,11 @@
     "line_colour_name": "Farbe der Linie",
     "opacity": "Deckkraft",
     "kind": "Art",
-    "plate_colour_name": "Farbe der Platte",
+    "plate_colour_name": "Farbe der Fläche",
     "strength": "Stärke",
-    "strength_name": "Stärke der Platte",
+    "strength_name": "Stärke der Fläche",
     "corners": "Ecken",
-    "corners_name": "Ecken der Platte"
+    "corners_name": "Ecken der Fläche"
   },
   "colour": {
     "white": "Weiß",

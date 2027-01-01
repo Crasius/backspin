@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Netzwerkfreigabe (NAS)",
-    "description": "Legt Kopien deiner Clips auf dein NAS."
+    "description": "Speichert Kopien deiner Clips auf deinem NAS."
   },
   "page": {
     "title": "Netzwerk (NAS)"
@@ -10,13 +10,13 @@
     "network": "Verbindet sich nur mit dem Ordner, den du einträgst.",
     "clips": "Kopiert die Clips, die deine Regeln auswählen, und die, die du selbst auswählst.",
     "remove_videos": "Erst nach einer geprüften Kopie, und nur wenn du es einstellst oder selbst auslöst.",
-    "credentials": "Bewahrt das Passwort des Ordners in der Windows-Anmeldeinformationsverwaltung auf.",
+    "credentials": "Speichert das Passwort des Ordners in der Windows-Anmeldeinformationsverwaltung.",
     "background": "Kopiert auch bei geschlossenem Backspin-Fenster. Automatische Kopien warten, solange ein Spiel läuft."
   },
   "uploads": {
     "title": "Status",
     "switch": "Clips verschieben",
-    "no_place": "Richte zuerst ein, wohin Clips sollen.",
+    "no_place": "Richte zuerst einen Speicherort ein.",
     "stored": "Auf der Freigabe"
   },
   "test": {
@@ -25,14 +25,14 @@
     "failed": "Der Test ist fehlgeschlagen: {why}",
     "again": "Erneut testen",
     "save": "Speichern und testen",
-    "first": "Vor bestandenem Test wird nichts verschoben.",
+    "first": "Verschoben wird erst nach bestandenem Test.",
     "passed": "Erreichbar und beschreibbar.",
     "passed_free": "Erreichbar und beschreibbar. {free} frei.",
     "passed_no_delete": "Erreichbar und beschreibbar. Dateien lassen sich dort nicht löschen, Clips werden also nur auf diesem PC gelöscht.",
     "passed_free_no_delete": "Erreichbar und beschreibbar. {free} frei. Dateien lassen sich dort nicht löschen, Clips werden also nur auf diesem PC gelöscht."
   },
   "place": {
-    "title": "Wohin Clips kommen",
+    "title": "Speicherort",
     "folder": "Ordner",
     "folder_note": "Auf einem NAS oder einem anderen PC.",
     "sign_in": "Anmelden mit",

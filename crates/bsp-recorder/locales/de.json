@@ -9,7 +9,7 @@
     "record_game": "{game} aufnehmen",
     "leave_game": "{game} nicht aufnehmen",
     "not_recording": "Keine Aufnahme: {reason}",
-    "also_running": "Läuft auch: {games}"
+    "also_running": "Läuft außerdem: {games}"
   },
   "state": {
     "waiting": "Wartet auf ein Spiel",
@@ -23,7 +23,7 @@
     "elevated": "Das Spiel läuft als Administrator",
     "exclusive": "Exklusiver Vollbildmodus lässt sich nicht aufnehmen",
     "encoder": "Encoder ausgefallen: {detail}",
-    "audio_device": "Audiogerät weg: {track}",
+    "audio_device": "Audiogerät getrennt: {track}",
     "whole_system": "Die Tonspur „Spiel“ enthält den ganzen Ton deines PCs",
     "disk": "Laufwerk fast voll ({free} frei)",
     "buffer_drive": "Das Laufwerk des Replay-Puffers ist zu langsam: {lost} fehlen",
@@ -32,7 +32,7 @@
     "hotkey": "Ein anderes Programm nutzt das Tastenkürzel für „{action}“",
     "codec": "Diese Grafikkarte hat keinen {wanted}-Encoder; Aufnahme in {used}",
     "codec_broken": "{wanted} ist auf dieser Grafikkarte defekt; Aufnahme in {used}",
-    "regions": "Diese Grafikkarte schärft in {codec} keine Bereiche; Aufnahme gleichmäßig",
+    "regions": "Diese Grafikkarte schärft in {codec} keine Bereiche; das Bild wird gleichmäßig aufgenommen",
     "chroma": {
       "codec": "Aufnahme in 4:2:0 statt 4:4:4: {codec} hat kein 4:4:4, das diese Grafikkarte auch abspielt",
       "conversion": "Aufnahme in 4:2:0 statt 4:4:4: diese Grafikkarte kann nicht umwandeln"

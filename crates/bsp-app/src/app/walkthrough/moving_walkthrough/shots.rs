@@ -166,7 +166,7 @@ fn the_obstacles_shots() {
 /// them.
 fn many(end: &MoveState) -> (MoveState, Vec<MovePage>) {
     let damaged = "Das Video dort ist beschädigt.";
-    let versions = "Private Cloud und Backspin Cloud haben zwei Fassungen dieses Clips. Lösche im Menü \
+    let versions = "Private Cloud und Backspin Cloud haben zwei Versionen dieses Clips. Lösche im Menü \
                     des Clips die, die du nicht willst, und versuche es dann erneut.";
     let left = "Der Zugriff wurde verweigert.";
     let clips = |of, from: u128, count: u128, why: &str| MovePage {
@@ -198,7 +198,7 @@ fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 4
     let other = "Ein anderer PC verschiebt gerade Clips in Backspin Cloud. Hier geht es von selbst \
                  weiter, sobald er fertig ist.";
     let left = "Der Zugriff wurde verweigert.";
-    let versions = "Private Cloud und Backspin Cloud haben zwei Fassungen dieses Clips. Lösche im Menü \
+    let versions = "Private Cloud und Backspin Cloud haben zwei Versionen dieses Clips. Lösche im Menü \
                     des Clips die, die du nicht willst, und versuche es dann erneut.";
     let waits = Some(other.to_owned());
     [

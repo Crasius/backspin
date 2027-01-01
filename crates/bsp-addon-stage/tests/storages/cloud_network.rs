@@ -39,10 +39,10 @@ const WORDS: [Words; 2] = [
     Words {
         limit: "Upload-Geschwindigkeit begrenzen",
         metered: "Über getaktete Verbindungen hochladen",
-        line: "Geschwindigkeit der Leitung",
+        line: "Geschwindigkeit der Verbindung",
         hours: "Zeiten festlegen",
         test: "Geschwindigkeit testen",
-        testing: "Testet…",
+        testing: "Wird getestet…",
         uploading: "Upload-Geschwindigkeit wird getestet… 84 Mbit/s, noch 6 s",
         tested: "121 Mbit/s zu Backspin Cloud; getestet",
         typed: "Uploads brauchen 80 % davon frei.",

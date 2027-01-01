@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Private Cloud",
-    "description": "Legt ältere Clips in deinen S3-Speicher."
+    "description": "Speichert ältere Clips in deinem S3-Speicher."
   },
   "page": {
     "title": "Private Cloud"
@@ -10,7 +10,7 @@
     "network": "Verbindet sich nur mit dem S3-Speicher, den du einträgst.",
     "clips": "Lädt die Clips hoch, die deine Regeln auswählen, und die, die du selbst auswählst.",
     "remove_videos": "Erst nach einem geprüften Upload, und nur wenn du es einstellst oder selbst auslöst.",
-    "credentials": "Bewahrt die Schlüssel deines Speichers in der Windows-Anmeldeinformationsverwaltung auf.",
+    "credentials": "Speichert die Schlüssel deines Speichers in der Windows-Anmeldeinformationsverwaltung.",
     "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft."
   },
   "uploads": {
@@ -27,13 +27,13 @@
     "passed_no_delete": "Verbunden. Der Schlüssel darf nicht löschen; Clips werden nur auf diesem PC gelöscht.",
     "again": "Erneut testen",
     "save": "Speichern und testen",
-    "first": "Vor bestandenem Verbindungstest wird nichts hochgeladen."
+    "first": "Hochgeladen wird erst nach bestandenem Verbindungstest."
   },
   "place": {
-    "title": "Wohin Clips kommen",
+    "title": "Speicherort",
     "provider": "Anbieter",
     "choose_provider": "Anbieter wählen",
-    "other_provider": "Anderer S3-kompatibler",
+    "other_provider": "Anderer (S3-kompatibel)",
     "endpoint": "Endpunkt",
     "r2_endpoint": "<Konto-ID>.r2.cloudflarestorage.com",
     "region_read": "Die Region wird daraus gelesen.",
@@ -68,7 +68,7 @@
   "speed": {
     "to": "zu deinem Bucket",
     "at": "im Bucket",
-    "line": "Aus dem Test, wohl zu niedrig: Gib deine ein. Für Uploads müssen {free} % davon frei sein.",
+    "line": "Wert aus dem Test, vermutlich zu niedrig. Gib deinen ein. Für Uploads müssen {free} % davon frei sein.",
     "typed": "Uploads laufen nur, wenn {free} % davon frei sind."
   },
   "restore": {

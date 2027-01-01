@@ -15,7 +15,7 @@
     "other": "Windows meldet: {detail}."
   },
   "storage": {
-    "not_allowed": "Du erlaubst diesem Add-on nicht, deine Clips aufzubewahren",
+    "not_allowed": "Du erlaubst diesem Add-on nicht, deine Clips zu speichern",
     "refused": "Du hast nicht erlaubt, dass Clips dorthin gehen",
     "asks": "Backspin fragt dich erst, ob Clips dorthin dürfen",
     "no_place": "Es ist noch kein Ort eingerichtet",
@@ -29,7 +29,7 @@
     "late": "{host} hat nicht rechtzeitig geantwortet",
     "broke_off": "{host} hat die Antwort abgebrochen",
     "unsure": "{host} hat nicht gesagt, ob es angekommen ist; sieh dort nach, bevor du es noch einmal sendest",
-    "not_at_home": "{host} ist keine Adresse, die ein Add-on erreichen darf. Außerhalb deines Zuhauses muss sie mit https:// beginnen",
+    "not_at_home": "{host} ist keine Adresse, die ein Add-on erreichen darf. Außerhalb deines Heimnetzes muss sie mit https:// beginnen",
     "sent_on": "{host} schickt die Anfrage weiter an {to}, und dorthin darf sie nicht",
     "this_pc": "Das Programm auf diesem PC antwortet nicht",
     "this_pc_late": "Das Programm auf diesem PC hat nicht rechtzeitig geantwortet"
@@ -50,7 +50,7 @@
       "failed": "Die Anmeldung wurde nicht abgeschlossen",
       "again": "Kehre zu Backspin zurück, um den Grund zu sehen, und starte sie erneut.",
       "none": "Du hast dich nicht angemeldet",
-      "close": "Du kannst diese Seite schließen. Starte in Backspin erneut, wann du möchtest."
+      "close": "Du kannst diese Seite schließen und es in Backspin jederzeit erneut versuchen."
     },
     "not_finished": "Die Anmeldung wurde nicht abgeschlossen: {error}.",
     "could_not_wait": "Die Anmeldung konnte nicht warten: {error}.",
@@ -67,11 +67,11 @@
   },
   "install": {
     "none": "Das ist kein Add-on: wähle seine Datei oder die addon.json in seinem Ordner",
-    "no_id": "Das muss sein Autor beheben: `{id}` kann nicht die ID eines Add-ons sein",
+    "no_id": "`{id}` ist keine gültige ID für ein Add-on: Das muss der Autor beheben",
     "shipped": "{name} ist bei Backspin dabei: schalte es unter Einstellungen, Add-ons ein und lass dieses hier weg",
     "in_setup": "{name} gibt es von Backspin: füge es mit dem Setup von Backspin hinzu und lass dieses hier weg",
-    "asks_first": "{name} braucht erst dein Ja: installiere es in Backspin",
-    "damaged": "{name} ist kein ganzes Add-on: hol dir seine Datei noch einmal",
+    "asks_first": "{name} braucht erst deine Zustimmung: installiere es in Backspin",
+    "damaged": "{name} ist unvollständig: lade die Datei noch einmal runter",
     "gone": "{name} ist nicht mehr da: wähle es neu aus",
     "no_room": "Für {name} ist kein Platz: schaffe Platz auf dem Laufwerk und versuche es noch einmal",
     "not_copied": "{name} ließ sich nicht kopieren: starte Backspin neu und versuche es noch einmal",

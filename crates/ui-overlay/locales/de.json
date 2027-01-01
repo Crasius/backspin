@@ -19,7 +19,7 @@
     "own": "Eigener Look",
     "built_in": "Standard-Look",
     "reset_built_in": "Auf den Standard-Look zurücksetzen",
-    "follows": "Folgt: {name}",
+    "follows": "Wie {name}",
     "reset_to": "Auf {name} zurücksetzen"
   },
   "tray": {

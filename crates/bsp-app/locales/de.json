@@ -1,19 +1,19 @@
 {
   "link": {
     "stopped": "Das Add-on wurde beendet: {reason}",
-    "contract": "Es antwortete mit Vertrag {contract}.",
-    "other_id": "Es antwortete als {id}.",
+    "contract": "Es hat mit Schnittstellenversion {contract} geantwortet.",
+    "other_id": "Es hat sich als {id} gemeldet.",
     "no_thread": "Die Verbindung kam nicht zustande: {error}",
     "starting": "{name} startet gerade.",
     "not_running_why": "{name} läuft nicht. {why}",
     "not_running": "{name} läuft nicht.",
     "not_taken": "{name} hat es nicht angenommen: {error}",
-    "no_hello": "Es nahm die Begrüßung nicht an: {error}"
+    "no_hello": "Der Verbindungsaufbau ist fehlgeschlagen: {error}"
   },
   "dial": {
     "unreached": "Es war nicht erreichbar: {error}.",
     "closed": "Die Verbindung wurde geschlossen.",
-    "protocol": "Es hielt das Protokoll nicht ein: {error}."
+    "protocol": "Protokollfehler: {error}."
   },
   "addons": {
     "not_installed": "Nur auf {place} · Add-on nicht installiert",
@@ -32,8 +32,8 @@
     "open": "Öffnen",
     "idle": "Läuft nicht.",
     "stopped_why": "Es wurde beendet: {why}",
-    "working": "Läuft: arbeitet an einem Clip.",
-    "waiting": "Läuft: wartet. {why}",
+    "working": "Läuft und bearbeitet gerade einen Clip.",
+    "waiting": "Läuft und wartet. {why}",
     "paused": "Pausiert.",
     "stopped": "Gestoppt.",
     "stopped_problem": "Gestoppt: {problem}",
@@ -50,17 +50,17 @@
     "needs": "{is_itself, select, true {Es braucht} other {{own} braucht}} {other}, {why}.",
     "needs_any": "{is_itself, select, true {Es braucht} other {{own} braucht}} {other} oder ein anderes Add-on, das dasselbe macht.",
     "lacks": "{name} braucht {other}",
-    "cannot": "{name} kann noch nicht arbeiten",
+    "cannot": "{name} funktioniert noch nicht",
     "both": "Beide einschalten",
     "all": "Alle {count} einschalten",
     "switch_off": "Ausschalten",
-    "rest_until": "{count, plural, one {{names} braucht es und ruht, bis es wieder an ist.} other {{count} Add-ons brauchen es und ruhen, bis es wieder an ist: {names}.}}",
-    "rest_without": "{count, plural, one {{names} braucht es und ruht ohne es.} other {{count} Add-ons brauchen es und ruhen ohne es: {names}.}}",
+    "rest_until": "{count, plural, one {{names} braucht es und funktioniert erst wieder, wenn es an ist.} other {{count} Add-ons brauchen es und funktionieren erst wieder, wenn es an ist: {names}.}}",
+    "rest_without": "{count, plural, one {{names} braucht es und funktioniert ohne es nicht.} other {{count} Add-ons brauchen es und funktionieren ohne es nicht: {names}.}}",
     "may": "Was es darf",
     "kind": {
-      "needs": "Braucht",
+      "needs": "Benötigt",
       "goes_with": "Passt gut zu",
-      "needed_by": "Gebraucht von"
+      "needed_by": "Benötigt von"
     },
     "reason": "{name}, {why}.",
     "reason_missing": "{name}, {why}. Es ist nicht installiert."
@@ -68,7 +68,7 @@
   "stream": {
     "no_answer": "{name} hat nicht geantwortet.",
     "too_slow": "{name} hat den Clip nicht rechtzeitig geöffnet.",
-    "malformed": "{name} hat den Clip falsch beschrieben.",
+    "malformed": "{name} hat fehlerhafte Daten zum Clip geliefert.",
     "no_layout": "Der Aufbau des Clips ließ sich nicht lesen: {what}.",
     "no_addon": "Hier läuft kein Add-on."
   },
@@ -81,7 +81,7 @@
     "stop_back": "Runterladen stoppen",
     "stop_fetch": "Runterladen stoppen",
     "stop_upload": "Hochladen stoppen",
-    "stop_remove": "Entfernen von diesem PC stoppen",
+    "stop_remove": "Entfernen stoppen",
     "stop_delete": "Löschen stoppen",
     "stop": "Stoppen"
   },
@@ -90,8 +90,8 @@
   "close": "Schließen",
   "places": {
     "new_stay": "Neue Clips bleiben auf diesem PC.",
-    "not_installed": "{name} ist nicht mehr installiert, deshalb gehen keine Clips dorthin. Das Setup von Backspin installiert es wieder.",
-    "cannot_run": "{name} läuft nicht mit dieser Version von Backspin, deshalb gehen keine Clips dorthin.",
+    "not_installed": "{name} ist nicht mehr installiert, deshalb werden dort keine Clips gespeichert. Mit dem Backspin-Setup kannst du es wieder installieren.",
+    "cannot_run": "{name} läuft nicht mit dieser Version von Backspin, deshalb werden dort keine Clips gespeichert.",
     "no_start": "Es ist nicht gestartet.",
     "stopped": "Es wurde beendet.",
     "with_used": "{words} {used} belegt.",
@@ -104,9 +104,9 @@
     "waiting": "{count, plural, one {{count} Clip wartet.} other {{count} Clips warten.}}",
     "failed": "{count, plural, one {{count} Clip wurde nicht kopiert.} other {{count} Clips wurden nicht kopiert.}}",
     "used_of": "{used} von {limit}",
-    "still_reading": "Backspin liest deine Clips noch und weiß noch nicht, ob einige nur dort liegen.",
+    "still_reading": "Backspin liest deine Clips noch ein und weiß deshalb noch nicht, ob manche nur dort liegen.",
     "only_there": "{count, plural, one {{count} Clip liegt nur dort und wäre ohne das Add-on nicht abspielbar.} other {{count} Clips liegen nur dort und wären ohne das Add-on nicht abspielbar.}}",
-    "stays_on": "{name} bleibt an und bekommt weiter Clips: {why}"
+    "stays_on": "{name} bleibt eingeschaltet und speichert weiter Clips: {why}"
   },
   "stored": {
     "none": "Hier liegen noch keine Clips.",
@@ -122,7 +122,7 @@
     "place_off": "{name} ist ausgeschaltet. Schalte es ein, damit es weitergeht.",
     "takes_none": "{name} nimmt gerade keine Clips an: {why}",
     "busy": "Backspin arbeitet gerade an diesem Clip. Versuche es danach erneut.",
-    "held": "Das {deletes, select, true {Verschieben} other {Kopieren}} deiner Clips hat angehalten. {why}",
+    "held": "Das {deletes, select, true {Verschieben} other {Kopieren}} deiner Clips wurde angehalten. {why}",
     "done": "{moved, plural, one {# Clip} other {# Clips}} nach {to} {deletes, select, true {verschoben} other {kopiert}}.",
     "amount": "{count, plural, one {# Clip} other {# Clips}}, {size}",
     "question": "{count, plural, one {# Clip} other {# Clips}} nach {to} verschieben?",
@@ -143,9 +143,9 @@
     "this_pc": "Dieser PC",
     "folder": "Ordner…",
     "the_folder": "Der Ordner",
-    "folder_line": "Platte, USB, NAS",
+    "folder_line": "Festplatte, USB, NAS",
     "window": "Clips verschieben",
-    "list": "Clips zum Nachsehen",
+    "list": "Clips, die du prüfen solltest",
     "show_clips": "Clips zeigen",
     "open_window": "Clips verschieben…",
     "from": "Von {place}",
@@ -170,8 +170,8 @@
     "nothing": "Hier liegen keine Clips.",
     "already_here": "{count, plural, one {# Clip liegt} other {# Clips liegen}} schon dort.",
     "no_folder": "Dieser Ordner ist nicht erreichbar.",
-    "in_library": "Dort liegt dein Clip-Ordner. Nimm einen anderen.",
-    "folder_unreadable": "Backspin kann diesen Ordner nicht benutzen, weil sein Name nicht lesbare Zeichen hat.",
+    "in_library": "Dort liegt dein Clip-Ordner. Wähle einen anderen.",
+    "folder_unreadable": "Backspin kann diesen Ordner nicht benutzen, weil sein Name Zeichen enthält, die es nicht lesen kann.",
     "no_picker": "Das Ordnerfenster hat sich nicht geöffnet: {error}",
     "question_here": "{count, plural, one {# Clip} other {# Clips}} auf diesen PC verschieben?",
     "question_deletes_here": "Jede Kopie in {from} wird endgültig gelöscht, sobald der Clip vollständig auf diesem PC liegt.",
@@ -197,13 +197,13 @@
     "pick_folder": "Ordner wählen…",
     "no_folder_yet": "Noch kein Ordner gewählt",
     "is_checked": "Jede Kopie wird geprüft.",
-    "checked_first": "Gelöscht wird ein Clip erst, wenn seine Kopie geprüft ist.",
+    "checked_first": "Ein Clip wird erst gelöscht, wenn seine Kopie geprüft ist.",
     "cancel": "Abbrechen"
   },
   "clip_unread": "Der Clip ließ sich nicht lesen: {error}.",
   "upload_failed": "Das Hochladen ist fehlgeschlagen.",
   "a_clip": "Ein Clip",
-  "try_again": "Wiederholen",
+  "try_again": "Erneut versuchen",
   "start_again_name": "{name} neu starten",
   "transfers": {
     "uploads": "Uploads",
@@ -223,11 +223,11 @@
     "badge_getting_part": "Wird runtergeladen {part}",
     "badge_getting": "Wird runtergeladen",
     "fetching": "Clip wird zum Zuschneiden runtergeladen",
-    "badge_trimming": "Schneidet zu",
+    "badge_trimming": "Wird zugeschnitten",
     "trimming_clip": "Clip wird zugeschnitten",
     "uploading": "Wird hochgeladen…",
     "uploading_part": "Wird hochgeladen… {numbers}",
-    "waiting": "Wartet aufs Hochladen…",
+    "waiting": "Wartet auf den Upload…",
     "fetched_unread": "Der runtergeladene Clip ließ sich nicht lesen: {error}.",
     "moving": "Backspin arbeitet gerade an diesem Clip. Schneide ihn danach zu.",
     "no_copy": "Dieser Clip hat keine Kopie zum Zuschneiden.",
@@ -238,12 +238,12 @@
   "clip_gone": "Der Clip ist nicht mehr in der Bibliothek.",
   "notice": {
     "fix": {
-      "recording": "Aufnahme einstellen",
-      "audio": "Ton einstellen",
-      "hotkeys": "Tastenkürzel einstellen",
-      "games": "Spiele einstellen",
-      "storage": "Speicher einstellen",
-      "general": "Allgemeines einstellen",
+      "recording": "Aufnahme-Einstellungen",
+      "audio": "Ton-Einstellungen",
+      "hotkeys": "Tastenkürzel ändern",
+      "games": "Spiele-Einstellungen",
+      "storage": "Speicher-Einstellungen",
+      "general": "Allgemeine Einstellungen",
       "activity": "Aktivität ansehen",
       "open_folder": "Ordner öffnen",
       "start": "Recorder starten",
@@ -254,13 +254,13 @@
     "unreachable": "Der Recorder ist nicht erreichbar: {reason}.",
     "version": "Der laufende Recorder hat Version {running}, diese App {own}. Starte ihn neu, damit beide zusammenpassen.",
     "joined": "{rest} und {last}",
-    "stuck": "Seit {span} kommt kein neues Bild vom Spiel. Ein minimiertes oder verdecktes Spielfenster hält es an.",
+    "stuck": "Seit {span} kommt kein neues Bild vom Spiel. Das passiert, wenn das Spielfenster minimiert oder verdeckt ist.",
     "black": "Das Bild des Spiels ist schwarz. Stell das Spiel auf randlos oder Fenstermodus um.",
-    "elevated": "Das Spiel läuft als Administrator, deshalb kommen Tastenkürzel und Aufnahme nicht heran. Starte es ohne Administratorrechte.",
+    "elevated": "Das Spiel läuft als Administrator, deshalb funktionieren Tastenkürzel und Aufnahme dort nicht. Starte es ohne Administratorrechte.",
     "exclusive": "Das Spiel läuft im exklusiven Vollbild, das Windows nicht aufnehmen kann. Stell es auf randloses Vollbild um.",
     "encoder": "Der Video-Encoder ist stehen geblieben, deshalb wird nichts aufgenommen. Wähle eine andere GPU oder starte den Recorder neu.",
-    "audio_lost": "Das Audiogerät der Tonspur „{track}“ ist weg. Wähle ein anderes.",
-    "disk_low": "Auf dem Laufwerk der Clips sind nur noch {free} frei, neue Clips passen vielleicht nicht mehr drauf.",
+    "audio_lost": "Das Audiogerät der Tonspur „{track}“ ist nicht mehr verbunden. Wähle ein anderes.",
+    "disk_low": "Auf dem Laufwerk mit deinen Clips sind nur noch {free} frei. Neue Clips passen vielleicht nicht mehr drauf.",
     "buffer_drive": "Das Laufwerk des Replay-Puffers kam nicht hinterher, deshalb fehlen darin {lost}. Leg den Replay-Puffer in den RAM oder beende, was das Laufwerk auslastet.",
     "port": "Ein anderes Programm nutzt Port {port}, deshalb kommen keine Ereignisse aus {games} an. Wähle einen anderen Port.",
     "hotkey": "Ein anderes Programm belegt das Tastenkürzel für „{action}“. Wähle eine andere Taste.",
@@ -276,8 +276,8 @@
     "waiting": "Wartet auf ein Spiel",
     "idle": "Replay-Puffer aus",
     "keeping": "behält die letzten {length}",
-    "recording": "nimmt auf, {time}",
-    "foreign": "das Programm eines anderen Benutzers hält die Verbindung des Recorders"
+    "recording": "nimmt seit {time} auf",
+    "foreign": "das Programm eines anderen Benutzers belegt die Verbindung zum Recorder"
   },
   "quick": {
     "waits": ", eine Änderung wartet auf „Anwenden“",
@@ -292,7 +292,7 @@
     "buffer": "Replay-Puffer",
     "on": "An",
     "off": "Aus",
-    "no_game_buffer": "Schaltbar, wenn ein Spiel läuft",
+    "no_game_buffer": "Nur möglich, wenn ein Spiel läuft",
     "not_recorded": "Wird nicht aufgenommen",
     "recognized_off": "erkannt, wird nicht aufgenommen",
     "recording": "Aufnahme",
@@ -300,7 +300,7 @@
     "stop": "Aufnahme stoppen",
     "click_start": "Zum Starten klicken",
     "click_stop": "Zum Stoppen klicken",
-    "no_game_recording": "Geht, wenn ein Spiel läuft",
+    "no_game_recording": "Nur möglich, wenn ein Spiel läuft",
     "add_game": "Spiel hinzufügen",
     "microphone": "Mikrofon",
     "applies_to": "Gilt für",
@@ -311,16 +311,16 @@
     "record_game": "{name} aufnehmen",
     "only": "Nur {name}",
     "keeps": "Behält die letzten {length}",
-    "own": "Eingestellt für {name}",
-    "running": "{time} · Klick stoppt",
+    "own": "Eigene Einstellung für {name}",
+    "running": "{time} · Zum Stoppen klicken",
     "tile": {
       "front_on": "im Vordergrund, Replay-Puffer an",
       "front_off": "im Vordergrund, Replay-Puffer aus",
-      "behind_on": "im Hintergrund, Replay-Puffer bleibt",
+      "behind_on": "im Hintergrund, Replay-Puffer bleibt erhalten",
       "behind_off": "im Hintergrund, Replay-Puffer aus"
     },
     "space_full": "Voll. Clips bleiben auf diesem PC.",
-    "space_unknown": "Gerade nicht bekannt",
+    "space_unknown": "Gerade unbekannt",
     "name": "Schnelleinstellungen"
   },
   "settings": {
@@ -330,9 +330,9 @@
   "sidebar": {
     "width": "Breite der Einstellungsleiste",
     "back": "Zurück zu den Clips",
-    "none_found": "Kein Bereich passt",
+    "none_found": "Nichts gefunden",
     "addons": "Add-ons",
-    "support": "Spendier einen Kaffee",
+    "support": "Spendier mir einen Kaffee",
     "search": "Einstellungen suchen"
   },
   "preview": {
@@ -343,7 +343,7 @@
     "buffering_part": "Puffert {percent} %"
   },
   "exports": {
-    "several_presets": "Mehrere Vorlageen",
+    "several_presets": "Mehrere Vorlagen",
     "step": {
       "cancelling": "Wird abgebrochen",
       "starting": "Startet",
@@ -355,20 +355,20 @@
       "encoding_at": "Kodiert {picture} mit {rate}"
     },
     "no_encoder": "Der Encoder der Grafikkarte ist nicht verfügbar. Vielleicht nutzt ihn ein anderes Programm, oder der Grafiktreiber ist zu alt.",
-    "disk_full": "Das Laufwerk des Export-Ordners ist voll. Es blieb nichts zurück.",
+    "disk_full": "Das Laufwerk des Export-Ordners ist voll. Es wurde nichts gespeichert.",
     "ten_bit": "Ein Clip mit 10 Bit lässt sich nicht exportieren.",
     "source": "Der Clip ließ sich nicht lesen. Vielleicht ist er beschädigt oder nicht mehr in seinem Ordner.",
     "film": "Das Bild „{title}“ über dem Clip fehlt oder lässt sich nicht lesen. Entferne es vom Clip oder füge es neu hinzu.",
-    "stopped": "Der Export brach mit einem Fehler ab.",
-    "no_worker": "Backspin Recorder.exe macht den Export und ist nicht gestartet. Die Datei gehört neben Backspin.exe.",
+    "stopped": "Der Export wurde wegen eines Fehlers abgebrochen.",
+    "no_worker": "Backspin Recorder.exe ist für den Export zuständig, wurde aber nicht gestartet. Die Datei muss im selben Ordner liegen wie Backspin.exe.",
     "no_preset": "Die Vorlage gibt es nicht mehr. Wähle eine andere.",
     "no_name": "Im Export-Ordner sind alle Namen für diesen Export vergeben. Verschiebe oder lösche einige Exporte.",
-    "codec_unnamed": "Diese Grafikkarte kodiert den Codec der Vorlage nicht. Wähle dort einen anderen.",
+    "codec_unnamed": "Diese Grafikkarte kann den Codec der Vorlage nicht kodieren. Wähle in der Vorlage einen anderen.",
     "the_clip": "Der Clip",
     "the_size": "die Größe der Vorlage",
     "no_folder": "Der Export-Ordner lässt sich nicht anlegen: {folder}.",
-    "too_long": "{length} passt nicht in {limit}. Kürze den Teil beim Zuschneiden oder nimm eine größere Vorlage.",
-    "no_codec": "Diese Grafikkarte kodiert kein {codec}. Wähle {first} oder {second} in der Vorlage.",
+    "too_long": "{length} passt nicht in {limit}. Schneide den Clip kürzer oder nimm eine größere Vorlage.",
+    "no_codec": "Diese Grafikkarte kann kein {codec} kodieren. Wähle in der Vorlage {first} oder {second}.",
     "close": {
       "keep": "Weiter exportieren",
       "cancel": "Schließen und abbrechen",
@@ -391,24 +391,24 @@
   "recode": {
     "name": "Neu kodieren",
     "no_start": "Backspin konnte das Neukodieren nicht starten. Versuche es erneut.",
-    "no_name": "Die Datei des Clips hat keinen Namen, neben den geschrieben werden kann.",
+    "no_name": "Die Datei des Clips hat keinen brauchbaren Namen.",
     "no_worker": "Das Programm des Recorders fehlt, deshalb lässt sich nichts neu kodieren. Installiere Backspin neu.",
     "no_result": "Das Neukodieren endete ohne Ergebnis. Versuche es erneut.",
-    "unread_back": "Das neue Video ließ sich nicht so zurücklesen, wie es geschrieben wurde, deshalb bleibt der Clip, wie er ist. Prüfe das Laufwerk und versuche es erneut.",
+    "unread_back": "Das neue Video ließ sich nach dem Speichern nicht fehlerfrei lesen, deshalb bleibt der Clip, wie er ist. Prüfe das Laufwerk und versuche es erneut.",
     "clip_open": "Ein anderes Programm hat den Clip geöffnet. Schließe ihn dort und versuche es erneut.",
     "clip_changed": "Der Clip hat sich während des Neukodierens geändert, deshalb bleibt er, wie er jetzt ist.",
     "full": "Das Laufwerk ist voll. Der Clip bleibt, wie er ist.",
     "not_replaced": "Der Clip ließ sich nicht ersetzen ({error}). Er bleibt, wie er ist.",
-    "full_chroma": "Der Clip ist in 4:4:4 aufgenommen, dessen Farbdetails beim Neukodieren verloren gingen.",
+    "full_chroma": "Der Clip ist in 4:4:4 aufgenommen. Beim Neukodieren würden Farbdetails verloren gehen.",
     "ten_bit": "Ein Clip mit 10 Bit lässt sich nicht neu kodieren.",
     "undecodable": "Die Grafikkarte kann diesen Clip nicht dekodieren.",
     "no_encoder": "Kein Hardware-Encoder ist frei. Schließe andere Programme, die aufnehmen, und versuche es erneut.",
-    "no_codec": "Die Grafikkarte kodiert den Codec dieser Vorlage nicht.",
+    "no_codec": "Die Grafikkarte kann den Codec dieser Vorlage nicht kodieren.",
     "drive_full": "Das Laufwerk ist voll.",
     "unread": "Der Clip ließ sich nicht lesen.",
     "failed": "Das Neukodieren ist fehlgeschlagen.",
     "stays": "{why} Der Clip bleibt, wie er ist.",
-    "runs": "Es wird gerade neu kodiert. Starte das nächste, wenn das fertig ist.",
+    "runs": "Es wird gerade schon neu kodiert. Warte, bis das fertig ist.",
     "moving": "Backspin arbeitet gerade daran. Kodiere ihn danach neu.",
     "no_copy": "Der Clip hat keine Kopie zum Runterladen.",
     "copy_old": "Auf diesem PC neu kodiert, die Kopie im Cloud-Speicher ist noch die alte. {why}",
@@ -417,13 +417,13 @@
       "recordings": "den Aufnahme-Einstellungen des jeweiligen Spiels"
     },
     "what": "{count, plural, one {Der Clip ({bytes})} other {Jeder Clip (zusammen {bytes})}} wird mit {target} neu kodiert und ersetzt das Original{copies, select, none {} one {, auch seine Kopie im Cloud-Speicher} other {, auch die Kopien im Cloud-Speicher}}. Das lässt sich nicht rückgängig machen.",
-    "no_gain": "{count, plural, one {Würde er nicht kleiner, bleibt er, wie er ist.} other {Clips, die nicht kleiner würden, bleiben, wie sie sind.}}",
+    "no_gain": "{count, plural, one {Wird er dadurch nicht kleiner, bleibt er, wie er ist.} other {Clips, die dadurch nicht kleiner werden, bleiben, wie sie sind.}}",
     "title": "{count, plural, one {Diesen Clip neu kodieren?} other {{count} Clips neu kodieren?}}",
     "yes": "{count, plural, one {Neu kodieren} other {{count} Clips neu kodieren}}",
     "lines": "{was}p auf {now}p",
     "fps": "{was} auf {now} fps",
-    "lowered_one": "Er wird niedriger als seine Aufnahme: {numbers}.",
-    "lowered": "{lowered, plural, one {1 von {count} Clips wird niedriger als seine Aufnahme: {numbers}.} other {{lowered} von {count} Clips werden niedriger als ihre Aufnahmen, zum Beispiel {numbers}.}}",
+    "lowered_one": "Die Qualität sinkt gegenüber der Aufnahme: {numbers}.",
+    "lowered": "{lowered, plural, one {Bei 1 von {count} Clips sinkt die Qualität gegenüber der Aufnahme: {numbers}.} other {Bei {lowered} von {count} Clips sinkt die Qualität gegenüber der Aufnahme, zum Beispiel {numbers}.}}",
     "goes_on": "Geht weiter, wenn {game} nicht im Vordergrund ist",
     "waits": "Wartet, solange du spielst",
     "running_of": "Kodiert {at} von {of} neu",
@@ -435,18 +435,18 @@
     "none_one": "Clip nicht neu kodiert",
     "done": "{of} Clips neu kodiert",
     "done_of": "{replaced} von {of} Clips neu kodiert",
-    "kept": "{count, plural, one {1 Clip blieb, wie er war: Er würde nicht kleiner.} other {{count} Clips blieben, wie sie waren: Sie würden nicht kleiner.}}",
-    "kept_one": "Er blieb, wie er war: Er würde nicht kleiner.",
+    "kept": "{count, plural, one {1 Clip ist unverändert: Er wäre nicht kleiner geworden.} other {{count} Clips sind unverändert: Sie wären nicht kleiner geworden.}}",
+    "kept_one": "Er ist unverändert: Er wäre nicht kleiner geworden.",
     "cancelled": "{count, plural, one {1 Clip} other {{count} Clips}} abgebrochen.",
     "more_failed": "{count, plural, one {1 weiterer Clip} other {{count} weitere Clips}} fehlgeschlagen.",
-    "freed": "{size} frei geworden",
+    "freed": "{size} freigegeben",
     "took": "in {time}"
   },
   "retention": {
-    "stopped": "Das automatische Löschen brach vor dem Ende ab.",
+    "stopped": "Das automatische Löschen wurde vorzeitig abgebrochen.",
     "failed": "Das automatische Löschen konnte keine Clips löschen: {error}.",
     "deleted": "{count, plural, one {1 Clip} other {{count} Clips}} automatisch gelöscht ({freed}): {why}.",
-    "kept": "{count, plural, one {1 Clip} other {{count} Clips}} nicht automatisch gelöscht: Windows hat die Dateien behalten, vielleicht hat sie ein anderes Programm geöffnet.",
+    "kept": "{count, plural, one {1 Clip} other {{count} Clips}} nicht automatisch gelöscht: Windows konnte die Dateien nicht löschen, vielleicht sind sie in einem anderen Programm geöffnet.",
     "old": "{old} älter als {days} Tage",
     "over": "{over} über dem Speicherlimit"
   },
@@ -456,18 +456,18 @@
     "no_moment": "Kein Moment dieser Aufnahme erfüllt die Regeln für automatische Clips von {game}.",
     "no_start": "Das Aufteilen ist nicht gestartet. Versuche es erneut.",
     "cutting": "{count, plural, one {1 Clip wird} other {{count} Clips werden}} aus der Aufnahme geschnitten.",
-    "open_games": "Spiele öffnen",
+    "open_games": "Zu den Spielen",
     "cut": "{count, plural, one {1 Clip} other {{count} Clips}} aus der Aufnahme geschnitten."
   },
   "copy_message": "Meldung kopieren",
   "its_copy": "seiner Kopie",
   "no_answer": "Backspin läuft schon, antwortet aber nicht. Warte einen Moment. Wenn nichts passiert, beende Backspin im Task-Manager und öffne es wieder.",
   "no_window": "Backspin kann sein Fenster nicht zeichnen. Aktualisiere den Grafiktreiber oder starte Windows neu und öffne Backspin dann wieder.",
-  "closes_later": "Backspin schließt, sobald der Editor gespeichert hat.",
+  "closes_later": "Backspin wird geschlossen, sobald der Editor gespeichert hat.",
   "layout": {
-    "unread": "Die gespeicherte Anordnung des Fensters ließ sich nicht lesen ({error}), sie beginnt neu.",
-    "damaged": "Die gespeicherte Anordnung des Fensters war beschädigt, sie beginnt neu.",
-    "repaired": "Teile der gespeicherten Anordnung des Fensters waren beschädigt und beginnen neu."
+    "unread": "Das gespeicherte Fensterlayout ließ sich nicht lesen ({error}) und wurde zurückgesetzt.",
+    "damaged": "Das gespeicherte Fensterlayout war beschädigt und wurde zurückgesetzt.",
+    "repaired": "Teile des gespeicherten Fensterlayouts waren beschädigt und wurden zurückgesetzt."
   },
   "addon": {
     "reset": "Zurücksetzen",
@@ -480,12 +480,12 @@
     "saved": "Gespeichert",
     "program_ended": "Das Programm dafür hat sich beendet.",
     "no_answer": "Das Programm dafür hat nicht geantwortet.",
-    "jobs": "Add-ons bei der Arbeit",
+    "jobs": "Laufende Add-on-Aufgaben",
     "may": {
       "files_of": "Dateien von {name} lesen",
       "files": "Dateien des Spiels lesen",
       "record": "Aufnahmen starten und beenden",
-      "game": "Merken, was im Spiel passiert",
+      "game": "Erkennen, was im Spiel passiert",
       "input": "Deine aufgenommenen Tasten und Mausbewegungen sehen",
       "sound": "Den Ton deiner Clips hören, auch dein Mikrofon"
     }
@@ -498,13 +498,13 @@
       "why": "Das lässt sich nicht rückgängig machen. Kopien an anderen Orten bleiben.",
       "yes": "Löschen"
     },
-    "failed": "{name} konnte das nicht tun.",
+    "failed": "{name} konnte das nicht ausführen.",
     "no_picker": "Das Ordnerfenster ging nicht auf: {why}",
     "not_drawn": "Das Overlay ließ sich nicht zeichnen",
     "send": {
       "title": "An {to} senden?",
-      "clip": "„{clip}“, {size}, verlässt diesen PC.",
-      "clips": "{count, plural, one {{count} Clip, {size}, verlässt} other {{count} Clips, {size}, verlassen}} diesen PC.",
+      "clip": "„{clip}“ ({size}) verlässt diesen PC.",
+      "clips": "{count, plural, one {{count} Clip ({size}) verlässt} other {{count} Clips ({size}) verlassen}} diesen PC.",
       "knows": "Es hat deine Clips gehört oder deine Tasten gesehen und kann etwas davon senden.",
       "as_set_up": "Clips gehen dorthin, wie du es eingestellt hast.",
       "from_now_on": "Danach sendet {name} an {to}, ohne zu fragen.",
@@ -512,14 +512,14 @@
     },
     "secret": {
       "title": "{name} braucht: {what}",
-      "kept": "Windows bewahrt es sicher auf. Das Add-on sieht es nie.",
+      "kept": "Windows speichert es sicher. Das Add-on bekommt es nie zu sehen.",
       "save": "Speichern"
     },
     "cancel": "Abbrechen"
   },
   "sheet": {
     "stopped": "{name} wurde beendet",
-    "goes_on": "Backspin und deine Clips laufen weiter. Das hier schließt sich, wenn das Add-on neu startet.",
+    "goes_on": "Backspin und deine Clips laufen weiter. Dieses Fenster schließt sich, wenn das Add-on neu startet.",
     "start_again": "Neu starten",
     "unsaved": {
       "closes": "Ohne Speichern schließen?",
@@ -536,7 +536,7 @@
   },
   "addon_keys": {
     "used_by": "{name} benutzt {key}.",
-    "no": "{key} geht hier nicht. Nimm eine Taste der Tastatur."
+    "no": "{key} geht hier nicht. Nimm eine Taste auf der Tastatur."
   },
   "permission": {
     "network": "Netzwerk",
@@ -573,18 +573,18 @@
     "ask_update": "{name} auf {version} aktualisieren?",
     "update": "Aktualisieren",
     "install": "Installieren",
-    "wants_more": "Es will mehr dürfen als Version {before}:",
-    "by": "Von {author}. Nicht von Backspin gemacht oder geprüft.",
-    "not_ours": "Nicht von Backspin gemacht oder geprüft.",
-    "may": "Nach dem Installieren ist es an und darf das hier:",
-    "is_on": "Nach dem Installieren ist es an. Es verlangt keine Rechte."
+    "wants_more": "Es möchte mehr Rechte als Version {before}:",
+    "by": "Von {author}. Nicht von Backspin entwickelt oder geprüft.",
+    "not_ours": "Nicht von Backspin entwickelt oder geprüft.",
+    "may": "Nach dem Installieren ist es eingeschaltet und darf Folgendes:",
+    "is_on": "Nach dem Installieren ist es eingeschaltet. Es braucht keine Berechtigungen."
   },
   "welcome": {
     "title": "Erst spielen. Dann clippen.",
-    "how": "Backspin behält immer die letzten Momente deines Spiels. Passiert etwas Großartiges, drück diese Taste, und die letzten {length} werden zum Clip.",
-    "how_unset": "Backspin behält immer die letzten Momente deines Spiels. Passiert etwas Großartiges, speichert eine Taste sie als Clip.",
+    "how": "Backspin behält immer die letzten Momente deines Spiels. Wenn etwas Großartiges passiert, drückst du diese Taste, und die letzten {length} werden zum Clip.",
+    "how_unset": "Backspin behält immer die letzten Momente deines Spiels. Wenn etwas Großartiges passiert, speicherst du sie mit einer Taste als Clip.",
     "card": "Kann deine Grafikkarte das aufnehmen?",
-    "testing": "Testet",
+    "testing": "Wird getestet",
     "works": "Funktioniert",
     "missing": "Nicht auf dieser Karte",
     "failed": "Fehlgeschlagen",
@@ -613,26 +613,26 @@
     "extras": "Tasten, Ton und Clips",
     "extras_words": "Das kleine i neben einer Einstellung sagt in einfachen Worten, was sie macht. Du kannst alles später in den Einstellungen ändern.",
     "tips": "Das kannst du machen",
-    "tips_words": "Drück das kleine i auf einer Karte und sieh, wie es geht."
+    "tips_words": "Klick auf das kleine i einer Karte, dann siehst du, wie es geht."
   },
   "tips": {
-    "auto_clips": "Clips, die sich selbst machen",
-    "auto_clips_words": "Kills und Siege werden ohne Taste gespeichert.",
-    "auto_clips_how": "Spiel eines der Spiele mit automatischen Clips. Backspin bemerkt den guten Moment, wartet das Ende des Kampfes ab und speichert ihn. Jedes andere Spiel wird auch aufgenommen, mit der Taste.",
+    "auto_clips": "Clips ganz von allein",
+    "auto_clips_words": "Kills und Siege werden ohne Tastendruck gespeichert.",
+    "auto_clips_how": "Das geht in allen Spielen mit automatischen Clips. Backspin erkennt den guten Moment, wartet das Ende des Kampfes ab und speichert ihn. Auch jedes andere Spiel wird aufgenommen, dort speicherst du mit der Taste.",
     "discord": "Teil ihn auf Discord",
-    "discord_words": "Eine kleinere Kopie, die passt, mit einem Klick.",
-    "discord_how": "Öffne einen Clip, drück Exportieren und wähl Discord. Backspin macht eine Kopie von höchstens 20 MB und öffnet ihren Ordner. Dein Clip bleibt, wie er ist.",
-    "trim": "Schneid auf den guten Teil",
+    "discord_words": "Mit einem Klick eine Kopie, die klein genug ist.",
+    "discord_how": "Öffne einen Clip, klick auf „Exportieren“ und wähl Discord. Backspin erstellt eine Kopie von höchstens 20 MB und öffnet den Ordner. Dein Clip bleibt, wie er ist.",
+    "trim": "Behalte nur den besten Teil",
     "trim_words": "Zieh an beiden Enden. Die Qualität bleibt gleich.",
     "trim_how": "Öffne einen Clip und zieh an den Enden der Leiste unter dem Video. Die Markierungen darauf sind deine Kills, und die Enden rasten an ihnen ein.",
-    "keys": "Zeig deine Tasten und die Maus",
+    "keys": "Zeig deine Tasten und deine Maus",
     "keys_words": "So sehen andere, wie du es gemacht hast.",
-    "keys_how": "Öffne einen Clip und schalte rechts das Overlay ein. Du kannst es verschieben, anders aussehen lassen oder aus lassen. Es ist nie Teil deines Originals.",
+    "keys_how": "Öffne einen Clip und schalte rechts das Overlay ein. Du kannst es verschieben, sein Aussehen ändern oder es ausgeschaltet lassen. Dein Originalvideo bleibt immer ohne Overlay.",
     "tags": "Finde jeden Clip wieder",
     "tags_words": "Tags, Favoriten und Sammlungen.",
-    "tags_how": "Öffne einen Clip und gib ihm rechts einen Tag, etwa lustig. Tipp den Tag oben in die Suche der Bibliothek, dann siehst du alle.",
+    "tags_how": "Öffne einen Clip und gib ihm rechts einen Tag, etwa „lustig“. Gib den Tag oben in der Suche der Bibliothek ein, dann siehst du alle passenden Clips.",
     "quick": "Ändere die Qualität in Sekunden",
-    "quick_words": "Die üblichen Einstellungen sind einen Klick entfernt.",
-    "quick_how": "Drück oben in der Bibliothek den Knopf, der sagt, was Backspin gerade tut. Dort sind Qualität, Ton und die Länge des Replays."
+    "quick_words": "Die wichtigsten Einstellungen sind nur einen Klick entfernt.",
+    "quick_how": "Klick oben in der Bibliothek auf den Knopf, der zeigt, was Backspin gerade macht. Dort findest du Qualität, Ton und die Länge des Replays."
   }
 }

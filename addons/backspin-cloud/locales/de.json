@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Backspin Cloud",
-    "description": "Bewahrt deine Clips in Backspin Cloud auf und spielt sie von dort ab."
+    "description": "Speichert deine Clips in Backspin Cloud und spielt sie von dort ab."
   },
   "page": {
     "title": "Backspin Cloud"
@@ -10,7 +10,7 @@
     "network": "Verbindet sich nur mit den Servern von Backspin Cloud.",
     "clips": "Lädt die Clips hoch, die deine Regeln auswählen, und die, die du selbst auswählst. Einen Link bekommt ein Clip nur, wenn du ihn teilst.",
     "remove_videos": "Erst nach einem geprüften Upload, und nur wenn du es einstellst oder selbst auslöst.",
-    "credentials": "Bewahrt deine Anmeldung in der Windows-Anmeldeinformationsverwaltung auf.",
+    "credentials": "Speichert deine Anmeldung in der Windows-Anmeldeinformationsverwaltung.",
     "background": "Lädt auch bei geschlossenem Backspin-Fenster hoch. Automatische Uploads warten, solange ein Spiel läuft.",
     "browser": "Öffnet die Anmeldung und dein Konto im Browser, wenn du darauf klickst.",
     "graphics_card": "Wandelt einen geteilten Clip um, wenn Browser ihn nicht abspielen oder du eine kleinere Qualität wählst."
@@ -25,7 +25,7 @@
     "title": "Konto",
     "start_hint": "Melde dich im Browser mit deiner E-Mail an und wähle einen Plan.",
     "start": "Loslegen",
-    "in_browser": "Mach in deinem Browser weiter. Diese Seite folgt von selbst.",
+    "in_browser": "Mach in deinem Browser weiter. Diese Seite aktualisiert sich von selbst.",
     "open_again": "Erneut öffnen",
     "unread": "Dein Plan wird geladen.",
     "plan": "Plan",
@@ -41,7 +41,7 @@
     "leaving": "{only, plural, one {{only} Clip liegt nur in Backspin Cloud. Er lässt sich wieder abspielen, wenn du dich anmeldest.} other {{only} Clips liegen nur in Backspin Cloud. Sie lassen sich wieder abspielen, wenn du dich anmeldest.}}"
   },
   "restore": {
-    "title": "Deine Clips kommen in diese Bibliothek",
+    "title": "Deine Clips werden zu dieser Bibliothek hinzugefügt",
     "searching": "Suche nach Clips in Backspin Cloud…",
     "progress": "{done} von {total}",
     "added": "{count, plural, =0 {In dieser Bibliothek fehlte kein Clip.} one {{count} Clip wurde zu dieser Bibliothek hinzugefügt.} other {{count} Clips wurden zu dieser Bibliothek hinzugefügt.}}",
@@ -52,7 +52,7 @@
   },
   "space": {
     "full": "Dein Speicher ist voll. Neue Clips bleiben auf diesem PC.",
-    "held": "Nie abgeschlossene Uploads belegen den Platz, den dieser Clip braucht. Backspin entfernt sie und versucht es innerhalb einer Stunde erneut.",
+    "held": "Nicht abgeschlossene Uploads belegen den Platz, den dieser Clip braucht. Backspin entfernt sie und versucht es innerhalb einer Stunde erneut.",
     "title": "Speicher",
     "change_plan": "Plan ändern",
     "used": "{used} von {limit} belegt",
@@ -64,9 +64,9 @@
     "check": "Zahlung prüfen"
   },
   "ended": {
-    "deleting": "Dein Plan ist beendet. Deine Clips in Backspin Cloud werden gerade gelöscht.",
-    "until": "Dein Plan ist beendet. Deine Clips lassen sich bis {until} abspielen, danach werden sie aus Backspin Cloud gelöscht. Mit „Clips verschieben…“ oben holst du sie vorher heraus.",
-    "none_left": "Dein Plan ist beendet. In Backspin Cloud sind keine Clips mehr."
+    "deleting": "Dein Plan ist abgelaufen. Deine Clips in Backspin Cloud werden gerade gelöscht.",
+    "until": "Dein Plan ist abgelaufen. Deine Clips lassen sich bis {until} abspielen, danach werden sie aus Backspin Cloud gelöscht. Mit „Clips verschieben…“ oben kannst du sie vorher sichern.",
+    "none_left": "Dein Plan ist abgelaufen. In Backspin Cloud sind keine Clips mehr."
   },
   "plays": {
     "original": "Links spielen deinen Clip so ab, wie er aufgenommen wurde, mit deinem Eingabe-Overlay, falls es an ist. Manche älteren Geräte spielen ihn eventuell nicht ab.",
@@ -93,9 +93,9 @@
     "copied": "Link kopiert.",
     "shared": "Link kopiert. Jeder mit dem Link kann den Clip ansehen.",
     "out_of_reach": "Das Video dieses Clips ist weder auf diesem PC noch in Backspin Cloud.",
-    "copied_stale": "Link kopiert. Seine Seite zeigt noch die früheren Angaben: {error}.",
-    "not_allowed": "Dein Plan enthält das Teilen von Links nicht.",
-    "not_allowed_none": "Dein Plan enthält das Teilen von Links nicht. Es wurde kein Link erstellt.",
+    "copied_stale": "Link kopiert. Seine Seite zeigt noch die alten Details: {error}.",
+    "not_allowed": "In deinem Plan ist das Teilen per Link nicht enthalten.",
+    "not_allowed_none": "In deinem Plan ist das Teilen per Link nicht enthalten. Es wurde kein Link erstellt.",
     "signed_out": "Melde dich in den Einstellungen bei Backspin Cloud an, um Clips zu teilen.",
     "still_works": "Der Link funktioniert noch: {error}.",
     "not_made": "Es wurde kein Link erstellt: {error}.",
@@ -138,13 +138,13 @@
     "stop_link": "Erstellen des Links stoppen"
   },
   "share": {
-    "edited": "Der Clip wurde geändert, deshalb endet sein früherer Link.",
+    "edited": "Der Clip wurde geändert, deshalb wird sein bisheriger Link ungültig.",
     "older_devices": "Originalqualität läuft auf älteren Geräten eventuell nicht.",
     "shows_overlay": "Das Video zeigt dein Eingabe-Overlay.",
-    "other_overlay": "Das Eingabe-Overlay hat sich geändert. Ein neuer Link übernimmt das, der frühere endet."
+    "other_overlay": "Das Eingabe-Overlay hat sich geändert. Ein neuer Link übernimmt das, der bisherige wird ungültig."
   },
   "making": {
-    "download": "Lädt herunter",
+    "download": "Lädt runter",
     "download_long": "Teilen, Schritt {at} von {of}: Der Clip wird runtergeladen",
     "prepare": "Bereitet vor",
     "prepare_long": "Teilen, Schritt {at} von {of}: Das Video wird vorbereitet",
@@ -186,7 +186,7 @@
     "signed_out": "du bist bei Backspin Cloud abgemeldet",
     "foreign_link": "seine Adresse gehört nicht zu Backspin Cloud",
     "unreadable": "die Antwort war nicht zu verstehen",
-    "no_plan": "es läuft kein Plan",
+    "no_plan": "kein Plan ist aktiv",
     "no_links": "der Plan enthält keine Links",
     "full": "der Speicher ist voll",
     "too_many_uploads": "zu viele Uploads sind gleichzeitig unfertig",

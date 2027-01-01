@@ -10,7 +10,7 @@
     "next_clip": "Nächster Clip",
     "previous_moment": "Voriger Moment",
     "next_moment": "Nächster Moment",
-    "set_start": "Anfang setzen",
+    "set_start": "Start setzen",
     "set_end": "Ende setzen",
     "trim": "Zuschneiden",
     "export": "Exportieren",
@@ -39,7 +39,7 @@
     "filter": "Filtern",
     "favourite": "Favorit",
     "close": "Schließen",
-    "replay": "Noch einmal abspielen",
+    "replay": "Erneut abspielen",
     "loop": "Wiederholen",
     "moments": "Momente",
     "keys": "Tasten"

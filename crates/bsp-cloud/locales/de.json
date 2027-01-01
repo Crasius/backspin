@@ -19,7 +19,7 @@
   },
   "why": {
     "stopped": "gestoppt",
-    "taken": "eine andere Datei hat den Namen",
+    "taken": "der Name ist schon vergeben",
     "timeout": "Zeitüberschreitung ({phase})",
     "no_name": "der Name des Endpunkts lässt sich nicht auflösen",
     "no_connection": "keine Verbindung zum Endpunkt",
@@ -80,7 +80,7 @@
     "no_bucket": "der Bucket hat keinen Namen",
     "no_address": "Endpunkt und Bucket-Name ergeben mit dieser Adressierung keine URL",
     "unresolved": "der Name des Ziels ließ sich nicht auflösen",
-    "no_object_name": "der Dateiname taugt nicht als Name eines Objekts"
+    "no_object_name": "der Dateiname eignet sich nicht als Name eines Objekts"
   },
   "share": {
     "full": "die Freigabe ist voll",
@@ -138,7 +138,7 @@
     "wrong_copy": "die Kopie auf dem Ziel ist nicht die Datei: {why}",
     "other_video": "das Video dort ist ein anderes: {why}",
     "stopped": "die Übertragung wurde gestoppt",
-    "no_object_name": "Ordner und Name der Clip-Datei taugen nicht als Name eines Objekts"
+    "no_object_name": "Ordner und Name der Clip-Datei eignen sich nicht als Name eines Objekts"
   },
   "copy": {
     "size": "ihre Größe weicht von der Datei ab",
@@ -163,7 +163,7 @@
     "replaced": "Dieser Clip wurde im Cloud-Speicher ersetzt und lässt sich von dort nicht abspielen.",
     "gone": "Dieser Clip ist nicht mehr im Cloud-Speicher.",
     "refused": "Der Cloud-Speicher hat den Zugriff verweigert. Teste die Verbindung in den Cloud-Einstellungen.",
-    "unusable": "Der Cloud-Speicher gibt keine Teile dieses Clips heraus, deshalb lässt er sich von dort nicht abspielen. Hol ihn auf diesen PC zurück, um ihn anzusehen.",
+    "unusable": "Der Cloud-Speicher kann diesen Clip nicht streamen. Lade ihn auf diesen PC runter, um ihn anzusehen.",
     "cache_failed": "Der Cache-Ordner für Cloud-Clips ließ sich nicht beschreiben. Prüfe das Laufwerk."
   },
   "age": {
@@ -223,17 +223,17 @@
       "until": "Automatische Uploads starten mit Beginn der Upload-Zeiten; „Jetzt hochladen“ wartet nicht darauf."
     },
     "checking_line": {
-      "text": "Prüft, ob die Leitung frei ist.",
-      "badge": "Wartet: Leitung wird geprüft"
+      "text": "Prüft, ob die Verbindung frei ist.",
+      "badge": "Wartet: Verbindung wird geprüft"
     },
     "line_busy": {
       "text": "Dieser PC nutzt gerade die Verbindung.",
-      "badge": "Wartet: Leitung belegt",
-      "until": "Automatische Uploads starten, wenn die Leitung 30 s frei war; „Jetzt hochladen“ wartet nicht darauf."
+      "badge": "Wartet: Verbindung ausgelastet",
+      "until": "Automatische Uploads starten, wenn die Verbindung 30 s frei war; „Jetzt hochladen“ wartet nicht darauf."
     },
     "line_unreadable": {
       "text": "Die Zähler des Netzwerkadapters lassen sich nicht lesen.",
-      "badge": "Wartet: Leitung nicht lesbar",
+      "badge": "Wartet: Verbindung nicht messbar",
       "until": "Automatische Uploads starten, sobald sich die Zähler wieder lesen lassen; „Jetzt hochladen“ wartet nicht."
     },
     "paused": {

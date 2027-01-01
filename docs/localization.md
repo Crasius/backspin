@@ -83,9 +83,10 @@ The embedded font, Inter, covers Latin, Greek and Cyrillic scripts.
 | bitrate, frame rate, hotkey | Bitrate, Bildrate, Tastenkürzel |
 | preset | Vorlage |
 | trim, export, upload | zuschneiden, exportieren, hochladen |
+| download, get, fetch, bring back | runterladen |
 | tray | Infobereich |
 
-The app says "du". Buttons are infinitives: "Speichern", "Erneut versuchen". Sentences stay as short as the English ones, because the same room holds them.
+The app says "du". Buttons are infinitives: "Speichern", "Erneut versuchen". Say what a German would say at that place, not what the English words say: a clip is "runtergeladen", never "geholt". Sentences stay as short as the English ones, because the same room holds them.
 
 ## Spanish words
 Neutral Latin American Spanish that reads as players talk: what they say in English stays English.

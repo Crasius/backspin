@@ -30,7 +30,7 @@
     "keys": "Tasten",
     "close": "Schließen",
     "close_key": "Schließen (Esc)",
-    "sound_note": "Was du hörst, nicht die Datei",
+    "sound_note": "Nur fürs Anhören, nicht in der Datei",
     "unmute_track": "Diese Spur einschalten",
     "mute_track": "Diese Spur stummschalten",
     "no_track": "Nicht in diesem Clip aufgenommen",
@@ -41,7 +41,7 @@
     "more": "Mehr"
   },
   "export": {
-    "note": "Kodiert eine Kopie neu in den Ordner „Exports“.",
+    "note": "Speichert eine neu kodierte Kopie im Export-Ordner.",
     "whole": "Ganzer Clip, {length}",
     "kept": "Behaltener Teil, {length}",
     "no_sound": "Ohne Ton",
@@ -67,7 +67,7 @@
   },
   "sheet": {
     "watch": "Ansehen",
-    "play": "Abspielen oder Pause",
+    "play": "Abspielen oder pausieren",
     "frame": "Ein Bild zurück oder vor",
     "five": "5 s zurück oder vor",
     "speed": "Langsamer oder schneller",
@@ -120,16 +120,16 @@
     "keep_track": "{track} behalten",
     "new_size": "Neue Größe",
     "new_size_is": "Neue Größe: {size}",
-    "cancel_tip": "Gesetzten Start und Ende verwerfen",
+    "cancel_tip": "Start und Ende zurücksetzen",
     "play": "Behaltenen Teil abspielen (Leertaste)",
     "set_start": "Start setzen",
     "set_end": "Ende setzen",
     "loop": "Schleife",
     "loop_tip": "Behaltenen Teil in Schleife abspielen",
-    "drag": "Zum Zuschneiden ein Ende ziehen",
-    "drag_short": "Enden ziehen",
+    "drag": "Zum Zuschneiden an einem Ende ziehen",
+    "drag_short": "An den Enden ziehen",
     "discard_tip": "Diesen Zuschnitt verwerfen (Esc)",
-    "snap_tip": "An Momenten einrasten (mit Alt aussetzen)",
+    "snap_tip": "An Momenten einrasten (Alt halten: kein Einrasten)",
     "repeat_tip": "Behaltenen Teil wiederholen"
   },
   "overlay_export": {
@@ -144,11 +144,11 @@
     "source": "Der Clip ließ sich nicht lesen. Vielleicht ist er beschädigt oder nicht mehr in seinem Ordner.",
     "film": "Das Bild „{title}“ über dem Clip fehlt oder lässt sich nicht lesen. Entferne es vom Clip oder füge es neu hinzu.",
     "renamed": "Ein anderer Clip hat während des Exports den Namen dieses Clips bekommen. Versuche es erneut.",
-    "no_worker": "Backspin Recorder.exe erledigt den Export und ist nicht gestartet. Die Datei gehört neben Backspin.exe.",
+    "no_worker": "Backspin Recorder.exe ist für den Export zuständig, wurde aber nicht gestartet. Die Datei muss im selben Ordner liegen wie Backspin.exe.",
     "no_name": "Alle Namen für den neuen Clip sind in seinem Ordner vergeben. Benenne oder verschiebe ein paar Clips und versuche es erneut.",
-    "details": "Der neue Clip wurde geschrieben, seine Angaben aber nicht. Prüfe das Laufwerk und versuche es erneut.",
+    "details": "Der neue Clip wurde gespeichert, seine Details aber nicht. Prüfe das Laufwerk und versuche es erneut.",
     "refused": "Ein Shot-Start ändert keinen Clip.",
-    "other": "Der Export brach mit einem Fehler ab. Versuche es erneut."
+    "other": "Der Export wurde wegen eines Fehlers abgebrochen. Versuche es erneut."
   },
   "delete": {
     "body": "Der Clip wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.",
@@ -168,19 +168,19 @@
     "yes": "Daten entfernen"
   },
   "copy": {
-    "busy": "Dieser Clip wird gerade zugeschnitten. Warte darauf oder stoppe es.",
+    "busy": "Dieser Clip wird gerade zugeschnitten. Warte, bis er fertig ist, oder stoppe den Vorgang.",
     "stop": "Stoppen",
     "stop_tip": "Hier stoppen. Die Kopie in der Cloud bleibt, wie sie ist",
-    "dismiss": "Verwerfen"
+    "dismiss": "Ausblenden"
   },
   "blocked": {
     "deleting": "Der Clip wird gelöscht.",
     "trimming": "Der Clip wird zugeschnitten.",
-    "saving": "Der Clip wird mit dem Overlay gespeichert. Warte darauf oder brich es ab.",
+    "saving": "Der Clip wird mit dem Overlay gespeichert. Warte, bis er fertig ist, oder brich den Vorgang ab.",
     "unreadable": "Dieser Clip ist nicht lesbar, also lässt sich nichts daraus speichern.",
     "opening": "Der Clip wird noch geöffnet.",
-    "unfinished": "Diese Aufnahme wird noch geschrieben oder endete zu früh. Schneide sie zu, sobald sie vollständig ist.",
-    "whole": "Verschiebe zuerst Start oder Ende: Gespeichert wird der Teil dazwischen.",
+    "unfinished": "Diese Aufnahme wird noch gespeichert oder ist unvollständig. Du kannst sie zuschneiden, sobald sie vollständig ist.",
+    "whole": "Verschiebe zuerst den Start oder das Ende. Gespeichert wird der Teil dazwischen.",
     "not_here": "Das Video ist nicht auf diesem PC.",
     "no_export": "Dieser Clip ist nicht lesbar und lässt sich deshalb nicht exportieren."
   },
@@ -193,7 +193,7 @@
     "double": "2×"
   },
   "save": {
-    "new_tip": "Den behaltenen Teil verlustfrei als neuen Clip schreiben (Enter)",
+    "new_tip": "Den behaltenen Teil verlustfrei als neuen Clip speichern (Enter)",
     "cut_tip": "Die Datei dieses Clips auf den behaltenen Teil kürzen. Das lässt sich nicht rückgängig machen.",
     "cut": "Clip zuschneiden",
     "new": "Als neuen Clip speichern"
@@ -212,20 +212,20 @@
   },
   "write": {
     "name_taken": "Ein anderer Clip in diesem Ordner heißt schon so.",
-    "name_empty": "Dieser Name hat keine Zeichen, die ein Dateiname haben darf.",
+    "name_empty": "Dieser Name enthält keine Zeichen, die in einem Dateinamen erlaubt sind.",
     "gone": "Die Dateien des Clips sind nicht mehr in ihrem Ordner.",
-    "denied": "Windows ließ Backspin die Dateien des Clips nicht ändern. Vielleicht hat ein anderes Programm sie geöffnet.",
+    "denied": "Windows hat Backspin nicht erlaubt, die Dateien des Clips zu ändern. Vielleicht sind sie in einem anderen Programm geöffnet.",
     "unwritten": "Backspin konnte die Dateien des Clips nicht ändern. Prüfe das Laufwerk und versuche es erneut.",
     "trim_names": "Alle Namen für den zugeschnittenen Clip sind in seinem Ordner vergeben. Benenne oder verschiebe ein paar Clips und versuche es erneut.",
     "trim_details": "Der zugeschnittene Clip konnte nicht gespeichert werden. Prüfe das Laufwerk und versuche es erneut.",
-    "read_back": "Der behaltene Teil ließ sich nicht so zurücklesen, wie er geschrieben wurde. Der Clip blieb deshalb, wie er ist. Prüfe das Laufwerk und versuche es erneut.",
+    "read_back": "Der behaltene Teil ließ sich nach dem Speichern nicht fehlerfrei lesen, deshalb bleibt der Clip, wie er ist. Prüfe das Laufwerk und versuche es erneut.",
     "held": "Ein anderes Programm hat den Clip geöffnet. Schließe ihn dort und versuche es erneut.",
     "changed": "Der Clip hat sich beim Schneiden geändert. Öffne ihn neu und schneide ihn noch einmal.",
     "damaged": "Der ursprüngliche Clip ist beschädigt, daher war keine zugeschnittene Kopie möglich.",
     "full": "Das Laufwerk ist voll. Schaffe Platz und versuche es erneut.",
     "source_gone": "Der ursprüngliche Clip ist nicht mehr in seinem Ordner. Lege ihn zurück und versuche es erneut.",
-    "folder_denied": "Windows ließ Backspin nicht in den Ordner des Clips schreiben.",
-    "trim_unwritten": "Backspin konnte den zugeschnittenen Clip nicht schreiben. Prüfe das Laufwerk und versuche es erneut."
+    "folder_denied": "Windows hat Backspin nicht erlaubt, in den Ordner des Clips zu schreiben.",
+    "trim_unwritten": "Backspin konnte den zugeschnittenen Clip nicht speichern. Prüfe das Laufwerk und versuche es erneut."
   },
   "saved": {
     "new": "Als neuer Clip gespeichert.",
@@ -237,11 +237,11 @@
     "deleted": "{open, select, true {„{title}“ endgültig gelöscht.} other {Clip endgültig gelöscht.}}",
     "stayed": "{open, select, true {„{title}“ hat sich geändert, nachdem du den Clip löschen wolltest, deshalb bleibt die Datei.} other {Der Clip hat sich geändert, nachdem du ihn löschen wolltest, deshalb bleibt die Datei.}}",
     "away": "{open, select, true {Der Ordner von „{title}“ ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.} other {Der Ordner des Clips ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.}}",
-    "kept": "{open, select, true {Windows hat „{title}“ behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.} other {Windows hat den Clip behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.}}"
+    "kept": "{open, select, true {Windows konnte „{title}“ nicht löschen. Vielleicht sind die Dateien in einem anderen Programm geöffnet.} other {Windows konnte den Clip nicht löschen. Vielleicht sind die Dateien in einem anderen Programm geöffnet.}}"
   },
   "not_changed": {
     "rename": "{open, select, true {„{title}“ ließ sich nicht umbenennen.} other {Der Clip ließ sich nicht umbenennen.}} {reason}",
-    "favourite": "{open, select, true {Der Favorit für „{title}“ ließ sich nicht ändern.} other {Der Favorit für den Clip ließ sich nicht ändern.}} {reason}",
+    "favourite": "{open, select, true {Der Favoritenstatus von „{title}“ ließ sich nicht ändern.} other {Der Favoritenstatus des Clips ließ sich nicht ändern.}} {reason}",
     "trim": "{open, select, true {„{title}“ ließ sich nicht zuschneiden und ist unverändert.} other {Der Clip ließ sich nicht zuschneiden und ist unverändert.}} {reason}",
     "label": "{open, select, true {„{title}“ ließ sich nicht kennzeichnen.} other {Der Clip ließ sich nicht kennzeichnen.}} {reason}",
     "delete": "{open, select, true {„{title}“ ließ sich nicht löschen.} other {Der Clip ließ sich nicht löschen.}} {reason}",
@@ -283,17 +283,17 @@
       "failed_why": "Der Clip wurde nicht mit dem Overlay gespeichert. {reason}",
       "name": "Mit Overlay speichern",
       "short": "Speichern",
-      "tip": "Einen neuen Clip mit dem Overlay im Bild schreiben. Das kodiert das Video neu; der Clip selbst bleibt, wie er ist.",
-      "reencodes": "Kodiert das Video neu in einen neuen Clip.",
+      "tip": "Speichert einen neuen Clip mit dem Overlay im Bild. Das Video wird dafür neu kodiert; der Clip selbst bleibt, wie er ist.",
+      "reencodes": "Speichert das neu kodierte Video als neuen Clip.",
       "percent": "{part} %",
-      "cancel_tip": "Speichern abbrechen. Es bleibt nichts davon zurück.",
+      "cancel_tip": "Speichern abbrechen. Es wird nichts gespeichert.",
       "or": "{before} oder {next}"
     },
     "look_of": "Aussehen für",
     "this_clip": "Diesen Clip",
     "all_games": "Alle Spiele",
     "follows_all": "Wie bei allen Spielen",
-    "reset_all": "Auf alle Spiele zurücksetzen",
+    "reset_all": "Auf „Alle Spiele“ zurücksetzen",
     "reset": "Zurücksetzen",
     "remove": "Eingabedaten entfernen",
     "switch": "Eingabe-Overlay",
@@ -301,10 +301,10 @@
     "picture": "Bild des Clips mit dem Overlay",
     "name": "Overlay",
     "stays": "Uploads enthalten Bilder noch nicht.",
-    "use_for": "Verwenden für …",
+    "use_for": "Verwenden für…",
     "used_for": "Übernommen für {name}",
     "undo": "Rückgängig",
-    "undo_tip": "Die Looks von vorher zurückholen",
+    "undo_tip": "Vorherige Looks wiederherstellen",
     "not_used_for": "Dieser Look konnte nicht für andere Clips übernommen werden. {reason}",
     "settings": "Einstellungen",
     "settings_for": "Einstellungen für {name}",
@@ -341,7 +341,7 @@
     "delete_key": "Clip löschen (Entf)",
     "copy_key": "Datei kopieren (Strg+C)",
     "details": "Details",
-    "pages": "Was hier steht"
+    "pages": "Inhalt der Seitenleiste"
   },
   "lane": {
     "from": "Von {addon}"

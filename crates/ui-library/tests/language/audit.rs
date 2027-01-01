@@ -103,11 +103,11 @@ fn details(harness: &mut Harness<'static, App>) {
 
 /// The details of one of two versions of a clip that both stayed.
 fn both_versions(harness: &mut Harness<'static, App>) {
-    harness.get_by_label_contains("Alte Fassung von \u{201e}Round 4\u{201c},").focus();
+    harness.get_by_label_contains("Alte Version von \u{201e}Round 4\u{201c},").focus();
     harness.run();
     harness.key_press(Key::I);
     settle(harness);
-    assert!(harness.query_by_label_contains("deshalb gibt es beide Fassungen").is_some());
+    assert!(harness.query_by_label_contains("deshalb gibt es beide Versionen").is_some());
 }
 
 fn filter(harness: &mut Harness<'static, App>) {

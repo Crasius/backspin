@@ -91,14 +91,14 @@
     "and": "{left} und {right}"
   },
   "upload": {
-    "queued": "Eingereiht",
+    "queued": "In Warteschlange",
     "going": "Lädt hoch",
     "waiting": "Wartet",
     "failed": "Upload fehlgeschlagen",
     "done": "Hochgeladen",
-    "queued_for": "Zum Hochladen eingereiht",
-    "waits": "Wartet auf das Hochladen.",
-    "waits_why": "Wartet auf das Hochladen. {why}",
+    "queued_for": "Wartet auf den Upload",
+    "waits": "Wartet auf den Upload.",
+    "waits_why": "Wartet auf den Upload. {why}",
     "failed_plain": "Upload fehlgeschlagen.",
     "failed_why": "Upload fehlgeschlagen. {why}",
     "left": {
@@ -117,7 +117,7 @@
     "try_again_tip": "Noch einmal hochladen",
     "not_here": "Nicht auf diesem PC",
     "no_addon_here": "{place}. Hier läuft kein Add-on.",
-    "needs_addon": "Braucht sein Add-on"
+    "needs_addon": "Add-on benötigt"
   },
   "fail": {
     "star": "{named, select, true {„{title}“} other {Der Clip}} ließ sich nicht zu den Favoriten hinzufügen: {reason}",
@@ -131,7 +131,7 @@
     "denied": "Windows hat den Zugriff verweigert; vielleicht hat ein anderes Programm die Datei geöffnet.",
     "bad_title": "Der Titel enthält kein Zeichen, das in einem Dateinamen erlaubt ist.",
     "no_copy": "Vom Video gibt es keine Kopie, deshalb bleibt es hier.",
-    "kept": "Windows hat die Dateien behalten; vielleicht hat ein anderes Programm sie geöffnet.",
+    "kept": "Windows konnte die Dateien nicht löschen; vielleicht sind sie in einem anderen Programm geöffnet.",
     "changed": "Das Video hat sich geändert, nachdem du es löschen wolltest, deshalb bleibt die Datei.",
     "away": "Der Ordner ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.",
     "lost": "Das Speichern ist unerwartet abgebrochen.",
@@ -160,7 +160,7 @@
     "damaged": "Video beschädigt",
     "no_decoder": "Nicht abspielbar",
     "missing_why": "Die Videodatei fehlt.",
-    "unreadable_why": "Windows lässt die Datei nicht lesen; vielleicht hat ein anderes Programm sie geöffnet.",
+    "unreadable_why": "Windows verweigert den Zugriff auf die Datei; vielleicht hat ein anderes Programm sie geöffnet.",
     "incomplete_why": "Die Datei endet zu früh; die Aufnahme wurde nicht abgeschlossen.",
     "unsupported_why": "Die Datei enthält kein Video in einem Format, das Backspin anzeigen kann.",
     "damaged_why": "Das Video ließ sich nicht dekodieren.",
@@ -186,7 +186,7 @@
     "size": "Größe",
     "previous": "Voriger Clip",
     "next": "Nächster Clip",
-    "both_versions": "Backspin wurde beim Ändern des Clips unterbrochen, deshalb gibt es beide Fassungen. Lösche die, die du nicht willst."
+    "both_versions": "Backspin wurde beim Ändern des Clips unterbrochen, deshalb gibt es beide Versionen. Lösche die, die du nicht brauchst."
   },
   "delete": {
     "one": {
@@ -313,7 +313,7 @@
     },
     "why": {
       "small_already": "Der Clip ist schon so klein.",
-      "one_at_a_time": "Nur mit einem einzelnen Clip.",
+      "one_at_a_time": "Geht nur mit einem einzelnen Clip.",
       "apart": "Die ausgewählten Clips liegen in verschiedenen Ordnern."
     }
   }

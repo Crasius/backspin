@@ -1,7 +1,7 @@
 {
   "gsi": {
     "port": "Port {port} auf 127.0.0.1 ist belegt oder reserviert",
-    "listen": "auf 127.0.0.1:{port} kann nicht gelauscht werden",
+    "listen": "auf 127.0.0.1:{port} lassen sich keine Verbindungen annehmen",
     "thread": "der GSI-Thread startet nicht"
   },
   "log": {
@@ -12,7 +12,7 @@
     "silent": "die API antwortet nicht",
     "status": "die API antwortete mit Status {status}",
     "tls": "die TLS-Verbindung ist fehlgeschlagen: {error}",
-    "malformed": "die Antwort der API war kein HTTP/1.1 in unseren Grenzen",
+    "malformed": "die Antwort der API war kein gültiges HTTP/1.1 oder zu groß",
     "tls_setup": "TLS ließ sich nicht einrichten: {error}",
     "thread": "der Abfrage-Thread startet nicht: {error}"
   },

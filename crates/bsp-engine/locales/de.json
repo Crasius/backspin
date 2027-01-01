@@ -24,12 +24,12 @@
     "audio": "Die Tonspur „{track}“ ist nicht gestartet: {reason}"
   },
   "video": {
-    "capture": "Bilderfassung: {error}",
+    "capture": "Bildaufnahme: {error}",
     "gpu": "Grafikkarte: {error}",
-    "given_up": "{removal}; Bilderfassung und Encoder kamen nach {tries} Versuchen nicht zurück. Starte das Spiel oder den Recorder neu.",
-    "rebuilding": "{removal}; Bilderfassung und Encoder werden neu aufgebaut (Versuch {tries} von {most})",
-    "resume_given_up": "die Bilderfassung von {game} kam nach {tries} Versuchen nicht zurück. Wechsle zu einem anderen Spiel und zurück, oder schalte den Replay-Puffer aus und wieder ein.",
-    "resuming": "die Bilderfassung von {game} lief nicht wieder an: {error} (Versuch {tries} von {most})",
+    "given_up": "{removal}; Bildaufnahme und Encoder kamen nach {tries} Versuchen nicht zurück. Starte das Spiel oder den Recorder neu.",
+    "rebuilding": "{removal}; Bildaufnahme und Encoder werden neu gestartet (Versuch {tries} von {most})",
+    "resume_given_up": "die Bildaufnahme von {game} kam nach {tries} Versuchen nicht zurück. Wechsle zu einem anderen Spiel und zurück, oder schalte den Replay-Puffer aus und wieder ein.",
+    "resuming": "die Bildaufnahme von {game} lief nicht wieder an: {error} (Versuch {tries} von {most})",
     "encoder": "der Encoder ({backend}) ist {tries}-mal in einer Minute ausgefallen; zuletzt: {last}",
     "no_detail": "ohne Angabe",
     "header": "der Stream-Header des Encoders: {error}"
@@ -37,7 +37,7 @@
   "detector": {
     "profile": "das HUD-Profil wurde nicht geladen: {error}",
     "region_pass": "die Bildauswertung der Erkennung: {error}",
-    "stopped": "die Erkennung ruht bis zum nächsten Start des Spiels: {error}"
+    "stopped": "die Erkennung pausiert bis zum nächsten Start des Spiels: {error}"
   },
   "source": {
     "games": "Spiel-Integrationen",
@@ -75,6 +75,6 @@
     "writer_thread": "der Schreib-Thread der Aufnahme: {error}",
     "device_lost": "die Grafikkarte fiel aus und kam nicht zurück",
     "format_changed": "das Videoformat hat sich geändert",
-    "capture_lost": "die Bilderfassung des Spiels kam nicht zurück"
+    "capture_lost": "die Bildaufnahme des Spiels kam nicht zurück"
   }
 }

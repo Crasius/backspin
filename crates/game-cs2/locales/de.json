@@ -51,7 +51,7 @@
   },
   "hud": {
     "alive": {
-      "name": "Zahl der Lebenden",
+      "name": "Anzahl lebender Spieler",
       "place": "oben in der Mitte"
     }
   },

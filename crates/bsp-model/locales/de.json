@@ -76,8 +76,8 @@
     "microphone": "Mikrofon"
   },
   "version": {
-    "before": "Alte Fassung von „{title}“",
-    "after": "Neue Fassung von „{title}“"
+    "before": "Alte Version von „{title}“",
+    "after": "Neue Version von „{title}“"
   },
   "place": {
     "here": "Auf diesem PC",
@@ -117,11 +117,11 @@
   "keyboard": {
     "none": "Keine Tastatur mit analogen Tasten gefunden",
     "ready": "{name} gefunden",
-    "live": "{name}: Tastentiefe wird aufgenommen",
-    "silent_without_synapse": "{name} gefunden. Sie sendet ihre Tastentiefe nur, solange Razer Synapse läuft",
-    "silent": "{name} gefunden, aber sie hat in der letzten Sitzung keine Tastentiefe gesendet",
+    "live": "{name}: Drucktiefe wird aufgenommen",
+    "silent_without_synapse": "{name} gefunden. Sie sendet die Drucktiefe nur, solange Razer Synapse läuft",
+    "silent": "{name} gefunden, aber sie hat in der letzten Sitzung keine Drucktiefe gesendet",
     "held": "{name} gefunden, aber ein anderes Programm belegt sie",
-    "asked_only": "{name} gefunden. Sie meldet die Tastentiefe nur auf ständige Nachfrage, und Backspin sendet nie etwas an eine Tastatur",
+    "asked_only": "{name} gefunden. Sie meldet die Drucktiefe nur auf ständige Nachfrage, und Backspin sendet nie etwas an eine Tastatur",
     "not_read": "{name} gefunden. Backspin liest nur eine Tastatur mit analogen Tasten"
   },
   "found": {
@@ -173,12 +173,12 @@
     "other": "Taste\u00a0{code}"
   },
   "change": {
-    "next_use": "Gilt ab der nächsten Nutzung",
+    "next_use": "Gilt ab dem nächsten Mal",
     "live": "Gilt sofort",
     "restart": "Startet den Replay-Puffer neu"
   },
   "export": {
-    "fits": "Wie es passt",
+    "fits": "Automatisch",
     "source": "Original",
     "sound": {
       "mixed": "Eine gemischte Spur",
@@ -186,7 +186,7 @@
     },
     "preset": {
       "new": "Neue Vorlage",
-      "copy": "{name} Kopie",
+      "copy": "Kopie von {name}",
       "compact": "Kompakt"
     },
     "too_long": "Zu lang für {limit}. Schneide den Clip kürzer oder nimm eine größere Vorlage.",

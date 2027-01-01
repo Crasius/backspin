@@ -13,7 +13,7 @@
     "actions": "Aktionen für die Sammlung",
     "only_by_hand": "Nur Clips, die du hinzufügst",
     "change_rule": "Regel „{rule}“ ändern",
-    "by_hand": "und {count} von Hand",
+    "by_hand": "und {count} von dir hinzugefügt",
     "add_rule": "Regel",
     "title": "Sammlungen",
     "new_name": "Neue Sammlung",
@@ -26,7 +26,7 @@
     },
     "quick": {
       "held": "{held} von {count}",
-      "by_rule": "Einige dieser Clips sind durch die Regel schon darin",
+      "by_rule": "Einige dieser Clips sind durch die Regel schon enthalten",
       "recent": "Zuletzt benutzt",
       "hint": "{count, plural, one {1 Clip} other {{count} Clips}} hinzufügen zu…",
       "create": "„{name}“ anlegen",
@@ -143,10 +143,10 @@
     "add_tags": "Tags hinzufügen",
     "commas": "Trenne Tags mit Kommas.",
     "create": "Sammlung anlegen",
-    "parent": "Untersammlung: Ordner / Name",
+    "parent": "Untersammlung: Sammlung / Name",
     "auto_tip": "{collection} · Automatisch durch eine Sammlungsregel enthalten",
     "auto": "Auto",
-    "limit": "Grenze erreicht · {most} Tags",
+    "limit": "Limit erreicht · {most} Tags",
     "limit_chars": "Höchstens {most} Zeichen pro Tag",
     "limit_clip": "Höchstens {most} Tags pro Clip"
   },
@@ -154,11 +154,11 @@
     "save": "Als Sammlung speichern"
   },
   "may": {
-    "change_clips": "um deine Tags an Clips zu hängen"
+    "change_clips": "um Clips mit deinen Tags zu versehen"
   },
   "shelf": {
     "not_read": "Deine Sammlungen ließen sich nicht lesen und sind deshalb gerade nicht änderbar: {error}",
-    "damaged": "Die Datei mit deinen Sammlungen war beschädigt und wurde beiseitegelegt; du beginnst ohne Sammlungen.",
+    "damaged": "Die Datei mit deinen Sammlungen war beschädigt und wurde beiseitegelegt; du startest ohne Sammlungen.",
     "locked": "Deine Sammlungen lassen sich erst ändern, wenn sie eingelesen sind."
   },
   "field": {
